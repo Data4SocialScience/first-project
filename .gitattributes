@@ -1,0 +1,44 @@
+# Deterministic line-ending rules: LF in the repository and working tree for text,
+# except Windows-native script formats. Binaries are never transformed.
+* text=auto eol=lf
+
+# Windows-native scripts keep CRLF in the working tree
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Generated code and lockfiles: LF, never diff-noisy
+uv.lock text eol=lf
+package-lock.json text eol=lf
+
+# Media and binary assets: no transforms, no diffs
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.bmp binary
+*.tiff binary
+*.mp4 binary
+*.mov binary
+*.mkv binary
+*.webm binary
+*.avi binary
+*.wav binary
+*.mp3 binary
+*.aac binary
+*.m4a binary
+*.flac binary
+*.opus binary
+*.ogg binary
+*.otioz binary
+*.zip binary
+*.ttf binary
+*.otf binary
+*.woff binary
+*.woff2 binary
+*.sqlite binary
+*.db binary
+*.onnx binary
+*.safetensors binary
+*.gguf binary

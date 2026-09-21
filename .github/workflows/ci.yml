@@ -1,0 +1,27 @@
+# CI skeleton (M0). Offline-only checks; no credentials, no paid calls, no
+# uploads. Real integration tests stay disabled in CI by design.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  checks:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Sync dependencies
+        run: uv sync --frozen
+      - name: Lint
+        run: uv run ruff check .
+      - name: Format check
+        run: uv run ruff format --check .
+      - name: Type-check
+        run: uv run mypy src
+      - name: Tests (offline)
+        run: uv run pytest -q

@@ -1,0 +1,76 @@
+# --- Secrets and credentials ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*token*.json
+*credentials*.json
+*secret*.json
+.auth/
+oauth/
+secrets/
+
+# --- Owner inputs and owner media library ---
+data/owner_media/
+inputs/owner_media/
+owner_media/
+
+# --- Generated and review media ---
+artifacts/
+media/
+output/
+out/
+renders/
+review/blind_review_*/**
+review/private_mappings/
+
+# --- Model weights, checkpoints, caches ---
+*.gguf
+*.safetensors
+*.onnx
+*.ckpt
+*.pt
+*.pth
+models/
+weights/
+checkpoints/
+caches/
+.cache/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+dist/
+build/
+
+# --- Node ---
+node_modules/
+.npm/
+
+# --- Local databases and object stores ---
+*.sqlite
+*.sqlite3
+*.db
+local_s3/
+postgres_data/
+seaweed_data/
+temporal_data/
+
+# --- OS / editor noise ---
+Thumbs.db
+desktop.ini
+.DS_Store
+*.tmp
+*.log
