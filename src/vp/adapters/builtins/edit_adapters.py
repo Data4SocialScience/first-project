@@ -1,0 +1,475 @@
+"""Offline edit planning + deterministic edit-plan → timeline compiler.
+
+The planner proposes under style-profile rules; the compiler turns the edit
+plan into the canonical timeline. Pinned owner inserts are realized at their
+anchors and are never dropped, moved or covered (§5.8): a conflict raises and
+blocks for human review instead of being resolved silently.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Literal
+
+from vp.adapters.builtins.text_adapters import LIC_MIT, _need_ctx, _result
+from vp.adapters.context import AdapterRunContext
+from vp.adapters.manifest import AdapterManifest
+from vp.contracts.base import ArtifactRef, Capability
+from vp.domain.timeline import (
+    Anchor,
+    AudioClip,
+    CaptionClip,
+    CaptionWord,
+    CropFit,
+    InsertTreatment,
+    PinnedInsert,
+    SceneAnchor,
+    ScriptSegmentAnchor,
+    SemanticAnchor,
+    StillClip,
+    TimecodeAnchor,
+    Timeline,
+    Track,
+    TrackKind,
+    Transition,
+    VideoClip,
+    timeline_hash,
+)
+
+
+class FakeEditPlanner:
+    adapter_id = "fake_edit_planner"
+    version = "1.0.0"
+
+    @classmethod
+    def manifest(cls) -> AdapterManifest:
+        return AdapterManifest(
+            adapter_id=cls.adapter_id,
+            version=cls.version,
+            capability=Capability.EDIT_PLANNING,
+            supported_contract_versions=("1",),
+            deterministic=True,
+            licences=LIC_MIT,  # type: ignore[arg-type]
+            synthetic_output=True,
+        )
+
+    def __init__(self, ctx: AdapterRunContext | None = None) -> None:
+        self.ctx = ctx
+
+    def execute(self, request: Any) -> dict[str, Any]:
+        ctx = _need_ctx(self.ctx)
+        shots = json.loads(ctx.read_bytes(request.shots_ref.artifact_id).decode("utf-8"))
+        params = request.params or {}
+        word_timings = params.get("word_timings", [])
+        pacing = params.get("pacing", {"max_shot_s": 6.0, "min_shot_s": 1.2})
+        gen_budget_s = float(params.get("gen_footage_max_s", 45.0))
+        owner_inserts = params.get("owner_inserts", [])
+
+        scenes_in = shots.get("scenes", [])
+        total_words = max(1, len(word_timings))
+        words_per_scene = max(1, -(-total_words // max(1, len(scenes_in))))
+
+        scenes = []
+        gen_used = 0.0
+        for i, scene in enumerate(scenes_in):
+            span = word_timings[i * words_per_scene : (i + 1) * words_per_scene]
+            start = span[0]["start_s"] if span else 0.0
+            end = span[-1]["end_s"] if span else float(i + 1)
+            dur = max(
+                pacing.get("min_shot_s", 1.2), min(end - start, pacing.get("max_shot_s", 6.0))
+            )
+            source = scene["visual_source"]
+            gen_s = 0.0
+            if source == "generated_video":
+                gen_s = min(4.0, max(0.0, gen_budget_s - gen_used))
+                gen_used += gen_s
+            scenes.append(
+                {
+                    "scene_id": scene["scene_id"],
+                    "script_segment_ids": scene["script_segment_ids"],
+                    "continuity_group": scene.get("continuity_group", "cg_main"),
+                    "target_duration_s": round(dur, 3),
+                    "timeline_start_s": round(start, 3),
+                    "source_policy": {
+                        "primary": source,
+                        "fallbacks": ["stock", "generated_image"],
+                        "gen_footage_s": gen_s,
+                    },
+                    "emphasis_points": [],
+                }
+            )
+
+        plan = {
+            "scenes": scenes,
+            "owner_inserts": owner_inserts,
+            "captions": params.get("captions", {"mode": "sidecar", "language": "en"}),
+            "audio": params.get(
+                "audio",
+                {
+                    "music_bed": "fixture",
+                    "ducking_db": -12.0,
+                    "loudness_lufs": -14.0,
+                    "true_peak_dbtp": -1.0,
+                },
+            ),
+            "style_profile_name": params.get("style_profile_name", "fast_explainer"),
+            "style_profile_hash": request.style_profile_hash,
+        }
+        art = ctx.write_artifact(
+            json.dumps(plan, indent=2).encode("utf-8"),
+            media_type="application/json",
+            parent_ids=(request.script_ref.artifact_id, request.shots_ref.artifact_id),
+            adapter_id=self.adapter_id,
+            adapter_version=self.version,
+        )
+        return _result(
+            request, ctx, adapter_id=self.adapter_id, version=self.version, artifacts=[art]
+        )
+
+
+def _find_insert_anchor_scene(
+    insert: dict[str, Any],
+    scenes: list[dict[str, Any]],
+    segment_index: dict[str, int],
+    narration_frozen: bool,
+) -> dict[str, Any] | None:
+    """Resolve an insert anchor to its scene. Unresolvable → None (conflict)."""
+    anchor = insert.get("anchor", {})
+    kind = anchor.get("kind")
+    if kind == "script_segment":
+        idx = segment_index.get(anchor.get("segment_id", ""))
+        return scenes[min(idx, len(scenes) - 1)] if idx is not None and scenes else None
+    if kind == "scene":
+        return next((s for s in scenes if s["scene_id"] == anchor.get("scene_id")), None)
+    if kind == "semantic":
+        if not anchor.get("confirmed_by_human"):
+            return None
+        return scenes[0] if scenes else None
+    if kind == "timecode":
+        if not (anchor.get("narration_frozen") or narration_frozen):
+            return None
+        return scenes[0] if scenes else None
+    return None
+
+
+def _anchor_model(anchor: dict[str, Any]) -> Anchor:
+    kind = anchor.get("kind")
+    if kind == "script_segment":
+        return ScriptSegmentAnchor(segment_id=anchor["segment_id"])
+    if kind == "scene":
+        return SceneAnchor(scene_id=anchor["scene_id"])
+    if kind == "semantic":
+        return SemanticAnchor(description=anchor.get("description", ""), confirmed_by_human=True)
+    return TimecodeAnchor(t_s=anchor.get("t_s", 0.0), narration_frozen=True)
+
+
+def _as_ref(data: dict[str, Any]) -> ArtifactRef:
+    return ArtifactRef.model_validate(data)
+
+
+_FIT_MODES: dict[str, Literal["cover", "blur_fill", "reframe"]] = {
+    "crop": "cover",
+    "blur_fill": "blur_fill",
+    "reframe": "reframe",
+}
+
+
+def _fit_mode(fit: str) -> Literal["cover", "blur_fill", "reframe"]:
+    return _FIT_MODES[fit]
+
+
+class EditPlanCompiler:
+    """edit plan + assets → canonical timeline v1 (`timeline_building`)."""
+
+    adapter_id = "edit_plan_compiler"
+    version = "1.0.0"
+
+    @classmethod
+    def manifest(cls) -> AdapterManifest:
+        return AdapterManifest(
+            adapter_id=cls.adapter_id,
+            version=cls.version,
+            capability=Capability.TIMELINE_BUILDING,
+            supported_contract_versions=("1",),
+            deterministic=True,
+            licences=LIC_MIT,  # type: ignore[arg-type]
+            synthetic_output=True,
+        )
+
+    def __init__(self, ctx: AdapterRunContext | None = None) -> None:
+        self.ctx = ctx
+
+    def execute(self, request: Any) -> dict[str, Any]:
+        ctx = _need_ctx(self.ctx)
+        p = request.params or {}
+        plan = json.loads(ctx.read_bytes(request.edit_plan_ref.artifact_id).decode("utf-8"))
+        assets: dict[str, dict[str, Any]] = p["assets"]  # role → ArtifactRef dict
+        media_meta: dict[str, dict[str, Any]] = p.get("media_meta", {})
+        width, height = int(p.get("width", 1920)), int(p.get("height", 1080))
+        fps = float(p.get("fps", 30.0))
+        language = p.get("language", "en")
+
+        scenes: list[dict[str, Any]] = plan["scenes"]
+        tracks = (
+            Track(track_id="V1", kind=TrackKind.VIDEO, name="base"),
+            Track(track_id="V2", kind=TrackKind.VIDEO, name="inserts"),
+            Track(track_id="A1", kind=TrackKind.AUDIO, name="narration"),
+            Track(track_id="A2", kind=TrackKind.MUSIC, name="music"),
+            Track(track_id="A3", kind=TrackKind.SFX, name="sfx"),
+            Track(track_id="C1", kind=TrackKind.CAPTION, name="captions"),
+        )
+
+        video_clips: list[VideoClip | StillClip] = []
+        pinned: list[PinnedInsert] = []
+        transitions: list[Transition] = []
+
+        for scene in scenes:
+            primary = scene["source_policy"]["primary"]
+            ref = assets.get(primary) or assets["stock"]
+            aid = ref["artifact_id"]
+            is_still = ref["media_type"] == "image/png"
+            dur = float(scene["target_duration_s"])
+            start = float(scene.get("timeline_start_s", 0.0))
+            src_dur = min(float(media_meta.get(aid, {}).get("duration_s", dur)) or dur, dur)
+            common = dict(
+                clip_id=f"clip_{scene['scene_id']}",
+                track_id="V1",
+                source_in_s=0.0,
+                source_out_s=max(0.2, src_dur),
+                timeline_start_s=start,
+                continuity_group=scene.get("continuity_group", ""),
+            )
+            if is_still:
+                video_clips.append(StillClip(kind="still", artifact=_as_ref(ref), **common))
+            else:
+                video_clips.append(VideoClip(artifact=_as_ref(ref), **common))
+            transitions.append(
+                Transition(
+                    transition_id=f"cut_{scene['scene_id']}", kind="cut", at_s=start, duration_s=0.0
+                )
+            )
+
+        # --- pinned inserts (§5.8): realized on the inserts track; the
+        # renderer layers V2 over V1, so a full-frame insert covers the base
+        # scene for its window (a cutaway) while never being covered itself.
+        conflicts: list[str] = []
+        segment_index = {
+            seg: i for i, scene in enumerate(scenes) for seg in scene["script_segment_ids"]
+        }
+        by_scene: dict[str, list[dict[str, Any]]] = {}
+        for insert in plan.get("owner_inserts", []):
+            resolved = _find_insert_anchor_scene(
+                insert, scenes, segment_index, narration_frozen=True
+            )
+            if resolved is None:
+                conflicts.append(
+                    f"insert {insert.get('insert_id')}: anchor cannot be resolved "
+                    "(blocked for human review)"
+                )
+                continue
+            by_scene.setdefault(resolved["scene_id"], []).append(insert)
+
+        for scene_id, inserts in by_scene.items():
+            scene = next(s for s in scenes if s["scene_id"] == scene_id)
+            start = float(scene.get("timeline_start_s", 0.0))
+            for n, insert in enumerate(inserts):
+                insert_id = insert["insert_id"]
+                media = insert.get("media") or {}
+                aid = media.get("artifact_id")
+                if not aid:
+                    conflicts.append(f"insert {insert_id}: no media artifact")
+                    continue
+                treatment = InsertTreatment(**(insert.get("treatment") or {}))
+                meta = media_meta.get(aid, {})
+                if meta.get("kind") == "photo" or media["media_type"] == "image/png":
+                    dur = float(treatment.hold_s or 2.5)
+                    clip: StillClip | VideoClip = StillClip(
+                        clip_id=f"ins_{insert_id}",
+                        track_id="V2",
+                        artifact=_as_ref(media),
+                        source_in_s=0.0,
+                        source_out_s=dur,
+                        timeline_start_s=start + n * dur,
+                        pan_zoom=treatment.photo_animation != "none",
+                        crop_fit=CropFit(mode=_fit_mode(treatment.fit)),
+                        is_pinned_insert=True,
+                        insert_id=insert_id,
+                    )
+                else:
+                    trim_in = float(treatment.trim_in_s or 0.0)
+                    trim_out = float(treatment.trim_out_s or 0.0) or min(
+                        float(meta.get("duration_s", 3.0)), 3.0
+                    )
+                    dur = trim_out - trim_in
+                    clip = VideoClip(
+                        clip_id=f"ins_{insert_id}",
+                        track_id="V2",
+                        artifact=_as_ref(media),
+                        source_in_s=trim_in,
+                        source_out_s=trim_out,
+                        timeline_start_s=start + n * dur,
+                        crop_fit=CropFit(mode=_fit_mode(treatment.fit)),
+                        is_pinned_insert=True,
+                        insert_id=insert_id,
+                    )
+                video_clips.append(clip)
+                pinned.append(
+                    PinnedInsert(
+                        insert_id=insert_id,
+                        anchor=_anchor_model(insert.get("anchor", {})),
+                        media=_as_ref(media),
+                        treatment=treatment,
+                        realized_clip_id=clip.clip_id,
+                    )
+                )
+
+        if conflicts:
+            raise ValueError("; ".join(conflicts))
+
+        audio_clips: list[AudioClip] = []
+        narration = assets.get("narration")
+        if narration:
+            audio_clips.append(
+                AudioClip(
+                    clip_id="aud_narration",
+                    track_id="A1",
+                    artifact=_as_ref(narration),
+                    source_in_s=0.0,
+                    source_out_s=float(p.get("narration_duration_s", 1.0)),
+                    timeline_start_s=0.0,
+                    kind="audio",
+                )
+            )
+        music = assets.get("music")
+        if music:
+            audio_clips.append(
+                AudioClip(
+                    clip_id="aud_music",
+                    track_id="A2",
+                    artifact=_as_ref(music),
+                    source_in_s=0.0,
+                    source_out_s=float(p.get("total_duration_s", 1.0)),
+                    timeline_start_s=0.0,
+                    kind="music",
+                    gain_db=-8.0,
+                    duck_under_speech=True,
+                    fade_in_s=0.5,
+                    fade_out_s=1.0,
+                    crossfade_in_s=0.05,
+                    crossfade_out_s=0.05,
+                )
+            )
+
+        caption_clips: list[CaptionClip] = []
+        word_timings = p.get("word_timings", [])
+        if p.get("captions_burned") and word_timings:
+            step = 3
+            for i in range(0, len(word_timings), step):
+                chunk = word_timings[i : i + step]
+                caption_clips.append(
+                    CaptionClip(
+                        clip_id=f"cap_{i // step}",
+                        track_id="C1",
+                        language=language,
+                        direction="rtl" if language == "ur" else "ltr",
+                        text=" ".join(w["word"] for w in chunk),
+                        words=tuple(
+                            CaptionWord(word=w["word"], start_s=w["start_s"], end_s=w["end_s"])
+                            for w in chunk
+                        ),
+                        animation="word_highlight",
+                        font_size_px=int(p.get("font_size_px", 54)),
+                        timeline_start_s=chunk[0]["start_s"],
+                        timeline_end_s=chunk[-1]["end_s"],
+                    )
+                )
+
+        total = p.get("total_duration_s") or max(
+            c.timeline_start_s + c.timeline_duration_s for c in video_clips
+        )
+        timeline = Timeline(
+            timeline_id=p["timeline_id"],
+            job_id=p["job_id"],
+            tenant_id=p["tenant_id"],
+            fps=fps,
+            width=width,
+            height=height,
+            aspect_ratio="16:9" if width >= height else "9:16",
+            tracks=tracks,
+            video_clips=tuple(video_clips),
+            audio_clips=tuple(audio_clips),
+            caption_clips=tuple(caption_clips),
+            transitions=tuple(transitions),
+            pinned_inserts=tuple(pinned),
+            duration_s=round(float(total), 3),
+        )
+        art = ctx.write_artifact(
+            json.dumps(timeline.model_dump(mode="json"), indent=2).encode("utf-8"),
+            media_type="application/json",
+            parent_ids=(request.edit_plan_ref.artifact_id,),
+            adapter_id=self.adapter_id,
+            adapter_version=self.version,
+        )
+        return _result(
+            request,
+            ctx,
+            adapter_id=self.adapter_id,
+            version=self.version,
+            artifacts=[art],
+            extra={"timeline_hash": timeline_hash(timeline)},
+        )
+
+
+class FakeReframing:
+    """16:9 → 9:16 derived timeline: separate crops + caption layout (§5.13)."""
+
+    adapter_id = "fake_reframing"
+    version = "1.0.0"
+
+    @classmethod
+    def manifest(cls) -> AdapterManifest:
+        return AdapterManifest(
+            adapter_id=cls.adapter_id,
+            version=cls.version,
+            capability=Capability.REFRAMING,
+            supported_contract_versions=("1",),
+            deterministic=True,
+            licences=LIC_MIT,  # type: ignore[arg-type]
+            synthetic_output=True,
+        )
+
+    def __init__(self, ctx: AdapterRunContext | None = None) -> None:
+        self.ctx = ctx
+
+    def execute(self, request: Any) -> dict[str, Any]:
+        ctx = _need_ctx(self.ctx)
+        timeline = Timeline.model_validate(
+            json.loads(ctx.read_bytes(request.timeline_ref.artifact_id).decode("utf-8"))
+        )
+        # Derived edit, not a crop of the master: per-clip reframe fit, larger
+        # captions; subject-aware framing flags arrive with M3 face tracking.
+        data = timeline.model_dump(mode="json")
+        data.update({"width": 1080, "height": 1920, "aspect_ratio": "9:16"})
+        data["video_clips"] = [
+            {**c, "crop_fit": {**c["crop_fit"], "mode": "reframe"}} for c in data["video_clips"]
+        ]
+        data["caption_clips"] = [
+            {**c, "font_size_px": max(64, int(c.get("font_size_px", 64)))}
+            for c in data["caption_clips"]
+        ]
+        derived = Timeline.model_validate(data)
+        art = ctx.write_artifact(
+            json.dumps(derived.model_dump(mode="json"), indent=2).encode("utf-8"),
+            media_type="application/json",
+            parent_ids=(request.timeline_ref.artifact_id,),
+            adapter_id=self.adapter_id,
+            adapter_version=self.version,
+        )
+        return _result(
+            request,
+            ctx,
+            adapter_id=self.adapter_id,
+            version=self.version,
+            artifacts=[art],
+            extra={"flagged_scene_ids": []},
+        )

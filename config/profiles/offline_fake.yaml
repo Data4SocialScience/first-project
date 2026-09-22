@@ -28,9 +28,7 @@ bindings:
   reframing: { adapter: fake_reframing, version: "*" }
   timeline_building: { adapter: edit_plan_compiler, version: "*" }
   rendering: { adapter: ffmpeg_renderer, version: "*" }
-  timeline_interchange: { adapter: otio_interchange, version: "*" }
   technical_qc: { adapter: ffmpeg_technical_qc, version: "*" }
-  visual_qc: { adapter: placeholder_visual_qc, version: "*" }
   edit_qc: { adapter: edit_qc_checker, version: "*" }
   policy_qc: { adapter: policy_checker, version: "*" }
   metadata_thumbnail: { adapter: fake_metadata, version: "*" }

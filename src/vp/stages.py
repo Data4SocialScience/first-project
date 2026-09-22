@@ -1,0 +1,164 @@
+"""Stage runner: one capability execution, recorded, cached, typed (§5.10/§5.12).
+
+The runner wraps an adapter call with: stage-run bookkeeping, cache lookup
+(full-key material per §5.10), typed failure capture, and lineage. Workflows
+never call this directly — an activity does. Cache hits still create a
+stage-run record pointing at the reused artifact; the cached result payload
+is stored with the entry so multi-artifact results round-trip exactly.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from pydantic import BaseModel
+
+from vp.adapters.context import AdapterRunContext, StageContext
+from vp.adapters.manifest import AdapterManifest
+from vp.adapters.registry import AdapterRegistry
+from vp.db.base import utcnow
+from vp.db.models import ArtifactRow, CacheEntryRow, StageRun
+from vp.domain.artifacts import cache_key
+from vp.failures import FailureType, PipelineFailure
+from vp.hashing import canonical_hash
+from vp.ids import new_id
+from vp.storage import ArtifactStore
+
+__all__ = ["StageContext", "StageRunner", "content_view"]
+
+
+def content_view(obj: Any) -> Any:
+    """Request view for hashing: artifact references collapse to their content
+    identity (sha256 + media type + schema version), so cache keys depend on
+    WHAT an input is, not which run produced it (§5.10)."""
+    if isinstance(obj, dict):
+        if "sha256" in obj and "media_type" in obj and "artifact_id" in obj:
+            return {
+                "sha256": obj["sha256"],
+                "media_type": obj["media_type"],
+                "schema_version": obj.get("schema_version", "1"),
+            }
+        return {k: content_view(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [content_view(v) for v in obj]
+    return obj
+
+
+class StageRunner:
+    def __init__(self, registry: AdapterRegistry, store: ArtifactStore) -> None:
+        self.registry = registry
+        self.store = store
+
+    def execute(
+        self,
+        ctx: StageContext,
+        *,
+        adapter_id: str,
+        request: BaseModel,
+        result_type: type[BaseModel],
+        seed: int | None = None,
+        parent_artifact_ids: tuple[str, ...] = (),
+        production: bool = True,
+    ) -> tuple[StageRun, BaseModel | None]:
+        # Every capability request carries capability + contract_version; read
+        # them dynamically so the runner stays contract-agnostic.
+        capability: Any = request.capability
+        contract_version: str = str(request.contract_version)
+        manifest_reg = self.registry.require(
+            adapter_id, capability=capability, production=production
+        )
+        manifest: AdapterManifest = manifest_reg.manifest
+        inputs_hash = canonical_hash(content_view(request.model_dump(mode="json")))
+        key = cache_key(
+            tenant_id=ctx.tenant_id,
+            capability=str(getattr(capability, "value", capability)),
+            contract_version=contract_version,
+            adapter_id=manifest.adapter_id,
+            adapter_version=manifest.version,
+            resolved_model=(manifest.provider.model_id if manifest.provider else None),
+            input_hashes={"request": inputs_hash},
+            quality_params={
+                "parents": sorted(parent_artifact_ids),
+                "params": request.model_dump(mode="json").get("params", {}),
+            },
+            seed=seed,
+            language=str(getattr(request, "language", "") or "") or None,
+            aspect_ratio=str(getattr(request, "aspect_ratio", "") or "") or None,
+            policy_version=ctx.policy_version,
+        )
+
+        # Cache lookup — tenant-scoped by key construction.
+        entry = self.store.session.get(CacheEntryRow, key)
+        if entry is not None and entry.result_json is not None:
+            art = self.store.session.get(ArtifactRow, entry.artifact_id)
+            if art is not None:
+                entry.hits += 1
+                run = self._record_cache_hit(ctx, key, art.artifact_id)
+                payload = dict(entry.result_json)
+                payload["request_id"] = f"cach_{key[:16]}"  # stable for reuse
+                cached = result_type.model_validate(payload)
+                return run, cached
+
+        run = StageRun(
+            id=new_id("run"),
+            tenant_id=ctx.tenant_id,
+            job_id=ctx.job_id,
+            stage=ctx.stage,
+            adapter_id=manifest.adapter_id,
+            adapter_version=manifest.version,
+            status="running",
+            inputs_hash=inputs_hash,
+            cache_key=key,
+        )
+        self.store.session.add(run)
+        self.store.session.flush()
+
+        run_ctx = AdapterRunContext(
+            stage_ctx=ctx, stage_run_id=run.id, seed=seed if manifest.deterministic else None
+        )
+        adapter = manifest_reg.factory(run_ctx)
+        try:
+            raw = adapter.execute(request)
+            result = result_type.model_validate(raw)
+        except PipelineFailure as exc:
+            run.status = "failed"
+            run.ended_at = utcnow()
+            run.error_json = exc.to_dict()
+            raise
+        except Exception as exc:  # unexpected: typed FATAL, never blindly retried
+            run.status = "failed"
+            run.ended_at = utcnow()
+            run.error_json = PipelineFailure(FailureType.FATAL, repr(exc)).to_dict()
+            raise PipelineFailure(FailureType.FATAL, repr(exc)) from exc
+
+        run.status = "succeeded"
+        run.ended_at = utcnow()
+
+        # Record cache entry with the full (volatile-field-stripped) result.
+        payload = json.loads(result.model_dump_json(exclude={"request_id"}))
+        main_artifact = payload["artifacts"][0]["artifact_id"] if payload.get("artifacts") else None
+        if main_artifact:
+            self.store.session.add(
+                CacheEntryRow(
+                    cache_key=key,
+                    tenant_id=ctx.tenant_id,
+                    artifact_id=main_artifact,
+                    stage=ctx.stage,
+                    result_json=payload,
+                )
+            )
+        return run, result
+
+    def _record_cache_hit(self, ctx: StageContext, key: str, artifact_id: str) -> StageRun:
+        run = StageRun(
+            id=new_id("run"),
+            tenant_id=ctx.tenant_id,
+            job_id=ctx.job_id,
+            stage=ctx.stage,
+            status="cached",
+            cache_key=key,
+        )
+        self.store.session.add(run)
+        self.store.session.flush()
+        return run

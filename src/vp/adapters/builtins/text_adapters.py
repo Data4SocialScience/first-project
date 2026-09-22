@@ -1,0 +1,360 @@
+"""Offline fake adapters (brief §5.5 `offline_fake`).
+
+Zero network, zero paid calls. Every adapter produces REAL local media or
+deterministic structured data so the offline end-to-end renders a genuinely
+playable video. Each is honest about being fake: outputs are synthetic
+fixtures, results are typed, determinism is declared where it holds.
+
+Entry-point factories: each class exposes `manifest()` and accepts an
+optional `AdapterRunContext` (media-writing) — the pipeline injects the real
+context; contract tests may construct without one.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from vp.adapters.context import AdapterRunContext
+from vp.adapters.manifest import AdapterManifest
+from vp.contracts.base import Capability
+from vp.hashing import sha256_hex
+
+LIC_MIT = {"code": "MIT", "commercial_use_status": "cleared", "evidence_ref": "LICENSES.md"}
+
+
+def _need_ctx(ctx: AdapterRunContext | None) -> AdapterRunContext:
+    if ctx is None:
+        raise RuntimeError("adapter requires a run context (pipeline execution)")
+    return ctx
+
+
+def _result(
+    request: Any,
+    ctx: AdapterRunContext | None,
+    *,
+    adapter_id: str,
+    version: str,
+    artifacts: list[dict[str, Any]] | None = None,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    material = json.dumps(request.model_dump(mode="json"), sort_keys=True).encode("utf-8")
+    out: dict[str, Any] = {
+        "request_id": f"req_{sha256_hex(material)[:12]}",
+        "adapter_id": adapter_id,
+        "adapter_version": version,
+        "artifacts": artifacts or [],
+    }
+    out.update(extra or {})
+    return out
+
+
+# --- text-stage adapters -------------------------------------------------------
+
+
+class FakeResearch:
+    adapter_id = "fake_research"
+    version = "1.0.0"
+
+    @classmethod
+    def manifest(cls) -> AdapterManifest:
+        return AdapterManifest(
+            adapter_id=cls.adapter_id,
+            version=cls.version,
+            capability=Capability.RESEARCH,
+            supported_contract_versions=("1",),
+            deterministic=True,
+            licences=LIC_MIT,  # type: ignore[arg-type]
+            task_queue="api",
+            synthetic_output=True,
+        )
+
+    def __init__(self, ctx: AdapterRunContext | None = None) -> None:
+        self.ctx = ctx
+
+    def execute(self, request: Any) -> dict[str, Any]:
+        ctx = _need_ctx(self.ctx)
+        topic = getattr(request, "topic", "topic")
+        payload = {
+            "sources": [
+                {
+                    "url": "fixture://offline/source-1",
+                    "identifier": "fixture-1",
+                    "retrieved_at": "2026-09-21T00:00:00+00:00",
+                    "title": f"Offline fixture source for {topic}",
+                    "publisher": "vp-fixture",
+                    "content_sha256": sha256_hex(topic.encode()),
+                    "status": "synthetic_fixture",
+                }
+            ],
+            "untrusted_input": True,
+        }
+        data = json.dumps(payload, indent=2).encode("utf-8")
+        art = ctx.write_artifact(
+            data,
+            media_type="application/json",
+            adapter_id=self.adapter_id,
+            adapter_version=self.version,
+        )
+        return _result(
+            request, ctx, adapter_id=self.adapter_id, version=self.version, artifacts=[art]
+        )
+
+
+class FakeEvidenceReview:
+    adapter_id = "fake_evidence_review"
+    version = "1.0.0"
+
+    @classmethod
+    def manifest(cls) -> AdapterManifest:
+        return AdapterManifest(
+            adapter_id=cls.adapter_id,
+            version=cls.version,
+            capability=Capability.EVIDENCE_REVIEW,
+            supported_contract_versions=("1",),
+            deterministic=True,
+            licences=LIC_MIT,  # type: ignore[arg-type]
+            synthetic_output=True,
+        )
+
+    def __init__(self, ctx: AdapterRunContext | None = None) -> None:
+        self.ctx = ctx
+
+    def execute(self, request: Any) -> dict[str, Any]:
+        ctx = _need_ctx(self.ctx)
+        sources = json.loads(ctx.read_bytes(request.sources_ref.artifact_id).decode("utf-8"))
+        claim_map = [
+            {"claim_id": "c1", "status": "not_applicable", "source_ids": [], "note": "fixture"}
+        ]
+        if sources.get("sources"):
+            claim_map[0]["status"] = "supported"
+            claim_map[0]["source_ids"] = ["fixture-1"]
+        payload = {"claim_map": claim_map, "unresolved_risks": [], "fixture": True}
+        art = ctx.write_artifact(
+            json.dumps(payload, indent=2).encode("utf-8"),
+            media_type="application/json",
+            parent_ids=(request.sources_ref.artifact_id,),
+            adapter_id=self.adapter_id,
+            adapter_version=self.version,
+        )
+        return _result(
+            request,
+            ctx,
+            adapter_id=self.adapter_id,
+            version=self.version,
+            artifacts=[art],
+            extra={"claim_map": [dict(c) for c in claim_map], "unresolved_risks": []},
+        )
+
+
+class FakeBrief:
+    adapter_id = "fake_brief"
+    version = "1.0.0"
+
+    @classmethod
+    def manifest(cls) -> AdapterManifest:
+        return AdapterManifest(
+            adapter_id=cls.adapter_id,
+            version=cls.version,
+            capability=Capability.BRIEF_NORMALIZATION,
+            supported_contract_versions=("1",),
+            deterministic=True,
+            licences=LIC_MIT,  # type: ignore[arg-type]
+            synthetic_output=True,
+        )
+
+    def __init__(self, ctx: AdapterRunContext | None = None) -> None:
+        self.ctx = ctx
+
+    def execute(self, request: Any) -> dict[str, Any]:
+        ctx = _need_ctx(self.ctx)
+        raw = json.loads(ctx.read_bytes(request.raw_brief_ref.artifact_id).decode("utf-8"))
+        brief = {
+            "title": str(raw.get("topic", "untitled"))[:80],
+            "language": raw.get("language", "en"),
+            "format": raw.get("format", "long_form"),
+            "target_duration_s": int(raw.get("target_duration_s", 20)),
+            "style_profile": raw.get("style_profile", "fast_explainer"),
+            "owner_inserts": list(raw.get("owner_inserts", [])),
+        }
+        art = ctx.write_artifact(
+            json.dumps(brief, indent=2).encode("utf-8"),
+            media_type="application/json",
+            parent_ids=(request.raw_brief_ref.artifact_id,),
+            adapter_id=self.adapter_id,
+            adapter_version=self.version,
+        )
+        return _result(
+            request,
+            ctx,
+            adapter_id=self.adapter_id,
+            version=self.version,
+            artifacts=[art],
+            extra={"brief": brief, "brief_ref": art},
+        )
+
+
+class FakeScript:
+    adapter_id = "fake_script"
+    version = "1.0.0"
+
+    @classmethod
+    def manifest(cls) -> AdapterManifest:
+        return AdapterManifest(
+            adapter_id=cls.adapter_id,
+            version=cls.version,
+            capability=Capability.SCRIPT_WRITING,
+            supported_contract_versions=("1",),
+            deterministic=True,
+            languages=("ur", "en"),
+            licences=LIC_MIT,  # type: ignore[arg-type]
+            synthetic_output=True,
+        )
+
+    def __init__(self, ctx: AdapterRunContext | None = None) -> None:
+        self.ctx = ctx
+
+    def execute(self, request: Any) -> dict[str, Any]:
+        ctx = _need_ctx(self.ctx)
+        brief = json.loads(ctx.read_bytes(request.brief_ref.artifact_id).decode("utf-8"))
+        topic = brief.get("title", "topic")
+        if brief.get("language") == "ur":
+            segments = [
+                {
+                    "segment_id": "seg_intro_ur",
+                    "text": f"آج ہم بات کریں گے {topic} کے بارے میں۔",
+                    "kind": "hook",
+                },
+                {
+                    "segment_id": "seg_body_ur",
+                    "text": f"یہ {topic} کی ایک دلچسپ مثال ہے۔",
+                    "kind": "narration",
+                },
+                {"segment_id": "seg_outro_ur", "text": "iaux شکریہ، ملنے کی امید۔", "kind": "cta"},
+            ]
+            segments[2]["text"] = "شکریہ، ملنے کی امید۔"
+        else:
+            segments = [
+                {
+                    "segment_id": "seg_intro",
+                    "text": f"Today we are talking about {topic}.",
+                    "kind": "hook",
+                },
+                {
+                    "segment_id": "seg_body",
+                    "text": f"Here is what makes {topic} interesting.",
+                    "kind": "narration",
+                },
+                {
+                    "segment_id": "seg_outro",
+                    "text": "Thanks for watching — see you next time.",
+                    "kind": "cta",
+                },
+            ]
+        payload = {"segments": segments, "language": brief.get("language", "en")}
+        art = ctx.write_artifact(
+            json.dumps(payload, indent=2).encode("utf-8"),
+            media_type="application/json",
+            parent_ids=(request.brief_ref.artifact_id,),
+            adapter_id=self.adapter_id,
+            adapter_version=self.version,
+        )
+        return _result(
+            request,
+            ctx,
+            adapter_id=self.adapter_id,
+            version=self.version,
+            artifacts=[art],
+            extra={"segments": segments, "script_ref": art},
+        )
+
+
+class FakeScriptReview:
+    adapter_id = "fake_script_review"
+    version = "1.0.0"
+
+    @classmethod
+    def manifest(cls) -> AdapterManifest:
+        return AdapterManifest(
+            adapter_id=cls.adapter_id,
+            version=cls.version,
+            capability=Capability.SCRIPT_REVIEW,
+            supported_contract_versions=("1",),
+            deterministic=True,
+            licences=LIC_MIT,  # type: ignore[arg-type]
+            synthetic_output=True,
+        )
+
+    def __init__(self, ctx: AdapterRunContext | None = None) -> None:
+        self.ctx = ctx
+
+    def execute(self, request: Any) -> dict[str, Any]:
+        ctx = _need_ctx(self.ctx)
+        issues: list[str] = []
+        if request.evidence_ref is not None:
+            ev = json.loads(ctx.read_bytes(request.evidence_ref.artifact_id).decode("utf-8"))
+            for entry in ev.get("claim_map", []):
+                if entry.get("status") in ("unsupported", "conflicting"):
+                    issues.append(
+                        f"claim {entry['claim_id']} {entry['status']} — human review required"
+                    )
+        return _result(
+            request,
+            ctx,
+            adapter_id=self.adapter_id,
+            version=self.version,
+            extra={"approved": not issues, "issues": issues},
+        )
+
+
+class FakeShotPlanner:
+    adapter_id = "fake_shot_planner"
+    version = "1.0.0"
+
+    @classmethod
+    def manifest(cls) -> AdapterManifest:
+        return AdapterManifest(
+            adapter_id=cls.adapter_id,
+            version=cls.version,
+            capability=Capability.SHOT_PLANNING,
+            supported_contract_versions=("1",),
+            deterministic=True,
+            licences=LIC_MIT,  # type: ignore[arg-type]
+            synthetic_output=True,
+        )
+
+    def __init__(self, ctx: AdapterRunContext | None = None) -> None:
+        self.ctx = ctx
+
+    def execute(self, request: Any) -> dict[str, Any]:
+        ctx = _need_ctx(self.ctx)
+        script = json.loads(ctx.read_bytes(request.script_ref.artifact_id).decode("utf-8"))
+        brief = json.loads(ctx.read_bytes(request.brief_ref.artifact_id).decode("utf-8"))
+        sources = ["avatar", "stock", "generated_image"]
+        scenes = []
+        for i, seg in enumerate(script.get("segments", [])):
+            scenes.append(
+                {
+                    "scene_id": f"scene_{i + 1}",
+                    "script_segment_ids": [seg["segment_id"]],
+                    "visual_source": sources[i % len(sources)],
+                    "reason": "offline rotation policy across available sources",
+                    "continuity_group": "cg_main",
+                }
+            )
+        payload = {"scenes": scenes, "format": brief.get("format", "long_form")}
+        art = ctx.write_artifact(
+            json.dumps(payload, indent=2).encode("utf-8"),
+            media_type="application/json",
+            parent_ids=(request.script_ref.artifact_id, request.brief_ref.artifact_id),
+            adapter_id=self.adapter_id,
+            adapter_version=self.version,
+        )
+        return _result(
+            request,
+            ctx,
+            adapter_id=self.adapter_id,
+            version=self.version,
+            artifacts=[art],
+            extra={"scenes": scenes},
+        )

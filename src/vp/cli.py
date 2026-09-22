@@ -7,9 +7,14 @@ configuration and database. Offline by default; no command makes a paid call.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import typer
+
+if sys.stdout.encoding and sys.stdout.encoding.lower() not in ("utf-8", "utf8"):
+    sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
+    sys.stderr.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
 
 from vp.adapters.registry import AdapterRegistry
 from vp.contracts.base import Capability
@@ -101,6 +106,154 @@ def engine_info() -> None:
     """Show non-secret runtime facts (store URL shape, python version)."""
     url = database_url()
     typer.echo(json.dumps({"database": url.split("://")[0], "python": "3.12"}, indent=2))
+
+
+demo_app = typer.Typer(
+    help="offline demonstrations (no network, no paid calls)", no_args_is_help=True
+)
+app.add_typer(demo_app, name="demo")
+
+
+@demo_app.command("offline-e2e")
+def demo_offline_e2e(
+    topic: str = typer.Option("the physics of paper planes", "--topic"),
+    language: str = typer.Option("en", "--language", help="en | ur"),
+    fmt: str = typer.Option("long_form", "--format", help="long_form | shorts"),
+    duration: int = typer.Option(20, "--duration", help="target seconds (offline demo)"),
+    style: str = typer.Option("fast_explainer", "--style"),
+    auto_approve: bool = typer.Option(True, "--auto-approve/--wait-approvals"),
+    render_shorts_variant: bool = typer.Option(True, "--shorts/--no-shorts"),
+) -> None:
+    """Run the complete offline workflow and produce playable proxy + master."""
+    from pathlib import Path
+
+    from alembic import command as alembic_command
+    from alembic.config import Config as AlembicConfig
+
+    from vp.adapters.builtins import BUILTIN_ADAPTERS
+    from vp.adapters.registry import AdapterRegistry
+    from vp.db.session import make_engine, session_scope
+    from vp.domain.rights import ConsentStatus, RightsKind
+    from vp.fixtures import ensure_fixtures
+    from vp.owner_media import create_rights_record, import_owner_media, insert_request_for
+    from vp.pipeline import OfflinePipeline, PipelinePaths
+    from vp.profiles.style_profile import load_style_profile
+
+    work = Path("artifacts") / "demo"
+    work.mkdir(parents=True, exist_ok=True)
+    db_path = work / "demo.db"
+    url = f"sqlite:///{db_path}"
+    cfg = AlembicConfig(str(ROOT / "alembic.ini"))
+    cfg.set_main_option("sqlalchemy.url", url)
+    alembic_command.upgrade(cfg, "head")
+
+    registry = AdapterRegistry()
+    registry.discover_entry_points()
+    if not registry.list_all():
+        # entry points unavailable (e.g. non-installed run): register builtins
+        for _adapter_id, cls in BUILTIN_ADAPTERS.items():
+            registry.register(cls.manifest(), cls)
+
+    engine = make_engine(url)
+    with session_scope(engine) as session:
+        from vp.storage import FilesystemObjectStore
+
+        store_dir = work / "objects"
+        store = FilesystemObjectStore(store_dir)
+        from vp.storage import ArtifactStore
+
+        artifact_store = ArtifactStore(session, store)
+
+        # owner fixtures: synthetic, cleared-for-fixture rights (never publishable)
+        fixtures = ensure_fixtures(work / "fixtures")
+        photo_rights = create_rights_record(
+            session,
+            tenant_id="tenant_default",
+            kind=RightsKind.OWNER_MEDIA,
+            subject="fixture photo",
+            synthetic_fixture=True,
+            commercial_use_cleared=False,
+            consent=ConsentStatus.NOT_APPLICABLE,
+        )
+        clip_rights = create_rights_record(
+            session,
+            tenant_id="tenant_default",
+            kind=RightsKind.OWNER_MEDIA,
+            subject="fixture clip",
+            synthetic_fixture=True,
+            commercial_use_cleared=False,
+            consent=ConsentStatus.NOT_APPLICABLE,
+        )
+        photo = import_owner_media(
+            session,
+            artifact_store,
+            tenant_id="tenant_default",
+            path=fixtures["owner_photo"],
+            kind="photo",
+            rights_record_id=photo_rights.rights_id,
+        )
+        clip = import_owner_media(
+            session,
+            artifact_store,
+            tenant_id="tenant_default",
+            path=fixtures["owner_clip"],
+            kind="video",
+            rights_record_id=clip_rights.rights_id,
+        )
+
+        seg_prefix = "seg_intro" if language == "en" else "seg_intro_ur"
+        seg_body = "seg_body" if language == "en" else "seg_body_ur"
+        inserts = [
+            insert_request_for(
+                photo,
+                anchor={"kind": "script_segment", "segment_id": seg_prefix},
+                treatment={
+                    "placement": "full_frame",
+                    "photo_animation": "pan_zoom",
+                    "hold_s": 2.0,
+                    "fit": "blur_fill",
+                    "audio": "mute",
+                },
+                store=artifact_store,
+            ),
+            insert_request_for(
+                clip,
+                anchor={"kind": "script_segment", "segment_id": seg_body},
+                treatment={
+                    "placement": "pip",
+                    "trim_in_s": 0.5,
+                    "trim_out_s": 2.5,
+                    "fit": "crop",
+                    "audio": "mute",
+                },
+                store=artifact_store,
+            ),
+        ]
+        for ins in inserts:
+            ins["media_kind"] = "photo" if ins is inserts[0] else "video"
+
+        style_path = ROOT / "config" / "style_profiles" / f"{style}.yaml"
+        style_profile = load_style_profile(style_path)
+        pipeline = OfflinePipeline(
+            session,
+            registry,
+            store,
+            PipelinePaths(work_dir=work, font_dir=ROOT / "config" / "fonts"),
+        )
+        report = pipeline.run(
+            brief={
+                "topic": topic,
+                "language": language,
+                "format": fmt,
+                "target_duration_s": duration,
+                "style_profile": style,
+            },
+            owner_inserts=inserts,
+            style=style_profile,
+            auto_approve=auto_approve,
+            render_shorts=render_shorts_variant,
+        )
+        typer.echo(report.to_json())
 
 
 if __name__ == "__main__":

@@ -18,8 +18,37 @@ dependencies = [
 vp = "vp.cli:app"
 
 [project.entry-points."vp.adapters"]
-# Third-party adapters register here; core code never imports provider SDKs.
-# (Built-in fake adapters register via the same mechanism in tests/prod profiles.)
+# Built-in offline adapters register through the same discovery mechanism as
+# third-party adapters (brief §5.4) — the core never imports them directly.
+fake_research = "vp.adapters.builtins.text_adapters:FakeResearch"
+fake_evidence_review = "vp.adapters.builtins.text_adapters:FakeEvidenceReview"
+fake_brief = "vp.adapters.builtins.text_adapters:FakeBrief"
+fake_script = "vp.adapters.builtins.text_adapters:FakeScript"
+fake_script_review = "vp.adapters.builtins.text_adapters:FakeScriptReview"
+fake_shot_planner = "vp.adapters.builtins.text_adapters:FakeShotPlanner"
+fake_animatic = "vp.adapters.builtins.media_adapters:FakeAnimatic"
+fake_voice = "vp.adapters.builtins.media_adapters:FakeVoice"
+placeholder_avatar = "vp.adapters.builtins.media_adapters:PlaceholderAvatar"
+fake_stock = "vp.adapters.builtins.media_adapters:FakeStock"
+fake_video_gen = "vp.adapters.builtins.media_adapters:FakeVideoGen"
+fake_image_gen = "vp.adapters.builtins.media_adapters:FakeImageGen"
+fake_owner_media_analysis = "vp.adapters.builtins.media_adapters:FakeOwnerMediaAnalysis"
+fake_asset_matching = "vp.adapters.builtins.media_adapters:FakeAssetMatching"
+fake_graphics = "vp.adapters.builtins.media_adapters:FakeGraphics"
+fake_captions = "vp.adapters.builtins.media_adapters:FakeCaptions"
+fake_music = "vp.adapters.builtins.media_adapters:FakeMusic"
+fake_sfx = "vp.adapters.builtins.media_adapters:FakeSfx"
+fake_edit_planner = "vp.adapters.builtins.edit_adapters:FakeEditPlanner"
+fake_reframing = "vp.adapters.builtins.edit_adapters:FakeReframing"
+edit_plan_compiler = "vp.adapters.builtins.edit_adapters:EditPlanCompiler"
+ffmpeg_renderer = "vp.adapters.builtins.render_adapters:FFmpegRenderer"
+ffmpeg_technical_qc = "vp.adapters.builtins.render_adapters:FFMpegTechnicalQC"
+edit_qc_checker = "vp.adapters.builtins.render_adapters:EditQCChecker"
+policy_checker = "vp.adapters.builtins.render_adapters:PolicyChecker"
+fake_metadata = "vp.adapters.builtins.render_adapters:FakeMetadata"
+dry_run_publisher = "vp.adapters.builtins.render_adapters:DryRunPublisher"
+fake_delivery_verification = "vp.adapters.builtins.render_adapters:FakeDeliveryVerification"
+retention_service = "vp.adapters.builtins.render_adapters:RetentionService"
 
 [dependency-groups]
 dev = [
@@ -53,6 +82,10 @@ src = ["src", "tests"]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 ignore = ["E501"]
 
+[tool.ruff.lint.per-file-ignores]
+# Urdu text intentionally uses Arabic full stop (۔) — not a lookalike bug.
+"src/vp/adapters/builtins/text_adapters.py" = ["RUF001"]
+
 [tool.mypy]
 python_version = "3.12"
 packages = ["vp"]
@@ -60,6 +93,14 @@ mypy_path = "src"
 strict = true
 warn_unreachable = true
 plugins = ["pydantic.mypy"]
+
+# The builtin offline adapters deliberately operate on untyped request/params
+# bags (they are generic fakes); core contracts and pipeline stay strict.
+[[tool.mypy.overrides]]
+module = ["vp.adapters.builtins.*"]
+disallow_untyped_defs = false
+disallow_untyped_calls = false
+warn_return_any = false
 
 [tool.pydantic-mypy]
 init_forbid_extra = true

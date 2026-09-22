@@ -1,0 +1,819 @@
+"""The complete offline product workflow (brief §2.1, M2 acceptance).
+
+Runs the full production sequence on the `offline_fake` profile with real
+local media artifacts, real stage records, hash-bound CLI approvals, ledger
+entries (zero-cost: no provider is paid), cache behaviour and QC — producing
+playable proxy and master files that include owner photo + clip inserts at
+their anchors. No network, no paid calls, no owner media required.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from vp.adapters.registry import AdapterRegistry
+from vp.approvals import create_approval, decide, require_approved
+from vp.contracts.base import ArtifactRef, Capability
+from vp.contracts.capabilities import (
+    AvatarRequest,
+    AvatarResult,
+    BriefNormalizationRequest,
+    BriefNormalizationResult,
+    CaptionsRequest,
+    CaptionsResult,
+    EditPlanningRequest,
+    EditPlanningResult,
+    EvidenceReviewRequest,
+    EvidenceReviewResult,
+    ImageGenerationRequest,
+    ImageGenerationResult,
+    Lang,
+    MetadataRequest,
+    MetadataResult,
+    MusicRequest,
+    MusicResult,
+    PublishRequest,
+    PublishResult,
+    QCRequest,
+    QCResult,
+    RenderRequest,
+    RenderResult,
+    ResearchRequest,
+    ResearchResult,
+    ScriptReviewRequest,
+    ScriptReviewResult,
+    ScriptWritingRequest,
+    ScriptWritingResult,
+    SfxRequest,
+    SfxResult,
+    ShotPlanningRequest,
+    ShotPlanningResult,
+    StockSearchRequest,
+    StockSearchResult,
+    TimelineBuildingRequest,
+    TimelineBuildingResult,
+    VideoGenerationRequest,
+    VideoGenerationResult,
+    VoiceRequest,
+    VoiceResult,
+)
+from vp.db.models import Job, TimelineVersionRow
+from vp.domain.timeline import Timeline
+from vp.failures import FailureType, PipelineFailure
+from vp.hashing import canonical_hash
+from vp.ids import TENANT_ID, new_id
+from vp.ledger.service import LedgerService
+from vp.profiles.stack_profile import load_stack_profile, stack_profile_hash, validate_profile
+from vp.profiles.style_profile import StyleProfile, style_profile_hash
+from vp.profiles.targets import TargetsDocument, resolve_targets, targets_hash
+from vp.stages import StageContext, StageRunner
+from vp.storage import ArtifactStore, ObjectStore
+
+
+def _as_ref(data: dict[str, Any]) -> ArtifactRef:
+    return ArtifactRef.model_validate(data)
+
+
+@dataclass
+class PipelinePaths:
+    work_dir: Path
+    font_dir: Path | None = None
+    outputs_dir: Path | None = None
+
+
+@dataclass
+class PipelineReport:
+    job_id: str
+    timings: dict[str, float] = field(default_factory=dict)
+    artifacts: dict[str, str] = field(default_factory=dict)
+    timeline_hash: str = ""
+    outputs: dict[str, str] = field(default_factory=dict)
+    qc: dict[str, Any] = field(default_factory=dict)
+    approvals: dict[str, str] = field(default_factory=dict)
+    ledger_entries: int = 0
+    cache_hits: int = 0
+
+    def to_json(self) -> str:
+        return json.dumps({k: v for k, v in self.__dict__.items()}, indent=2, ensure_ascii=False)
+
+
+class OfflinePipeline:
+    """One top-level orchestration of the offline workflow.
+
+    The Temporal workflow (§5.2) remains the production orchestrator; this
+    module executes the same stage contracts through the same StageRunner,
+    store and approvals — used by the CLI demo, tests and the M2 gate. Media
+    bytes never cross a workflow boundary: everything here is artifact refs.
+    """
+
+    def __init__(
+        self,
+        session: Session,
+        registry: AdapterRegistry,
+        objects: ObjectStore,
+        paths: PipelinePaths,
+    ) -> None:
+        self.session = session
+        self.registry = registry
+        self.store = ArtifactStore(session, objects)
+        self.runner = StageRunner(registry, self.store)
+        self.paths = paths
+
+    # -- public entry ---------------------------------------------------------
+
+    def run(
+        self,
+        *,
+        brief: dict[str, Any],
+        owner_inserts: list[dict[str, Any]],
+        style: StyleProfile,
+        tenant_id: str = TENANT_ID,
+        auto_approve: bool = False,
+        render_shorts: bool = True,
+    ) -> PipelineReport:
+        t_all = time.monotonic()
+        report = PipelineReport(job_id="")
+
+        profile_doc = load_stack_profile(_config_dir() / "profiles" / "offline_fake.yaml")
+        validate_profile(profile_doc, self.registry, production=True)
+        targets_doc = _targets_document()
+        fmt = brief.get("format", "long_form")
+        targets = resolve_targets(targets_doc, fmt=fmt, tenant_id=tenant_id)
+
+        profile_hashes = {
+            "targets": targets_hash(targets),
+            "stack_profile": stack_profile_hash(profile_doc),
+            "style_profile": style_profile_hash(style),
+        }
+
+        job = Job(
+            id=new_id("job"),
+            tenant_id=tenant_id,
+            title=str(brief.get("topic", "untitled"))[:120],
+            state="running",
+            format=fmt,
+            language=str(brief.get("language", "en")),
+            stack_profile=profile_doc.name,
+            style_profile=style.name,
+            resolved_targets_hash=profile_hashes["targets"],
+            stack_profile_hash=profile_hashes["stack_profile"],
+            style_profile_hash=profile_hashes["style_profile"],
+        )
+        self.session.add(job)
+        self.session.flush()
+        report.job_id = job.id
+
+        ledger = LedgerService(self.session, targets)
+
+        def C(stage: str) -> StageContext:
+            return self._ctx(tenant_id, job.id, stage, profile_hashes)
+
+        t0 = time.monotonic()
+
+        # 1. intake + brief normalization ------------------------------------
+        raw_brief = dict(brief)
+        raw_brief["owner_inserts"] = owner_inserts
+        brief_art = self.store.put(
+            tenant_id=tenant_id,
+            job_id=job.id,
+            data=json.dumps(raw_brief, indent=2).encode("utf-8"),
+            media_type="application/json",
+            synthetic=False,
+        )
+        brief_res = self._run(
+            C("brief"),
+            adapter_id="fake_brief",
+            request=BriefNormalizationRequest(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                raw_brief_ref=_as_ref(self.store.ref_dict(brief_art.artifact_id)),
+            ),
+            result_type=BriefNormalizationResult,
+        )
+        norm_brief = brief_res.brief
+        assert norm_brief is not None, "brief normalization produced no brief"
+        language = str(norm_brief.language.value)
+
+        # 2. research + evidence (format policy: fixtures run a light pass) ---
+        research_res = self._run(
+            C("research"),
+            adapter_id="fake_research",
+            request=ResearchRequest(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                topic=str(brief.get("topic", "topic")),
+                format_policy={"claim_bearing": False},
+            ),
+            result_type=ResearchResult,
+        )
+        research_art = research_res.artifacts[0]
+        evidence_res = self._run(
+            C("evidence"),
+            adapter_id="fake_evidence_review",
+            request=EvidenceReviewRequest(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                claims_ref=research_art,
+                sources_ref=research_art,
+            ),
+            result_type=EvidenceReviewResult,
+        )
+        evidence_art = evidence_res.artifacts[0]
+        report.timings["intake_research_s"] = round(time.monotonic() - t0, 2)
+
+        # 3. script + review ---------------------------------------------------
+        t1 = time.monotonic()
+        script_res = self._run(
+            C("script"),
+            adapter_id="fake_script",
+            request=ScriptWritingRequest(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
+                research_ref=research_art,
+            ),
+            result_type=ScriptWritingResult,
+        )
+        script_ref = _as_ref(self.store.ref_dict(script_res.artifacts[0].artifact_id))
+        review_res = self._run(
+            C("script_review"),
+            adapter_id="fake_script_review",
+            request=ScriptReviewRequest(
+                tenant_id=tenant_id, job_id=job.id, script_ref=script_ref, evidence_ref=evidence_art
+            ),
+            result_type=ScriptReviewResult,
+        )
+        if not review_res.approved:
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                "script review failed closed: " + "; ".join(review_res.issues),
+            )
+
+        # 4. shot plan ----------------------------------------------------------
+        shots_res = self._run(
+            C("shot_planning"),
+            adapter_id="fake_shot_planner",
+            request=ShotPlanningRequest(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                script_ref=script_ref,
+                brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
+            ),
+            result_type=ShotPlanningResult,
+        )
+        shots_ref = _as_ref(self.store.ref_dict(shots_res.artifacts[0].artifact_id))
+
+        # 5. final narration (voice authority) + word timings ------------------
+        voice_res = self._run(
+            C("voice"),
+            adapter_id="fake_voice",
+            request=VoiceRequest(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                text_ref=script_ref,
+                language=Lang(language),
+            ),
+            result_type=VoiceResult,
+        )
+        narration_ref = _as_ref(self.store.ref_dict(voice_res.artifacts[0].artifact_id))
+        timings_ref = _as_ref(self.store.ref_dict(voice_res.artifacts[1].artifact_id))
+        word_timings: list[dict[str, Any]] = [
+            w.model_dump(mode="json") for w in (voice_res.word_timings or ())
+        ]
+        narration_duration = float(voice_res.measured_duration_s or 1.0)
+        report.timings["script_voice_s"] = round(time.monotonic() - t1, 2)
+
+        # 6. parallel asset production (sequential offline) --------------------
+        t2 = time.monotonic()
+        topic = str(brief.get("topic", "topic"))
+        assets: dict[str, dict[str, Any]] = {"narration": narration_ref.model_dump(mode="json")}
+        media_meta: dict[str, dict[str, Any]] = {}
+        synthetic_components: list[str] = []
+
+        scene_sources = {s.scene_id: s.visual_source for s in shots_res.scenes}
+        if "avatar" in scene_sources.values():
+            avatar_res = self._run(
+                C("avatar"),
+                adapter_id="placeholder_avatar",
+                request=AvatarRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    narration_ref=narration_ref,
+                    timing_map_ref=timings_ref,
+                    language=Lang(language),
+                    duration_s=narration_duration,
+                    aspect_ratio="16:9" if fmt == "long_form" else "9:16",
+                    continuity_group="cg_main",
+                ),
+                result_type=AvatarResult,
+            )
+            avatar_ref = _as_ref(self.store.ref_dict(avatar_res.artifacts[0].artifact_id))
+            assets["avatar"] = avatar_ref.model_dump(mode="json")
+            media_meta[avatar_ref.artifact_id] = {
+                "duration_s": narration_duration,
+                "kind": "video",
+            }
+            synthetic_components.append("placeholder_avatar")
+
+        stock_res = self._run(
+            C("stock"),
+            adapter_id="fake_stock",
+            request=StockSearchRequest(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                queries=(topic, f"{topic} detail"),
+                aspect_ratio="16:9",
+                max_candidates=4,
+            ),
+            result_type=StockSearchResult,
+        )
+        stock_ref = _as_ref(self.store.ref_dict(stock_res.artifacts[0].artifact_id))
+        assets["stock"] = stock_ref.model_dump(mode="json")
+        media_meta[stock_ref.artifact_id] = {"duration_s": 6.0, "kind": "video"}
+
+        prompt_art = self.store.put(
+            tenant_id=tenant_id,
+            job_id=job.id,
+            data=json.dumps({"prompt": topic, "style": style.name}, indent=2).encode("utf-8"),
+            media_type="application/json",
+        )
+        gen_res = self._run(
+            C("video_gen"),
+            adapter_id="fake_video_gen",
+            request=VideoGenerationRequest(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                prompt_ref=_as_ref(self.store.ref_dict(prompt_art.artifact_id)),
+                mode="text_to_video",
+                duration_s=6.0,
+                aspect_ratio="16:9",
+            ),
+            result_type=VideoGenerationResult,
+        )
+        gen_ref = _as_ref(self.store.ref_dict(gen_res.artifacts[0].artifact_id))
+        assets["generated_video"] = gen_ref.model_dump(mode="json")
+        media_meta[gen_ref.artifact_id] = {"duration_s": 6.0, "kind": "video"}
+        synthetic_components.append("fake_video_gen")
+
+        img_res = self._run(
+            C("image_gen"),
+            adapter_id="fake_image_gen",
+            request=ImageGenerationRequest(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                prompt_ref=_as_ref(self.store.ref_dict(prompt_art.artifact_id)),
+                aspect_ratio="16:9",
+            ),
+            result_type=ImageGenerationResult,
+        )
+        img_ref = _as_ref(self.store.ref_dict(img_res.artifacts[0].artifact_id))
+        assets["generated_image"] = img_ref.model_dump(mode="json")
+        media_meta[img_ref.artifact_id] = {"duration_s": 6.0, "kind": "photo"}
+        synthetic_components.append("fake_image_gen")
+
+        for ins in owner_inserts:
+            m = ins["media"]
+            assets.setdefault("owner_media", m)
+            media_meta.setdefault(
+                m["artifact_id"],
+                {"duration_s": 2.5, "kind": ins.get("media_kind", "video")},
+            )
+
+        music_res = self._run(
+            C("music"),
+            adapter_id="fake_music",
+            request=MusicRequest(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                duration_s=narration_duration + 1.0,
+                ducking=True,
+            ),
+            result_type=MusicResult,
+        )
+        music_ref = _as_ref(self.store.ref_dict(music_res.artifacts[0].artifact_id))
+        assets["music"] = music_ref.model_dump(mode="json")
+        media_meta[music_ref.artifact_id] = {
+            "duration_s": narration_duration + 1.0,
+            "kind": "audio",
+        }
+
+        self._run(
+            C("sfx"),
+            adapter_id="fake_sfx",
+            request=SfxRequest(tenant_id=tenant_id, job_id=job.id, kind="whoosh", placement_s=0.0),
+            result_type=SfxResult,
+        )
+        self._run(
+            C("captions"),
+            adapter_id="fake_captions",
+            request=CaptionsRequest(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                narration_ref=narration_ref,
+                word_timings_ref=timings_ref,
+                language=Lang(language),
+                mode="sidecar" if fmt == "long_form" else "burned",
+                aspect_ratio="16:9",
+            ),
+            result_type=CaptionsResult,
+        )
+        report.timings["asset_production_s"] = round(time.monotonic() - t2, 2)
+
+        # ledger: offline profile → zero-cost reservations that are RELEASED:
+        # no provider is ever contacted, so nothing is ever SUBMITTED (§5.11:
+        # internal release is not a refund — no charge existed).
+        for provider in ("fixture_voice", "fixture_stock", "fixture_gen"):
+            entry = ledger.estimate(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                provider_id=provider,
+                estimated_minor=0,
+                currency=targets.currency,
+                idempotency_key=f"{job.id}:{provider}",
+            )
+            ledger.reserve(entry.id)
+            released = ledger.release(entry.id)
+            released.evidence = "offline fixture — no provider involved, no charge"
+            report.ledger_entries += 1
+
+        # 7. edit plan + Approval 1 bundle --------------------------------------
+        t3 = time.monotonic()
+        plan_res = self._run(
+            C("edit_planning"),
+            adapter_id="fake_edit_planner",
+            request=EditPlanningRequest(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                script_ref=script_ref,
+                shots_ref=shots_ref,
+                style_profile_hash=profile_hashes["style_profile"],
+                params={
+                    "word_timings": word_timings,
+                    "pacing": {
+                        "min_shot_s": style.pacing.min_shot_s,
+                        "max_shot_s": style.pacing.max_shot_s,
+                    },
+                    "gen_footage_max_s": targets.gen_footage_max_long_s
+                    if fmt == "long_form"
+                    else targets.gen_footage_max_short_s,
+                    "owner_inserts": owner_inserts,
+                    "captions": {
+                        "mode": "sidecar" if fmt == "long_form" else "burned",
+                        "language": language,
+                    },
+                    "audio": {
+                        "ducking_db": style.music.ducking_db,
+                        "loudness_lufs": targets.loudness_lufs,
+                        "true_peak_dbtp": targets.true_peak_dbtp,
+                    },
+                    "style_profile_name": style.name,
+                },
+            ),
+            result_type=EditPlanningResult,
+        )
+        edit_plan_ref = _as_ref(self.store.ref_dict(plan_res.artifacts[0].artifact_id))
+
+        total_duration = (word_timings[-1]["end_s"] + 1.0) if word_timings else 10.0
+        timeline_res = self._run(
+            C("timeline_building"),
+            adapter_id="edit_plan_compiler",
+            request=TimelineBuildingRequest(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                edit_plan_ref=edit_plan_ref,
+                style_profile_hash=profile_hashes["style_profile"],
+                format=fmt,
+                params={
+                    "assets": assets,
+                    "media_meta": media_meta,
+                    "timeline_id": new_id("tl"),
+                    "job_id": job.id,
+                    "tenant_id": tenant_id,
+                    "width": targets.long_width if fmt == "long_form" else targets.shorts_width,
+                    "height": targets.long_height if fmt == "long_form" else targets.shorts_height,
+                    "fps": targets.long_fps if fmt == "long_form" else targets.shorts_fps,
+                    "language": language,
+                    "narration_duration_s": narration_duration,
+                    "total_duration_s": total_duration,
+                    "word_timings": word_timings,
+                    "captions_burned": fmt == "shorts",
+                    "font_size_px": style.captions.font_size_px,
+                },
+            ),
+            result_type=TimelineBuildingResult,
+        )
+        timeline_ref = _as_ref(self.store.ref_dict(timeline_res.artifacts[0].artifact_id))
+        tl_hash = timeline_res.timeline_hash
+        assert tl_hash is not None, "compiler produced no timeline hash"
+        report.timeline_hash = tl_hash
+        report.artifacts["timeline"] = timeline_ref.artifact_id
+        self.session.add(
+            TimelineVersionRow(
+                id=new_id("tlv"),
+                tenant_id=tenant_id,
+                job_id=job.id,
+                version=1,
+                timeline_hash=tl_hash,
+                content_json=Timeline.model_validate(
+                    json.loads(self.store.get_bytes(timeline_ref.artifact_id).decode("utf-8"))
+                ).model_dump(mode="json"),
+            )
+        )
+
+        approval1_bundle = {
+            "kind": "approval1",
+            "job_id": job.id,
+            "timeline_hash": tl_hash,
+            "profile_hashes": profile_hashes,
+            "edit_plan_ref": edit_plan_ref,
+        }
+        apr1 = create_approval(
+            self.session,
+            tenant_id=tenant_id,
+            job_id=job.id,
+            kind="approval1",
+            bundle=approval1_bundle,
+        )
+        if auto_approve:
+            decide(
+                self.session,
+                approval_id=apr1.id,
+                decision="approved",
+                decided_by="cli:auto",
+                notes="offline e2e auto-approval",
+                bundle_hash=apr1.required_config_hash,
+            )
+        require_approved(
+            self.session,
+            job_id=job.id,
+            kind="approval1",
+            current_bundle_hash=canonical_hash(approval1_bundle),
+        )
+        report.approvals["approval1"] = apr1.id
+        report.timings["plan_to_approval1_s"] = round(time.monotonic() - t3, 2)
+
+        # 8. proxy render + QC ---------------------------------------------------
+        t4 = time.monotonic()
+        proxy_res = self._render(
+            C("render_proxy"), tenant_id, job.id, timeline_ref, preset="proxy", fmt=fmt
+        )
+        proxy_ref = _as_ref(self.store.ref_dict(proxy_res.artifacts[0].artifact_id))
+        report.artifacts["proxy"] = proxy_ref.artifact_id
+
+        qc_res = self._run(
+            C("technical_qc_proxy"),
+            adapter_id="ffmpeg_technical_qc",
+            request=QCRequest(
+                capability=Capability.TECHNICAL_QC,
+                tenant_id=tenant_id,
+                job_id=job.id,
+                subject_ref=proxy_ref,
+                checks=(
+                    f"width:{targets.proxy_width}",
+                    f"height:{targets.proxy_height}",
+                    f"min_duration:{max(1.0, total_duration - 1.0)}",
+                    "has_audio:true",
+                    f"loudness_lufs:{targets.loudness_lufs}",
+                    f"true_peak_dbtp:{targets.true_peak_dbtp}",
+                ),
+            ),
+            result_type=QCResult,
+        )
+        report.qc["proxy_technical"] = _qc_summary(qc_res)
+
+        edit_qc = self._run(
+            C("edit_qc"),
+            adapter_id="edit_qc_checker",
+            request=QCRequest(
+                capability=Capability.EDIT_QC,
+                tenant_id=tenant_id,
+                job_id=job.id,
+                subject_ref=timeline_ref,
+                checks=(),
+                params={"max_shot_s": style.pacing.max_shot_s},
+            ),
+            result_type=QCResult,
+        )
+        report.qc["edit"] = _qc_summary(edit_qc)
+
+        policy_res = self._run(
+            C("policy_qc"),
+            adapter_id="policy_checker",
+            request=QCRequest(
+                capability=Capability.POLICY_QC,
+                tenant_id=tenant_id,
+                job_id=job.id,
+                subject_ref=timeline_ref,
+                checks=(),
+                params={
+                    "rights": self._rights_snapshot(tenant_id),
+                    "synthetic_components": synthetic_components,
+                },
+            ),
+            result_type=QCResult,
+        )
+        report.qc["policy"] = _qc_summary(policy_res)
+        # Fail-closed rule (§5.16): any missing commercial clearance blocks
+        # publishing. Dry-run (no external mutation) remains allowed; the
+        # DryRunPublisher hard-refuses live uploads regardless.
+        report.qc["policy"]["publishing_blocked"] = policy_res.overall != "pass"
+
+        approval2_bundle = {
+            "kind": "approval2",
+            "job_id": job.id,
+            "timeline_hash": tl_hash,
+            "proxy_artifact": proxy_ref,
+            "qc": {"proxy": report.qc.get("proxy_technical"), "edit": report.qc.get("edit")},
+        }
+        apr2 = create_approval(
+            self.session,
+            tenant_id=tenant_id,
+            job_id=job.id,
+            kind="approval2",
+            bundle=approval2_bundle,
+        )
+        if auto_approve:
+            decide(
+                self.session,
+                approval_id=apr2.id,
+                decision="approved",
+                decided_by="cli:auto",
+                notes="offline e2e auto-approval",
+                bundle_hash=apr2.required_config_hash,
+            )
+        require_approved(
+            self.session,
+            job_id=job.id,
+            kind="approval2",
+            current_bundle_hash=canonical_hash(approval2_bundle),
+        )
+        report.approvals["approval2"] = apr2.id
+
+        # 9. master render --------------------------------------------------------
+        master_res = self._render(
+            C("render_master"), tenant_id, job.id, timeline_ref, preset="master", fmt=fmt
+        )
+        master_ref = _as_ref(self.store.ref_dict(master_res.artifacts[0].artifact_id))
+        report.artifacts["master"] = master_ref.artifact_id
+        report.timings["proxy_to_master_s"] = round(time.monotonic() - t4, 2)
+
+        # 10. metadata + dry-run publishing ---------------------------------------
+        meta_res = self._run(
+            C("metadata"),
+            adapter_id="fake_metadata",
+            request=MetadataRequest(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                script_ref=script_ref,
+                timeline_ref=timeline_ref,
+                language=Lang(language),
+            ),
+            result_type=MetadataResult,
+        )
+        metadata_ref = _as_ref(self.store.ref_dict(meta_res.artifacts[0].artifact_id))
+        pub_res = self._run(
+            C("publish_dry_run"),
+            adapter_id="dry_run_publisher",
+            request=PublishRequest(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                video_ref=master_ref,
+                metadata_ref=metadata_ref,
+                visibility="private",
+                dry_run=True,
+                contains_synthetic_media=bool(synthetic_components),
+            ),
+            result_type=PublishResult,
+        )
+        assert pub_res.artifacts, "dry-run publisher produced no intent record"
+        report.artifacts["publish_intent"] = pub_res.artifacts[0].artifact_id
+
+        # 11. export outputs next to the store for human review --------------------
+        out_dir = self.paths.outputs_dir or (self.paths.work_dir / "outputs")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for name in ("proxy", "master"):
+            aid = report.artifacts[name]
+            data = self.store.get_bytes(aid)
+            path = out_dir / f"{job.id}_{name}.mp4"
+            path.write_bytes(data)
+            report.outputs[name] = str(path)
+        report.timings["total_s"] = round(time.monotonic() - t_all, 2)
+        report.cache_hits = self._count_cache_hits(job.id)
+        job.state = "delivered_dry_run"
+        return report
+
+    # -- helpers ----------------------------------------------------------------
+
+    def _ctx(
+        self, tenant_id: str, job_id: str, stage: str, profile_hashes: dict[str, str]
+    ) -> StageContext:
+        return StageContext(
+            tenant_id=tenant_id,
+            job_id=job_id,
+            stage=stage,
+            store=self.store,
+            profile_hashes=profile_hashes,
+        )
+
+    def _render(
+        self,
+        stage_ctx: StageContext,
+        tenant_id: str,
+        job_id: str,
+        timeline_ref: ArtifactRef,
+        *,
+        preset: str,
+        fmt: str,
+    ) -> Any:
+        from vp.media.ffmpeg import ffmpeg_bin
+
+        ffmpeg_bin()  # fail fast with a clear error if ffmpeg is missing
+        self._run(
+            stage_ctx,
+            adapter_id="ffmpeg_renderer",
+            request=RenderRequest(
+                tenant_id=tenant_id,
+                job_id=job_id,
+                timeline_ref=timeline_ref,
+                preset=preset,
+                format=fmt,
+            ),
+            result_type=RenderResult,
+        )
+        assert self._last_result is not None
+        return self._last_result
+
+    _last_result: Any = None
+
+    def _run(
+        self, stage_ctx: StageContext, *, adapter_id: str, request: Any, result_type: Any
+    ) -> Any:
+        _run, result = self.runner.execute(
+            stage_ctx,
+            adapter_id=adapter_id,
+            request=request,
+            result_type=result_type,
+            production=True,
+        )
+        self._last_result = result
+        return result
+
+    def _rights_snapshot(self, tenant_id: str) -> list[dict[str, Any]]:
+        from sqlalchemy import select
+
+        from vp.db.models import RightsRecordRow
+
+        rows = (
+            self.session.execute(
+                select(RightsRecordRow).where(RightsRecordRow.tenant_id == tenant_id)
+            )
+            .scalars()
+            .all()
+        )
+        return [
+            {
+                "kind": r.kind,
+                "subject": r.subject,
+                "commercial_use_cleared": r.commercial_use_cleared,
+            }
+            for r in rows
+        ]
+
+    def _count_cache_hits(self, job_id: str) -> int:
+        from sqlalchemy import select
+
+        from vp.db.models import StageRun
+
+        rows = (
+            self.session.execute(
+                select(StageRun).where(StageRun.job_id == job_id, StageRun.status == "cached")
+            )
+            .scalars()
+            .all()
+        )
+        return len(rows)
+
+
+def _config_dir() -> Path:
+    return Path(__file__).resolve().parents[2] / "config"
+
+
+def _targets_document() -> TargetsDocument:
+    from vp.profiles.targets import load_targets_document
+
+    return load_targets_document(_config_dir() / "targets.yaml")
+
+
+def _qc_summary(qc_res: QCResult) -> dict[str, Any]:
+    return {
+        "overall": qc_res.overall,
+        "checks": [
+            {"check": c.check, "passed": c.passed, "message": c.message} for c in qc_res.checks
+        ],
+    }

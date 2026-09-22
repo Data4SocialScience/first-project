@@ -14,9 +14,21 @@ from pydantic import BaseModel
 
 
 def canonical_json(obj: Any) -> bytes:
-    """Deterministic UTF-8 JSON bytes for hashing. Rejects sets (unordered)."""
+    """Deterministic UTF-8 JSON bytes for hashing. Rejects sets (unordered)
+    and understands nested pydantic models anywhere in the structure."""
+
+    def _default(o: Any) -> Any:
+        if isinstance(o, BaseModel):
+            return o.model_dump(mode="json")
+        raise TypeError(f"Object of type {o.__class__.__name__} is not JSON canonicalizable")
+
     return json.dumps(
-        obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+        obj,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+        default=_default,
     ).encode("utf-8")
 
 

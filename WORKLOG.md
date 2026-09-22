@@ -1,5 +1,68 @@
 # WORKLOG.md — dated work journal
 
+## 2026-09-21 — M2: complete offline product workflow
+
+**What was done**
+
+- Artifact/object store (filesystem backend; content-addressed, tenant-scoped
+  cache with full-key material per §5.10; hits record stage runs; lineage).
+- 29 offline builtin adapters registered via the `vp.adapters` entry-point
+  group: research/evidence/brief/script/review/shot-plan, animatic (JSON
+  storyboard), fake voice (synthesized tone + synthetic word timings),
+  placeholder avatar, stock, video/image generation, owner-media analysis,
+  asset matching, graphics, captions (SRT), music, SFX, edit planner,
+  edit-plan → timeline compiler, reframing, FFmpeg renderer, technical/edit/
+  policy QC, metadata, dry-run publisher, delivery verification, retention.
+- Edit planner (style-constrained) + deterministic compiler producing
+  timeline v1: scene cuts, full-frame/pip owner inserts realized on V2
+  (never covered), anchor resolution with conflict-blocking, narration +
+  ducked music bed, burned word-highlight captions for Shorts.
+- Baseline FFmpeg renderer: proxy/master presets from the same frozen
+  timeline; cover/contain/blur-fill; still pan-and-zoom via zoompan;
+  libass karaoke captions with explicit fontsdir; amix + loudnorm.
+- Hash-bound approvals service + two gates exercised in the e2e; stale
+  bundles rejected by hash mismatch.
+- Owner media import (rights records + ffprobe analysis) with fixture
+  photo/clip synthesized locally.
+- `vp demo offline-e2e`: full production sequence offline.
+
+**Commands/checks run**
+
+- `uv run pytest` → 101 passed (incl. real-render e2e with owner inserts at
+  segment anchors; no network, no paid calls)
+- `uv run ruff check .` → clean; `uv run mypy src` → clean (strict, 52 files)
+- `vp demo offline-e2e` → job_b2d0355ee254: playable 960×540 proxy +
+  1920×1080 master (h264/aac, 11.77 s, 30 fps), verified by ffprobe;
+  total wall time ~24 s on the reference machine.
+
+**Measured vs targets (M2)**
+
+- e2e total ~24 s vs <10-min acceptance; proxy ~2–4 s and master ~4–6 s for
+  an 11.8 s timeline (8-min extrapolation far inside the §2.4 budgets).
+- Spend: $0.00. External mutations: none. Publish: dry-run intent record only;
+  policy QC correctly reports `publishing_blocked=true` for fixture rights.
+
+**Known limitations / honest stubs**
+
+- Voice is a synthesized tone (no speech); avatar is a flat placeholder —
+  by design for the offline profile.
+- Interchange, review UI, Urdu pixel-verified captions, second visual QC
+  lane: M3. Owner clip's own audio not yet mixed (M3).
+- S3 object-store backend: M4 (filesystem store is the offline backend).
+
+**M2 owner gate report**
+
+Playable outputs: `artifacts/demo/outputs/<job>_proxy.mp4` and
+`_master.mp4` (regenerate any time with `vp demo offline-e2e`). QC + edit QC
+reports are embedded in the CLI JSON output; cost $0.00. Per the owner's
+standing "complete full m0-m6 sprint" instruction this gate is reported and
+work continues; nothing here is hidden — STATUS marks every capability.
+
+**Blockers / owner decisions needed**
+
+- M4.5 real video: needs explicit budget approval (provider, max spend,
+  purpose) before ANY paid call. Everything else continues ungated.
+
 ## 2026-09-21 — M1 domain foundation
 
 **What was done**

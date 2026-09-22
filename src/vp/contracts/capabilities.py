@@ -405,6 +405,9 @@ class RenderResult(BaseResult):
     video: ArtifactRef | None = None
     render_seconds: float | None = None
     encoder: str | None = None
+    width: int | None = None
+    height: int | None = None
+    duration_s: float | None = None
 
 
 class ReframingRequest(BaseRequest):
@@ -464,6 +467,7 @@ class QCCheckResult(BaseModel):
 class QCResult(BaseResult):
     checks: tuple[QCCheckResult, ...] = ()
     overall: str = "unknown"  # pass|fail|needs_review
+    contains_synthetic_media: bool | None = None  # compliance decision (policy QC)
 
 
 # --- metadata, publishing, verification, retention ---------------------------
@@ -497,6 +501,7 @@ class PublishResult(BaseResult):
     remote_video_id: str | None = None
     upload_url_ref: ArtifactRef | None = None  # resumable session (dry-run: intent record)
     intent_record_ref: ArtifactRef | None = None  # auditable intent before execution (§4)
+    dry_run: bool = True
 
 
 class DeliveryVerificationRequest(BaseRequest):

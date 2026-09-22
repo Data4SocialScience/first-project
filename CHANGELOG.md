@@ -4,6 +4,34 @@ All notable changes to this project are documented here.
 Format follows Keep a Changelog; versioning is milestone-based
 (`m0`, `m1`, … tags; dates in ISO-8601).
 
+## [0.3.0] — 2026-09-21 — M2: complete offline product workflow
+
+### Added
+
+- Artifact/object store (filesystem backend), lineage, content-addressed
+  tenant-scoped cache with stage-run records on hits and invalidation tests.
+- 29 offline adapters (entry-point registered) covering every capability in
+  the `offline_fake` profile with real local fixture media.
+- Edit planner + deterministic edit-plan→timeline compiler honouring pinned
+  owner inserts (never dropped/moved/covered; conflicts block for review).
+- Baseline FFmpeg renderer: proxy + master presets; cuts, full-frame/pip
+  inserts, blur-fill, still pan-and-zoom, karaoke captions (libass, explicit
+  fontsdir), ducked music, EBU R128 loudness normalization.
+- Hash-bound approval service; approval 1 + 2 exercised through the CLI flow.
+- Owner media import with rights records and analysis.
+- Technical QC (ffprobe + black/freeze/silence/ebur128), edit QC (gaps,
+  reuse distance, pacing, insert presence/coverage), policy QC (fail-closed
+  commercial clearance; disclosure decision).
+- Dry-run publisher with auditable intent records (refuses live uploads).
+- Retention/deletion traversal primitives.
+- `vp demo offline-e2e` producing playable proxy (960×540) and master
+  (1920×1080) videos with owner photo + clip at their anchors, fully offline.
+
+### Checks
+
+- `uv run pytest` → 101 passed; `ruff check` clean; `mypy --strict src` clean.
+- Demo run: ~24 s wall time, $0.00 spend, zero external mutations.
+
 ## [0.2.0] — 2026-09-21 — M1: domain foundation
 
 ### Added

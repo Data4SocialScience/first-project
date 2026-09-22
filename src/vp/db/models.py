@@ -196,6 +196,7 @@ class CacheEntryRow(Base):
     tenant_id: Mapped[str] = mapped_column(String(64), index=True)
     artifact_id: Mapped[str] = mapped_column(ForeignKey("artifacts.artifact_id"))
     stage: Mapped[str] = mapped_column(String(64), default="")
+    result_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
     hits: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[Any] = mapped_column(DateTime, default=utcnow)
 

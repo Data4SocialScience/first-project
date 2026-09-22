@@ -24,6 +24,7 @@ media/
 output/
 out/
 renders/
+tests/_plan_fixtures/
 review/blind_review_*/**
 review/private_mappings/
 
