@@ -1,0 +1,51 @@
+# Non-functional targets (brief §2.4). Every value here is a default, never a
+# constant. Resolution order: defaults → tenant → format → job override.
+# Field semantics and units are documented in docs/TARGETS.md.
+schema_version: "1"
+
+defaults:
+  long_width: 1920
+  long_height: 1080
+  long_fps: 30.0
+  shorts_width: 1080
+  shorts_height: 1920
+  shorts_fps: 30.0
+  long_target_duration_s: 480
+  long_min_duration_s: 120
+  long_max_duration_s: 1200
+  shorts_target_duration_s: 45
+  shorts_min_duration_s: 15
+  shorts_max_duration_s: 60
+  daily_long_form_jobs: 3
+  daily_shorts_jobs: 6
+  concurrent_master_renders: 1
+  concurrent_pre_render_jobs: 2
+  intake_to_approval1_s: 1200
+  approval1_to_proxy_s: 2700
+  proxy_render_s: 900
+  master_render_long_s: 5400
+  master_render_short_s: 900
+  proxy_width: 960
+  proxy_height: 540
+  cost_cap_long_minor: 1500   # $15.00 hard cap per long-form, excluding avatar
+  cost_cap_short_minor: 300   # $3.00 hard cap per Short
+  daily_spend_cap_minor: 7500 # $75.00 across all providers; breach triggers kill switch
+  currency: USD
+  avatar_cost_per_accepted_minute_minor: 60  # $0.60 reference value
+  gen_footage_max_long_s: 45
+  gen_footage_max_short_s: 10
+  max_repairs_per_scene: 2
+  loudness_lufs: -14.0
+  true_peak_dbtp: -1.0
+  retention_master_days: 90
+  retention_proxy_days: 14
+  retention_failed_days: 30
+  object_store_cap_gb: 25.0
+  min_free_disk_gb: 8.0
+
+per_format:
+  shorts:
+    proxy_width: 540
+    proxy_height: 960
+
+per_tenant: {}

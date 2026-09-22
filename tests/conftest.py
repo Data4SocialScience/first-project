@@ -1,0 +1,48 @@
+"""Shared fixtures: temp SQLite DB with migrations, targets document, dirs."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from sqlalchemy.orm import Session
+
+from vp.db.session import make_engine, session_scope
+from vp.profiles.targets import TargetsDocument, load_targets_document, resolve_targets
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture()
+def sqlite_url(tmp_path: Path) -> str:
+    return f"sqlite:///{tmp_path / 'test.db'}"
+
+
+@pytest.fixture()
+def migrated_engine(sqlite_url: str):
+    """Engine with the full schema applied via alembic programmatically."""
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(ROOT / "alembic.ini"))
+    cfg.set_main_option("sqlalchemy.url", sqlite_url)
+    command.upgrade(cfg, "head")
+    engine = make_engine(sqlite_url)
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture()
+def session(migrated_engine) -> Session:
+    with session_scope(migrated_engine) as s:
+        yield s
+
+
+@pytest.fixture()
+def targets_doc() -> TargetsDocument:
+    return load_targets_document(ROOT / "config" / "targets.yaml")
+
+
+@pytest.fixture()
+def targets(targets_doc):
+    return resolve_targets(targets_doc, fmt="long_form")

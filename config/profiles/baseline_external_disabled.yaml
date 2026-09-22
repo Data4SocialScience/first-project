@@ -1,0 +1,17 @@
+# baseline_external_disabled (brief §5.5): configured examples for external
+# LLM, TTS, avatar, stock and footage-generation providers with ALL live calls
+# disabled by policy. Provider adapters land in M4; nothing here may call out.
+schema_version: "1"
+name: baseline_external_disabled
+runnable: false  # becomes runnable only when owner approves live integrations
+description: Example external provider bindings; policy-disabled by default.
+bindings:
+  research: { adapter: example_llm_research, version: "*", fallbacks: [fake_research] }
+  voice: { adapter: example_elevenlabs_voice, version: "*", fallbacks: [fake_voice] }
+  avatar: { adapter: placeholder_avatar, version: "*" }
+  stock_broll: { adapter: example_stock_provider, version: "*", fallbacks: [fake_stock] }
+  video_generation: { adapter: example_video_gen, version: "*", fallbacks: [fake_video_gen] }
+secret_refs:
+  llm_api_key: VP_SECRET_LLM_API_KEY      # names only, values from env (§4)
+  tts_api_key: VP_SECRET_TTS_API_KEY
+  stock_api_key: VP_SECRET_STOCK_API_KEY

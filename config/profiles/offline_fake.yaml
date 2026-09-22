@@ -1,0 +1,40 @@
+# offline_fake (brief §5.5): no external network, no paid work, complete
+# end to end including owner-insert fixtures. Adapter ids resolve in M2 when
+# the fake adapters register; profile schema is valid from M1.
+schema_version: "1"
+name: offline_fake
+runnable: true
+description: Fully offline pipeline with deterministic fake/local adapters.
+bindings:
+  research: { adapter: fake_research, version: "*" }
+  evidence_review: { adapter: fake_evidence_review, version: "*" }
+  brief_normalization: { adapter: fake_brief, version: "*" }
+  script_writing: { adapter: fake_script, version: "*" }
+  script_review: { adapter: fake_script_review, version: "*" }
+  shot_planning: { adapter: fake_shot_planner, version: "*" }
+  edit_planning: { adapter: fake_edit_planner, version: "*" }
+  planning_preview: { adapter: fake_animatic, version: "*" }
+  voice: { adapter: fake_voice, version: "*" }
+  avatar: { adapter: placeholder_avatar, version: "*" }
+  stock_broll: { adapter: fake_stock, version: "*" }
+  video_generation: { adapter: fake_video_gen, version: "*" }
+  image_generation: { adapter: fake_image_gen, version: "*" }
+  owner_media_analysis: { adapter: fake_owner_media_analysis, version: "*" }
+  asset_matching: { adapter: fake_asset_matching, version: "*" }
+  graphics: { adapter: fake_graphics, version: "*" }
+  captions: { adapter: fake_captions, version: "*" }
+  music: { adapter: fake_music, version: "*" }
+  sfx: { adapter: fake_sfx, version: "*" }
+  reframing: { adapter: fake_reframing, version: "*" }
+  timeline_building: { adapter: edit_plan_compiler, version: "*" }
+  rendering: { adapter: ffmpeg_renderer, version: "*" }
+  timeline_interchange: { adapter: otio_interchange, version: "*" }
+  technical_qc: { adapter: ffmpeg_technical_qc, version: "*" }
+  visual_qc: { adapter: placeholder_visual_qc, version: "*" }
+  edit_qc: { adapter: edit_qc_checker, version: "*" }
+  policy_qc: { adapter: policy_checker, version: "*" }
+  metadata_thumbnail: { adapter: fake_metadata, version: "*" }
+  publishing: { adapter: dry_run_publisher, version: "*" }
+  delivery_verification: { adapter: fake_delivery_verification, version: "*" }
+  retention: { adapter: retention_service, version: "*" }
+secret_refs: {}

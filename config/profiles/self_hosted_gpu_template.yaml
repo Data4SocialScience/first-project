@@ -1,0 +1,15 @@
+# self_hosted_gpu_template (brief §5.5): non-runnable documented template
+# until a model, licence and endpoint have been approved by the owner.
+schema_version: "1"
+name: self_hosted_gpu_template
+runnable: false
+description: Template for self-hosted GPU inference via the remote-GPU protocol (M5).
+bindings:
+  video_generation:
+    adapter: remote_gpu_video_gen   # registered as BENCH_ONLY until approved
+    version: "*"
+  avatar:
+    adapter: remote_gpu_avatar      # owner-approved avatar plugs in here (§5.6)
+    version: "*"
+secret_refs:
+  gpu_endpoint_token: VP_SECRET_GPU_ENDPOINT_TOKEN

@@ -1,5 +1,57 @@
 # WORKLOG.md — dated work journal
 
+## 2026-09-21 — M1 domain foundation
+
+**What was done**
+
+- Toolchain: pyproject + uv lock (36 packages, Python 3.12.11); pytest,
+  ruff, mypy strict, temporalio, typer, pydantic v2, SQLAlchemy 2 + Alembic
+  (ADR-0002).
+- Contracts: 31 capability request/result pairs (§5.4) with tenant-scoped
+  artifact refs, metric values with explicit non-pass states, cost evidence.
+- Registry + manifests: entry-point group `vp.adapters`, duplicate-ID and
+  contract-version rejection, BENCH_ONLY production gating.
+- Profiles/targets: versioned YAML documents, override chain
+  defaults→tenant→format→job (tested), freeze + hash; offline_fake /
+  baseline_external_disabled (non-runnable) / self_hosted_gpu_template
+  (non-runnable); two visibly-different style-profile configs.
+- Timeline v1 + edit plan: validation of overlaps, deterministic ordering,
+  pinned inserts with durable anchors (segment → scene → semantic → timecode
+  with narration-frozen gating); owner-media + rights models with fail-closed
+  publish hooks.
+- Ledger: full state machine per §5.11, hard caps (job/format, provider/day,
+  global/day), idempotency-key dedupe, kill switch blocking submissions while
+  allowing reconciliation, RECONCILING reachable only from SUBMITTED.
+- DB: SQLAlchemy 2 typed models for all §5.10 records + Alembic 0001,
+  dialect-portable, upgrade/downgrade tested on SQLite (ADR-0001).
+- Orchestration: one top-level workflow per video, deterministic stage chain,
+  stage-output context propagation, typed failures with bounded retries,
+  UNKNOWN_OUTCOME → reconciliation activity; four task queues; workers per
+  queue. Workflow tests run against the in-process time-skipping Temporal
+  environment (real orchestration exercised, no external services).
+- Shared contract-test harness with volatile-field normalization for seeded
+  determinism checks.
+- CLI: adapters/targets/profiles/capabilities/db upgrade-downgrade/engine-info.
+- Docs: ADR-0001, ADR-0002, STATUS/PLANS/CHANGELOG/AGENTS updated.
+
+**Commands/checks run**
+
+- `uv run pytest` → 91 passed (includes live Temporal workflow tests)
+- `uv run ruff check .` → clean; `ruff format` applied
+- `uv run mypy src` → clean (strict, 35 files)
+
+**Results / honest limitations**
+
+- Offline fake *adapters* do not exist yet (M2); the M1 activities are
+  deterministic fakes inside the workflow skeleton — reflected in STATUS.
+- Temporal test env could not exercise multi-worker concurrency caps; queue
+  routing is covered, per-adapter concurrency lands with M2 adapters.
+
+**Blockers / owner decisions needed**
+
+- None for M2. Standing gates: no paid calls; M4.5 awaits explicit owner
+  budget approval.
+
 ## 2026-09-21 — M0 bootstrap
 
 **What was done**

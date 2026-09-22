@@ -4,6 +4,46 @@ All notable changes to this project are documented here.
 Format follows Keep a Changelog; versioning is milestone-based
 (`m0`, `m1`, … tags; dates in ISO-8601).
 
+## [0.2.0] — 2026-09-21 — M1: domain foundation
+
+### Added
+
+- 31 versioned capability contracts (brief §5.4) as frozen pydantic models;
+  media crosses boundaries only as tenant-scoped `ArtifactRef`s.
+- Adapter registry: entry-point discovery (`vp.adapters` group), duplicate-ID
+  and contract-version rejection at startup, BENCH_ONLY gating.
+- Machine-readable adapter manifests (§5.4 field list) with licences,
+  secret names only, network policy and typed failure mappings.
+- Targets (`config/targets.yaml`), stack profiles (`offline_fake`,
+  `baseline_external_disabled`, `self_hosted_gpu_template`) and two style
+  profiles (`fast_explainer`, `calm_documentary`) — all versioned,
+  schema-validated, hash-freezable.
+- Timeline schema v1 (§5.14): tracks, clips with keyframed transforms,
+  captions with word timings, transitions, pinned owner inserts with durable
+  anchors; deterministic ordering and overlap validation.
+- Edit-plan schema (§5.13) with per-scene source policy and owner inserts.
+- Owner media + rights data model with fail-closed publish hooks (§5.16).
+- Artifact records, lineage edges, opaque object keys, tenant-scoped cache
+  keys covering every quality-affecting input (§5.10).
+- Spend ledger state machine (§5.11): ESTIMATED→RESERVED→SUBMITTED→SETTLED
+  with RECONCILING, RELEASED, FAILED; hard caps per job/day, idempotency
+  keys, kill switch.
+- Nine typed failures with derived retry policies (§5.2).
+- Postgres-targeted SQLAlchemy 2 models + Alembic migration 0001, runnable
+  on SQLite for offline tests (ADR-0001).
+- Temporal skeleton: top-level workflow per video, four task queues, typed
+  fake activities, reconciliation path; workflow tests run in the in-process
+  time-skipping environment.
+- Shared adapter contract-test harness (§5.4/§7).
+- CLI: `vp adapters/targets/profiles/capabilities/db/engine-info`.
+- ADR-0001 (persistence), ADR-0002 (toolchain).
+
+### Checks
+
+- `uv run pytest`: 91 passed (0 paid calls, no external services; Temporal
+  tests run in-process).
+- `uv run ruff check .`: clean. `uv run mypy src`: clean (strict).
+
 ## [0.1.0] — 2026-09-21 — M0: safe repository and executable plan
 
 ### Added

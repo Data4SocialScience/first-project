@@ -1,0 +1,25 @@
+# Style profile: fast-paced explainer (brief §5.5/§5.13). Must produce a
+# visibly different edit from calm_documentary; both are swappable and
+# comparable in the evaluation harness.
+schema_version: "1"
+name: fast_explainer
+description: Quick cuts, frequent punch-ins, burned animated captions.
+pacing:
+  min_shot_s: 1.0
+  max_shot_s: 4.0
+  broll_cadence_s: 5.0
+  punch_in_max_zoom: 1.2
+captions:
+  style: word_highlight
+  font: bundled/NotoNastaliqUrdu-Regular.ttf
+  font_size_px: 58
+  position: lower_third
+  max_chars_per_line: 24
+  safe_area_margin_pct: 0.08
+transitions: [cut, j_cut, l_cut, zoom]
+zoom_policy: punch_in
+music:
+  bed: upbeat_neutral
+  ducking_db: -12.0
+  sfx_on_transitions: true
+color_look: punchy

@@ -1,0 +1,525 @@
+"""Typed request/result contracts per capability (brief §5.4).
+
+Major capabilities get explicit typed fields; simpler ones extend the shared
+envelopes with focused fields. All are frozen pydantic models so requests and
+results hash deterministically for cache keys and benchmarks.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum as _StrEnum
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from vp.contracts.base import (
+    ArtifactRef,
+    BaseRequest,
+    BaseResult,
+    Capability,
+    MetricValue,
+)
+
+
+class Lang(_StrEnum):
+    URDU = "ur"
+    ENGLISH = "en"
+
+
+class AnchorKind(_StrEnum):
+    SCRIPT_SEGMENT = "script_segment"
+    SCENE = "scene"
+    SEMANTIC = "semantic"
+    TIMECODE = "timecode"
+
+
+# --- research & evidence -----------------------------------------------------
+
+
+class ResearchRequest(BaseRequest):
+    capability: Capability = Capability.RESEARCH
+    topic: str
+    format_policy: dict[str, Any] = Field(default_factory=dict)  # claim-bearing or not
+
+
+class SourceRecord(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    url: str | None = None
+    identifier: str | None = None
+    retrieved_at: str  # ISO-8601
+    title: str
+    publisher: str
+    content_sha256: str
+    excerpt_ref: ArtifactRef | None = None  # permitted snapshot/excerpt
+
+
+class ResearchResult(BaseResult):
+    sources: tuple[SourceRecord, ...] = ()
+
+
+class EvidenceReviewRequest(BaseRequest):
+    capability: Capability = Capability.EVIDENCE_REVIEW
+    claims_ref: ArtifactRef
+    sources_ref: ArtifactRef
+
+
+class ClaimStatus(_StrEnum):
+    SUPPORTED = "supported"
+    CONFLICTING = "conflicting"
+    UNSUPPORTED = "unsupported"
+    OPINION = "opinion"
+    NOT_APPLICABLE = "not_applicable"
+
+
+class ClaimMapEntry(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    claim_id: str
+    status: ClaimStatus
+    source_ids: tuple[str, ...] = ()
+    note: str = ""
+
+
+class EvidenceReviewResult(BaseResult):
+    claim_map: tuple[ClaimMapEntry, ...] = ()
+    unresolved_risks: tuple[str, ...] = ()
+
+
+# --- brief & script ----------------------------------------------------------
+
+
+class BriefNormalizationRequest(BaseRequest):
+    capability: Capability = Capability.BRIEF_NORMALIZATION
+    raw_brief_ref: ArtifactRef
+
+
+class NormalizedBrief(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    title: str
+    language: Lang
+    format: str  # long_form | shorts
+    target_duration_s: int
+    style_profile: str
+    owner_inserts: tuple[dict[str, Any], ...] = ()  # InsertRequest dicts, §5.8
+
+
+class BriefNormalizationResult(BaseResult):
+    brief: NormalizedBrief | None = None
+    brief_ref: ArtifactRef | None = None
+
+
+class ScriptWritingRequest(BaseRequest):
+    capability: Capability = Capability.SCRIPT_WRITING
+    brief_ref: ArtifactRef
+    research_ref: ArtifactRef | None = None  # per format policy
+
+
+class ScriptSegment(BaseModel):
+    """Durable-ID script segment; IDs survive edits and re-timing (§5.8)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    segment_id: str
+    text: str
+    kind: str = "narration"  # narration|hook|cta|chapter
+
+
+class ScriptWritingResult(BaseResult):
+    segments: tuple[ScriptSegment, ...] = ()
+    script_ref: ArtifactRef | None = None
+
+
+class ScriptReviewRequest(BaseRequest):
+    capability: Capability = Capability.SCRIPT_REVIEW
+    script_ref: ArtifactRef
+    evidence_ref: ArtifactRef | None = None
+
+
+class ScriptReviewResult(BaseResult):
+    approved: bool
+    issues: tuple[str, ...] = ()
+    claim_map_ref: ArtifactRef | None = None
+
+
+# --- planning ----------------------------------------------------------------
+
+
+class ShotPlanningRequest(BaseRequest):
+    capability: Capability = Capability.SHOT_PLANNING
+    script_ref: ArtifactRef
+    brief_ref: ArtifactRef
+
+
+class SceneShot(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    scene_id: str
+    script_segment_ids: tuple[str, ...] = ()
+    visual_source: str  # avatar|stock|generated_video|generated_image|owner_media|graphics
+    reason: str = ""  # why this source was chosen (§5.7)
+    continuity_group: str = ""
+
+
+class ShotPlanningResult(BaseResult):
+    scenes: tuple[SceneShot, ...] = ()
+
+
+class EditPlanningRequest(BaseRequest):
+    capability: Capability = Capability.EDIT_PLANNING
+    script_ref: ArtifactRef
+    shots_ref: ArtifactRef
+    style_profile_hash: str
+
+
+class EditPlanningResult(BaseResult):
+    edit_plan_ref: ArtifactRef | None = None
+
+
+class PlanningPreviewRequest(BaseRequest):
+    capability: Capability = Capability.PLANNING_PREVIEW
+    edit_plan_ref: ArtifactRef
+    max_seconds: int = 30  # cheap animatic
+
+
+class PlanningPreviewResult(BaseResult):
+    animatic_ref: ArtifactRef | None = None
+
+
+# --- voice & avatar ----------------------------------------------------------
+
+
+class VoiceRequest(BaseRequest):
+    capability: Capability = Capability.VOICE
+    text_ref: ArtifactRef
+    language: Lang
+    voice_profile: str = "default"
+    speaking_rate: float = Field(default=1.0, ge=0.5, le=2.0)
+
+
+class WordTiming(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    word: str
+    start_s: float = Field(ge=0)
+    end_s: float = Field(ge=0)
+
+
+class VoiceResult(BaseResult):
+    audio: ArtifactRef | None = None
+    word_timings: tuple[WordTiming, ...] = ()
+    measured_duration_s: float | None = None
+
+
+class AvatarRequest(BaseRequest):
+    """Contract per brief §5.6 — vendor-specific logic stays out of the timeline."""
+
+    capability: Capability = Capability.AVATAR
+    identity_refs: tuple[ArtifactRef, ...] = ()  # character reference artifacts
+    narration_ref: ArtifactRef  # final narration = audio authority
+    timing_map_ref: ArtifactRef  # word-level timings artifact
+    language: Lang
+    duration_s: float = Field(gt=0)
+    aspect_ratio: str  # "16:9" | "9:16"
+    framing: str = "medium"
+    safe_area: dict[str, float] = Field(default_factory=dict)
+    continuity_group: str
+
+
+class AvatarResult(BaseResult):
+    video: ArtifactRef | None = None
+    returned_audio: ArtifactRef | None = None  # preserved, never silently substituted (§5.6)
+    native_width: int | None = None
+    native_height: int | None = None
+    native_fps: float | None = None
+    codec: str | None = None
+    audio_alignment_offset_s: float = 0.0  # measured, not assumed
+    watermark: str = "unknown"  # present|absent|unknown
+    licence_status: str = "unknown"
+
+
+# --- footage & images --------------------------------------------------------
+
+
+class StockSearchRequest(BaseRequest):
+    capability: Capability = Capability.STOCK_BROLL
+    queries: tuple[str, ...]
+    aspect_ratio: str
+    max_candidates: int = Field(default=10, ge=1, le=100)
+
+
+class StockCandidate(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    clip_ref: ArtifactRef | None = None  # set once downloaded
+    preview_ref: ArtifactRef | None = None
+    provider: str
+    licence_type: str
+    attribution_required: bool
+    retrieval_date: str
+    duration_s: float | None = None
+
+
+class StockSearchResult(BaseResult):
+    candidates: tuple[StockCandidate, ...] = ()
+
+
+class VideoGenerationRequest(BaseRequest):
+    capability: Capability = Capability.VIDEO_GENERATION
+    prompt_ref: ArtifactRef
+    mode: str = "text_to_video"  # text_to_video | image_to_video
+    image_ref: ArtifactRef | None = None  # required for image_to_video
+    duration_s: float = Field(gt=0, le=60)
+    aspect_ratio: str
+    synthetic_output: bool = True  # realistic AI footage → disclosure (§5.7/§5.15)
+
+
+class VideoGenerationResult(BaseResult):
+    video: ArtifactRef | None = None
+
+
+class ImageGenerationRequest(BaseRequest):
+    capability: Capability = Capability.IMAGE_GENERATION
+    prompt_ref: ArtifactRef
+    aspect_ratio: str
+    synthetic_output: bool = True
+
+
+class ImageGenerationResult(BaseResult):
+    image: ArtifactRef | None = None
+
+
+# --- owner media & matching --------------------------------------------------
+
+
+class OwnerMediaAnalysisRequest(BaseRequest):
+    capability: Capability = Capability.OWNER_MEDIA_ANALYSIS
+    media_ref: ArtifactRef
+    want_transcript: bool = True
+    want_faces: bool = True
+
+
+class OwnerMediaAnalysisResult(BaseResult):
+    duration_s: float | None = None
+    width: int | None = None
+    height: int | None = None
+    fps: float | None = None
+    orientation: str | None = None  # landscape|portrait|square
+    face_count: int | None = None
+    transcript_ref: ArtifactRef | None = None
+
+
+class AssetMatchingRequest(BaseRequest):
+    capability: Capability = Capability.ASSET_MATCHING
+    script_ref: ArtifactRef
+    candidates_ref: ArtifactRef
+    ranking_method: str = "keyword_overlap_v1"  # recorded with licence (§5.7)
+
+
+class AssetMatch(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    scene_id: str
+    candidate_index: int
+    score: float
+    rationale: str = ""
+
+
+class AssetMatchingResult(BaseResult):
+    matches: tuple[AssetMatch, ...] = ()
+
+
+# --- graphics, captions, music, sfx -----------------------------------------
+
+
+class GraphicsRequest(BaseRequest):
+    capability: Capability = Capability.GRAPHICS
+    kind: str  # title|lower_third|callout|chapter_card|end_screen
+    text_ref: ArtifactRef
+    language: Lang
+    aspect_ratio: str
+
+
+class GraphicsResult(BaseResult):
+    graphic_ref: ArtifactRef | None = None
+
+
+class CaptionsRequest(BaseRequest):
+    capability: Capability = Capability.CAPTIONS
+    narration_ref: ArtifactRef
+    word_timings_ref: ArtifactRef
+    language: Lang
+    mode: str = "sidecar"  # sidecar (long-form) | burned (Shorts, animated) (§2.4)
+    aspect_ratio: str
+
+
+class CaptionsResult(BaseResult):
+    caption_ref: ArtifactRef | None = None  # .srt/.vtt sidecar or burned overlay spec
+
+
+class MusicRequest(BaseRequest):
+    capability: Capability = Capability.MUSIC
+    style: str = "neutral"
+    duration_s: float = Field(gt=0)
+    ducking: bool = True
+
+
+class MusicResult(BaseResult):
+    audio: ArtifactRef | None = None
+
+
+class SfxRequest(BaseRequest):
+    capability: Capability = Capability.SFX
+    kind: str  # whoosh|pop|transition
+    placement_s: float = Field(ge=0)
+
+
+class SfxResult(BaseResult):
+    audio: ArtifactRef | None = None
+
+
+# --- edit, render, interchange ----------------------------------------------
+
+
+class TimelineBuildingRequest(BaseRequest):
+    capability: Capability = Capability.TIMELINE_BUILDING
+    edit_plan_ref: ArtifactRef
+    style_profile_hash: str
+    format: str = "long_form"
+
+
+class TimelineBuildingResult(BaseResult):
+    timeline_ref: ArtifactRef | None = None
+    timeline_hash: str | None = None
+
+
+class RenderRequest(BaseRequest):
+    capability: Capability = Capability.RENDERING
+    timeline_ref: ArtifactRef
+    preset: str  # proxy | master
+    format: str = "long_form"  # long_form | shorts
+
+
+class RenderResult(BaseResult):
+    video: ArtifactRef | None = None
+    render_seconds: float | None = None
+    encoder: str | None = None
+
+
+class ReframingRequest(BaseRequest):
+    capability: Capability = Capability.REFRAMING
+    timeline_ref: ArtifactRef
+    source_aspect: str = "16:9"
+    target_aspect: str = "9:16"
+    face_aware: bool = True  # propose vertical framing; flag scenes when it fails (§5.13)
+
+
+class ReframingResult(BaseResult):
+    timeline_ref: ArtifactRef | None = None
+    flagged_scene_ids: tuple[str, ...] = ()
+
+
+class InterchangeRequest(BaseRequest):
+    capability: Capability = Capability.TIMELINE_INTERCHANGE
+    timeline_ref: ArtifactRef
+    direction: str  # export | import
+    target: str = "davinci_resolve"
+    bundle_media: bool = True
+
+
+class UnsupportedFeature(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    feature: str
+    detail: str = ""
+
+
+class InterchangeResult(BaseResult):
+    bundle_ref: ArtifactRef | None = None
+    unsupported_features: tuple[UnsupportedFeature, ...] = ()
+
+
+# --- QC ----------------------------------------------------------------------
+
+
+class QCRequest(BaseRequest):
+    """Shared envelope for technical/visual/edit/policy QC checks."""
+
+    capability: Capability
+    subject_ref: ArtifactRef
+    timeline_ref: ArtifactRef | None = None
+    checks: tuple[str, ...] = ()
+
+
+class QCCheckResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    check: str
+    passed: bool
+    metric: MetricValue | None = None
+    message: str = ""
+
+
+class QCResult(BaseResult):
+    checks: tuple[QCCheckResult, ...] = ()
+    overall: str = "unknown"  # pass|fail|needs_review
+
+
+# --- metadata, publishing, verification, retention ---------------------------
+
+
+class MetadataRequest(BaseRequest):
+    capability: Capability = Capability.METADATA_THUMBNAIL
+    script_ref: ArtifactRef
+    timeline_ref: ArtifactRef
+    language: Lang
+
+
+class MetadataResult(BaseResult):
+    title: str = ""
+    description: str = ""
+    chapters: tuple[dict[str, Any], ...] = ()
+    thumbnail_ref: ArtifactRef | None = None
+
+
+class PublishRequest(BaseRequest):
+    capability: Capability = Capability.PUBLISHING
+    video_ref: ArtifactRef
+    metadata_ref: ArtifactRef
+    captions_ref: ArtifactRef | None = None
+    visibility: str = "private"  # dry-run default; private-first (§5.15)
+    dry_run: bool = True  # CI can never perform a real upload
+    contains_synthetic_media: bool = False
+
+
+class PublishResult(BaseResult):
+    remote_video_id: str | None = None
+    upload_url_ref: ArtifactRef | None = None  # resumable session (dry-run: intent record)
+    intent_record_ref: ArtifactRef | None = None  # auditable intent before execution (§4)
+
+
+class DeliveryVerificationRequest(BaseRequest):
+    capability: Capability = Capability.DELIVERY_VERIFICATION
+    remote_video_id: str
+    expect_visibility: str = "private"
+
+
+class DeliveryVerificationResult(BaseResult):
+    processing_state: str = "unknown"
+    privacy_state: str = "unknown"
+    disclosure_state: str = "unknown"
+    caption_state: str = "unknown"
+    complete: bool = False
+
+
+class RetentionRequest(BaseRequest):
+    capability: Capability = Capability.RETENTION
+    scope: str  # job | expired | deletion_request
+    target_id: str | None = None
+
+
+class RetentionResult(BaseResult):
+    removed_artifacts: tuple[str, ...] = ()
+    retained_artifacts: tuple[str, ...] = ()  # still referenced elsewhere
+    audit_ref: ArtifactRef | None = None

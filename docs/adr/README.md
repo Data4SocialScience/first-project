@@ -17,3 +17,5 @@ Status is one of: `proposed`, `accepted`, `superseded by NNNN`.
 
 | ADR | Title | Status |
 |---|---|---|
+| 0001 | Dual-backend persistence (SQLite offline/tests, Postgres runtime) | accepted |
+| 0002 | Python toolchain (uv, pytest, ruff, mypy strict, temporalio, typer) | accepted |

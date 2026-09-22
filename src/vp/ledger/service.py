@@ -1,0 +1,259 @@
+"""Spend, cost and quota ledger (brief §5.11).
+
+Transactional state machine:
+
+    ESTIMATED → RESERVED → SUBMITTED → SETTLED
+                             ↘ RECONCILING → SETTLED | RELEASED | FAILED
+
+Hard caps per job/provider/day are enforced at reservation; the kill switch
+blocks new paid submissions immediately while allowing reconciliation and
+safe cancellation. Every logical paid operation carries an internal
+idempotency key (unique per tenant). Lost responses enter RECONCILING and are
+never blindly retried. Internal reservation release is not a provider refund;
+charges that occur despite failed output are recorded as SETTLED.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+from enum import StrEnum
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from vp.db.models import KillSwitch, LedgerEntry
+from vp.failures import FailureType, PipelineFailure
+from vp.ids import new_id
+from vp.profiles.targets import ResolvedTargets
+
+ACTIVE_STATES = ("RESERVED", "SUBMITTED", "RECONCILING")
+TERMINAL_STATES = ("SETTLED", "RELEASED", "FAILED")
+
+
+class LedgerState(StrEnum):
+    ESTIMATED = "ESTIMATED"
+    RESERVED = "RESERVED"
+    SUBMITTED = "SUBMITTED"
+    SETTLED = "SETTLED"
+    RECONCILING = "RECONCILING"
+    RELEASED = "RELEASED"
+    FAILED = "FAILED"
+
+
+_TRANSITIONS: dict[LedgerState, set[LedgerState]] = {
+    LedgerState.ESTIMATED: {LedgerState.RESERVED, LedgerState.RELEASED},
+    LedgerState.RESERVED: {LedgerState.SUBMITTED, LedgerState.RELEASED},
+    LedgerState.SUBMITTED: {LedgerState.SETTLED, LedgerState.RECONCILING, LedgerState.FAILED},
+    LedgerState.RECONCILING: {LedgerState.SETTLED, LedgerState.RELEASED, LedgerState.FAILED},
+    LedgerState.SETTLED: set(),
+    LedgerState.RELEASED: set(),
+    LedgerState.FAILED: set(),
+}
+
+
+class InvalidTransition(Exception):
+    pass
+
+
+class LedgerService:
+    def __init__(self, session: Session, targets: ResolvedTargets) -> None:
+        self.session = session
+        self.targets = targets
+
+    # --- kill switch ---------------------------------------------------------
+
+    def kill_switch_enabled(self) -> bool:
+        row = self.session.get(KillSwitch, 1)
+        return bool(row and row.enabled)
+
+    def set_kill_switch(self, enabled: bool, reason: str = "") -> None:
+        row = self.session.get(KillSwitch, 1)
+        if row is None:
+            row = KillSwitch(id=1, enabled=enabled, reason=reason)
+            self.session.add(row)
+        else:
+            row.enabled = enabled
+            row.reason = reason
+
+    # --- core operations -----------------------------------------------------
+
+    def estimate(
+        self,
+        *,
+        tenant_id: str,
+        job_id: str,
+        provider_id: str,
+        estimated_minor: int,
+        currency: str,
+        idempotency_key: str,
+        day: date | None = None,
+    ) -> LedgerEntry:
+        existing = self.session.execute(
+            select(LedgerEntry).where(
+                LedgerEntry.tenant_id == tenant_id,
+                LedgerEntry.idempotency_key == idempotency_key,
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            return existing  # idempotent estimate: same logical operation
+        entry = LedgerEntry(
+            id=new_id("led"),
+            tenant_id=tenant_id,
+            job_id=job_id,
+            provider_id=provider_id,
+            idempotency_key=idempotency_key,
+            state=LedgerState.ESTIMATED.value,
+            currency=currency,
+            estimated_minor=estimated_minor,
+            day=day or self._today(),
+        )
+        self.session.add(entry)
+        self.session.flush()
+        return entry
+
+    def reserve(self, entry_id: str) -> LedgerEntry:
+        entry = self._get(entry_id)
+        self._transition(entry, LedgerState.RESERVED)
+        amount = entry.reserved_minor or entry.estimated_minor
+        self._enforce_caps(entry, amount)
+        entry.reserved_minor = amount
+        return entry
+
+    def submit(self, entry_id: str) -> LedgerEntry:
+        entry = self._get(entry_id)
+        if self.kill_switch_enabled():
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                "kill switch active: new paid submissions are blocked",
+                {"entry_id": entry_id},
+            )
+        self._transition(entry, LedgerState.SUBMITTED)
+        return entry
+
+    def settle(self, entry_id: str, *, actual_minor: int, evidence: str) -> LedgerEntry:
+        entry = self._get(entry_id)
+        self._transition(entry, LedgerState.SETTLED)
+        entry.settled_minor = actual_minor
+        entry.evidence = evidence
+        return entry
+
+    def mark_unknown(self, entry_id: str, detail: str = "") -> LedgerEntry:
+        entry = self._get(entry_id)
+        self._transition(entry, LedgerState.RECONCILING)
+        entry.evidence = detail or entry.evidence
+        return entry
+
+    def reconcile(
+        self,
+        entry_id: str,
+        outcome: LedgerState,
+        *,
+        actual_minor: int | None = None,
+        evidence: str = "",
+    ) -> LedgerEntry:
+        if outcome not in (LedgerState.SETTLED, LedgerState.RELEASED, LedgerState.FAILED):
+            raise InvalidTransition(f"reconcile outcome must be terminal, got {outcome}")
+        entry = self._get(entry_id)
+        self._transition(entry, outcome)
+        if outcome is LedgerState.SETTLED:
+            entry.settled_minor = actual_minor if actual_minor is not None else entry.reserved_minor
+        if evidence:
+            entry.evidence = evidence
+        return entry
+
+    def release(self, entry_id: str) -> LedgerEntry:
+        entry = self._get(entry_id)
+        self._transition(entry, LedgerState.RELEASED)
+        return entry
+
+    def fail(self, entry_id: str, reason: str = "") -> LedgerEntry:
+        entry = self._get(entry_id)
+        self._transition(entry, LedgerState.FAILED)
+        if reason:
+            entry.evidence = reason
+        return entry
+
+    # --- introspection -------------------------------------------------------
+
+    def committed_for_job(self, tenant_id: str, job_id: str) -> int:
+        return self._sum(tenant_id=tenant_id, job_id=job_id)
+
+    def committed_for_provider_day(self, tenant_id: str, provider_id: str) -> int:
+        return self._sum(tenant_id=tenant_id, provider_id=provider_id)
+
+    def committed_for_day(self, tenant_id: str) -> int:
+        return self._sum(tenant_id=tenant_id)
+
+    # --- internals -----------------------------------------------------------
+
+    def _enforce_caps(self, entry: LedgerEntry, amount: int) -> None:
+        job_cap = (
+            self.targets.cost_cap_long_minor
+            if entry_day_job_format(self.session, entry.job_id) == "long_form"
+            else self.targets.cost_cap_short_minor
+        )
+        if self.committed_for_job(entry.tenant_id, entry.job_id) + amount > job_cap:
+            raise PipelineFailure(
+                FailureType.BUDGET_BLOCKED,
+                f"per-job cap exceeded: committed {self.committed_for_job(entry.tenant_id, entry.job_id)} + {amount} > {job_cap} minor",
+                {"job_id": entry.job_id, "cap_minor": job_cap},
+            )
+        if (
+            self.committed_for_provider_day(entry.tenant_id, entry.provider_id) + amount
+            > self.targets.daily_spend_cap_minor
+        ):
+            raise PipelineFailure(
+                FailureType.BUDGET_BLOCKED,
+                "daily provider cap exceeded",
+                {"provider_id": entry.provider_id},
+            )
+        if self.committed_for_day(entry.tenant_id) + amount > self.targets.daily_spend_cap_minor:
+            raise PipelineFailure(
+                FailureType.BUDGET_BLOCKED,
+                "global daily spend cap exceeded — kill switch triggers (§2.4)",
+                {"cap_minor": self.targets.daily_spend_cap_minor},
+            )
+
+    def _sum(
+        self,
+        tenant_id: str,
+        job_id: str | None = None,
+        provider_id: str | None = None,
+    ) -> int:
+        day = self._today()
+        q = select(
+            func.coalesce(func.sum(LedgerEntry.reserved_minor + LedgerEntry.settled_minor), 0)
+        ).where(
+            LedgerEntry.tenant_id == tenant_id,
+            LedgerEntry.day == day,
+            LedgerEntry.state.in_((*ACTIVE_STATES, "SETTLED")),
+        )
+        if job_id is not None:
+            q = q.where(LedgerEntry.job_id == job_id)
+        if provider_id is not None:
+            q = q.where(LedgerEntry.provider_id == provider_id)
+        return int(self.session.execute(q).scalar_one())
+
+    def _get(self, entry_id: str) -> LedgerEntry:
+        entry = self.session.get(LedgerEntry, entry_id)
+        if entry is None:
+            raise KeyError(f"unknown ledger entry {entry_id!r}")
+        return entry
+
+    def _transition(self, entry: LedgerEntry, to: LedgerState) -> None:
+        current = LedgerState(entry.state)
+        if to not in _TRANSITIONS[current]:
+            raise InvalidTransition(f"illegal ledger transition {current} → {to}")
+        entry.state = to.value
+
+    @staticmethod
+    def _today() -> date:
+        return datetime.now(UTC).date()
+
+
+def entry_day_job_format(session: Session, job_id: str) -> str:
+    """Job format lookup for cap selection; defaults to long_form if unknown."""
+    from vp.db.models import Job
+
+    job = session.get(Job, job_id)
+    return job.format if job and job.format in ("long_form", "shorts") else "long_form"
