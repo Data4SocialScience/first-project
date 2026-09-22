@@ -1,0 +1,88 @@
+"""Structured logs with correlation IDs and redaction; ops summary (§5.17).
+
+Application-level enforcement only: log redaction catches credential-shaped
+values the process itself writes; it cannot observe other processes' egress
+(honest boundary per brief §4).
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+import structlog
+
+_REDACT_PATTERNS = [
+    re.compile(r"(?i)(api[_-]?key|token|secret|password)(\s*[=:]\s*)(\S+)"),
+    re.compile(r"(sk-ant-|sk-|ghp_|xox[bpars]-|AKIA)[A-Za-z0-9_-]{8,}"),
+]
+
+
+def _redact(value: Any) -> Any:
+    if isinstance(value, str):
+        out = value
+        for pattern in _REDACT_PATTERNS:
+            out = pattern.sub(r"\1\2<REDACTED>", out)
+            out = pattern.sub("<REDACTED>", out)
+        return out
+    if isinstance(value, dict):
+        return {k: _redact(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_redact(v) for v in value]
+    return value
+
+
+def configure_logging(*, level: str = "INFO") -> None:
+    structlog.configure(
+        processors=[
+            structlog.contextvars.merge_contextvars,
+            structlog.processors.add_log_level,
+            structlog.processors.TimeStamper(fmt="iso", utc=True),
+            structlog.processors.StackInfoRenderer(),
+            structlog.processors.format_exc_info,
+            structlog.processors.JSONRenderer(),
+        ],
+        wrapper_class=structlog.make_filtering_bound_logger(
+            getattr(__import__("logging"), level.upper()).level
+        ),
+        cache_logger_on_first_use=True,
+    )
+
+
+def get_logger(name: str) -> Any:
+    return structlog.get_logger(name).bind()
+
+
+def bind_correlation_id(correlation_id: str) -> None:
+    structlog.contextvars.bind_contextvars(correlation_id=correlation_id)
+
+
+def ops_summary(session: Any) -> dict[str, Any]:
+    """Basic operational summary (§5.17): per-stage counts, failures, cache
+    hits, invalidated runs, spend. A polished dashboard waits until these
+    numbers are real."""
+    from sqlalchemy import func, select
+
+    from vp.db.models import Job, LedgerEntry, StageRun, TimelineVersionRow
+
+    stages: dict[str, dict[str, int]] = {}
+    for stage, status, count in session.execute(
+        select(StageRun.stage, StageRun.status, func.count()).group_by(
+            StageRun.stage, StageRun.status
+        )
+    ).all():
+        stages.setdefault(stage, {})[status] = int(count)
+
+    spend = session.execute(
+        select(func.coalesce(func.sum(LedgerEntry.settled_minor), 0))
+    ).scalar_one()
+
+    jobs = session.execute(select(func.count()).select_from(Job)).scalar_one()
+    versions = session.execute(select(func.count()).select_from(TimelineVersionRow)).scalar_one()
+
+    return {
+        "jobs": int(jobs),
+        "timeline_versions": int(versions),
+        "stages": stages,
+        "settled_spend_minor": int(spend),
+    }

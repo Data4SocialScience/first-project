@@ -213,6 +213,7 @@ class EditPlanCompiler:
         tracks = (
             Track(track_id="V1", kind=TrackKind.VIDEO, name="base"),
             Track(track_id="V2", kind=TrackKind.VIDEO, name="inserts"),
+            Track(track_id="V3", kind=TrackKind.VIDEO, name="transition_alt"),
             Track(track_id="A1", kind=TrackKind.AUDIO, name="narration"),
             Track(track_id="A2", kind=TrackKind.MUSIC, name="music"),
             Track(track_id="A3", kind=TrackKind.SFX, name="sfx"),
@@ -223,31 +224,64 @@ class EditPlanCompiler:
         pinned: list[PinnedInsert] = []
         transitions: list[Transition] = []
 
-        for scene in scenes:
+        # Style-driven transitions (§5.13): the style profile decides the
+        # allowed set; the planner only picks within it. Dissolve-family
+        # transitions overlap the two clips by `d` on alternating video
+        # tracks (same-track overlap is invalid).
+        style_transitions: list[str] = list(p.get("style_transitions", ["cut"]))
+        dxf = [
+            t for t in style_transitions if t in ("cross_dissolve", "dip_to_color", "slide", "zoom")
+        ]
+        overlap_d = min(0.5, max(0.2, float(p.get("transition_duration_s", 0.5))))
+
+        prev_clip_id: str | None = None
+        prev_end = 0.0
+        alt = False
+        for idx, scene in enumerate(scenes):
             primary = scene["source_policy"]["primary"]
             ref = assets.get(primary) or assets["stock"]
             aid = ref["artifact_id"]
             is_still = ref["media_type"] == "image/png"
             dur = float(scene["target_duration_s"])
             start = float(scene.get("timeline_start_s", 0.0))
+            kind = "cut"
+            if idx > 0 and dxf:
+                kind = dxf[(idx - 1) % len(dxf)]
+                start = prev_end - overlap_d  # overlap for xfade
+                alt = not alt
             src_dur = min(float(media_meta.get(aid, {}).get("duration_s", dur)) or dur, dur)
             common = dict(
                 clip_id=f"clip_{scene['scene_id']}",
-                track_id="V1",
+                track_id="V1" if not alt else "V3",
                 source_in_s=0.0,
                 source_out_s=max(0.2, src_dur),
-                timeline_start_s=start,
+                timeline_start_s=round(start, 6),
                 continuity_group=scene.get("continuity_group", ""),
             )
             if is_still:
-                video_clips.append(StillClip(kind="still", artifact=_as_ref(ref), **common))
-            else:
-                video_clips.append(VideoClip(artifact=_as_ref(ref), **common))
-            transitions.append(
-                Transition(
-                    transition_id=f"cut_{scene['scene_id']}", kind="cut", at_s=start, duration_s=0.0
+                clip: VideoClip | StillClip = StillClip(
+                    kind="still", artifact=_as_ref(ref), **common
                 )
-            )
+            else:
+                clip = VideoClip(artifact=_as_ref(ref), **common)
+            video_clips.append(clip)
+            if prev_clip_id is not None:
+                transitions.append(
+                    Transition(
+                        transition_id=f"tr_{idx}",
+                        kind=kind,
+                        at_s=common["timeline_start_s"],
+                        duration_s=overlap_d if kind != "cut" else 0.0,
+                        from_clip_id=prev_clip_id,
+                        to_clip_id=clip.clip_id,
+                    )
+                )
+            else:
+                transitions.append(
+                    Transition(transition_id="tr_0", kind="cut", at_s=start, duration_s=0.0)
+                )
+            prev_clip_id = clip.clip_id
+            prev_end = start + dur
 
         # --- pinned inserts (§5.8): realized on the inserts track; the
         # renderer layers V2 over V1, so a full-frame insert covers the base
@@ -283,7 +317,7 @@ class EditPlanCompiler:
                 meta = media_meta.get(aid, {})
                 if meta.get("kind") == "photo" or media["media_type"] == "image/png":
                     dur = float(treatment.hold_s or 2.5)
-                    clip: StillClip | VideoClip = StillClip(
+                    insert_clip: StillClip | VideoClip = StillClip(
                         clip_id=f"ins_{insert_id}",
                         track_id="V2",
                         artifact=_as_ref(media),
@@ -301,7 +335,7 @@ class EditPlanCompiler:
                         float(meta.get("duration_s", 3.0)), 3.0
                     )
                     dur = trim_out - trim_in
-                    clip = VideoClip(
+                    insert_clip = VideoClip(
                         clip_id=f"ins_{insert_id}",
                         track_id="V2",
                         artifact=_as_ref(media),
@@ -312,14 +346,14 @@ class EditPlanCompiler:
                         is_pinned_insert=True,
                         insert_id=insert_id,
                     )
-                video_clips.append(clip)
+                video_clips.append(insert_clip)
                 pinned.append(
                     PinnedInsert(
                         insert_id=insert_id,
                         anchor=_anchor_model(insert.get("anchor", {})),
                         media=_as_ref(media),
                         treatment=treatment,
-                        realized_clip_id=clip.clip_id,
+                        realized_clip_id=insert_clip.clip_id,
                     )
                 )
 

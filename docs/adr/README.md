@@ -19,3 +19,4 @@ Status is one of: `proposed`, `accepted`, `superseded by NNNN`.
 |---|---|---|
 | 0001 | Dual-backend persistence (SQLite offline/tests, Postgres runtime) | accepted |
 | 0002 | Python toolchain (uv, pytest, ruff, mypy strict, temporalio, typer) | accepted |
+| 0003 | Renderer selection — FFmpeg filter graphs primary for v1 | accepted |

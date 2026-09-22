@@ -5,71 +5,67 @@ exact actions. Updated in the same commit as behaviour changes.
 
 ## Current milestone
 
-**M3 — editing, rendering, QC and review** (next).
+**M4 — external content-provider adapters (disabled by default)** (next).
 
 ## Status
 
 - M0 done (tag `m0`): safe repository bootstrap.
-- M1 done (tag `m1`): domain foundation. 91 tests green.
-- M2 done (tag `m2`): complete offline product workflow. 101 tests green;
-  `vp demo offline-e2e` produces playable proxy (960×540) and master
-  (1920×1080) with owner photo + clip at their anchors, hash-bound CLI
-  approvals, QC, ledger entries and a dry-run publish intent. **M2 owner
-  gate report delivered** (see WORKLOG); continuing per owner's full-sprint
-  instruction — M2/M3 outputs remain reviewable at any time under
-  `artifacts/demo/outputs/`.
+- M1 done (tag `m1`): domain foundation.
+- M2 done (tag `m2`): complete offline product workflow (playable proxy +
+  master with owner inserts; M2 gate report in WORKLOG).
+- M3 done: renderer spike + ADR-0003 (FFmpeg primary; Remotion leg BLOCKED
+  with revisit criteria), full §5.13 renderer feature set, golden edit
+  16:9 + derived 9:16, bundled Nastaliq font + Urdu pixel tests, review UI
+  (immutable versions + invalidation), OTIO export/import with
+  unsupported_features.json (library-level; Resolve verification pending),
+  structured logs + ops summary. 110 tests green.
+- **M3 owner gate report delivered** (WORKLOG); continuing per owner's
+  full-sprint instruction.
 
 ## Milestone order (from build brief §9)
 
-M0 ✓ → M1 ✓ → M2 ✓ → **M3 editing/rendering/QC/review** → M4 external
-adapters (disabled by default) → M4.5 first real video (**owner gate**:
-needs owner-approved budget; no paid calls without it) → M5 avatar boundary
-+ remote-GPU protocol → M6 delivery, rights, deletion, hardening.
-
-Human stop gates (brief §10) are honored: first paid API use, GPU rental,
-real-person media without authorization, live upload, external account
-mutation, admin/machine-wide installs, macro-requirement changes, missing
-git identity.
+M0 ✓ → M1 ✓ → M2 ✓ → M3 ✓ → **M4 external adapters (disabled)** →
+M4.5 first real video (**owner gate**: needs owner-approved budget; no paid
+calls without it) → M5 avatar boundary + remote-GPU protocol → M6 delivery,
+rights, deletion, hardening.
 
 ## Decisions so far
 
-- **Repo location** (owner decision): workspace path, not the brief default
-  (containment checks verified). See `docs/ENVIRONMENT.md`.
+- **Repo location** (owner decision): workspace path, not the brief default.
 - **Persistence**: dual-backend (SQLite offline/tests, Postgres runtime) —
   ADR-0001. Toolchain — ADR-0002.
-- **Full-screen owner inserts** are realized on the inserts track (V2); the
-  renderer layers V2 over V1 by track order so an insert covers the base
-  scene (a cutaway) while never being covered itself — the property edit QC
-  enforces.
-- **Cache keys are content-addressed**: artifact references in requests
-  collapse to (sha256, media_type, schema_version) so cache hits depend on
-  input content, not producing-run identity.
-- **Offline ledger semantics**: zero-cost fixture work is recorded as
-  ESTIMATED → RESERVED → RELEASED (nothing is ever SUBMITTED — no provider
-  exists to charge).
-- **Fixture rights fail closed**: fixture owner media blocks publishing by
-  design; the demo surfaces `publishing_blocked=true` and stays on dry-run.
-- Renderer choice: M3 spike (FFmpeg filter graphs vs Remotion vs MLT) per
-  brief §5.14; the M2 baseline renderer is the FFmpeg candidate.
+- **Renderer**: FFmpeg filter graphs primary; Remotion leg of the spike
+  BLOCKED on Windows npm EPERM (ADR-0003, revisit criteria recorded).
+  Composed architecture preserved: one canonical timeline; any future
+  Remotion lane consumes the same frozen version.
+- **Transitions**: dissolve-family joins overlap clips by the transition
+  duration on alternating video tracks; the renderer groups them into xfade
+  chains that reproduce the exact timeline span (docs/EDITING.md).
+- **J/L cuts** are expressed as audio-offset pairs with crossfades — the
+  audio timeline is independent of the video cut points by design.
+- **Cache keys are content-addressed**; offline ledger records free work as
+  ESTIMATED→RESERVED→RELEASED; fixture rights fail closed (publishing
+  blocked, dry-run only).
 
-## Next exact actions (M3)
+## Next exact actions (M4)
 
-1. Renderer spike on a documented golden edit (FFmpeg filter graphs vs
-   Remotion vs MLT if plausible) → renderer ADR-0003.
-2. Extend the production renderer to the full §5.13 set: J/L cuts,
-   cross-dissolve/dip/zoom/slide transitions, keyframed transforms with
-   easing, chapter cards/end screen, per-format derived 9:16 timeline
-   versions with own caption layout and safe areas.
-3. Bundle a legally redistributable Nastaliq font (Noto Nastaliq Urdu, OFL)
-   with licence evidence; Urdu+English caption golden tests incl. animated
-   captions, verified in final pixels.
-4. Review UI (local web): clip-level edits → new immutable timeline version
-   with downstream invalidation.
-5. OTIO export/import spike + best-effort interchange with
-   `unsupported_features.json`.
-6. Structured logs (correlation ids, redaction), per-stage metrics, ops
-   summary. Commit + tag `m3`; M3 owner gate report.
+1. Provider HTTP client: host allowlist, redirect validation, timeouts,
+   request-size limits, log redaction; typed as application-level
+   enforcement (§4.6).
+2. Configurable LLM adapter interface (OpenAI-compatible shape) for
+   research/script/review/edit-planning/metadata; ElevenLabs-compatible TTS
+   adapter preserving word timings; stock provider with licence records;
+   AI video/image adapters — ALL disabled by policy, no network by default.
+3. Mock-server integration tests (local aiohttp/httpx mock) as the only
+   enabled path; real integration tests marked `real_integration`,
+   deselected by default.
+4. Owner-media analysis adapters (transcription/face) behind cleared
+   components — BENCH_ONLY until approved.
+5. Reconciliation flows recorded against provider request IDs.
+6. Commit + tag `m4`; then M4.5 gate report (BLOCKED pending owner budget).
 
 ## Blockers
 
-None for M3. M4.5 remains gated on owner budget approval (by design).
+- Remotion spike leg: BLOCKED on Windows npm EPERM (ADR-0003) — does not
+  block any milestone work.
+- M4.5: awaits owner budget approval (by design).

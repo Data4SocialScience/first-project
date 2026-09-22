@@ -11,7 +11,7 @@ pacing:
   punch_in_max_zoom: 1.2
 captions:
   style: word_highlight
-  font: bundled/NotoNastaliqUrdu-Regular.ttf
+  font: bundled/NotoNastaliqUrdu-VF.ttf
   font_size_px: 58
   position: lower_third
   max_chars_per_line: 24

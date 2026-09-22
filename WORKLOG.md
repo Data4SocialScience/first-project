@@ -1,5 +1,59 @@
 # WORKLOG.md — dated work journal
 
+## 2026-09-21 — M3: editing, rendering, QC and review
+
+**What was done**
+
+- Renderer spike (ADR-0003): FFmpeg filter graphs measured on the documented
+  golden edit (proxy ~2–4 s, master ~5–7 s for a 10 s timeline); Remotion
+  leg attempted with per-user Node v22.14.0 — `remotion`/`@remotion/renderer`
+  install cleanly but `@remotion/bundler` fails with Windows npm EPERM; leg
+  recorded BLOCKED with revisit criteria. FFmpeg selected as primary.
+- §5.13 renderer feature set: grouped `xfade` chains for cross-dissolve /
+  dip-to-colour / slide / zoom (overlap-on-alternating-tracks model), J/L
+  cuts as audio offsets with crossfades, pip + full-frame cutaways, blur-fill,
+  still pan-and-zoom, karaoke captions, ducked music, loudnorm.
+- Golden edit: documented timeline (tests/test_golden_edit.py +
+  docs/EDITING.md) rendered in 16:9 (proxy+master) and derived 9:16 with own
+  caption layout; hash differs from master version.
+- Urdu captions: bundled Noto Nastaliq Urdu variable font (OFL; licence text
+  + SHA-256 recorded in config/fonts/ASSETS.md); Urdu rendered and verified
+  in final pixels; ASS karaoke assertions.
+- Style profiles proven to produce measurably different edits from the same
+  brief (fast vs calm cadence asserted).
+- Review UI: local FastAPI app (`vp review serve`) — move/trim/swap/caption/
+  regen-mark ops create a new immutable timeline version, invalidate
+  downstream render/QC runs, and refuse pinned-insert edits (409).
+- OTIO interchange (`vp interchange export|import`): export + manifest of
+  unsupported features; import merges trims/order/markers into a new
+  version, inheriting everything OTIO cannot represent.
+- Observability: structlog JSON logs with correlation ids + secret
+  redaction; `vp ops-summary` operational totals.
+- Edit QC upgraded: gap rule now unions base + transition-alternate tracks
+  (transition-aware).
+
+**Commands/checks run**
+
+- `uv run pytest` → 110 passed, 0 failed (artifacts/pytest_report.xml);
+  includes real golden-edit renders in both aspect ratios.
+- `ruff check .` clean; `mypy --strict src` clean (55 files).
+
+**Known limitations / honest gaps**
+
+- DaVinci Resolve round-trip verification NOT performed (no Resolve on this
+  host) — interchange is verified at the OTIO-library level only; the brief's
+  M3 acceptance mentions a verified Resolve test, recorded as an open gap.
+- Keyframed transform curves are partially expressed (fades + zoompan);
+  full arbitrary curves documented as M3+ follow-up in docs/EDITING.md.
+- Remotion spike leg BLOCKED (ADR-0003) — no milestone work blocked.
+
+**M3 owner gate report**
+
+Golden-edit renders available from the test run; demo outputs from
+`vp demo offline-e2e`; measured values above; spend $0.00; external
+mutations none. Per the owner's standing full-sprint instruction, work
+continues to M4.
+
 ## 2026-09-21 — M2: complete offline product workflow
 
 **What was done**

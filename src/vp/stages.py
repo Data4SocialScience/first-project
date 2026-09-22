@@ -63,8 +63,8 @@ class StageRunner:
     ) -> tuple[StageRun, BaseModel | None]:
         # Every capability request carries capability + contract_version; read
         # them dynamically so the runner stays contract-agnostic.
-        capability: Any = request.capability
-        contract_version: str = str(request.contract_version)
+        capability: Any = getattr(request, "capability")  # noqa: B009 — dynamic by design
+        contract_version: str = str(getattr(request, "contract_version"))  # noqa: B009
         manifest_reg = self.registry.require(
             adapter_id, capability=capability, production=production
         )

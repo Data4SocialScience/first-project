@@ -294,15 +294,24 @@ class EditQCChecker:
                 "insert must live on an overlay track (never covered)",
             )
 
-        # No unintended gaps on the base track (V1) between first and last clip.
+        # No unintended gaps across the base visual tracks (V1 + transition
+        # alternates). Dissolve-family transitions intentionally overlap pairs
+        # across tracks; the union must still cover the timeline without gaps.
         base = sorted(
-            (c for c in timeline.video_clips if c.track_id == "V1"),
+            (c for c in timeline.video_clips if c.track_id not in ("V2",)),
             key=lambda c: c.timeline_start_s,
         )
+        merged: list[list[float]] = []
+        for c in base:
+            start, end = c.timeline_start_s, c.timeline_start_s + c.timeline_duration_s
+            if merged and start <= merged[-1][1] + 1e-6:
+                merged[-1][1] = max(merged[-1][1], end)
+            else:
+                merged.append([start, end])
         gaps = [
-            (prev.timeline_start_s + prev.timeline_duration_s, nxt.timeline_start_s)
-            for prev, nxt in pairwise(base)
-            if nxt.timeline_start_s - (prev.timeline_start_s + prev.timeline_duration_s) > 0.05
+            (prev_end, nxt_start)
+            for (_, prev_end), (nxt_start, _) in zip(merged, merged[1:])
+            if nxt_start - prev_end > 0.05
         ]
         check("no_base_gaps", not gaps, str(gaps[:3]))
 

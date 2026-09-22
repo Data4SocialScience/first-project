@@ -132,9 +132,9 @@ class ArtifactStore:
             "object_key": row.object_key,
             "sha256": row.sha256,
             "media_type": row.media_type,
-            "schema_version": row.schema_version,
-            "size_bytes": row.size_bytes,
-            "synthetic": row.synthetic,
+            "schema_version": row.schema_version or "1",
+            "size_bytes": row.size_bytes or 0,
+            "synthetic": bool(row.synthetic),
         }
 
     def descendants_exclusively_owned(self, artifact_id: str) -> list[str]:

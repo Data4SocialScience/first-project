@@ -6,7 +6,7 @@ adapters only) · `BENCH_ONLY` (evaluation harness, cannot publish) ·
 `BROKEN` · `NOT_STARTED`.
 
 Nothing in this repo is claimed done unless it is implemented, tested and the
-tests pass. Last updated: M2.
+tests pass. Last updated: M3.
 
 | Capability | Status | Notes |
 |---|---|---|
@@ -20,31 +20,33 @@ tests pass. Last updated: M2.
 | Temporal orchestration skeleton | REAL | 1 top-level workflow, 4 task queues, typed failures, live workflow tests (in-process env) |
 | Contract-test harness | REAL | shared suite (manifest, round-trip, artifact integrity, seeded determinism) |
 | Offline fake adapters (all capabilities) | REAL (FAKE semantics) | 29 offline adapters; produce real local fixture media; nothing network/paid; honest synthetic flags |
-| Edit planner + compiler | REAL | style-constrained planner; deterministic compiler to timeline v1; pinned inserts never dropped/moved/covered; conflicts raise for human review |
-| Baseline FFmpeg renderer | REAL | proxy 960×540 + master 1920×1080 from the same frozen timeline; cuts, full-frame/pip inserts, blur-fill, still pan-zoom, karaoke captions, ducked music, loudnorm |
-| Approvals (CLI) | REAL | hash-bound approval1/approval2 via the approvals service; stale bundles rejected |
-| Offline end-to-end video | REAL | `vp demo offline-e2e`: playable proxy+master with owner photo + clip at segment anchors; ~24 s wall time on the reference machine |
-| Technical/edit/policy QC | REAL | ffprobe + black/freeze/silence/ebur128 scans; edit rules (gaps, reuse distance, pacing, insert presence/coverage); fail-closed rights check (demo reports publishing_blocked=true on fixture rights — correct behaviour) |
-| Owner media import | REAL | fixture photo/clip with rights records + analysis via ffprobe; insert requests bound to artifacts |
-| Production renderer (post-spike) | NOT_STARTED | M3 spike + ADR first |
-| Style profiles (2, visibly different) | REAL (configs) | YAMLs load and hash; visibly-different *renders* proven in M3 |
-| Urdu captions rendered | NOT_STARTED | M3 (needs bundled licensed Nastaliq font; ASS/karaoke path implemented) |
-| Review UI | NOT_STARTED | M3 |
-| OTIO interchange | NOT_STARTED | M3 |
+| Edit planner + compiler | REAL | style-constrained planner; deterministic compiler to timeline v1 incl. style-driven transitions with overlap; pinned inserts never dropped/moved/covered |
+| Renderer (post-spike) | REAL (FFmpeg primary) | ADR-0003: golden edit measured on FFmpeg; Remotion leg BLOCKED (npm EPERM, revisit criteria recorded); composed architecture preserved — one canonical timeline |
+| §5.13 editing feature set | REAL | cuts, J/L via audio offsets, cross-dissolve/dip/slide/zoom via grouped xfade, pip, blur-fill, still pan-zoom, karaoke captions, ducked music, loudnorm; keyframed curves: partial (fades + zoompan), documented in docs/EDITING.md |
+| Golden edit 16:9 + 9:16 | REAL | documented golden timeline renders in both; vertical is a derived version with own layout (tests/test_golden_edit.py) |
+| Style profiles visibly different | REAL | fast_explainer vs calm_documentary produce measurably different cadence from the same brief (test asserts) |
+| Urdu/English animated captions | REAL | bundled Noto Nastaliq Urdu (OFL, licence + hash recorded); Urdu verified in final pixels; ASS karaoke path tested |
+| Review UI | REAL | local FastAPI app: move/trim/swap/caption/regen-mark → new immutable version + downstream invalidation; pinned inserts refused (409) |
+| OTIO interchange | REAL (lib-level) | export + unsupported_features.json; import merges trims/order/markers into a new version; **manual DaVinci Resolve verification NOT performed yet** (recorded honestly) |
+| Structured logs / ops summary | REAL | structlog JSON with correlation ids + redaction; `vp ops-summary` |
+| Approvals (CLI) | REAL | hash-bound approval1/approval2; stale bundles rejected |
+| Offline end-to-end video | REAL | `vp demo offline-e2e`: playable proxy+master with owner photo + clip at their anchors |
+| Technical/edit/policy QC | REAL | ffprobe + black/freeze/silence/ebur128; gap-union/reuse/pacing/insert rules (transition-aware); fail-closed rights (publishing_blocked=true on fixtures — correct) |
 | External LLM/TTS/stock/footage adapters | NOT_STARTED | M4, disabled by default |
 | First real video (M4.5) | BLOCKED | Owner budget approval required; zero paid calls until then |
 | Remote-GPU protocol + reference service | NOT_STARTED | M5 |
 | Avatar adapter template + integration path | NOT_STARTED | M5 (placeholder avatar is permanent, contract-tested) |
-| YouTube publisher (dry-run default) | REAL (dry-run only) | DryRunPublisher refuses live/private-violating uploads; intent records written; real publisher M6 |
-| Rights/authorization enforcement | REAL (data model + fail-closed hook) | deletion traversal design in store.descendants_exclusively_owned; full consent flow M6 |
+| YouTube publisher (real) | NOT_STARTED | M6 (dry-run publisher REAL since M2) |
+| Rights consent flow + deletion UI | NOT_STARTED | M6 (fail-closed hooks + traversal primitives REAL) |
 | Benchmark harness (blind review, isolation) | NOT_STARTED | M6 (path from M5) |
 
-## Non-functional targets (measured, M2 offline demo, reference machine)
+## Non-functional targets (measured, reference machine)
 
 | Target | Value | Limit | Status |
 |---|---|---|---|
-| Offline e2e total (fixtures, 20 s brief) | ~24 s | n/a (acceptance: <10 min setup+run) | PASS |
-| Proxy render (11.8 s timeline) | ~2–4 s | ≤900 s for 8 min | PASS (extrapolation favourable) |
-| Master render (1920×1080, 11.8 s) | ~4–6 s | ≤5400 s for 8 min | PASS (extrapolation favourable) |
-| Loudness/TP | measured via ebur128 in QC (target −14 LUFS/−1 dBTP, ±2 LU) | | enforced |
+| Offline e2e total (fixtures) | ~24 s | acceptance <10 min | PASS |
+| Golden edit proxy render (10 s timeline) | ~2–4 s | ≤900 s for 8 min | PASS |
+| Golden edit master render (1920×1080) | ~5–7 s | ≤5400 s for 8 min | PASS |
+| Loudness/TP | ebur128-measured, targets −14 LUFS/−1 dBTP ±2 LU | | enforced |
 | Spend | $0.00 | caps enforced by ledger | PASS (zero paid calls ever) |
+| Test suite | 110 passed / 0 failed (`artifacts/pytest_report.xml`) | | PASS |

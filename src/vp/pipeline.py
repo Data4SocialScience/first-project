@@ -493,6 +493,8 @@ class OfflinePipeline:
                     "assets": assets,
                     "media_meta": media_meta,
                     "timeline_id": new_id("tl"),
+                    "style_transitions": list(style.transitions),
+                    "transition_duration_s": 0.5,
                     "job_id": job.id,
                     "tenant_id": tenant_id,
                     "width": targets.long_width if fmt == "long_form" else targets.shorts_width,

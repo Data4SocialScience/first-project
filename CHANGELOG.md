@@ -4,6 +4,35 @@ All notable changes to this project are documented here.
 Format follows Keep a Changelog; versioning is milestone-based
 (`m0`, `m1`, … tags; dates in ISO-8601).
 
+## [0.4.0] — 2026-09-21 — M3: editing, rendering, QC and review
+
+### Added
+
+- Renderer spike + ADR-0003 (FFmpeg primary; Remotion leg blocked with
+  revisit criteria; one canonical timeline preserved).
+- Full §5.13 renderer: grouped xfade transitions (cross-dissolve,
+  dip-to-colour, slide, zoom), J/L audio-offset cuts, pip/full-frame
+  cutaways, blur-fill, pan-and-zoom stills, karaoke captions, ducked music,
+  EBU R128 loudness.
+- Golden edit (documented in docs/EDITING.md) rendered in 16:9 proxy/master
+  and derived 9:16 with its own caption layout.
+- Bundled Noto Nastaliq Urdu variable font (OFL) with licence evidence and
+  hash; Urdu captions verified in final pixels.
+- Review UI (local FastAPI): clip-level edits → new immutable timeline
+  version with downstream invalidation; pinned inserts immutable.
+- OTIO export/import with unsupported_features.json; supported-edit merge on
+  re-import (library-level verification; Resolve pass pending).
+- Structured logging (correlation ids, redaction) and `vp ops-summary`.
+- Style profiles proven to produce measurably different edits.
+
+### Changed
+
+- Edit QC gap rule unions base + transition-alternate tracks.
+
+### Checks
+
+- `uv run pytest` → 110 passed / 0 failed; ruff clean; mypy --strict clean.
+
 ## [0.3.0] — 2026-09-21 — M2: complete offline product workflow
 
 ### Added

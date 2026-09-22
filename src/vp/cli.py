@@ -73,7 +73,7 @@ def profiles_list() -> None:
 
 @app.command("capabilities")
 def capabilities_list() -> None:
-    """List the versioned capability contracts (brief §5.4)."""
+    """List the versioned capability contracts (brief Â§5.4)."""
     for cap in Capability:
         typer.echo(cap.value)
 
@@ -112,6 +112,120 @@ demo_app = typer.Typer(
     help="offline demonstrations (no network, no paid calls)", no_args_is_help=True
 )
 app.add_typer(demo_app, name="demo")
+
+review_app = typer.Typer(help="review UI (local only)", no_args_is_help=True)
+app.add_typer(review_app, name="review")
+
+ix_app = typer.Typer(help="timeline interchange (OTIO, best-effort)", no_args_is_help=True)
+app.add_typer(ix_app, name="interchange")
+
+
+@review_app.command("serve")
+def review_serve(
+    job_id: str = typer.Option(..., "--job-id"), port: int = typer.Option(8760, "--port")
+) -> None:
+    """Serve the local review UI for one job's latest timeline version."""
+    import uvicorn
+
+    from vp.db.session import make_engine, session_scope
+    from vp.review import create_app
+
+    engine = make_engine()
+    with session_scope(engine) as session:
+        app_ui = create_app(session)
+        uvicorn.run(app_ui, host="127.0.0.1", port=port, log_level="warning")
+
+
+@ix_app.command("export")
+def ix_export(
+    job_id: str = typer.Option(..., "--job-id"),
+    out: str = typer.Option("artifacts/interchange", "--out"),
+) -> None:
+    """Export the latest timeline version to OTIO + unsupported_features.json."""
+    from pathlib import Path
+
+    from sqlalchemy import select
+
+    from vp.db.models import TimelineVersionRow
+    from vp.db.session import make_engine, session_scope
+    from vp.domain.timeline import Timeline
+    from vp.media.interchange import export_timeline
+
+    engine = make_engine()
+    with session_scope(engine) as session:
+        row = (
+            session.execute(
+                select(TimelineVersionRow)
+                .where(TimelineVersionRow.job_id == job_id)
+                .order_by(TimelineVersionRow.version.desc())
+            )
+            .scalars()
+            .first()
+        )
+        if row is None:
+            typer.echo(f"no timeline for job {job_id}")
+            raise typer.Exit(1)
+        timeline = Timeline.model_validate(row.content_json)
+        bundle = export_timeline(timeline, Path(out))
+        typer.echo(f"otio: {bundle.otio_path}")
+        typer.echo(f"unsupported: {bundle.unsupported_path} ({len(bundle.unsupported)} entries)")
+
+
+@ix_app.command("import")
+def ix_import(
+    job_id: str = typer.Option(..., "--job-id"), otio_file: str = typer.Option(..., "--otio")
+) -> None:
+    """Merge supported OTIO edits into a new immutable timeline version."""
+    from pathlib import Path
+
+    from sqlalchemy import select
+
+    from vp.db.models import TimelineVersionRow
+    from vp.db.session import make_engine, session_scope
+    from vp.domain.timeline import Timeline
+    from vp.media.interchange import import_timeline
+
+    engine = make_engine()
+    with session_scope(engine) as session:
+        row = (
+            session.execute(
+                select(TimelineVersionRow)
+                .where(TimelineVersionRow.job_id == job_id)
+                .order_by(TimelineVersionRow.version.desc())
+            )
+            .scalars()
+            .first()
+        )
+        if row is None:
+            typer.echo(f"no timeline for job {job_id}")
+            raise typer.Exit(1)
+        source = Timeline.model_validate(row.content_json)
+        merged = import_timeline(source, Path(otio_file))
+        from vp.domain.timeline import timeline_hash
+
+        session.add(
+            TimelineVersionRow(
+                id=f"tlv_{row.id[4:]}_{merged.version}",
+                tenant_id=merged.tenant_id,
+                job_id=job_id,
+                version=merged.version,
+                parent_version=merged.parent_version,
+                timeline_hash=timeline_hash(merged),
+                content_json=merged.model_dump(mode="json"),
+            )
+        )
+        typer.echo(f"merged into version {merged.version}")
+
+
+@app.command("ops-summary")
+def ops_summary_cmd() -> None:
+    """Basic operational summary (jobs, stage counts, spend)."""
+    from vp.db.session import make_engine, session_scope
+    from vp.observability import ops_summary
+
+    engine = make_engine()
+    with session_scope(engine) as session:
+        typer.echo(json.dumps(ops_summary(session), indent=2))
 
 
 @demo_app.command("offline-e2e")
