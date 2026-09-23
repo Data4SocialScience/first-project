@@ -21,13 +21,13 @@ tests pass. Last updated: M3.
 | Contract-test harness | REAL | shared suite (manifest, round-trip, artifact integrity, seeded determinism) |
 | Offline fake adapters (all capabilities) | REAL (FAKE semantics) | 29 offline adapters; produce real local fixture media; nothing network/paid; honest synthetic flags |
 | Edit planner + compiler | REAL | style-constrained planner; deterministic compiler to timeline v1 incl. style-driven transitions with overlap; pinned inserts never dropped/moved/covered |
-| Renderer (post-spike) | REAL (FFmpeg primary) | ADR-0003: golden edit measured on FFmpeg; Remotion leg BLOCKED (npm EPERM, revisit criteria recorded); composed architecture preserved — one canonical timeline |
+| Renderer (post-spike) | REAL (FFmpeg primary) | ADR-0003: golden edit measured on FFmpeg; Remotion leg BLOCKED (npm EPERM directory lock on Windows; to unblock, owner/CI must test via pnpm/yarn, shallow install, or a Linux/WSL container; revisit criteria in ADR-0003); composed architecture preserved — one canonical timeline |
 | §5.13 editing feature set | REAL | cuts, J/L via audio offsets, cross-dissolve/dip/slide/zoom via grouped xfade, pip, blur-fill, still pan-zoom, karaoke captions, ducked music, loudnorm; keyframed curves: partial (fades + zoompan), documented in docs/EDITING.md |
 | Golden edit 16:9 + 9:16 | REAL | documented golden timeline renders in both; vertical is a derived version with own layout (tests/test_golden_edit.py) |
 | Style profiles visibly different | REAL | fast_explainer vs calm_documentary produce measurably different cadence from the same brief (test asserts) |
 | Urdu/English animated captions | REAL | bundled Noto Nastaliq Urdu (OFL, licence + hash recorded); Urdu verified in final pixels; ASS karaoke path tested |
 | Review UI | REAL | local FastAPI app: move/trim/swap/caption/regen-mark → new immutable version + downstream invalidation; pinned inserts refused (409) |
-| OTIO interchange | REAL (lib-level) | export + unsupported_features.json; import merges trims/order/markers into a new version; **manual DaVinci Resolve verification NOT performed yet** (recorded honestly) |
+| OTIO interchange | REAL (lib-level) / UNVERIFIED (manual Resolve) | export + unsupported_features.json; import merges trims/order/markers into a new version; **manual DaVinci Resolve verification NOT performed yet** (DaVinci Resolve not installed on host; to verify, owner must import exported .otio bundle into Resolve, perform editorial trims/reorder, export .otio, and run vp interchange import) |
 | Structured logs / ops summary | REAL | structlog JSON with correlation ids + redaction; `vp ops-summary` |
 | Approvals (CLI) | REAL | hash-bound approval1/approval2; stale bundles rejected |
 | Offline end-to-end video | REAL | `vp demo offline-e2e`: playable proxy+master with owner photo + clip at their anchors |

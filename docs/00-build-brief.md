@@ -13,7 +13,7 @@ Use the Git identity already configured on this machine. Check it with `git conf
 Default repository path:
 
 ```text
-C:\Users\L14\Documents\Codex\video_pipeline
+C:\Users\L14\Documents\content-engine-full-pipeline\video_pipeline
 ```
 
 The first filesystem mutation after creating the directory must be Git initialization.

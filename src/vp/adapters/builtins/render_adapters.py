@@ -310,7 +310,7 @@ class EditQCChecker:
                 merged.append([start, end])
         gaps = [
             (prev_end, nxt_start)
-            for (_, prev_end), (nxt_start, _) in zip(merged, merged[1:])
+            for (_, prev_end), (nxt_start, _) in pairwise(merged)
             if nxt_start - prev_end > 0.05
         ]
         check("no_base_gaps", not gaps, str(gaps[:3]))

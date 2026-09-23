@@ -1,5 +1,69 @@
 # WORKLOG.md — dated work journal
 
+## 2026-09-23 — Handover verification (M0–M3 inherited state & M4 WIP analysis)
+
+**Exact commands run and results**
+
+- `git status --short` & `git tag -l -n`:
+  - On branch `main`.
+  - Tags `m0`, `m1`, `m2`, `m3` present at commits `0cf9182`, `541d5cd`, `8c703a0`, `ec3e2ba`.
+  - Untracked files present: `src/vp/adapters/external.py`, `src/vp/providers/` (`http.py`, `mock_provider.py`, `__init__.py`), `tests/test_providers.py`.
+- `uv run pytest --ignore=tests/test_providers.py -q`:
+  - **110 passed, 0 failed** in ~27s. Matches STATUS.md baseline claim.
+- `uv run pytest -q` (including uncommitted `test_providers.py`):
+  - 110 passed, 6 ERRORS at setup (`AttributeError: 'TransportSocket' object has no attribute 'sockaddr'` at `tests/test_providers.py:91`).
+- `uv run ruff check .`:
+  - Fails with 3 errors:
+    - `src/vp/adapters/builtins/render_adapters.py:313`: `B905` (`zip()` without `strict=`) and `RUF007` (prefer `itertools.pairwise`). Committed in M3 (`ec3e2ba`).
+    - `src/vp/providers/http.py:27`: `F401` (`sha256_hex` unused import) in uncommitted M4 WIP.
+- `uv run ruff format --check .`:
+  - Fails on 4 uncommitted files: `src/vp/providers/http.py`, `src/vp/providers/mock_provider.py`, `tests/test_providers.py` (which also had a UTF-8 BOM). Committed files are cleanly formatted.
+- `uv run mypy src --exclude "external\.py|providers"`:
+  - **Success: no issues found in 55 source files** (mypy strict). Matches M3 log claim.
+- `uv run mypy src` (including uncommitted M4 WIP):
+  - 6 errors (2 in `http.py`, 4 in `external.py` where `self.ctx: AdapterRunContext | None` was passed to `_client` expecting non-optional context).
+- `uv run alembic upgrade head`:
+  - Clean upgrade to head (`0002_cache_entries_result_json`).
+- `uv run vp demo offline-e2e`:
+  - Succeeded in 23.19s total wall time (acceptance <10 min).
+  - Produced job `job_b258e9e10ffd`:
+    - Proxy: `artifacts/demo/outputs/job_b258e9e10ffd_proxy.mp4` (960×540, 11.77s, 30fps, h264/aac, 592 KB).
+    - Master: `artifacts/demo/outputs/job_b258e9e10ffd_master.mp4` (1920×1080, 11.77s, 30fps, h264/aac, 2.27 MB).
+    - Verified with stack `ffprobe.exe`. Owner photo and video clip verified present at anchors on overlay track (never covered).
+    - Approvals 1 and 2 exercised; policy QC correctly reports `publishing_blocked=true` for fixture rights.
+- M3 Acceptance Re-verification:
+  - Golden edit in 16:9 and derived 9:16 verified (`tests/test_golden_edit.py`).
+  - Urdu and English captions verified in final pixels with bundled `NotoNastaliqUrdu-VF.ttf` + OFL license; ASS karaoke path verified.
+  - Review UI creates new immutable timeline versions, invalidates downstream stage runs, and refuses edits to pinned inserts (409 Conflict).
+  - Timeline interchange exports full bundle with `unsupported_features.json` and re-imports trims into a new version.
+  - No fake metrics: metrics carry explicit statuses (`NOT_EVALUATED`, `UNAVAILABLE`).
+
+**Differences from STATUS.md and PLANS.md claims**
+
+- STATUS.md claims `ruff check .` is clean. However, `src/vp/adapters/builtins/render_adapters.py:313` has two linter warnings (`B905` and `RUF007`) that fail the current ruff rules.
+- PLANS.md / STATUS.md describe M4 as `NOT_STARTED`, but uncommitted M4 code exists in the working tree (`external.py`, `providers/`, `test_providers.py`) with collection/runtime and type-check errors.
+- Known gaps confirmed: DaVinci Resolve manual round-trip not performed (no Resolve on host); Remotion spike leg blocked on Windows npm EPERM (ADR-0003).
+
+**Task 2 — Resolution of uncommitted M4 work in progress**
+
+- Kept:
+  - `src/vp/providers/http.py`: `ProviderHTTPClient` with host allowlist, redirect restriction (`same_host`), header redaction, request/response size limits, run-approval checking (`artifacts/run_approvals/<run_id>.json`).
+  - `src/vp/providers/mock_provider.py`: FastAPI mock server with OpenAI-compatible completions, ElevenLabs-compatible TTS with word timestamps, stock search/download, async video generation (submit/status/fetch).
+  - `src/vp/adapters/external.py`: `ExampleLLMResearch`, `ExampleElevenLabsVoice`, `ExampleStockProvider`, `ExampleVideoGen` adapters with manifests, disabled by default.
+  - `tests/test_providers.py`: Complete 10-test suite covering policy denial, allowlist, run-approval gate, timestamp preservation, license records, lost-state reconciliation, header redaction, and registry checks.
+- Changed:
+  - Fixed Windows socket port discovery in `tests/test_providers.py`: on Windows Python 3.12 asyncio ProactorEventLoop, uvicorn server sockets are `TransportSocket` without `.sockaddr`; updated to `sock.getsockname()[1]` with fallback.
+  - Fixed loopback SSRF defense in `src/vp/providers/http.py`: loopback (`127.0.0.1`, `localhost`) strictly fails with `POLICY_BLOCKED` under `allow_listed` unless explicit test-only switch `VP_ALLOW_LOOPBACK_MOCK=1` is set (defending local stack Postgres, SeaweedFS, Temporal from SSRF). Added `test_loopback_prohibited_under_allow_listed_without_test_flag`.
+  - Updated repository path in `docs/00-build-brief.md` to `C:\Users\L14\Documents\content-engine-full-pipeline\video_pipeline` (approved by owner; repository not moved).
+  - Fixed synchronous client transport in `test_secret_headers_never_reach_logs`: replaced async `httpx.ASGITransport` with synchronous `httpx.MockTransport`.
+  - Made `gen_submit` in `src/vp/providers/mock_provider.py` idempotent for existing job IDs so simulated test states (`lost`) are preserved across reconciliation calls.
+  - Fixed mypy strict type errors in `src/vp/adapters/external.py` (unwrapping `self.ctx` with `_need_ctx` before passing to `_client`).
+  - Fixed unused `sha256_hex` import and JSON return type annotations in `src/vp/providers/http.py`.
+  - Fixed `render_adapters.py:313` linter error by using `itertools.pairwise` instead of `zip()`.
+  - Re-formatted code cleanly with `ruff format .`.
+- Dropped: None. All WIP functionality was preserved.
+- Result: 121/121 tests pass, `ruff check` clean, `ruff format --check` clean, `mypy --strict` clean on 59 files.
+
 ## 2026-09-21 — M3: editing, rendering, QC and review
 
 **What was done**
