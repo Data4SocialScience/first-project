@@ -1,5 +1,8 @@
 # Adapter: policy_checker
 
+The `policy_checker` adapter enforces safety, commercial clearance, rights compliance, and synthetic media disclosure rules against generated media and metadata. Use this adapter to prevent publication of unverified or rights-restricted content.
+
+
 - **Capability**: policy_qc
 - **Version**: 1.0.0
 - **Deterministic**: True

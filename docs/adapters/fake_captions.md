@@ -1,5 +1,8 @@
 # Adapter: fake_captions
 
+The `fake_captions` adapter transforms narration transcripts and timing data into styled Advanced SubStation Alpha (.ass) subtitle files, supporting animated karaoke highlights and font styling. Use this adapter for subtitle generation across offline and testing workflows.
+
+
 - **Capability**: captions
 - **Version**: 1.0.0
 - **Deterministic**: True

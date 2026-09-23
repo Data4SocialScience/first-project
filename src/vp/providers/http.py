@@ -142,11 +142,12 @@ class ProviderHTTPClient:
         body = json.dumps(json_body).encode("utf-8") if json_body is not None else None
         if body is not None and len(body) > MAX_REQUEST_BYTES:
             raise PipelineFailure(FailureType.POLICY_BLOCKED, "request body exceeds size limit")
-        safe_headers = {
-            k: ("<REDACTED>" if _REDACT_KEYS.match(k) else v) for k, v in (headers or {}).items()
-        }
+        outbound_headers = dict(headers or {})
         if idempotency_key:
-            safe_headers["Idempotency-Key"] = idempotency_key
+            outbound_headers["Idempotency-Key"] = idempotency_key
+        safe_headers = {
+            k: ("<REDACTED>" if _REDACT_KEYS.match(k) else v) for k, v in outbound_headers.items()
+        }
         # Redirects are validated manually: 'deny' refuses all, 'same_host'
         # follows only within the original host (still https).
         with httpx.Client(
@@ -156,7 +157,7 @@ class ProviderHTTPClient:
 
             t0 = time.monotonic()
             try:
-                resp = client.request(method, url, content=body, headers=safe_headers)
+                resp = client.request(method, url, content=body, headers=outbound_headers)
                 hops = 0
                 while resp.is_redirect:
                     hops += 1

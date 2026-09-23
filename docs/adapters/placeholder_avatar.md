@@ -1,5 +1,8 @@
 # Adapter: placeholder_avatar
 
+The `placeholder_avatar` adapter serves as the permanent test implementation of the avatar capability, generating a deterministic talking-head video stream synced with narration audio. Use this adapter across development, testing, and baseline production workflows until an owner-approved avatar engine is integrated.
+
+
 - **Capability**: avatar
 - **Version**: 1.0.0
 - **Deterministic**: True

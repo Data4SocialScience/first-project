@@ -1,0 +1,52 @@
+# ==============================================================================
+# Dockerfile.pod — Reference Container for Rented GPU Pods (RunPod, Vast.ai, Lambda)
+#
+# STATUS: UNTESTED_LOCALLY
+#
+# Reason: The development environment is a Windows host without Docker or a container
+# runtime. This Dockerfile specifies the production Linux container image for rented
+# NVIDIA GPU pods.
+#
+# What remains unproven:
+# 1. Exact NVIDIA CUDA runtime driver compatibility across different rented pod providers.
+# 2. PyTorch CUDA memory allocation on specific hardware (e.g. RTX 4090 vs A100/H100).
+# 3. Network ingress/proxy port binding on specific pod provider templates.
+# ==============================================================================
+
+FROM nvidia/cuda:12.4.1-runtime-ubuntu22.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PORT=8000
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3.12 \
+    python3.12-venv \
+    python3-pip \
+    ffmpeg \
+    curl \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Install Python inference service dependencies
+RUN python3.12 -m pip install --no-cache-dir --upgrade pip && \
+    python3.12 -m pip install --no-cache-dir \
+    fastapi>=0.110.0 \
+    uvicorn>=0.29.0 \
+    pydantic>=2.7.0 \
+    httpx>=0.27.0
+
+# Copy service code
+COPY src/vp/remote_gpu /app/vp/remote_gpu
+COPY src/vp/remote_gpu/packaging/startup.sh /app/startup.sh
+RUN chmod +x /app/startup.sh
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD curl -f http://localhost:8000/health || exit 1
+
+ENTRYPOINT ["/app/startup.sh"]

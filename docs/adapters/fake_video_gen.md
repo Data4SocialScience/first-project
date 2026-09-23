@@ -1,5 +1,8 @@
 # Adapter: fake_video_gen
 
+The `fake_video_gen` adapter simulates AI video generation by returning deterministic local fixture video clips. Use this adapter in offline testing to exercise generative video stages without external cost or latency.
+
+
 - **Capability**: video_generation
 - **Version**: 1.0.0
 - **Deterministic**: True

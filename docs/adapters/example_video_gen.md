@@ -1,5 +1,8 @@
 # Adapter: example_video_gen
 
+The `example_video_gen` adapter manages asynchronous generation of AI video cutaways via remote provider APIs (such as Runway or Luma), handling job submission, status polling, and artifact retrieval. Use this external adapter to produce custom AI-generated b-roll scenes when live generative video is requested.
+
+
 - **Capability**: video_generation
 - **Version**: 0.1.0
 - **Deterministic**: False

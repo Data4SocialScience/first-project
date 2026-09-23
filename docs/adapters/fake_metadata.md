@@ -1,5 +1,8 @@
 # Adapter: fake_metadata
 
+The `fake_metadata` adapter produces YouTube-ready titles, descriptions, keyword tags, and video chapter markers from normalized script content. Use this adapter to prepare publication metadata in offline environments.
+
+
 - **Capability**: metadata_thumbnail
 - **Version**: 1.0.0
 - **Deterministic**: True

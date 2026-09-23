@@ -1,5 +1,62 @@
 # WORKLOG.md — dated work journal
 
+## 2026-09-24 — M5 avatar integration boundary, remote-GPU protocol, and isolation benchmark
+
+**What was done**
+
+1. **Corrections from M4 Review**:
+   - Fixed network policy wording: corrected `VP_NETWORK_POLICY` references across `AGENTS.md`, `WORKLOG.md`, and docs to state that the code default is `"deny"` (not `"deny_all"`).
+   - Added customized introductory prose paragraphs to all 33 adapter docs in `docs/adapters/` explaining what each adapter does, its underlying technology, and when to select it.
+
+2. **M4.5 Pre-Flight Formal Deliverables**:
+   - *Official Urdu Citation & Model Selection*: Confirmed from official ElevenLabs documentation that `eleven_multilingual_v2` only supports 29 languages and does NOT support Urdu. The pipeline will strictly use `eleven_v3`, which officially supports 74+ languages including Urdu (`ur`). Pricing for `eleven_v3` is standard rate (1 credit per character = $0.00030/char under $0.30/1K rate). The `with-timestamps` endpoint is GA through the API and returns character-level start and end times in the `alignment` object. Documented in `docs/BENCHMARKING.md` that word grouping by whitespace is marked `UNVERIFIED (Urdu whitespace tokenization)` until a real audio sample is generated and inspected, which will be an explicit manual check in Step 1.
+   - *Provider Subscriptions vs. Monthly Commitments*: Documented the minimum monthly commitments:
+     - OpenAI: Pure Pay-As-You-Go ($0/mo commitment; usage billing).
+     - Runway: Paid plan commitment required for API ($15/mo Standard plan minimum; $0.05/credit, Gen-3 Alpha Turbo is 5 credits/sec = $0.25/5s clip).
+     - ElevenLabs: Paid tier required for commercial usage ($5/mo Starter tier minimum; 30,000 characters included, additional at $0.30/1K).
+     - Pexels / Pixabay: Pure free API ($0/mo commitment; zero cost).
+     - Total upfront out-of-pocket activation cost across all providers: ~$20–$21 USD/month.
+   - *Environment Variables & Account Tiers*:
+     - `OPENAI_API_KEY`: Tier 1 (pay-as-you-go).
+     - `ELEVENLABS_API_KEY`: Starter tier minimum ($5/mo).
+     - `RUNWAY_API_KEY`: Standard tier minimum ($15/mo).
+     - `PEXELS_API_KEY`: Free developer account ($0).
+     - Missing key behavior: fail-closed immediately with `POLICY_BLOCKED` prior to attempting any network call.
+   - *Remote-GPU Client & Network Boundary*:
+     - `RemoteGPUClient` strictly routes outbound calls through `src/vp/providers/http.py:ProviderHTTPClient`.
+     - Inherits host allowlisting, TLS requirement, non-forwarding redirect validation, header credential redaction, run-approval token verification, and loopback SSRF prohibition.
+     - Added unit test `test_remote_gpu_blocked_by_default_deny` proving remote-GPU calls are blocked under the default `"deny"` policy.
+   - *Pod Container Packaging & Local Untested Notice*:
+     - Packaged reference FastAPI pod service (`src/vp/remote_gpu/service.py`) supporting bearer token auth, pinned model revisions (`open-footage-v1`, `avatar-test-v1`), GPU-seconds reporting, and ephemeral cleanup (`DELETE /jobs/{id}`).
+     - Marked `src/vp/remote_gpu/packaging/Dockerfile.pod` and `startup.sh` as `UNTESTED_LOCALLY` because the Windows host environment has no Docker daemon. Explicitly documented that exact CUDA driver runtime bindings, GPU memory pinning, and Linux multi-worker process manager behavior remain unproven locally until deployed to a remote Linux GPU host.
+   - *Docs Updated for Remote-GPU*:
+     - `docs/SECURITY.md` Section 5: remote-GPU authentication via bearer token, strictly outbound architecture, ephemeral retention, and fail-closed timeout escalation.
+     - `docs/OPERATIONS.md` Section 5: pod deployment lifecycle, health probes, GPU-seconds accounting, and failure remediation.
+   - *Benchmark Path Clarification*:
+     - Delivered runnable isolation-mode avatar comparison benchmark (`src/vp/benchmark/avatar.py` via `vp bench avatar`), evaluating candidate avatar adapters against frozen narration and timing maps across 20s, 40s, 60s takes in 16:9 and 9:16 aspect ratios.
+     - Recorded clearly in `STATUS.md` that full multi-model blind review and quality evaluation harness is deferred to M6.
+   - *Tagging and Dry-Run Acceptance*:
+     - `MockExternalAvatarAdapter` registered via entry points (`pyproject.toml`); verified pluggable by configuration alone without touching timeline code.
+     - Verified continuity groups are enforced (empty continuity group fails closed with `INTEGRITY_FAILED`).
+     - Verified that mock avatar output renders inside a complete video using `Timeline` and `FFmpegRenderer` (`test_mock_avatar_renders_in_full_video`).
+     - Executed mock dry run (`vp demo dry-run-m45`) exercising the run-approval token path end to end in mock mode (refusal when absent, successful verification when present), printing per-provider totals for Step 1 (2.5m, $0.96 est / $5 hard cap) and Step 2 (8m, $2.57 est / $12 hard cap), and saving `artifacts/m45_dry_run_report.json`.
+
+**Commands/checks run**
+
+- `uv run pytest --junitxml=artifacts/pytest_report.xml` → 132 passed / 0 failed in 45.36s
+- `uv run ruff check .` → All checks passed!
+- `uv run ruff format --check .` → 140 files already formatted!
+- `uv run mypy src` → Success: no issues found in 65 source files!
+- `uv run alembic upgrade head` → SQLiteImpl clean upgrade to head!
+- `uv run vp bench avatar` → Isolation-mode benchmark passed across all 12 combinations!
+- `uv run vp demo dry-run-m45` → Passed end to end; report saved to `artifacts/m45_dry_run_report.json`!
+
+**Results / honest limitations**
+
+- All 132 tests passing cleanly; code formatting and type checks 100% clean.
+- Pod container files remain `UNTESTED_LOCALLY` due to no Docker on Windows host.
+- Zero paid calls made. All provider calls remain offline/mocked until owner replies "approved" to M4.5 pre-flight answers.
+
 ## 2026-09-23 — M4 external content-provider adapters, documentation debt clearance, tag hygiene & M4.5 gate preparation
 
 **What was done**
@@ -29,7 +86,7 @@
   - `artifacts/review/golden_edit_9x16_vertical.mp4` (540×960, 10.00s, 30fps)
 - Executed Owner Decision 9 (M4 adapter registration & boundary):
   - Registered 4 external adapters (`example_llm_research`, `example_elevenlabs_voice`, `example_stock_provider`, `example_video_gen`) in `pyproject.toml` under `[project.entry-points."vp.adapters"]`. Registry loads 33 adapters.
-  - Live calls disabled by default (`VP_NETWORK_POLICY=deny_all`).
+  - Live calls disabled by default (`VP_NETWORK_POLICY=deny`).
   - Mock server provides zero-cost contract testing for OpenAI, ElevenLabs, stock, and video generation APIs.
   - Spend ledger reconciliation flows tested against remote provider request IDs.
 - Executed Owner Decision 10 (M4.5 owner gate preparation): formulated per-provider cost model, proposed hard spend cap, and call itinerary for an 8-minute video, standing by for owner approval before any paid calls are made.

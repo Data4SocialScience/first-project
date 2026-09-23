@@ -1,5 +1,8 @@
 # Adapter: example_stock_provider
 
+The `example_stock_provider` adapter interfaces with remote commercial stock video libraries to search, preview, and download licensed B-roll footage with verifiable provenance and license attribution. Use this external adapter when populating visual scenes with live stock assets under an active network policy.
+
+
 - **Capability**: stock_broll
 - **Version**: 0.1.0
 - **Deterministic**: False

@@ -1,5 +1,8 @@
 # Adapter: fake_edit_planner
 
+The `fake_edit_planner` adapter applies style profile parameters (such as fast explainer or calm documentary) to generate a structured cut plan from a narration script. Use this adapter in offline execution to organize scenes, transition timings, and overlay placements.
+
+
 - **Capability**: edit_planning
 - **Version**: 1.0.0
 - **Deterministic**: True

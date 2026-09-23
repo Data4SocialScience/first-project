@@ -1,5 +1,8 @@
 # Adapter: fake_animatic
 
+The `fake_animatic` adapter generates low-resolution rough-cut animatics from planned shot lists, allowing editors and stakeholders to preview pacing and scene flow before heavy rendering. Use this adapter in offline and rapid-prototyping environments.
+
+
 - **Capability**: planning_preview
 - **Version**: 1.0.0
 - **Deterministic**: True

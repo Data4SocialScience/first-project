@@ -1,5 +1,8 @@
 # Adapter: edit_qc_checker
 
+The `edit_qc_checker` adapter inspects compiled timelines against strict editorial quality rules, detecting unwanted black gaps across base and transition tracks, excessive B-roll reuse, pacing irregularities, and anchor insert coverage violations. Use this adapter to validate timeline assembly prior to media rendering.
+
+
 - **Capability**: edit_qc
 - **Version**: 1.0.0
 - **Deterministic**: True

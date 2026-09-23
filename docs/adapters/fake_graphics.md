@@ -1,5 +1,8 @@
 # Adapter: fake_graphics
 
+The `fake_graphics` adapter creates synthetic graphical overlays, lower-thirds, and title cards formatted as transparent media layers. Use this adapter during offline rendering when text and graphic callouts are required.
+
+
 - **Capability**: graphics
 - **Version**: 1.0.0
 - **Deterministic**: True

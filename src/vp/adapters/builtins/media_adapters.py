@@ -173,6 +173,7 @@ class PlaceholderAvatar:
             version=self.version,
             artifacts=[art],
             extra={
+                "video": art,
                 "native_width": 640,
                 "native_height": 360,
                 "native_fps": 30.0,

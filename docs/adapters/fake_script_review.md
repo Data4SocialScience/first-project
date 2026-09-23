@@ -1,5 +1,8 @@
 # Adapter: fake_script_review
 
+The `fake_script_review` adapter evaluates draft scripts against readability, pacing, and tone metrics, outputting suggested refinements. Use this adapter to simulate editorial script polishing in offline runs.
+
+
 - **Capability**: script_review
 - **Version**: 1.0.0
 - **Deterministic**: True

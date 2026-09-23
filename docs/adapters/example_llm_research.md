@@ -1,5 +1,8 @@
 # Adapter: example_llm_research
 
+The `example_llm_research` adapter connects to OpenAI-compatible chat completion APIs to conduct web-grounded research, extract factual claims, and compile structured evidence dossiers from topic briefs. Use this external adapter for live, automated research phases when external network access is permitted.
+
+
 - **Capability**: research
 - **Version**: 0.1.0
 - **Deterministic**: False

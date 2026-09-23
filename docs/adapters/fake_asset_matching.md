@@ -1,5 +1,8 @@
 # Adapter: fake_asset_matching
 
+The `fake_asset_matching` adapter matches narration script segments to available b-roll clips and owner media assets based on semantic keyword scoring. Use this adapter during offline planning stages to assign visual candidates to script scenes.
+
+
 - **Capability**: asset_matching
 - **Version**: 1.0.0
 - **Deterministic**: True

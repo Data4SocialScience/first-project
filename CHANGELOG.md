@@ -4,6 +4,36 @@ All notable changes to this project are documented here.
 Format follows Keep a Changelog; versioning is milestone-based
 (`m0`, `m1`, … tags; dates in ISO-8601).
 
+## [0.6.0] — 2026-09-24 — M5: avatar boundary, remote-GPU protocol, and isolation benchmark
+
+### Added
+
+- Avatar capability boundary & integration templates:
+  - `AvatarAdapterTemplate` (`src/vp/adapters/avatar_template.py`) defining external and remote-GPU adapter authoring standards.
+  - `MockExternalAvatarAdapter` registered via entry points (`pyproject.toml`); plugs in by configuration alone without touching timeline code.
+  - Enforced continuity groups: ensures character styles remain unmixed and fallbacks apply at group level (§5.6).
+  - Avatar rendering inside complete video: verified integration with `Timeline` and `FFmpegRenderer`.
+  - Placeholder avatar preserved as permanent, deterministic test fixture.
+- Outbound remote-GPU protocol (`src/vp/remote_gpu/`):
+  - `RemoteGPUClient` strictly routed through `ProviderHTTPClient` (inheriting host allowlist, TLS, redirect checks, header redaction, run-approval token gate, and loopback SSRF defense).
+  - Reference pod-side inference service (`src/vp/remote_gpu/service.py`) with token verification, pinned model revisions (`open-footage-v1`, `avatar-test-v1`), GPU-seconds tracking, and ephemeral cleanup (`DELETE /jobs/{id}`).
+  - Pod container files (`Dockerfile.pod`, `startup.sh`) marked `UNTESTED_LOCALLY` (Windows host has no Docker).
+- Isolation-mode avatar comparison benchmark:
+  - `src/vp/benchmark/avatar.py` runnable via `vp bench avatar`.
+  - Evaluates candidate avatar adapters against frozen narration and word-timing inputs across 20s, 40s, 60s takes in 16:9 and 9:16 aspect ratios.
+  - Multi-model blind review and quality harness recorded as deferred to M6 in `STATUS.md`.
+- M4.5 dry-run demonstration & verification:
+  - `vp demo dry-run-m45` exercising run-approval gate refusal (when token absent) and verification (when present), printing per-provider cost breakdowns for Step 1 (2.5m, $0.96 est) and Step 2 (8m, $2.57 est).
+- Updated security and operational documentation:
+  - `docs/SECURITY.md` Section 5: remote-GPU boundary, token authentication, ephemeral retention, fail-closed defaults.
+  - `docs/OPERATIONS.md` Section 5: pod deployment, health checks, autoscaling, log aggregation, cleanup failure escalation.
+  - `docs/BENCHMARKING.md` Section 4: verified provider commitments, pure PAYG vs monthly plans, exact env vars, and official model citations for ElevenLabs v3 Urdu support.
+  - Introductory prose paragraphs added to all 33 adapter docs in `docs/adapters/`.
+
+### Checks
+
+- 132 passed / 0 failed (`uv run pytest`); `ruff check` clean; `ruff format --check` clean; `mypy src` clean; `alembic upgrade head` verified.
+
 ## [0.5.0] — 2026-09-23 — M4: external content-provider adapters (disabled by default)
 
 ### Added

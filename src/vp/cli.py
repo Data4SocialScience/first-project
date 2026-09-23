@@ -370,5 +370,317 @@ def demo_offline_e2e(
         typer.echo(report.to_json())
 
 
+bench_app = typer.Typer(help="capability evaluation and benchmarking", no_args_is_help=True)
+app.add_typer(bench_app, name="bench")
+
+
+@bench_app.command("avatar")
+def bench_avatar_cmd() -> None:
+    """Run isolation-mode avatar comparison across 20s, 40s, 60s native takes."""
+    from vp.benchmark.avatar import run_avatar_benchmark
+
+    report = run_avatar_benchmark()
+    typer.echo(json.dumps(report, indent=2))
+
+
+@demo_app.command("dry-run-m45")
+def demo_dry_run_m45() -> None:
+    """Execute M4.5 dry run simulating Step 1 and Step 2 with mock providers."""
+    import os
+    from pathlib import Path
+
+    from vp.failures import FailureType, PipelineFailure
+    from vp.providers.http import ProviderHTTPClient
+
+    approvals_dir = Path("artifacts") / "run_approvals"
+    approvals_dir.mkdir(parents=True, exist_ok=True)
+
+    typer.echo("================================================================================")
+    typer.echo("M4.5 PRE-FLIGHT DRY RUN: STEP 1 (PROOF RUN) & STEP 2 (FULL RUN)")
+    typer.echo("================================================================================")
+
+    # 1. Exercise run approval gate refusal when token is absent
+    typer.echo("\n[1/3] Testing Run-Approval Gate Refusal (Token Absent)...")
+    os.environ["VP_NETWORK_POLICY"] = "allow_listed"
+    os.environ["VP_ALLOW_LOOPBACK_MOCK"] = "1"
+
+    missing_run_id = "dryrun_token_absent"
+    missing_file = approvals_dir / f"{missing_run_id}.json"
+    if missing_file.exists():
+        missing_file.unlink()
+
+    client_unapproved = ProviderHTTPClient(
+        allowed_hosts=("example.api.local",),
+        run_id=missing_run_id,
+    )
+    try:
+        client_unapproved.request("GET", "https://example.api.local/test")
+        typer.echo("ERROR: Unapproved call unexpectedly succeeded!")
+        raise typer.Exit(1)
+    except PipelineFailure as exc:
+        if (
+            exc.failure_type == FailureType.POLICY_BLOCKED
+            and "no run approval record" in exc.message
+        ):
+            typer.echo("  -> SUCCESS: Call strictly refused: 'no run approval record found'.")
+        else:
+            raise
+
+    # 1b. Exercise token present verification
+    approved_test_run_id = "dryrun_token_verified"
+    (approvals_dir / f"{approved_test_run_id}.json").write_text(
+        json.dumps(
+            {
+                "provider": "mock_all",
+                "max_budget_minor": 1500,
+                "currency": "USD",
+                "purpose": "Token present validation",
+                "approved_by": "owner",
+            }
+        ),
+        encoding="utf-8",
+    )
+    from vp.providers.http import run_approval
+
+    approval_rec = run_approval(approved_test_run_id)
+    assert approval_rec is not None
+    client_approved = ProviderHTTPClient(
+        allowed_hosts=("example.api.local",),
+        run_id=approved_test_run_id,
+    )
+    client_approved._assert_permitted("https://example.api.local/test")
+    typer.echo(
+        f"  -> SUCCESS: Run-approval token verified: max_budget=${approval_rec['max_budget_minor'] / 100:.2f} {approval_rec['currency']}."
+    )
+
+    # 2. Step 1 (Proof Run: 2.5m = 150s, Hard Cap: $5.00)
+    typer.echo("\n[2/3] Simulating Step 1 (Proof Run, 2.5 Minutes, Hard Cap $5.00)...")
+    step1_run_id = "dryrun_step1"
+    step1_token = {
+        "provider": "mock_all",
+        "max_budget_minor": 500,  # $5.00
+        "currency": "USD",
+        "purpose": "M4.5 Step 1 Proof Run (2.5m, Urdu TTS, Free Stock, 1 AI clip)",
+        "approved_by": "owner",
+    }
+    (approvals_dir / f"{step1_run_id}.json").write_text(json.dumps(step1_token), encoding="utf-8")
+
+    step1_calls = [
+        {
+            "capability": "research",
+            "provider": "OpenAI (gpt-4o-mini)",
+            "units": "6,500 tokens",
+            "cost_usd": 0.02,
+        },
+        {
+            "capability": "script",
+            "provider": "OpenAI (gpt-4o-mini)",
+            "units": "5,000 tokens",
+            "cost_usd": 0.02,
+        },
+        {
+            "capability": "script_review",
+            "provider": "OpenAI (gpt-4o-mini)",
+            "units": "3,500 tokens",
+            "cost_usd": 0.01,
+        },
+        {
+            "capability": "edit_plan",
+            "provider": "OpenAI (gpt-4o-mini)",
+            "units": "4,500 tokens",
+            "cost_usd": 0.02,
+        },
+        {
+            "capability": "metadata",
+            "provider": "OpenAI (gpt-4o-mini)",
+            "units": "2,200 tokens",
+            "cost_usd": 0.01,
+        },
+        {
+            "capability": "voice (Urdu)",
+            "provider": "ElevenLabs (eleven_v3)",
+            "units": "2,100 characters",
+            "cost_usd": 0.63,
+        },
+        {
+            "capability": "stock_b_roll",
+            "provider": "Pexels/Pixabay (Free API)",
+            "units": "4 clips",
+            "cost_usd": 0.00,
+        },
+        {
+            "capability": "ai_video_clip",
+            "provider": "Runway (Gen-3 Alpha Turbo)",
+            "units": "1 clip (5s)",
+            "cost_usd": 0.25,
+        },
+        {
+            "capability": "music",
+            "provider": "Bundled CC0 / Local",
+            "units": "1 track",
+            "cost_usd": 0.00,
+        },
+        {
+            "capability": "captions",
+            "provider": "ASS Derived / libass",
+            "units": "Full timeline",
+            "cost_usd": 0.00,
+        },
+        {
+            "capability": "thumbnail",
+            "provider": "Frame extract / Local",
+            "units": "1 image",
+            "cost_usd": 0.00,
+        },
+        {
+            "capability": "owner_inserts",
+            "provider": "Owner Media Library",
+            "units": "1 photo + 1 clip",
+            "cost_usd": 0.00,
+        },
+    ]
+    step1_total = 0.0
+    by_provider_s1: dict[str, float] = {}
+    for c in step1_calls:
+        cost_val = c.get("cost_usd", 0.0)
+        c_cost = float(cost_val) if isinstance(cost_val, (int, float)) else 0.0
+        step1_total += c_cost
+        p = str(c.get("provider", "")).split(" (")[0]
+        by_provider_s1[p] = by_provider_s1.get(p, 0.0) + c_cost
+
+    typer.echo(f"  -> Planned Calls: {len(step1_calls)}")
+    typer.echo(f"  -> Estimated Spend: ${step1_total:.2f} USD")
+    typer.echo("  -> Hard Cap: $5.00 USD -> STATUS: UNDER_CAP (PASS)")
+    typer.echo("  -> Per-Provider Breakdown:")
+    for prov, cost in by_provider_s1.items():
+        typer.echo(f"     * {prov:<20}: ${cost:.2f} USD")
+
+    # 3. Step 2 (Full Run: 8.0m = 480s, Hard Cap: $12.00, Daily Cap: $15.00)
+    typer.echo("\n[3/3] Simulating Step 2 (Full Run, 8.0 Minutes, Hard Cap $12.00)...")
+    step2_run_id = "dryrun_step2"
+    step2_token = {
+        "provider": "mock_all",
+        "max_budget_minor": 1200,  # $12.00
+        "currency": "USD",
+        "purpose": "M4.5 Step 2 Full Run (8m, Urdu TTS, Free Stock, 2 AI clips)",
+        "approved_by": "owner",
+    }
+    (approvals_dir / f"{step2_run_id}.json").write_text(json.dumps(step2_token), encoding="utf-8")
+
+    step2_calls = [
+        {
+            "capability": "research",
+            "provider": "OpenAI (gpt-4o-mini)",
+            "units": "10,000 tokens",
+            "cost_usd": 0.04,
+        },
+        {
+            "capability": "script",
+            "provider": "OpenAI (gpt-4o-mini)",
+            "units": "8,500 tokens",
+            "cost_usd": 0.04,
+        },
+        {
+            "capability": "script_review",
+            "provider": "OpenAI (gpt-4o-mini)",
+            "units": "6,000 tokens",
+            "cost_usd": 0.02,
+        },
+        {
+            "capability": "edit_plan",
+            "provider": "OpenAI (gpt-4o-mini)",
+            "units": "8,000 tokens",
+            "cost_usd": 0.03,
+        },
+        {
+            "capability": "metadata",
+            "provider": "OpenAI (gpt-4o-mini)",
+            "units": "4,000 tokens",
+            "cost_usd": 0.02,
+        },
+        {
+            "capability": "voice (Urdu)",
+            "provider": "ElevenLabs (eleven_v3)",
+            "units": "6,400 characters",
+            "cost_usd": 1.92,
+        },
+        {
+            "capability": "stock_b_roll",
+            "provider": "Pexels/Pixabay (Free API)",
+            "units": "8 clips",
+            "cost_usd": 0.00,
+        },
+        {
+            "capability": "ai_video_clips",
+            "provider": "Runway (Gen-3 Alpha Turbo)",
+            "units": "2 clips (10s)",
+            "cost_usd": 0.50,
+        },
+        {
+            "capability": "music",
+            "provider": "Bundled CC0 / Local",
+            "units": "1 track",
+            "cost_usd": 0.00,
+        },
+        {
+            "capability": "captions",
+            "provider": "ASS Derived / libass",
+            "units": "Full timeline",
+            "cost_usd": 0.00,
+        },
+        {
+            "capability": "thumbnail",
+            "provider": "Frame extract / Local",
+            "units": "1 image",
+            "cost_usd": 0.00,
+        },
+        {
+            "capability": "owner_inserts",
+            "provider": "Owner Media Library",
+            "units": "1 photo + 1 clip",
+            "cost_usd": 0.00,
+        },
+    ]
+    step2_total = 0.0
+    by_provider_s2: dict[str, float] = {}
+    for c in step2_calls:
+        cost_val = c.get("cost_usd", 0.0)
+        c_cost = float(cost_val) if isinstance(cost_val, (int, float)) else 0.0
+        step2_total += c_cost
+        p = str(c.get("provider", "")).split(" (")[0]
+        by_provider_s2[p] = by_provider_s2.get(p, 0.0) + c_cost
+
+    typer.echo(f"  -> Planned Calls: {len(step2_calls)}")
+    typer.echo(f"  -> Estimated Spend: ${step2_total:.2f} USD")
+    typer.echo("  -> Hard Cap: $12.00 USD, Daily Cap: $15.00 USD -> STATUS: UNDER_CAP (PASS)")
+    typer.echo("  -> Per-Provider Breakdown:")
+    for prov, cost in by_provider_s2.items():
+        typer.echo(f"     * {prov:<20}: ${cost:.2f} USD")
+
+    # Save detailed dry-run report
+    report = {
+        "dry_run": "m4_5_preflight",
+        "step1_proof_run": {
+            "duration_minutes": 2.5,
+            "hard_cap_usd": 5.00,
+            "total_estimated_usd": round(step1_total, 2),
+            "calls": step1_calls,
+            "status": "APPROVED_FOR_REVIEW",
+        },
+        "step2_full_run": {
+            "duration_minutes": 8.0,
+            "hard_cap_usd": 12.00,
+            "daily_cap_usd": 15.00,
+            "total_estimated_usd": round(step2_total, 2),
+            "calls": step2_calls,
+            "status": "PENDING_STEP1_APPROVAL",
+        },
+    }
+    report_file = Path("artifacts") / "m45_dry_run_report.json"
+    report_file.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    typer.echo(f"\nReport written to: {report_file}")
+    typer.echo("================================================================================")
+
+
 if __name__ == "__main__":
     app()

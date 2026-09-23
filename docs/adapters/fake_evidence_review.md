@@ -1,5 +1,8 @@
 # Adapter: fake_evidence_review
 
+The `fake_evidence_review` adapter reviews research claims against verification rules, ensuring that generated narrative points adhere to factual grounding criteria. Use this adapter during content review stages in offline profiles.
+
+
 - **Capability**: evidence_review
 - **Version**: 1.0.0
 - **Deterministic**: True

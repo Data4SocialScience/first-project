@@ -1,5 +1,8 @@
 # Adapter: fake_sfx
 
+The `fake_sfx` adapter places audio sound effects (such as whooshes, risers, and impact hits) at key timeline transition points. Use this adapter during offline sound design sweetening.
+
+
 - **Capability**: sfx
 - **Version**: 1.0.0
 - **Deterministic**: True

@@ -1,5 +1,8 @@
 # Adapter: example_elevenlabs_voice
 
+The `example_elevenlabs_voice` adapter connects to ElevenLabs-compatible speech synthesis HTTP endpoints, generating voiceover audio while capturing character-level timing metadata for subtitle synchronization and lip-sync alignment. Use this external adapter when live AI narration is explicitly enabled by network policy and approved budget.
+
+
 - **Capability**: voice
 - **Version**: 0.1.0
 - **Deterministic**: False

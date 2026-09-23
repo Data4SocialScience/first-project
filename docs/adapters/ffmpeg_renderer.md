@@ -1,5 +1,8 @@
 # Adapter: ffmpeg_renderer
 
+The `ffmpeg_renderer` adapter is the core production rendering engine, constructing and executing comprehensive FFmpeg filtergraphs for multi-track cuts, grouped xfades, picture-in-picture, blur-fill, ASS karaoke captions, and EBU R128 audio normalization. Use this adapter for all final proxy and master video renders.
+
+
 - **Capability**: rendering
 - **Version**: 1.0.0
 - **Deterministic**: True

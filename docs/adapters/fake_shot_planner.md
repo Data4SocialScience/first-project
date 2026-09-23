@@ -1,5 +1,8 @@
 # Adapter: fake_shot_planner
 
+The `fake_shot_planner` adapter breaks down narration scripts into individual shot sequences with assigned camera angles and visual intent descriptions. Use this adapter during shot layout planning in offline workflows.
+
+
 - **Capability**: shot_planning
 - **Version**: 1.0.0
 - **Deterministic**: True

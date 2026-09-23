@@ -1,5 +1,8 @@
 # Adapter: fake_research
 
+The `fake_research` adapter generates synthetic research dossiers and citation lists from local deterministic fixtures. Use this adapter for repeatable offline research workflows without network dependencies.
+
+
 - **Capability**: research
 - **Version**: 1.0.0
 - **Deterministic**: True

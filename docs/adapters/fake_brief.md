@@ -1,5 +1,8 @@
 # Adapter: fake_brief
 
+The `fake_brief` adapter normalizes user prompts and production instructions into validated, schema-compliant brief contracts. Use this adapter at the start of any pipeline run to establish frozen brief parameters.
+
+
 - **Capability**: brief_normalization
 - **Version**: 1.0.0
 - **Deterministic**: True

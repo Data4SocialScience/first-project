@@ -63,3 +63,23 @@ All outbound provider calls must execute through `vp.providers.http.ProviderHTTP
 - **Secret References Only**: Profiles and database rows store secret references (such as `VP_SECRET_ELEVENLABS_API_KEY`), never actual token strings.
 - **Git Safety**: Defensive `.gitignore` prevents staging `.env`, keys, certificates, credentials, database files, and generated media.
 - **Automated Verification**: `tests/test_no_secrets.py` scans tracked repository files to verify no API tokens, private keys, or passwords exist in the tree.
+
+---
+
+## 5. Remote-GPU Inference Boundary Security
+
+Per brief §5.3, remote GPU execution uses an outbound-only HTTPS model from the local worker to an authenticated pod service:
+
+1. **Outbound-Only Route**: The local development machine exposes zero inbound network ports.
+2. **Central HTTP Boundary Integration**: Remote-GPU calls are issued strictly through `vp.providers.http.ProviderHTTPClient`. They inherit host allowlisting, TLS enforcement, payload limits, credential redaction, loopback SSRF protection, and run-approval token verification. Direct or unmanaged `httpx` or `requests` usage is forbidden.
+3. **Authentication & Token Handling**: The pod service requires a Bearer token (`Authorization: Bearer <VP_REMOTE_GPU_TOKEN>`). Secret headers are redacted in all logs and execution records.
+4. **Data Egress**:
+   - Only minimum required assets leave the machine: prompt text, driving audio/reference frame bytes, and model revision IDs.
+   - Internal database rows, local credentials, and unrelated owner media never leave the host.
+5. **Ephemeral Pod Storage & Deletion**:
+   - The reference pod service stores inputs and outputs in ephemeral storage (`/tmp/vp_pod_jobs/`).
+   - All input files and output artifacts are immediately and permanently deleted upon successful artifact fetch completion.
+6. **Failure & Cancellation**:
+   - The client supports active job cancellation via `POST /jobs/{id}/cancel`.
+   - On network drop or timeout, the job enters `UNKNOWN_OUTCOME` and triggers reconciliation against the remote job ID before retrying. Blind retries are blocked.
+

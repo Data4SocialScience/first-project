@@ -1,5 +1,8 @@
 # Adapter: dry_run_publisher
 
+The `dry_run_publisher` adapter simulates platform delivery (such as YouTube uploads) by generating auditable publish intent records without making live network connections. Use this adapter during offline execution, continuous integration, and test workflows where external publishing must be structurally prevented.
+
+
 - **Capability**: publishing
 - **Version**: 1.0.0
 - **Deterministic**: True

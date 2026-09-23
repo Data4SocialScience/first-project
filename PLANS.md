@@ -19,19 +19,18 @@ exact actions. Updated in the same commit as behaviour changes.
   (immutable versions + invalidation), OTIO export/import with
   unsupported_features.json (library-level; Resolve verification pending),
   structured logs + ops summary. 110 tests green.
-- M4 done: external content-provider adapters registered via entry-points;
+- M4 done (tag `m4`): external content-provider adapters registered via entry-points;
   hardened HTTP boundary with strict SSRF defense (loopback blocked without test flag);
-  mock-server test suite (121 tests pass); reconciliation flows against
-  provider request IDs; review media exported to artifacts/review/;
-  complete Section 8 documentation suite written and formatted.
-- **M4.5 owner gate report prepared** (WORKLOG); awaiting owner budget
-  approval before initiating any paid calls.
+  mock-server test suite; reconciliation flows against provider request IDs;
+  review media exported; Section 8 documentation suite.
+- M5 done (tag `m5`): Avatar capability boundary (`AvatarAdapterTemplate`, `MockExternalAvatarAdapter` pluggable by configuration alone), outbound remote-GPU protocol (`RemoteGPUClient`, reference pod service with pinned revisions and ephemeral cleanup; container packaging marked `UNTESTED_LOCALLY`), runnable isolation-mode avatar comparison benchmark (`vp bench avatar`), docs updated (`SECURITY.md`, `OPERATIONS.md`, `BENCHMARKING.md`). 132 tests green.
+- **M4.5 owner gate prepared**: awaiting owner budget approval ("approved") before any paid external calls run.
 
 ## Milestone order (from build brief §9)
 
-M0 ✓ → M1 ✓ → M2 ✓ → M3 ✓ → M4 ✓ →
+M0 ✓ → M1 ✓ → M2 ✓ → M3 ✓ → M4 ✓ → M5 ✓ (offline/mock) →
 **M4.5 first real video (owner gate: needs owner-approved budget; no paid calls without it)** →
-M5 avatar boundary + remote-GPU protocol → M6 delivery, rights, deletion, hardening.
+M6 delivery, rights, deletion, hardening.
 
 ## Decisions so far
 

@@ -1,5 +1,8 @@
 # Adapter: fake_owner_media_analysis
 
+The `fake_owner_media_analysis` adapter inspects imported owner photos and video clips to extract dimensions, aspect ratios, and facial anchor coordinates without sending data to external APIs. Use this adapter to catalog owner media during asset ingestion.
+
+
 - **Capability**: owner_media_analysis
 - **Version**: 1.0.0
 - **Deterministic**: True

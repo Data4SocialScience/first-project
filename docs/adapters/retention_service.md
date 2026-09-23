@@ -1,5 +1,8 @@
 # Adapter: retention_service
 
+The `retention_service` adapter calculates retention deadlines and executes policy-compliant deletion traversals across artifact storage. Use this adapter to enforce data retention policies and clean up transient media assets.
+
+
 - **Capability**: retention
 - **Version**: 1.0.0
 - **Deterministic**: True

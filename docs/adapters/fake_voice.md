@@ -1,5 +1,8 @@
 # Adapter: fake_voice
 
+The `fake_voice` adapter synthesizes local audio waveforms and produces synthetic word timing alignments for narration text. Use this adapter for offline audio testing and automated CI test suites.
+
+
 - **Capability**: voice
 - **Version**: 1.0.0
 - **Deterministic**: True

@@ -1,5 +1,8 @@
 # Adapter: fake_reframing
 
+The `fake_reframing` adapter computes dynamic cropping, zoom, and blur-fill coordinates to transform 16:9 master compositions into 9:16 vertical video variants. Use this adapter when generating short-form vertical derivatives.
+
+
 - **Capability**: reframing
 - **Version**: 1.0.0
 - **Deterministic**: True

@@ -6,7 +6,7 @@ adapters only) · `BENCH_ONLY` (evaluation harness, cannot publish) ·
 `BROKEN` · `NOT_STARTED`.
 
 Nothing in this repo is claimed done unless it is implemented, tested and the
-tests pass. Last updated: M4.
+tests pass. Last updated: M5.
 
 | Capability | Status | Notes |
 |---|---|---|
@@ -34,11 +34,11 @@ tests pass. Last updated: M4.
 | Technical/edit/policy QC | REAL | ffprobe + black/freeze/silence/ebur128; gap-union/reuse/pacing/insert rules (transition-aware); fail-closed rights (publishing_blocked=true on fixtures — correct) |
 | External LLM/TTS/stock/footage adapters | REAL (disabled by policy) | M4: external adapters registered via entry-points; hardened HTTP boundary with strict SSRF defense (loopback blocked without test flag); mock-server integration tests green; reconciliation against provider request IDs |
 | First real video (M4.5) | BLOCKED | Owner budget approval required; zero paid calls until then |
-| Remote-GPU protocol + reference service | NOT_STARTED | M5 |
-| Avatar adapter template + integration path | NOT_STARTED | M5 (placeholder avatar is permanent, contract-tested) |
+| Remote-GPU protocol + reference service | REAL (UNTESTED_LOCALLY: container packaging) | M5: outbound-only HTTP client via ProviderHTTPClient, bearer token auth, ephemeral GPU storage, immediate deletion; Dockerfile.pod/startup.sh marked UNTESTED_LOCALLY (no Docker on host) |
+| Avatar adapter template + integration path | REAL | M5: AvatarAdapterTemplate + MockExternalAvatarAdapter pluggable by configuration alone; continuity groups enforced; renders inside complete video; placeholder avatar preserved as permanent deterministic fixture |
 | YouTube publisher (real) | NOT_STARTED | M6 (dry-run publisher REAL since M2) |
 | Rights consent flow + deletion UI | NOT_STARTED | M6 (fail-closed hooks + traversal primitives REAL) |
-| Benchmark harness (blind review, isolation) | NOT_STARTED | M6 (path from M5) |
+| Benchmark harness (blind review, isolation) | REAL (isolation) / DEFERRED (M6 blind review) | M5 delivers runnable minimal isolation-mode avatar comparison against frozen inputs across 20s/40s/60s takes (`vp bench avatar`); multi-model blind review harness deferred to M6 |
 
 ## Non-functional targets (measured, reference machine)
 
@@ -49,4 +49,4 @@ tests pass. Last updated: M4.
 | Golden edit master render (1920×1080) | ~5–7 s | ≤5400 s for 8 min | PASS |
 | Loudness/TP | ebur128-measured, targets −14 LUFS/−1 dBTP ±2 LU | | enforced |
 | Spend | $0.00 | caps enforced by ledger | PASS (zero paid calls ever) |
-| Test suite | 121 passed / 0 failed (`artifacts/pytest_report.xml`) | | PASS |
+| Test suite | 132 passed / 0 failed (`artifacts/pytest_report.xml`) | | PASS |

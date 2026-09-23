@@ -1,5 +1,8 @@
 # Adapter: fake_delivery_verification
 
+The `fake_delivery_verification` adapter inspects mock publish receipts and verifies delivery artifact metadata without issuing external API queries. Use this adapter to validate the delivery stage in dry-run runs.
+
+
 - **Capability**: delivery_verification
 - **Version**: 1.0.0
 - **Deterministic**: True

@@ -1,5 +1,8 @@
 # Adapter: fake_image_gen
 
+The `fake_image_gen` adapter generates deterministic synthetic still images for use as background textures or animated still cutaways. Use this adapter for offline image generation testing without external image models.
+
+
 - **Capability**: image_generation
 - **Version**: 1.0.0
 - **Deterministic**: True

@@ -43,3 +43,23 @@ When a person or copyright holder withdraws consent (brief §5.16):
 2. **Reference Counting**: Checks whether child artifacts are referenced by other authorized jobs.
 3. **Artifact Removal**: Deletes all exclusively derived media objects, transcripts, and embeddings from the object store.
 4. **Audit Fact**: Writes an immutable, non-sensitive audit log entry recording deletion timestamps and content hashes (without retaining the deleted media bytes).
+
+---
+
+## 5. Remote-GPU Pod Lifecycle & Operational Runbook
+
+When dispatching heavy visual generation (open footage or avatar models) to rented remote GPU pods (e.g. RunPod, Lambda, Vast.ai):
+
+1. **Pod Startup & Health Check**:
+   - The reference pod service runs via `startup.sh` on port 8000.
+   - The local worker checks readiness via `GET /health` (asserting `status == "ready"` and model revision matches the manifest) before job submission.
+2. **Asynchronous Execution Protocol**:
+   - **Submit**: Worker issues `POST /jobs` passing model ID, pinned revision, and input artifact payloads. Returns `job_id`.
+   - **Poll**: Worker polls `GET /jobs/{id}` with exponential backoff (initial 2s, max 15s). Status moves from `QUEUED` → `RUNNING` → `SUCCEEDED` (or `FAILED`).
+   - **Artifact Fetch & Deletion**: On `SUCCEEDED`, worker calls `GET /jobs/{id}/artifacts/{name}`. Upon verified SHA-256 download, worker calls `DELETE /jobs/{id}` which permanently removes inputs and outputs from pod disk `/tmp/vp_pod_jobs/`.
+3. **Cancellation & Timeout Handling**:
+   - If workflow times out or user cancels, worker issues `POST /jobs/{id}/cancel`. The pod terminates inference processes and releases VRAM immediately.
+4. **Ledger Accounting**:
+   - The pod reports `gpu_seconds` in the completion response.
+   - The spend ledger settles costs using versioned GPU hourly rates (e.g. $0.40/hr for RTX 4090 = $0.000111/sec).
+

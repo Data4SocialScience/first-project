@@ -6,8 +6,11 @@ Keep this file current in the same commit as behaviour changes.
 ## Ground rules
 
 - Default and CI profile is `offline_fake`: zero external network, zero paid
-  calls. Real provider integration tests stay disabled without explicit,
-  run-specific owner approval.
+  calls. Network policy is controlled by `VP_NETWORK_POLICY`: default is `"deny"`
+  (all outbound HTTP calls blocked); `"allow_listed"` permits outbound HTTPS calls
+  only to hosts in the adapter's manifest allowlist. Under `"allow_listed"`, loopback
+  addresses (`127.0.0.1`, `localhost`) are strictly blocked unless `VP_ALLOW_LOOPBACK_MOCK=1`
+  is set in the test fixture. No other policy values exist.
 - Never stage secrets, media, model weights, generated artifacts, owner media
   or private blind-review mappings. Stage explicit paths; check
   `git status --short` and the staged diff before every commit.

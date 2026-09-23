@@ -1,5 +1,8 @@
 # Adapter: fake_music
 
+The `fake_music` adapter selects and arranges local royalty-free background music tracks, adjusting track gain and loop points to match the target video duration and style mood. Use this adapter for offline audio composition.
+
+
 - **Capability**: music
 - **Version**: 1.0.0
 - **Deterministic**: True

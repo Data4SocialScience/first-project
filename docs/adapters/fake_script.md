@@ -1,5 +1,8 @@
 # Adapter: fake_script
 
+The `fake_script` adapter generates structured two-column scripts featuring narration text and corresponding visual shot prompts. Use this adapter in offline pipeline execution to create draft scripts.
+
+
 - **Capability**: script_writing
 - **Version**: 1.0.0
 - **Deterministic**: True

@@ -1,5 +1,8 @@
 # Adapter: fake_stock
 
+The `fake_stock` adapter provides local synthetic video fixtures accompanied by mock license records to simulate stock b-roll retrieval. Use this adapter for deterministic offline pipeline runs and CI testing.
+
+
 - **Capability**: stock_broll
 - **Version**: 1.0.0
 - **Deterministic**: True
