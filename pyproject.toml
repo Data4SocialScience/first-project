@@ -52,6 +52,10 @@ fake_metadata = "vp.adapters.builtins.render_adapters:FakeMetadata"
 dry_run_publisher = "vp.adapters.builtins.render_adapters:DryRunPublisher"
 fake_delivery_verification = "vp.adapters.builtins.render_adapters:FakeDeliveryVerification"
 retention_service = "vp.adapters.builtins.render_adapters:RetentionService"
+example_llm_research = "vp.adapters.external:ExampleLLMResearch"
+example_elevenlabs_voice = "vp.adapters.external:ExampleElevenLabsVoice"
+example_stock_provider = "vp.adapters.external:ExampleStockProvider"
+example_video_gen = "vp.adapters.external:ExampleVideoGen"
 
 [dependency-groups]
 dev = [

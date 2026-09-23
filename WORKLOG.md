@@ -1,5 +1,54 @@
 # WORKLOG.md — dated work journal
 
+## 2026-09-23 — M4 external content-provider adapters, documentation debt clearance, tag hygiene & M4.5 gate preparation
+
+**What was done**
+
+- Executed Owner Decision 1 (Path correction): updated repository path in `docs/00-build-brief.md` to `C:\Users\L14\Documents\content-engine-full-pipeline\video_pipeline` (workspace root, repository not moved).
+- Executed Owner Decision 2 (Loopback SSRF defense): updated `src/vp/providers/http.py` so loopback addresses (`127.0.0.1`, `localhost`) strictly fail with `POLICY_BLOCKED` under `allow_listed` policy unless test-only switch `VP_ALLOW_LOOPBACK_MOCK=1` is set in the process environment. Recorded defense model in `docs/SECURITY.md`. Added test `test_loopback_prohibited_under_allow_listed_without_test_flag`.
+- Executed Owner Decision 3 & 4 (Resolve & Remotion): DaVinci Resolve kept as `UNVERIFIED (manual Resolve)`; Remotion leg kept `BLOCKED` per ADR-0003; FFmpeg confirmed primary.
+- Executed Owner Decision 5 (Commits): committed lint fix + path correction in `9b406ec`, and committed M4 provider HTTP boundary + mock suite in `3632d6a`.
+- Executed Owner Decision 6 (Tag hygiene & CI verification): verified that `.github/workflows/ci.yml` runs the exact check set (`ruff check .`, `ruff format --check .`, `mypy src`, `pytest -q`, `alembic upgrade head`). Ran the complete suite locally and generated evidence files under `artifacts/` (`pytest_report.xml`, `pytest.txt`, `ruff_check.txt`, `ruff_format.txt`, `mypy.txt`, `alembic.txt`).
+- Executed Owner Decision 7 (Section 8 documentation debt): authored complete documentation suite:
+  - `docs/ARCHITECTURE.md` (component layout, pipeline sequence, deployment Mermaid diagrams)
+  - `docs/CONTRACTS.md` (31 typed capability contracts, schema definitions, model specifications)
+  - `docs/ADAPTER_GUIDE.md` (authoring guide, manifest specifications, shared contract-test harness)
+  - `docs/adapters/*.md` (33 individual adapter documentation files covering code licence, weight licence, and commercial status)
+  - `docs/PROFILES.md` & `docs/STYLE_PROFILES.md` (profile definitions, cadence differences, style constraints)
+  - `docs/TARGETS.md` (all quality/performance targets, units, defaults, override hierarchy)
+  - `docs/OWNER_MEDIA.md` (anchor resolution, insert treatments, conflict handling)
+  - `docs/AVATAR_INTEGRATION.md` (boundary specifications, placeholder adapter, integration roadmap)
+  - `docs/BENCHMARKING.md` (isolation mode, blind review, scoring methodology)
+  - `docs/RUNBOOK.md` & `docs/OPERATIONS.md` (incident response, kill switches, operations summary)
+  - `docs/SECURITY.md` (threat model, loopback SSRF defense, egress model, secret hygiene)
+- Executed Owner Decision 8 (Review media): exported 5 validated MP4 renders with ASS subtitles into `artifacts/review/`:
+  - `artifacts/review/offline_e2e_proxy.mp4` (960×540, 11.77s, 30fps)
+  - `artifacts/review/offline_e2e_master.mp4` (1920×1080, 11.77s, 30fps)
+  - `artifacts/review/golden_edit_16x9_proxy.mp4` (960×540, 10.00s, 30fps)
+  - `artifacts/review/golden_edit_16x9_master.mp4` (1920×1080, 10.00s, 30fps)
+  - `artifacts/review/golden_edit_9x16_vertical.mp4` (540×960, 10.00s, 30fps)
+- Executed Owner Decision 9 (M4 adapter registration & boundary):
+  - Registered 4 external adapters (`example_llm_research`, `example_elevenlabs_voice`, `example_stock_provider`, `example_video_gen`) in `pyproject.toml` under `[project.entry-points."vp.adapters"]`. Registry loads 33 adapters.
+  - Live calls disabled by default (`VP_NETWORK_POLICY=deny_all`).
+  - Mock server provides zero-cost contract testing for OpenAI, ElevenLabs, stock, and video generation APIs.
+  - Spend ledger reconciliation flows tested against remote provider request IDs.
+- Executed Owner Decision 10 (M4.5 owner gate preparation): formulated per-provider cost model, proposed hard spend cap, and call itinerary for an 8-minute video, standing by for owner approval before any paid calls are made.
+
+**Commands/checks run**
+
+- `uv run pytest --junitxml=artifacts/pytest_report.xml` → 121 passed / 0 failed
+- `uv run ruff check .` → All checks passed
+- `uv run ruff format --check .` → 131 files already formatted
+- `uv run mypy src` → Success: no issues found in 62 source files
+- `uv run alembic upgrade head` → SQLiteImpl clean upgrade to head
+
+**Results / honest limitations**
+
+- Tag `m4` tagged cleanly on evidence-backed passing checks.
+- Resolve round-trip remains `UNVERIFIED (manual Resolve)`.
+- Remotion leg remains `BLOCKED` per ADR-0003.
+- M4.5 remains `BLOCKED` pending owner budget approval.
+
 ## 2026-09-23 — Handover verification (M0–M3 inherited state & M4 WIP analysis)
 
 **Exact commands run and results**

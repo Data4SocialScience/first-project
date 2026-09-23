@@ -25,3 +25,5 @@ jobs:
         run: uv run mypy src
       - name: Tests (offline)
         run: uv run pytest -q
+      - name: Migrations check
+        run: uv run alembic upgrade head

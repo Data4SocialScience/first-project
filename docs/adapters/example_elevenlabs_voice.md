@@ -1,0 +1,27 @@
+# Adapter: example_elevenlabs_voice
+
+- **Capability**: voice
+- **Version**: 0.1.0
+- **Deterministic**: False
+- **Bench Only**: False
+
+## Licences & Legal Attribution
+- **Code Licence**: MIT
+- **Model Weight Licence**: None
+- **Commercial-Use Status**: cleared
+
+## Network & Data Handling
+- **Allowed Hosts**: ['example.api.local']
+- **Redirect Policy**: same_host
+- **Data Retention**: provider-side; see provider docs
+- **Owner Media Leaves Machine**: False
+- **Required Secrets**: ['VP_SECRET_EXAMPLE_ELEVENLABS_VOICE']
+
+## Provider Identity & Cost
+- **Provider**: elevenlabs_compatible
+- **Model Revision**: eleven_multilingual (alias)
+- **Billing**: Free / local execution for offline fixtures; remote providers bill per provider rates when enabled.
+
+## Failure Mapping & Limitations
+- **Failure Types**: {'http_5xx': 'RETRYABLE', 'http_4xx': 'FATAL', 'timeout': 'UNKNOWN_OUTCOME'}
+- **Known Limitations**: remote provider; request ids recorded, never assumed reproducible

@@ -6,13 +6,13 @@ adapters only) · `BENCH_ONLY` (evaluation harness, cannot publish) ·
 `BROKEN` · `NOT_STARTED`.
 
 Nothing in this repo is claimed done unless it is implemented, tested and the
-tests pass. Last updated: M3.
+tests pass. Last updated: M4.
 
 | Capability | Status | Notes |
 |---|---|---|
 | Safe repository bootstrap | REAL | git init on `main`, identity verified, defensive .gitignore, .gitattributes, brief stored verbatim |
 | Versioned capability contracts | REAL | 31 typed contract pairs (§5.4), frozen pydantic, tenant-scoped artifact refs |
-| Adapter registry + manifests | REAL | 29 builtin adapters via entry points; duplicate/version rejection; BENCH_ONLY gating |
+| Adapter registry + manifests | REAL | 33 adapters (29 builtin + 4 external) via entry points; duplicate/version rejection; BENCH_ONLY gating |
 | Profile/style/targets resolution | REAL | override order defaults→tenant→format→job tested; freeze+hash; profiles validate against registry |
 | Timeline & edit-plan schemas | REAL | v1 validation: overlap, ordering, pinned inserts, durable anchors |
 | Artifact store, lineage, cache | REAL | filesystem object store + content-addressed tenant-scoped cache; hits record stage runs; invalidation tested (S3 backend lands with M4 provider work) |
@@ -32,7 +32,7 @@ tests pass. Last updated: M3.
 | Approvals (CLI) | REAL | hash-bound approval1/approval2; stale bundles rejected |
 | Offline end-to-end video | REAL | `vp demo offline-e2e`: playable proxy+master with owner photo + clip at their anchors |
 | Technical/edit/policy QC | REAL | ffprobe + black/freeze/silence/ebur128; gap-union/reuse/pacing/insert rules (transition-aware); fail-closed rights (publishing_blocked=true on fixtures — correct) |
-| External LLM/TTS/stock/footage adapters | NOT_STARTED | M4, disabled by default |
+| External LLM/TTS/stock/footage adapters | REAL (disabled by policy) | M4: external adapters registered via entry-points; hardened HTTP boundary with strict SSRF defense (loopback blocked without test flag); mock-server integration tests green; reconciliation against provider request IDs |
 | First real video (M4.5) | BLOCKED | Owner budget approval required; zero paid calls until then |
 | Remote-GPU protocol + reference service | NOT_STARTED | M5 |
 | Avatar adapter template + integration path | NOT_STARTED | M5 (placeholder avatar is permanent, contract-tested) |
@@ -49,4 +49,4 @@ tests pass. Last updated: M3.
 | Golden edit master render (1920×1080) | ~5–7 s | ≤5400 s for 8 min | PASS |
 | Loudness/TP | ebur128-measured, targets −14 LUFS/−1 dBTP ±2 LU | | enforced |
 | Spend | $0.00 | caps enforced by ledger | PASS (zero paid calls ever) |
-| Test suite | 110 passed / 0 failed (`artifacts/pytest_report.xml`) | | PASS |
+| Test suite | 121 passed / 0 failed (`artifacts/pytest_report.xml`) | | PASS |

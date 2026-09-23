@@ -5,7 +5,7 @@ exact actions. Updated in the same commit as behaviour changes.
 
 ## Current milestone
 
-**M4 — external content-provider adapters (disabled by default)** (next).
+**M4.5 — first real video (owner gate)** (next).
 
 ## Status
 
@@ -13,21 +13,25 @@ exact actions. Updated in the same commit as behaviour changes.
 - M1 done (tag `m1`): domain foundation.
 - M2 done (tag `m2`): complete offline product workflow (playable proxy +
   master with owner inserts; M2 gate report in WORKLOG).
-- M3 done: renderer spike + ADR-0003 (FFmpeg primary; Remotion leg BLOCKED
-  with revisit criteria), full §5.13 renderer feature set, golden edit
+- M3 done (tag `m3`): renderer spike + ADR-0003 (FFmpeg primary; Remotion leg
+  BLOCKED with revisit criteria), full §5.13 renderer feature set, golden edit
   16:9 + derived 9:16, bundled Nastaliq font + Urdu pixel tests, review UI
   (immutable versions + invalidation), OTIO export/import with
   unsupported_features.json (library-level; Resolve verification pending),
   structured logs + ops summary. 110 tests green.
-- **M3 owner gate report delivered** (WORKLOG); continuing per owner's
-  full-sprint instruction.
+- M4 done: external content-provider adapters registered via entry-points;
+  hardened HTTP boundary with strict SSRF defense (loopback blocked without test flag);
+  mock-server test suite (121 tests pass); reconciliation flows against
+  provider request IDs; review media exported to artifacts/review/;
+  complete Section 8 documentation suite written and formatted.
+- **M4.5 owner gate report prepared** (WORKLOG); awaiting owner budget
+  approval before initiating any paid calls.
 
 ## Milestone order (from build brief §9)
 
-M0 ✓ → M1 ✓ → M2 ✓ → M3 ✓ → **M4 external adapters (disabled)** →
-M4.5 first real video (**owner gate**: needs owner-approved budget; no paid
-calls without it) → M5 avatar boundary + remote-GPU protocol → M6 delivery,
-rights, deletion, hardening.
+M0 ✓ → M1 ✓ → M2 ✓ → M3 ✓ → M4 ✓ →
+**M4.5 first real video (owner gate: needs owner-approved budget; no paid calls without it)** →
+M5 avatar boundary + remote-GPU protocol → M6 delivery, rights, deletion, hardening.
 
 ## Decisions so far
 
@@ -47,25 +51,16 @@ rights, deletion, hardening.
   ESTIMATED→RESERVED→RELEASED; fixture rights fail closed (publishing
   blocked, dry-run only).
 
-## Next exact actions (M4)
+## Next exact actions (M4.5 owner gate & execution)
 
-1. Provider HTTP client: host allowlist, redirect validation, timeouts,
-   request-size limits, log redaction; typed as application-level
-   enforcement (§4.6).
-2. Configurable LLM adapter interface (OpenAI-compatible shape) for
-   research/script/review/edit-planning/metadata; ElevenLabs-compatible TTS
-   adapter preserving word timings; stock provider with licence records;
-   AI video/image adapters — ALL disabled by policy, no network by default.
-3. Mock-server integration tests (local aiohttp/httpx mock) as the only
-   enabled path; real integration tests marked `real_integration`,
-   deselected by default.
-4. Owner-media analysis adapters (transcription/face) behind cleared
-   components — BENCH_ONLY until approved.
-5. Reconciliation flows recorded against provider request IDs.
-6. Commit + tag `m4`; then M4.5 gate report (BLOCKED pending owner budget).
+1. Await owner review and approval of M4.5 per-provider budget cap and exact
+   provider selection.
+2. Verify live provider API keys are present in tenant vault/environment.
+3. Execute real pipeline run with spend ledger tracking each reserve/commit.
+4. Verify rights clearance, QC passes, and playable delivery artifacts.
 
 ## Blockers
 
 - Remotion spike leg: BLOCKED on Windows npm EPERM (ADR-0003) — does not
   block any milestone work.
-- M4.5: awaits owner budget approval (by design).
+- M4.5: awaits owner budget approval (by design; zero paid calls until approved).

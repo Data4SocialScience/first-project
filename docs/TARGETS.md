@@ -1,0 +1,57 @@
+# Non-Functional Targets & Operational Limits
+
+All non-functional targets live in `config/targets.yaml` (brief §2.4). They are schema-validated defaults rather than compiled constants.
+
+Changing a target requires only a configuration edit: no code change, no migration, and no redeployment of core logic. Invalid values are rejected at startup or job creation.
+
+---
+
+## 1. Resolution Hierarchy & Freezing
+
+Targets resolve in this order:
+1. **Built-in Defaults** (`defaults` section in `config/targets.yaml`)
+2. **Tenant Overrides** (`per_tenant.<tenant_id>`)
+3. **Format Overrides** (`per_format.shorts` or `per_format.long_form`)
+4. **Job Overrides** (specified at job creation in the intake payload)
+
+The resolved target configuration is frozen, hashed, and stored alongside the job record and its artifacts.
+
+---
+
+## 2. Field Reference & Effects
+
+| Field Name | Unit | Default | Component Affected | Description & Enforcement |
+|---|---|---|---|---|
+| `long_width` / `long_height` | pixels | 1920×1080 | Renderer, Timeline | Long-form master resolution. |
+| `long_fps` | frames/sec | 30.0 | Renderer, Timeline | Standard video frame rate for 16:9. |
+| `shorts_width` / `shorts_height` | pixels | 1080×1920 | Renderer, Timeline | Shorts master resolution (9:16 vertical). |
+| `shorts_fps` | frames/sec | 30.0 | Renderer, Timeline | Frame rate for 9:16 Shorts. |
+| `long_target_duration_s` | seconds | 480 (8 min) | Edit Planner | Target editorial duration for long-form content. |
+| `long_min_duration_s` / `long_max_duration_s` | seconds | 120 / 1200 | Edit Planner, QC | Permitted range: 2 to 20 minutes. |
+| `shorts_target_duration_s` | seconds | 45 | Edit Planner | Target duration for Shorts. |
+| `shorts_min_duration_s` / `shorts_max_duration_s` | seconds | 15 / 60 | Edit Planner, QC | Permitted range: 15 to 60 seconds. |
+| `daily_long_form_jobs` | count | 3 | Scheduler / Queue | Daily throughput limit on reference machine. |
+| `daily_shorts_jobs` | count | 6 | Scheduler / Queue | Daily Shorts throughput limit. |
+| `concurrent_master_renders` | count | 1 | Task Queue (`media_cpu`) | Throttles CPU-intensive master encoding. |
+| `concurrent_pre_render_jobs`| count | 2 | Task Queue (`api`, `media_cpu`)| Parallel pre-render stages allowed. |
+| `intake_to_approval1_s` | seconds | 1200 (20 min) | SLA / Benchmarks | Target machine time from intake to Approval 1. |
+| `approval1_to_proxy_s` | seconds | 2700 (45 min) | SLA / Benchmarks | Target machine time from Approval 1 to proxy. |
+| `proxy_render_s` | seconds | 900 (15 min) | Renderer | Max allowable render time for 8-min proxy. |
+| `master_render_long_s` | seconds | 5400 (90 min) | Renderer | Max allowable render time for 8-min master. |
+| `master_render_short_s` | seconds | 900 (15 min) | Renderer | Max allowable render time for 45-s Short. |
+| `proxy_width` / `proxy_height`| pixels | 960×540 (540×960)| Renderer | Fast-preset proxy resolution for human review. |
+| `cost_cap_long_minor` | cents (minor) | 1500 ($15.00) | Spend Ledger | Hard cost cap per long-form video (excl. avatar). |
+| `cost_cap_short_minor` | cents (minor) | 300 ($3.00) | Spend Ledger | Hard cost cap per Short. |
+| `daily_spend_cap_minor` | cents (minor) | 7500 ($75.00) | Spend Ledger | Max daily spend across all providers; triggers kill switch. |
+| `currency` | ISO code | "USD" | Spend Ledger | Currency unit for ledger calculations. |
+| `avatar_cost_per_accepted_minute_minor` | cents | 60 ($0.60) | Evaluation Harness | Benchmark reference value for avatar cost comparisons. |
+| `gen_footage_max_long_s` | seconds | 45 | Edit Planner | Cap on synthetic AI video footage in 16:9. |
+| `gen_footage_max_short_s` | seconds | 10 | Edit Planner | Cap on synthetic AI video footage in 9:16. |
+| `max_repairs_per_scene` | count | 2 | Generation Lifecycle | Max repair attempts before fallback/review. |
+| `loudness_lufs` | LUFS | -14.0 | Audio / Technical QC | Target integrated loudness per EBU R128. |
+| `true_peak_dbtp` | dBTP | -1.0 | Audio / Technical QC | Maximum true peak level. |
+| `retention_master_days` | days | 90 | Retention Service | Lifecycle retention for master renders. |
+| `retention_proxy_days` | days | 14 | Retention Service | Lifecycle retention for proxies & intermediates. |
+| `retention_failed_days` | days | 30 | Retention Service | Lifecycle retention for failed attempt artifacts. |
+| `object_store_cap_gb` | gigabytes | 25.0 | Storage Manager | Max storage allocated before evicting cache/intermediates. |
+| `min_free_disk_gb` | gigabytes | 8.0 | Storage / Intake | Blocks new job submissions if host free disk drops below limit. |

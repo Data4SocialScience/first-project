@@ -4,6 +4,38 @@ All notable changes to this project are documented here.
 Format follows Keep a Changelog; versioning is milestone-based
 (`m0`, `m1`, … tags; dates in ISO-8601).
 
+## [0.5.0] — 2026-09-23 — M4: external content-provider adapters (disabled by default)
+
+### Added
+
+- External adapter interfaces and HTTP boundary:
+  - `example_llm_research` (OpenAI-compatible research/scripting)
+  - `example_elevenlabs_voice` (ElevenLabs-compatible TTS preserving word timings)
+  - `example_stock_provider` (Stock b-roll with commercial licence tracking)
+  - `example_video_gen` (AI footage generation with job polling)
+- Strict application-level HTTP security boundary (`vp.providers.http`):
+  - Host allowlisting, TLS requirement, non-forwarding redirect validation.
+  - SSRF protection: loopback (`127.0.0.1`, `localhost`) strictly prohibited under `allow_listed` policy unless test-only switch `VP_ALLOW_LOOPBACK_MOCK=1` is explicitly set (defending local Postgres :5432, SeaweedFS :9000, and Temporal :7233/:8233).
+  - Outbound payload size limits and automatic header/body credential redaction.
+- Local mock server (`vp.providers.mock_server`) for zero-cost contract testing.
+- Provider reconciliation flows recording remote request IDs against ledger transactions.
+- Comprehensive Section 8 documentation suite:
+  - `docs/ARCHITECTURE.md`, `docs/CONTRACTS.md`, `docs/ADAPTER_GUIDE.md`
+  - 33 detailed adapter specifications (`docs/adapters/<id>.md`) including code licence, weight licence, and commercial status.
+  - `docs/PROFILES.md`, `docs/STYLE_PROFILES.md`, `docs/TARGETS.md`
+  - `docs/OWNER_MEDIA.md`, `docs/AVATAR_INTEGRATION.md`, `docs/BENCHMARKING.md`
+  - `docs/RUNBOOK.md`, `docs/OPERATIONS.md`, `docs/SECURITY.md`
+- Exported offline review media (`artifacts/review/`) for owner evaluation.
+
+### Changed
+
+- Updated repository path in `docs/00-build-brief.md` to match the active workspace.
+- Added migration execution check (`uv run alembic upgrade head`) to CI pipeline (`.github/workflows/ci.yml`).
+
+### Checks
+
+- `uv run pytest` → 121 passed / 0 failed (`artifacts/pytest_report.xml`); ruff check clean; ruff format clean; mypy --strict clean; alembic clean.
+
 ## [0.4.0] — 2026-09-21 — M3: editing, rendering, QC and review
 
 ### Added
