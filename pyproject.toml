@@ -53,6 +53,10 @@ dry_run_publisher = "vp.adapters.builtins.render_adapters:DryRunPublisher"
 fake_delivery_verification = "vp.adapters.builtins.render_adapters:FakeDeliveryVerification"
 retention_service = "vp.adapters.builtins.render_adapters:RetentionService"
 example_llm_research = "vp.adapters.external:ExampleLLMResearch"
+example_llm_script = "vp.adapters.external:ExampleLLMScript"
+example_llm_script_review = "vp.adapters.external:ExampleLLMScriptReview"
+example_llm_shot_planner = "vp.adapters.external:ExampleLLMShotPlanner"
+example_llm_metadata = "vp.adapters.external:ExampleLLMMetadata"
 example_elevenlabs_voice = "vp.adapters.external:ExampleElevenLabsVoice"
 example_stock_provider = "vp.adapters.external:ExampleStockProvider"
 example_video_gen = "vp.adapters.external:ExampleVideoGen"
@@ -94,6 +98,7 @@ ignore = ["E501"]
 [tool.ruff.lint.per-file-ignores]
 # Urdu text intentionally uses Arabic full stop (۔) — not a lookalike bug.
 "src/vp/adapters/builtins/text_adapters.py" = ["RUF001"]
+"src/vp/adapters/external.py" = ["RUF001"]
 "tests/test_golden_edit.py" = ["RUF001"]
 
 [tool.mypy]

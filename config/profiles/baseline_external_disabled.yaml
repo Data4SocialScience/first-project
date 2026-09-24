@@ -6,8 +6,12 @@ name: baseline_external_disabled
 runnable: false  # becomes runnable only when owner approves live integrations
 description: Example external provider bindings; policy-disabled by default.
 bindings:
-  research: { adapter: example_llm_research, version: "*", fallbacks: [fake_research] }
-  voice: { adapter: example_elevenlabs_voice, version: "*", fallbacks: [fake_voice] }
+  research: { adapter: example_llm_research, version: "*", model: "gpt-4o", fallbacks: [fake_research] }
+  script_writing: { adapter: example_llm_script, version: "*", model: "gpt-4o", fallbacks: [fake_script] }
+  script_review: { adapter: example_llm_script_review, version: "*", model: "gpt-4o", fallbacks: [fake_script_review] }
+  shot_planning: { adapter: example_llm_shot_planner, version: "*", model: "gpt-4o-mini", fallbacks: [fake_shot_planner] }
+  metadata_thumbnail: { adapter: example_llm_metadata, version: "*", model: "gpt-4o-mini", fallbacks: [fake_metadata] }
+  voice: { adapter: example_elevenlabs_voice, version: "*", model: "eleven_v3", fallbacks: [fake_voice] }
   avatar: { adapter: placeholder_avatar, version: "*" }
   stock_broll: { adapter: example_stock_provider, version: "*", fallbacks: [fake_stock] }
   video_generation: { adapter: example_video_gen, version: "*", fallbacks: [fake_video_gen] }

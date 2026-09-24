@@ -18,9 +18,14 @@ import pytest
 from vp.adapters.context import AdapterRunContext
 from vp.adapters.external import (
     ExampleElevenLabsVoice,
+    ExampleLLMMetadata,
     ExampleLLMResearch,
+    ExampleLLMScript,
+    ExampleLLMScriptReview,
+    ExampleLLMShotPlanner,
     ExampleStockProvider,
     ExampleVideoGen,
+    resolve_voice_model,
 )
 from vp.contracts.base import ArtifactRef, Capability
 from vp.contracts.capabilities import (
@@ -263,11 +268,69 @@ def test_external_adapters_register_and_pass_manifest_checks() -> None:
     from vp.adapters.registry import AdapterRegistry
 
     reg = AdapterRegistry()
-    for cls in (ExampleLLMResearch, ExampleElevenLabsVoice, ExampleStockProvider, ExampleVideoGen):
+    classes = (
+        ExampleLLMResearch,
+        ExampleLLMScript,
+        ExampleLLMScriptReview,
+        ExampleLLMShotPlanner,
+        ExampleLLMMetadata,
+        ExampleElevenLabsVoice,
+        ExampleStockProvider,
+        ExampleVideoGen,
+    )
+    for cls in classes:
         reg.register(cls.manifest(), cls)
-    assert len(reg.list_all()) == 4
-    # contracts: every external adapter declares its capability
+    assert len(reg.list_all()) == len(classes)
     assert reg.get("example_llm_research").capability is Capability.RESEARCH
+    assert reg.get("example_llm_script").capability is Capability.SCRIPT_WRITING
+
+
+def test_voice_model_pinned_and_alias_resolved() -> None:
+    # 1. Adapter manifest pins eleven_v3
+    manifest = ExampleElevenLabsVoice.manifest()
+    assert manifest.provider is not None
+    assert manifest.provider.model_id == "eleven_v3"
+    assert manifest.provider.revision_resolution == "pinned"
+
+    # 2. Alias resolution converts floating alias to concrete pinned model
+    assert resolve_voice_model("eleven_multilingual") == "eleven_v3"
+    assert resolve_voice_model("eleven_multilingual_v2") == "eleven_v3"
+    assert resolve_voice_model("eleven_v3") == "eleven_v3"
+
+
+def test_research_grounded_with_owner_sources_and_hash(ctx: AdapterRunContext) -> None:
+    llm = ExampleLLMResearch(ctx)
+    res = llm.execute(
+        ResearchRequest(
+            tenant_id=TENANT,
+            job_id="job_m4",
+            topic="Urdu Calligraphy",
+            format_policy={
+                "claim_bearing": True,
+                "sources": [
+                    {
+                        "title": "History of Nastaliq Script",
+                        "publisher": "Oxford Islamic Studies",
+                        "text": "Nastaliq developed in South Asia and Iran as a primary Persian and Urdu calligraphic style.",
+                        "url": "https://example.api.local/nastaliq",
+                    }
+                ],
+            },
+        )
+    )
+    assert res["artifacts"]
+    data = json.loads(ctx.read_bytes(res["artifacts"][0]["artifact_id"]).decode("utf-8"))
+    assert len(data["sources"]) >= 1
+    src0 = data["sources"][0]
+    assert src0["title"] == "History of Nastaliq Script"
+    assert len(src0["content_sha256"]) == 64
+    assert src0["excerpt_ref"] is not None
+
+    # Evidence review claim map verified
+    claim_map = data["claim_map"]
+    assert len(claim_map) >= 1
+    assert claim_map[0]["status"] == "supported"
+    assert src0["identifier"] in claim_map[0]["source_ids"]
 
 
 def _as_ref_dict(ctx: AdapterRunContext, artifact_id: str) -> dict:

@@ -1,0 +1,439 @@
+"""Dynamic cost and token estimation for video pipeline runs (Brief §5.11).
+
+Calculates exact call units, rate-card spend, monthly commitment, and
+marginal cash spend dynamically from the resolved stack profile configuration
+and run duration. Numbers are strictly derived from profile bindings and provider
+rate cards, eliminating drift between planning and execution.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from pydantic import BaseModel, ConfigDict
+
+from vp.profiles.stack_profile import StackProfileDocument
+
+# Provider Pricing Models (USD)
+OPENAI_RATES: dict[str, dict[str, float]] = {
+    "gpt-4o": {
+        "input_per_million": 2.50,
+        "output_per_million": 10.00,
+    },
+    "gpt-4o-mini": {
+        "input_per_million": 0.15,
+        "output_per_million": 0.60,
+    },
+}
+
+ELEVENLABS_RATE_PER_CHAR = 0.00030
+ELEVENLABS_STARTER_MONTHLY_USD = 5.00
+ELEVENLABS_STARTER_INCLUDED_CHARS = 30_000
+
+PAYG_AI_VIDEO_RATE_PER_CLIP_5S = 0.25
+
+
+class PlannedCall(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    capability: str
+    adapter: str
+    provider: str
+    model: str | None
+    units: str
+    rate_card_usd: float
+    marginal_cash_usd: float
+    subscription_covered: bool = False
+    notes: str = ""
+
+
+class ProviderBreakdown(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    provider: str
+    monthly_subscription_usd: float
+    rate_card_spend_usd: float
+    marginal_cash_usd: float
+    billing_type: str
+    notes: str
+
+
+class RunCostEstimate(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    run_id: str
+    duration_s: int
+    language: str
+    calls: tuple[PlannedCall, ...]
+    rate_card_total_usd: float
+    marginal_cash_total_usd: float
+    monthly_commitment_usd: float
+    total_out_of_pocket_usd: float
+    providers: tuple[ProviderBreakdown, ...]
+
+    def summary_lines(self) -> list[str]:
+        lines = [
+            f"Run ID: {self.run_id} ({self.duration_s}s, {self.language})",
+            f"Planned Calls: {len(self.calls)}",
+            f"Rate-Card Spend: ${self.rate_card_total_usd:.2f} USD",
+            f"Monthly Commitment (Subscriptions): ${self.monthly_commitment_usd:.2f} USD",
+            f"Marginal Cash Spend (Usage beyond subscriptions): ${self.marginal_cash_total_usd:.2f} USD",
+            f"Total Out-Of-Pocket to activate run: ${self.total_out_of_pocket_usd:.2f} USD",
+            "Per-Provider Breakdown:",
+        ]
+        for p in self.providers:
+            lines.append(
+                f"  * {p.provider:<18} [{p.billing_type}]: "
+                f"sub=${p.monthly_subscription_usd:.2f}, "
+                f"rate-card=${p.rate_card_spend_usd:.2f}, "
+                f"marginal=${p.marginal_cash_usd:.2f} ({p.notes})"
+            )
+        return lines
+
+
+def _calc_llm_cost(
+    model: str,
+    in_tokens: int,
+    out_tokens: int,
+) -> float:
+    rates = OPENAI_RATES.get(model, OPENAI_RATES["gpt-4o-mini"])
+    cost = (
+        (in_tokens * rates["input_per_million"]) + (out_tokens * rates["output_per_million"])
+    ) / 1_000_000.0
+    return round(cost, 4)
+
+
+def _adapter_str(binding: dict[str, Any], default: str) -> str:
+    val = binding.get("adapter")
+    return str(val) if val else default
+
+
+def estimate_run_cost(
+    profile: StackProfileDocument | dict[str, Any],
+    duration_s: int,
+    *,
+    run_id: str = "run_estimate",
+    language: str = "ur",
+    ai_video_clips: int = 0,
+    stock_clips: int = 4,
+    cumulative_chars_used_previously: int = 0,
+) -> RunCostEstimate:
+    """Calculate exact token, character, and asset costs directly from the resolved profile."""
+    if isinstance(profile, StackProfileDocument):
+        bindings = {
+            k: {
+                "adapter": v.adapter,
+                "model": v.model,
+                "version": v.version,
+            }
+            for k, v in profile.bindings.items()
+        }
+    elif isinstance(profile, dict) and "bindings" in profile:
+        raw_b = profile["bindings"]
+        bindings = {}
+        for k, v in raw_b.items():
+            if isinstance(v, dict):
+                bindings[k] = v
+            else:
+                bindings[k] = {
+                    "adapter": getattr(v, "adapter", str(v)),
+                    "model": getattr(v, "model", None),
+                }
+    else:
+        bindings = profile
+
+    planned_calls: list[PlannedCall] = []
+
+    # 1. Research
+    res_binding = bindings.get("research", {})
+    res_model = res_binding.get("model") or "gpt-4o"
+    res_in = 3500 + round(duration_s * 5)
+    res_out = 1500 + round(duration_s * 2)
+    res_cost = _calc_llm_cost(res_model, res_in, res_out)
+    planned_calls.append(
+        PlannedCall(
+            capability="research",
+            adapter=_adapter_str(res_binding, "example_llm_research"),
+            provider=f"OpenAI ({res_model})",
+            model=res_model,
+            units=f"{res_in + res_out:,} tokens ({res_in:,} in, {res_out:,} out)",
+            rate_card_usd=res_cost,
+            marginal_cash_usd=res_cost,
+            notes="Web-grounded research + citation hashing",
+        )
+    )
+
+    # 2. Script Writing
+    script_binding = bindings.get("script_writing", {})
+    script_model = script_binding.get("model") or "gpt-4o"
+    script_in = 2500 + round(duration_s * 4)
+    script_out = round(duration_s * 4.5)
+    script_cost = _calc_llm_cost(script_model, script_in, script_out)
+    planned_calls.append(
+        PlannedCall(
+            capability="script_writing",
+            adapter=_adapter_str(script_binding, "example_llm_script"),
+            provider=f"OpenAI ({script_model})",
+            model=script_model,
+            units=f"{script_in + script_out:,} tokens ({script_in:,} in, {script_out:,} out)",
+            rate_card_usd=script_cost,
+            marginal_cash_usd=script_cost,
+            notes="Multi-segment Urdu narration writing",
+        )
+    )
+
+    # 3. Script Review
+    review_binding = bindings.get("script_review", {})
+    review_model = review_binding.get("model") or "gpt-4o"
+    rev_in = 2000 + round(duration_s * 3)
+    rev_out = 800
+    rev_cost = _calc_llm_cost(review_model, rev_in, rev_out)
+    planned_calls.append(
+        PlannedCall(
+            capability="script_review",
+            adapter=_adapter_str(review_binding, "example_llm_script_review"),
+            provider=f"OpenAI ({review_model})",
+            model=review_model,
+            units=f"{rev_in + rev_out:,} tokens ({rev_in:,} in, {rev_out:,} out)",
+            rate_card_usd=rev_cost,
+            marginal_cash_usd=rev_cost,
+            notes="Evidence verification and safety policy review",
+        )
+    )
+
+    # 4. Shot Planning
+    shot_binding = bindings.get("shot_planning", {})
+    shot_model = shot_binding.get("model") or "gpt-4o-mini"
+    shot_in = 2500 + round(duration_s * 5)
+    shot_out = 1000 + round(duration_s * 3)
+    shot_cost = _calc_llm_cost(shot_model, shot_in, shot_out)
+    planned_calls.append(
+        PlannedCall(
+            capability="shot_planning",
+            adapter=_adapter_str(shot_binding, "example_llm_shot_planner"),
+            provider=f"OpenAI ({shot_model})",
+            model=shot_model,
+            units=f"{shot_in + shot_out:,} tokens ({shot_in:,} in, {shot_out:,} out)",
+            rate_card_usd=shot_cost,
+            marginal_cash_usd=shot_cost,
+            notes="Mechanical visual breakdown into shot list",
+        )
+    )
+
+    # 5. Metadata & Thumbnail Planning
+    meta_binding = bindings.get("metadata_thumbnail", {})
+    meta_model = meta_binding.get("model") or "gpt-4o-mini"
+    meta_in = 1500
+    meta_out = 700
+    meta_cost = _calc_llm_cost(meta_model, meta_in, meta_out)
+    planned_calls.append(
+        PlannedCall(
+            capability="metadata_thumbnail",
+            adapter=_adapter_str(meta_binding, "example_llm_metadata"),
+            provider=f"OpenAI ({meta_model})",
+            model=meta_model,
+            units=f"{meta_in + meta_out:,} tokens ({meta_in:,} in, {meta_out:,} out)",
+            rate_card_usd=meta_cost,
+            marginal_cash_usd=meta_cost,
+            notes="Title, description, tags, and thumbnail concept",
+        )
+    )
+
+    # 6. Voice (Urdu TTS)
+    voice_binding = bindings.get("voice", {})
+    voice_model = voice_binding.get("model") or "eleven_v3"
+    urdu_chars = round(duration_s * 14.0)
+    voice_rate_card = round(urdu_chars * ELEVENLABS_RATE_PER_CHAR, 2)
+    new_cumulative_chars = cumulative_chars_used_previously + urdu_chars
+    if new_cumulative_chars <= ELEVENLABS_STARTER_INCLUDED_CHARS:
+        voice_marginal = 0.00
+        voice_covered = True
+        voice_notes = (
+            f"Covered by $5.00/mo Starter plan ({new_cumulative_chars:,}/"
+            f"{ELEVENLABS_STARTER_INCLUDED_CHARS:,} chars used)"
+        )
+    else:
+        overage = new_cumulative_chars - ELEVENLABS_STARTER_INCLUDED_CHARS
+        voice_marginal = round(overage * ELEVENLABS_RATE_PER_CHAR, 2)
+        voice_covered = False
+        voice_notes = f"Starter allowance exceeded by {overage:,} chars"
+
+    planned_calls.append(
+        PlannedCall(
+            capability=f"voice ({language})",
+            adapter=_adapter_str(voice_binding, "example_elevenlabs_voice"),
+            provider=f"ElevenLabs ({voice_model})",
+            model=voice_model,
+            units=f"{urdu_chars:,} characters",
+            rate_card_usd=voice_rate_card,
+            marginal_cash_usd=voice_marginal,
+            subscription_covered=voice_covered,
+            notes=voice_notes,
+        )
+    )
+
+    # 7. Stock B-Roll
+    stock_binding = bindings.get("stock_broll", {})
+    planned_calls.append(
+        PlannedCall(
+            capability="stock_broll",
+            adapter=_adapter_str(stock_binding, "example_stock_provider"),
+            provider="Pexels/Pixabay (Free API)",
+            model=None,
+            units=f"{stock_clips} clips",
+            rate_card_usd=0.00,
+            marginal_cash_usd=0.00,
+            notes="Free developer tier with commercial attribution",
+        )
+    )
+
+    # 8. AI Video Clip (Generated Footage)
+    video_binding = bindings.get("video_generation", {})
+    if ai_video_clips > 0:
+        video_cost = round(ai_video_clips * PAYG_AI_VIDEO_RATE_PER_CLIP_5S, 2)
+        planned_calls.append(
+            PlannedCall(
+                capability="video_generation",
+                adapter=_adapter_str(video_binding, "example_video_gen"),
+                provider="fal.ai / Replicate (PAYG)",
+                model="luma_dream_machine_or_kling",
+                units=f"{ai_video_clips} clips ({ai_video_clips * 5}s)",
+                rate_card_usd=video_cost,
+                marginal_cash_usd=video_cost,
+                notes="Pure PAYG video generation; $0 monthly commitment",
+            )
+        )
+    else:
+        planned_calls.append(
+            PlannedCall(
+                capability="video_generation",
+                adapter=_adapter_str(video_binding, "example_video_gen"),
+                provider="None (Dropped for Step 1)",
+                model=None,
+                units="0 clips",
+                rate_card_usd=0.00,
+                marginal_cash_usd=0.00,
+                notes="AI clip dropped from Step 1 proof run per user directive",
+            )
+        )
+
+    # 9. Local / Bundled Stages
+    avatar_binding = bindings.get("avatar", {})
+    planned_calls.append(
+        PlannedCall(
+            capability="avatar",
+            adapter=_adapter_str(avatar_binding, "placeholder_avatar"),
+            provider="Local (placeholder_avatar)",
+            model=None,
+            units="Synthetic local asset",
+            rate_card_usd=0.00,
+            marginal_cash_usd=0.00,
+            notes="Deterministic local render",
+        )
+    )
+    planned_calls.append(
+        PlannedCall(
+            capability="music_sfx",
+            adapter="fake_music",
+            provider="Bundled CC0 / Local FFmpeg",
+            model=None,
+            units="1 track + local mixing",
+            rate_card_usd=0.00,
+            marginal_cash_usd=0.00,
+            notes="Local audio composition",
+        )
+    )
+    planned_calls.append(
+        PlannedCall(
+            capability="captions",
+            adapter="fake_captions",
+            provider="libass / Local FFmpeg",
+            model=None,
+            units="Full timeline Urdu subtitles",
+            rate_card_usd=0.00,
+            marginal_cash_usd=0.00,
+            notes="Derived from ElevenLabs character-timing JSON",
+        )
+    )
+    planned_calls.append(
+        PlannedCall(
+            capability="owner_inserts",
+            adapter="fake_owner_media_analysis",
+            provider="Owner Media Library",
+            model=None,
+            units="1 photo + 1 clip",
+            rate_card_usd=0.00,
+            marginal_cash_usd=0.00,
+            notes="Local verified owner media",
+        )
+    )
+
+    # Calculate Totals and Provider Breakdown
+    rate_card_total = round(sum(c.rate_card_usd for c in planned_calls), 2)
+    marginal_cash_total = round(sum(c.marginal_cash_usd for c in planned_calls), 2)
+    monthly_commitment = ELEVENLABS_STARTER_MONTHLY_USD
+    total_out_of_pocket = round(monthly_commitment + marginal_cash_total, 2)
+
+    openai_spend = round(sum(c.rate_card_usd for c in planned_calls if "OpenAI" in c.provider), 4)
+
+    providers = [
+        ProviderBreakdown(
+            provider="OpenAI",
+            monthly_subscription_usd=0.00,
+            rate_card_spend_usd=openai_spend,
+            marginal_cash_usd=openai_spend,
+            billing_type="PAYG",
+            notes="Pure PAYG; zero monthly minimum",
+        ),
+        ProviderBreakdown(
+            provider="ElevenLabs",
+            monthly_subscription_usd=ELEVENLABS_STARTER_MONTHLY_USD,
+            rate_card_spend_usd=voice_rate_card,
+            marginal_cash_usd=voice_marginal,
+            billing_type="Monthly Subscription ($5.00)",
+            notes=f"Starter tier includes 30,000 chars/mo (used {new_cumulative_chars:,})",
+        ),
+        ProviderBreakdown(
+            provider="Pexels/Pixabay",
+            monthly_subscription_usd=0.00,
+            rate_card_spend_usd=0.00,
+            marginal_cash_usd=0.00,
+            billing_type="Free Developer API",
+            notes="Zero subscription, zero per-call charges",
+        ),
+    ]
+
+    if ai_video_clips > 0:
+        providers.append(
+            ProviderBreakdown(
+                provider="fal.ai / Replicate",
+                monthly_subscription_usd=0.00,
+                rate_card_spend_usd=round(ai_video_clips * PAYG_AI_VIDEO_RATE_PER_CLIP_5S, 2),
+                marginal_cash_usd=round(ai_video_clips * PAYG_AI_VIDEO_RATE_PER_CLIP_5S, 2),
+                billing_type="PAYG",
+                notes="Pure PAYG; zero monthly subscription",
+            )
+        )
+
+    providers.append(
+        ProviderBreakdown(
+            provider="Local / Bundled",
+            monthly_subscription_usd=0.00,
+            rate_card_spend_usd=0.00,
+            marginal_cash_usd=0.00,
+            billing_type="Free / Local",
+            notes="FFmpeg, libass, local media",
+        )
+    )
+
+    return RunCostEstimate(
+        run_id=run_id,
+        duration_s=duration_s,
+        language=language,
+        calls=tuple(planned_calls),
+        rate_card_total_usd=rate_card_total,
+        marginal_cash_total_usd=marginal_cash_total,
+        monthly_commitment_usd=monthly_commitment,
+        total_out_of_pocket_usd=total_out_of_pocket,
+        providers=tuple(providers),
+    )

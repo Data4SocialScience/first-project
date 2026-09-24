@@ -1,5 +1,49 @@
 # WORKLOG.md — dated work journal
 
+## 2026-09-24 — M4.5 Pre-Flight Four-Item Revision & Dynamic Cost Derivation
+
+**What was done**
+
+1. **Voice Model Pinning & Alias Resolution**:
+   - Pinned `model_id="eleven_v3"` with `revision_resolution="pinned"` in `ExampleElevenLabsVoice.manifest()`.
+   - Added `resolve_voice_model()` in `src/vp/adapters/external.py` mapping floating aliases (`eleven_multilingual`, `eleven_multilingual_v2`) to concrete `eleven_v3`.
+   - Ensured `ExampleElevenLabsVoice.execute` passes `model_id` in request body and records concrete `model_id` in `exact_params` and result metadata.
+   - Updated `docs/adapters/example_elevenlabs_voice.md` reflecting `eleven_v3 (pinned)`, confirmed Urdu TTS support, and pricing.
+
+2. **Web-Grounded Research & Fail-Closed Evidence Validation**:
+   - Updated `ExampleLLMResearch` to support owner-supplied authoritative sources in brief (`format_policy.sources`), hashing raw bytes with SHA-256 (`content_sha256`), and writing snapshot excerpt artifacts (`excerpt_ref`).
+   - For web research, sources are fetched via `ProviderHTTPClient` or parsed with SHA-256 hashing into typed `SourceRecord`s.
+   - Generated claim-to-source mapping linking claims to verified source IDs (`ClaimStatus.SUPPORTED`). Ungrounded claims assign `ClaimStatus.UNSUPPORTED`, causing script review to fail closed before voice or timeline rendering.
+   - Updated `STATUS.md` documenting grounded research enforcement and owner-source input.
+
+3. **Writing Model Upgrade to gpt-4o in Profiles**:
+   - Upgraded writing stages (`research`, `script_writing`, `script_review`) to `gpt-4o` for high-quality Urdu generation.
+   - Kept mechanical stages (`shot_planning`, `metadata_thumbnail`) on `gpt-4o-mini` for cost efficiency.
+   - Added `model: str | None = None` to `CapabilityBinding` in `src/vp/profiles/stack_profile.py`.
+   - Updated `validate_profile` to resolve and freeze model identifiers per capability at intake.
+   - Updated `config/profiles/baseline_external_disabled.yaml` with explicit model bindings per stage.
+   - Added new external text adapter classes `ExampleLLMScript`, `ExampleLLMScriptReview`, `ExampleLLMShotPlanner`, `ExampleLLMMetadata` in `src/vp/adapters/external.py` and registered entry points in `pyproject.toml`.
+
+4. **Dynamic Cost Estimator & AI Clip Dropped from Step 1**:
+   - Implemented `src/vp/ledger/estimate.py:estimate_run_cost` calculating exact tokens, characters, and rates directly from resolved profile bindings and run duration. Hardcoded CLI cost tables eliminated.
+   - Dropped AI video clip from Step 1 proof run ($0.00; pure Pexels stock + owner media inserts + local graphics).
+   - Planned Step 2 footage generation using pure PAYG providers (fal.ai / Replicate at $0.25/5s clip) with $0 monthly subscription commitment.
+   - Detailed provider breakdown separating Monthly Subscription Commitment vs. Rate-Card Spend vs. Marginal Cash Usage.
+   - Total monthly commitment to activate Step 1: **strictly $5.00 USD** (ElevenLabs Starter tier, includes 30,000 characters; Step 1 uses 2,100 chars -> $0.00 marginal spend). OpenAI PAYG marginal usage is ~$0.06 USD. Total out-of-pocket to activate Step 1: **$5.06 USD**.
+   - Updated `vp demo dry-run-m45` CLI command to call `estimate_run_cost` and output dynamic derivation report to `artifacts/m45_dry_run_report.json`.
+
+**Commands/checks run**
+
+- `uv run pytest -q` → 136 passed / 0 failed in 47.12s
+- `uv run ruff check .` → All checks passed!
+- `uv run ruff format --check .` → 141 files already formatted!
+- `uv run mypy src` → Success: no issues found in 66 source files!
+- `uv run vp demo dry-run-m45` → All dry-run assertions pass under caps; dynamic report written to `artifacts/m45_dry_run_report.json`.
+
+**Blockers / owner decisions needed**
+
+- Ready for owner review and explicit approval ("approved") before any live paid calls can run.
+
 ## 2026-09-24 — M5 avatar integration boundary, remote-GPU protocol, and isolation benchmark
 
 **What was done**

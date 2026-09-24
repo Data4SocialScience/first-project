@@ -165,3 +165,47 @@ def test_release_reserved_not_submitted_only(ledger: LedgerService, job_id: str)
     e = _estimate(ledger, job_id)
     e = ledger.reserve(e.id)
     assert ledger.release(e.id).state == "RELEASED"
+
+
+def test_estimate_run_cost_dynamic_derivation() -> None:
+    from vp.ledger.estimate import estimate_run_cost
+    from vp.profiles.stack_profile import StackProfileDocument
+
+    profile_doc = StackProfileDocument.model_validate(
+        {
+            "schema_version": "1",
+            "name": "test_ext",
+            "runnable": False,
+            "bindings": {
+                "research": {"adapter": "example_llm_research", "model": "gpt-4o"},
+                "script_writing": {"adapter": "example_llm_script", "model": "gpt-4o"},
+                "script_review": {"adapter": "example_llm_script_review", "model": "gpt-4o"},
+                "shot_planning": {"adapter": "example_llm_shot_planner", "model": "gpt-4o-mini"},
+                "metadata_thumbnail": {"adapter": "example_llm_metadata", "model": "gpt-4o-mini"},
+                "voice": {"adapter": "example_elevenlabs_voice", "model": "eleven_v3"},
+                "stock_broll": {"adapter": "example_stock_provider"},
+                "video_generation": {"adapter": "example_video_gen"},
+            },
+        }
+    )
+
+    # Step 1: 150s, 0 AI video clips
+    s1 = estimate_run_cost(profile_doc, duration_s=150, language="ur", ai_video_clips=0)
+    assert s1.rate_card_total_usd <= 5.00, "Step 1 rate-card spend is under $5.00 cap"
+    assert s1.monthly_commitment_usd == 5.00, "Monthly commitment is exactly $5.00 (ElevenLabs)"
+    assert s1.marginal_cash_total_usd < 0.20, "Marginal cash spend is minimal PAYG OpenAI usage"
+    assert s1.total_out_of_pocket_usd == 5.00 + s1.marginal_cash_total_usd
+
+    # Step 2: 480s, 2 AI clips, tracking cumulative chars from Step 1
+    s2 = estimate_run_cost(
+        profile_doc,
+        duration_s=480,
+        language="ur",
+        ai_video_clips=2,
+        cumulative_chars_used_previously=2100,
+    )
+    assert s2.rate_card_total_usd <= 12.00, "Step 2 rate-card spend is under $12.00 cap"
+    # Cumulative characters: 2,100 + 6,720 = 8,820 < 30,000 allowance -> $0 marginal ElevenLabs cost
+    voice_call = next(c for c in s2.calls if "voice" in c.capability)
+    assert voice_call.marginal_cash_usd == 0.00
+    assert voice_call.subscription_covered is True

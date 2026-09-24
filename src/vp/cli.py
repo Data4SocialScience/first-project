@@ -455,105 +455,51 @@ def demo_dry_run_m45() -> None:
 
     # 2. Step 1 (Proof Run: 2.5m = 150s, Hard Cap: $5.00)
     typer.echo("\n[2/3] Simulating Step 1 (Proof Run, 2.5 Minutes, Hard Cap $5.00)...")
+    from vp.ledger.estimate import estimate_run_cost
+    from vp.profiles.stack_profile import load_stack_profile
+
+    profile_path = CONFIG_DIR / "profiles" / "baseline_external_disabled.yaml"
+    profile_doc = load_stack_profile(profile_path)
+
     step1_run_id = "dryrun_step1"
     step1_token = {
         "provider": "mock_all",
         "max_budget_minor": 500,  # $5.00
         "currency": "USD",
-        "purpose": "M4.5 Step 1 Proof Run (2.5m, Urdu TTS, Free Stock, 1 AI clip)",
+        "purpose": "M4.5 Step 1 Proof Run (2.5m, Urdu TTS, Free Stock, 0 AI clips)",
         "approved_by": "owner",
     }
     (approvals_dir / f"{step1_run_id}.json").write_text(json.dumps(step1_token), encoding="utf-8")
 
-    step1_calls = [
-        {
-            "capability": "research",
-            "provider": "OpenAI (gpt-4o-mini)",
-            "units": "6,500 tokens",
-            "cost_usd": 0.02,
-        },
-        {
-            "capability": "script",
-            "provider": "OpenAI (gpt-4o-mini)",
-            "units": "5,000 tokens",
-            "cost_usd": 0.02,
-        },
-        {
-            "capability": "script_review",
-            "provider": "OpenAI (gpt-4o-mini)",
-            "units": "3,500 tokens",
-            "cost_usd": 0.01,
-        },
-        {
-            "capability": "edit_plan",
-            "provider": "OpenAI (gpt-4o-mini)",
-            "units": "4,500 tokens",
-            "cost_usd": 0.02,
-        },
-        {
-            "capability": "metadata",
-            "provider": "OpenAI (gpt-4o-mini)",
-            "units": "2,200 tokens",
-            "cost_usd": 0.01,
-        },
-        {
-            "capability": "voice (Urdu)",
-            "provider": "ElevenLabs (eleven_v3)",
-            "units": "2,100 characters",
-            "cost_usd": 0.63,
-        },
-        {
-            "capability": "stock_b_roll",
-            "provider": "Pexels/Pixabay (Free API)",
-            "units": "4 clips",
-            "cost_usd": 0.00,
-        },
-        {
-            "capability": "ai_video_clip",
-            "provider": "Runway (Gen-3 Alpha Turbo)",
-            "units": "1 clip (5s)",
-            "cost_usd": 0.25,
-        },
-        {
-            "capability": "music",
-            "provider": "Bundled CC0 / Local",
-            "units": "1 track",
-            "cost_usd": 0.00,
-        },
-        {
-            "capability": "captions",
-            "provider": "ASS Derived / libass",
-            "units": "Full timeline",
-            "cost_usd": 0.00,
-        },
-        {
-            "capability": "thumbnail",
-            "provider": "Frame extract / Local",
-            "units": "1 image",
-            "cost_usd": 0.00,
-        },
-        {
-            "capability": "owner_inserts",
-            "provider": "Owner Media Library",
-            "units": "1 photo + 1 clip",
-            "cost_usd": 0.00,
-        },
-    ]
-    step1_total = 0.0
-    by_provider_s1: dict[str, float] = {}
-    for c in step1_calls:
-        cost_val = c.get("cost_usd", 0.0)
-        c_cost = float(cost_val) if isinstance(cost_val, (int, float)) else 0.0
-        step1_total += c_cost
-        p = str(c.get("provider", "")).split(" (")[0]
-        by_provider_s1[p] = by_provider_s1.get(p, 0.0) + c_cost
+    # Step 1: AI clips dropped per owner directive ($0 video gen); Pexels stock + owner inserts
+    s1_est = estimate_run_cost(
+        profile_doc,
+        duration_s=150,
+        run_id=step1_run_id,
+        language="ur",
+        ai_video_clips=0,
+        stock_clips=4,
+    )
 
-    typer.echo(f"  -> Planned Calls: {len(step1_calls)}")
-    typer.echo(f"  -> Estimated Spend: ${step1_total:.2f} USD")
-    typer.echo("  -> Hard Cap: $5.00 USD -> STATUS: UNDER_CAP (PASS)")
+    typer.echo(f"  -> Planned Calls: {len(s1_est.calls)}")
+    typer.echo(f"  -> Rate-Card Spend: ${s1_est.rate_card_total_usd:.2f} USD")
+    typer.echo(
+        f"  -> Monthly Commitment (Subscriptions): ${s1_est.monthly_commitment_usd:.2f} USD (ElevenLabs Starter)"
+    )
+    typer.echo(f"  -> Marginal Cash Spend: ${s1_est.marginal_cash_total_usd:.2f} USD (OpenAI PAYG)")
+    typer.echo(
+        f"  -> Total Out-Of-Pocket to activate Step 1: ${s1_est.total_out_of_pocket_usd:.2f} USD"
+    )
+    s1_status = "UNDER_CAP (PASS)" if s1_est.rate_card_total_usd <= 5.00 else "OVER_CAP (FAIL)"
+    typer.echo(f"  -> Hard Cap: $5.00 USD -> STATUS: {s1_status}")
     typer.echo("  -> Per-Provider Breakdown:")
-    for prov, cost in by_provider_s1.items():
-        typer.echo(f"     * {prov:<20}: ${cost:.2f} USD")
+    for p in s1_est.providers:
+        typer.echo(
+            f"     * {p.provider:<18} [{p.billing_type}]: "
+            f"sub=${p.monthly_subscription_usd:.2f}, "
+            f"rate-card=${p.rate_card_spend_usd:.2f}, "
+            f"marginal=${p.marginal_cash_usd:.2f} ({p.notes})"
+        )
 
     # 3. Step 2 (Full Run: 8.0m = 480s, Hard Cap: $12.00, Daily Cap: $15.00)
     typer.echo("\n[3/3] Simulating Step 2 (Full Run, 8.0 Minutes, Hard Cap $12.00)...")
@@ -562,119 +508,44 @@ def demo_dry_run_m45() -> None:
         "provider": "mock_all",
         "max_budget_minor": 1200,  # $12.00
         "currency": "USD",
-        "purpose": "M4.5 Step 2 Full Run (8m, Urdu TTS, Free Stock, 2 AI clips)",
+        "purpose": "M4.5 Step 2 Full Run (8m, Urdu TTS, Free Stock, 2 PAYG AI clips)",
         "approved_by": "owner",
     }
     (approvals_dir / f"{step2_run_id}.json").write_text(json.dumps(step2_token), encoding="utf-8")
 
-    step2_calls = [
-        {
-            "capability": "research",
-            "provider": "OpenAI (gpt-4o-mini)",
-            "units": "10,000 tokens",
-            "cost_usd": 0.04,
-        },
-        {
-            "capability": "script",
-            "provider": "OpenAI (gpt-4o-mini)",
-            "units": "8,500 tokens",
-            "cost_usd": 0.04,
-        },
-        {
-            "capability": "script_review",
-            "provider": "OpenAI (gpt-4o-mini)",
-            "units": "6,000 tokens",
-            "cost_usd": 0.02,
-        },
-        {
-            "capability": "edit_plan",
-            "provider": "OpenAI (gpt-4o-mini)",
-            "units": "8,000 tokens",
-            "cost_usd": 0.03,
-        },
-        {
-            "capability": "metadata",
-            "provider": "OpenAI (gpt-4o-mini)",
-            "units": "4,000 tokens",
-            "cost_usd": 0.02,
-        },
-        {
-            "capability": "voice (Urdu)",
-            "provider": "ElevenLabs (eleven_v3)",
-            "units": "6,400 characters",
-            "cost_usd": 1.92,
-        },
-        {
-            "capability": "stock_b_roll",
-            "provider": "Pexels/Pixabay (Free API)",
-            "units": "8 clips",
-            "cost_usd": 0.00,
-        },
-        {
-            "capability": "ai_video_clips",
-            "provider": "Runway (Gen-3 Alpha Turbo)",
-            "units": "2 clips (10s)",
-            "cost_usd": 0.50,
-        },
-        {
-            "capability": "music",
-            "provider": "Bundled CC0 / Local",
-            "units": "1 track",
-            "cost_usd": 0.00,
-        },
-        {
-            "capability": "captions",
-            "provider": "ASS Derived / libass",
-            "units": "Full timeline",
-            "cost_usd": 0.00,
-        },
-        {
-            "capability": "thumbnail",
-            "provider": "Frame extract / Local",
-            "units": "1 image",
-            "cost_usd": 0.00,
-        },
-        {
-            "capability": "owner_inserts",
-            "provider": "Owner Media Library",
-            "units": "1 photo + 1 clip",
-            "cost_usd": 0.00,
-        },
-    ]
-    step2_total = 0.0
-    by_provider_s2: dict[str, float] = {}
-    for c in step2_calls:
-        cost_val = c.get("cost_usd", 0.0)
-        c_cost = float(cost_val) if isinstance(cost_val, (int, float)) else 0.0
-        step2_total += c_cost
-        p = str(c.get("provider", "")).split(" (")[0]
-        by_provider_s2[p] = by_provider_s2.get(p, 0.0) + c_cost
+    # Step 2: 2 PAYG AI clips (fal.ai/Replicate @ $0.25/ea), cumulative chars from Step 1 tracked
+    s2_est = estimate_run_cost(
+        profile_doc,
+        duration_s=480,
+        run_id=step2_run_id,
+        language="ur",
+        ai_video_clips=2,
+        stock_clips=8,
+        cumulative_chars_used_previously=2100,
+    )
 
-    typer.echo(f"  -> Planned Calls: {len(step2_calls)}")
-    typer.echo(f"  -> Estimated Spend: ${step2_total:.2f} USD")
-    typer.echo("  -> Hard Cap: $12.00 USD, Daily Cap: $15.00 USD -> STATUS: UNDER_CAP (PASS)")
+    typer.echo(f"  -> Planned Calls: {len(s2_est.calls)}")
+    typer.echo(f"  -> Rate-Card Spend: ${s2_est.rate_card_total_usd:.2f} USD")
+    typer.echo(
+        f"  -> Marginal Cash Spend: ${s2_est.marginal_cash_total_usd:.2f} USD (OpenAI PAYG + fal.ai PAYG)"
+    )
+    s2_status = "UNDER_CAP (PASS)" if s2_est.rate_card_total_usd <= 12.00 else "OVER_CAP (FAIL)"
+    typer.echo(f"  -> Hard Cap: $12.00 USD, Daily Cap: $15.00 USD -> STATUS: {s2_status}")
     typer.echo("  -> Per-Provider Breakdown:")
-    for prov, cost in by_provider_s2.items():
-        typer.echo(f"     * {prov:<20}: ${cost:.2f} USD")
+    for p in s2_est.providers:
+        typer.echo(
+            f"     * {p.provider:<18} [{p.billing_type}]: "
+            f"sub=${p.monthly_subscription_usd:.2f}, "
+            f"rate-card=${p.rate_card_spend_usd:.2f}, "
+            f"marginal=${p.marginal_cash_usd:.2f} ({p.notes})"
+        )
 
     # Save detailed dry-run report
     report = {
         "dry_run": "m4_5_preflight",
-        "step1_proof_run": {
-            "duration_minutes": 2.5,
-            "hard_cap_usd": 5.00,
-            "total_estimated_usd": round(step1_total, 2),
-            "calls": step1_calls,
-            "status": "APPROVED_FOR_REVIEW",
-        },
-        "step2_full_run": {
-            "duration_minutes": 8.0,
-            "hard_cap_usd": 12.00,
-            "daily_cap_usd": 15.00,
-            "total_estimated_usd": round(step2_total, 2),
-            "calls": step2_calls,
-            "status": "PENDING_STEP1_APPROVAL",
-        },
+        "configuration_source": str(profile_path),
+        "step1_proof_run": s1_est.model_dump(mode="json"),
+        "step2_full_run": s2_est.model_dump(mode="json"),
     }
     report_file = Path("artifacts") / "m45_dry_run_report.json"
     report_file.write_text(json.dumps(report, indent=2), encoding="utf-8")

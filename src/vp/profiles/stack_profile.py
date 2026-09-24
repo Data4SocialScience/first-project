@@ -29,6 +29,7 @@ class CapabilityBinding(BaseModel):
 
     adapter: str
     version: str = "*"  # exact pin recommended; "*" means latest registered
+    model: str | None = None
     fallbacks: tuple[str, ...] = ()
     max_repairs: int = Field(default=2, ge=0)
     repair_policy: dict[str, Any] = Field(default_factory=dict)
@@ -67,7 +68,8 @@ def validate_profile(
 ) -> dict[str, Any]:
     """Full validation used before job creation: every bound adapter must be
     registered, match the capability and contract, and (production) not be
-    BENCH_ONLY. Returns the resolved binding map with exact versions."""
+    BENCH_ONLY. Returns the resolved binding map with exact versions and
+    resolved models."""
     if not doc.runnable:
         raise ValueError(f"profile {doc.name!r} is a non-runnable template")
     resolved: dict[str, Any] = {}
@@ -83,9 +85,17 @@ def validate_profile(
         for fb in binding.fallbacks:
             fb_reg = registry.require(fb, capability=capability, production=production)
             fallbacks.append({"adapter": fb, "version": fb_reg.version})
+        model_id = binding.model
+        if model_id is None and chosen.manifest.provider:
+            model_id = chosen.manifest.provider.model_id
+        if model_id is not None and capability == Capability.VOICE:
+            from vp.adapters.external import resolve_voice_model
+
+            model_id = resolve_voice_model(model_id)
         resolved[cap_name] = {
             "adapter": chosen.adapter_id,
             "version": chosen.version,
+            "model": model_id,
             "fallbacks": tuple(fallbacks),
             "max_repairs": binding.max_repairs,
         }

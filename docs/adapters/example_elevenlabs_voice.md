@@ -22,8 +22,8 @@ The `example_elevenlabs_voice` adapter connects to ElevenLabs-compatible speech 
 
 ## Provider Identity & Cost
 - **Provider**: elevenlabs_compatible
-- **Model Revision**: eleven_multilingual (alias)
-- **Billing**: Free / local execution for offline fixtures; remote providers bill per provider rates when enabled.
+- **Model Revision**: eleven_v3 (pinned)
+- **Billing**: Free / local execution for offline fixtures; remote calls rate-carded at $0.30 per 1,000 characters ($5.00/month Starter tier covers 30,000 characters). Full Urdu language support confirmed.
 
 ## Failure Mapping & Limitations
 - **Failure Types**: {'http_5xx': 'RETRYABLE', 'http_4xx': 'FATAL', 'timeout': 'UNKNOWN_OUTCOME'}

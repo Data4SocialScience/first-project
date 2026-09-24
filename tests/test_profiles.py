@@ -121,3 +121,25 @@ def test_style_profile_rejects_unknown_transition() -> None:
 def test_profile_hashes_are_stable() -> None:
     doc = load_stack_profile(ROOT / "config" / "profiles" / "offline_fake.yaml")
     assert stack_profile_hash(doc) == stack_profile_hash(doc)
+
+
+def test_validate_profile_resolves_and_freezes_models() -> None:
+    reg = AdapterRegistry()
+    reg.register(_voice_adapter(), lambda: None)
+    doc = StackProfileDocument.model_validate(
+        {
+            "schema_version": "1",
+            "name": "test_models",
+            "bindings": {
+                "voice": {
+                    "adapter": "fake_voice",
+                    "version": "1.0.0",
+                    "model": "eleven_multilingual",  # alias that must resolve to pinned eleven_v3
+                }
+            },
+        }
+    )
+    resolved = validate_profile(doc, reg, production=False)
+    assert resolved["voice"]["model"] == "eleven_v3", (
+        "voice model alias resolved to pinned identifier"
+    )

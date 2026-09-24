@@ -32,8 +32,8 @@ tests pass. Last updated: M5.
 | Approvals (CLI) | REAL | hash-bound approval1/approval2; stale bundles rejected |
 | Offline end-to-end video | REAL | `vp demo offline-e2e`: playable proxy+master with owner photo + clip at their anchors |
 | Technical/edit/policy QC | REAL | ffprobe + black/freeze/silence/ebur128; gap-union/reuse/pacing/insert rules (transition-aware); fail-closed rights (publishing_blocked=true on fixtures — correct) |
-| External LLM/TTS/stock/footage adapters | REAL (disabled by policy) | M4: external adapters registered via entry-points; hardened HTTP boundary with strict SSRF defense (loopback blocked without test flag); mock-server integration tests green; reconciliation against provider request IDs |
-| First real video (M4.5) | BLOCKED | Owner budget approval required; zero paid calls until then |
+| External LLM/TTS/stock/footage adapters | REAL (disabled by policy) | M4/M4.5: External adapters registered via entry-points; hardened HTTP boundary with strict SSRF defense (loopback blocked without test flag); eleven_v3 pinned with alias resolution; web-grounded research with source hashing and fail-closed claim mapping (supports owner-provided verified sources in brief); gpt-4o pinned for writing stages, gpt-4o-mini for mechanical stages; dynamic dry-run cost estimation derived from resolved profile; AI clip dropped from Step 1; total monthly commitment strictly $5.00 USD (ElevenLabs Starter). |
+| First real video (M4.5) | BLOCKED | Owner approval required; pre-flight 4-item review complete; dry run verified under caps; zero paid calls until owner approves |
 | Remote-GPU protocol + reference service | REAL (UNTESTED_LOCALLY: container packaging) | M5: outbound-only HTTP client via ProviderHTTPClient, bearer token auth, ephemeral GPU storage, immediate deletion; Dockerfile.pod/startup.sh marked UNTESTED_LOCALLY (no Docker on host) |
 | Avatar adapter template + integration path | REAL | M5: AvatarAdapterTemplate + MockExternalAvatarAdapter pluggable by configuration alone; continuity groups enforced; renders inside complete video; placeholder avatar preserved as permanent deterministic fixture |
 | YouTube publisher (real) | NOT_STARTED | M6 (dry-run publisher REAL since M2) |
@@ -49,4 +49,4 @@ tests pass. Last updated: M5.
 | Golden edit master render (1920×1080) | ~5–7 s | ≤5400 s for 8 min | PASS |
 | Loudness/TP | ebur128-measured, targets −14 LUFS/−1 dBTP ±2 LU | | enforced |
 | Spend | $0.00 | caps enforced by ledger | PASS (zero paid calls ever) |
-| Test suite | 132 passed / 0 failed (`artifacts/pytest_report.xml`) | | PASS |
+| Test suite | 136 passed / 0 failed (`artifacts/pytest_report.xml`) | | PASS |
