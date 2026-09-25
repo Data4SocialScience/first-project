@@ -1,44 +1,46 @@
 # STATUS.md — honest capability matrix
 
-Legend: `REAL` (implemented, tested) · `FAKE_ONLY` (works with fake/local
-adapters only) · `BENCH_ONLY` (evaluation harness, cannot publish) ·
+Legend: `REAL (pipeline)` (implemented and exercised in end-to-end pipeline) ·
+`REAL (test-only)` (unit/fixture tested only; not wired into user pipeline path) ·
+`REAL (standalone CLI)` (runnable standalone tool, not part of pipeline run) ·
+`FAKE_ONLY` (works with fake/local adapters only) · `BENCH_ONLY` (evaluation harness, cannot publish) ·
 `TEMPLATE` (documented non-runnable) · `BLOCKED` (needs owner/external) ·
 `BROKEN` · `NOT_STARTED`.
 
 Nothing in this repo is claimed done unless it is implemented, tested and the
-tests pass. Last updated: M5.
+tests pass. Last updated: M5 (post-eval audit).
 
 | Capability | Status | Notes |
 |---|---|---|
-| Safe repository bootstrap | REAL | git init on `main`, identity verified, defensive .gitignore, .gitattributes, brief stored verbatim |
-| Versioned capability contracts | REAL | 31 typed contract pairs (§5.4), frozen pydantic, tenant-scoped artifact refs |
-| Adapter registry + manifests | REAL | 33 adapters (29 builtin + 4 external) via entry points; duplicate/version rejection; BENCH_ONLY gating |
-| Profile/style/targets resolution | REAL | override order defaults→tenant→format→job tested; freeze+hash; profiles validate against registry |
-| Timeline & edit-plan schemas | REAL | v1 validation: overlap, ordering, pinned inserts, durable anchors |
-| Artifact store, lineage, cache | REAL | filesystem object store + content-addressed tenant-scoped cache; hits record stage runs; invalidation tested (S3 backend lands with M4 provider work) |
-| Spend ledger, kill switch | REAL | state machine, caps, idempotency, reconciliation, kill-switch tests pass; offline e2e records zero-cost reserve→release entries |
-| Temporal orchestration skeleton | REAL | 1 top-level workflow, 4 task queues, typed failures, live workflow tests (in-process env) |
-| Contract-test harness | REAL | shared suite (manifest, round-trip, artifact integrity, seeded determinism) |
-| Offline fake adapters (all capabilities) | REAL (FAKE semantics) | 29 offline adapters; produce real local fixture media; nothing network/paid; honest synthetic flags |
-| Edit planner + compiler | REAL | style-constrained planner; deterministic compiler to timeline v1 incl. style-driven transitions with overlap; pinned inserts never dropped/moved/covered |
-| Renderer (post-spike) | REAL (FFmpeg primary) | ADR-0003: golden edit measured on FFmpeg; Remotion leg BLOCKED (npm EPERM directory lock on Windows; to unblock, owner/CI must test via pnpm/yarn, shallow install, or a Linux/WSL container; revisit criteria in ADR-0003); composed architecture preserved — one canonical timeline |
-| §5.13 editing feature set | REAL | cuts, J/L via audio offsets, cross-dissolve/dip/slide/zoom via grouped xfade, pip, blur-fill, still pan-zoom, karaoke captions, ducked music, loudnorm; keyframed curves: partial (fades + zoompan), documented in docs/EDITING.md |
-| Golden edit 16:9 + 9:16 | REAL | documented golden timeline renders in both; vertical is a derived version with own layout (tests/test_golden_edit.py) |
-| Style profiles visibly different | REAL | fast_explainer vs calm_documentary produce measurably different cadence from the same brief (test asserts) |
-| Urdu/English animated captions | REAL | bundled Noto Nastaliq Urdu (OFL, licence + hash recorded); Urdu verified in final pixels; ASS karaoke path tested |
-| Review UI | REAL | local FastAPI app: move/trim/swap/caption/regen-mark → new immutable version + downstream invalidation; pinned inserts refused (409) |
-| OTIO interchange | REAL (lib-level) / UNVERIFIED (manual Resolve) | export + unsupported_features.json; import merges trims/order/markers into a new version; **manual DaVinci Resolve verification NOT performed yet** (DaVinci Resolve not installed on host; to verify, owner must import exported .otio bundle into Resolve, perform editorial trims/reorder, export .otio, and run vp interchange import) |
-| Structured logs / ops summary | REAL | structlog JSON with correlation ids + redaction; `vp ops-summary` |
-| Approvals (CLI) | REAL | hash-bound approval1/approval2; stale bundles rejected |
-| Offline end-to-end video | REAL | `vp demo offline-e2e`: playable proxy+master with owner photo + clip at their anchors |
-| Technical/edit/policy QC | REAL | ffprobe + black/freeze/silence/ebur128; gap-union/reuse/pacing/insert rules (transition-aware); fail-closed rights (publishing_blocked=true on fixtures — correct) |
-| External LLM/TTS/stock/footage adapters | REAL (disabled by policy) | M4/M4.5: External adapters registered via entry-points; hardened HTTP boundary with strict SSRF defense (loopback blocked without test flag); eleven_v3 pinned with alias resolution; web-grounded research with source hashing and fail-closed claim mapping (supports owner-provided verified sources in brief); gpt-4o pinned for writing stages, gpt-4o-mini for mechanical stages; dynamic dry-run cost estimation derived from resolved profile; AI clip dropped from Step 1; total monthly commitment strictly $5.00 USD (ElevenLabs Starter). |
+| Safe repository bootstrap | REAL (repo) | git init on `main`, identity verified, defensive .gitignore, .gitattributes, brief stored verbatim |
+| Versioned capability contracts | REAL (pipeline: 21 / test-only: 10) | 31 typed contract pairs (§5.4) tested in `test_contracts.py`. Pipeline runs 21 pairs; 5 adapters (evidence_review, owner_media_analysis, asset_matching, graphics, animatic) and 5 external contracts are test-exercised only |
+| Adapter registry + manifests | REAL (pipeline) | 33 adapters (29 builtin + 4 external) via entry points; duplicate/version rejection; BENCH_ONLY gating; verified in pipeline and test suites |
+| Profile/style/targets resolution | REAL (pipeline) | override order defaults→tenant→format→job tested; freeze+hash; profiles validate against registry |
+| Timeline & edit-plan schemas | REAL (pipeline) | v1 validation: overlap, ordering, pinned inserts, durable anchors |
+| Artifact store, lineage, cache | REAL (pipeline) | filesystem object store + content-addressed tenant-scoped cache; hits record stage runs; invalidation tested (S3 backend lands with M4 provider work) |
+| Spend ledger, kill switch | REAL (pipeline: zero-cost / test-only: caps & kill switch) | Pipeline path exercises zero-cost reserve→release entries; hard budget caps, concurrency locks, and kill-switch tripping are exercised only in `test_ledger.py` and `test_failures.py` |
+| Temporal orchestration skeleton | REAL (test-only) | 1 top-level workflow, 4 task queues, typed failures, live workflow tests (in-process env in `test_workflow.py`). The user-facing pipeline path (`OfflinePipeline`) is a synchronous in-process Python loop; no CLI command runs Temporal |
+| Contract-test harness | REAL (test-only) | shared suite (`test_contract_harness.py`: manifest, round-trip, artifact integrity, seeded determinism) |
+| Offline fake adapters (all capabilities) | REAL (pipeline: 24 / test-only: 5) | 29 offline adapters; 24 called in pipeline; 5 (evidence_review, owner_media_analysis, asset_matching, graphics, animatic) tested in unit tests only |
+| Edit planner + compiler | REAL (pipeline) | style-constrained planner; deterministic compiler to timeline v1 incl. style-driven transitions with overlap; pinned inserts never dropped/moved/covered |
+| Renderer (post-spike) | REAL (pipeline: FFmpeg primary) | ADR-0003: golden edit measured on FFmpeg; Remotion leg BLOCKED (npm EPERM directory lock on Windows; to unblock, owner/CI must test via pnpm/yarn, shallow install, or a Linux/WSL container; revisit criteria in ADR-0003); composed architecture preserved — one canonical timeline |
+| §5.13 editing feature set | REAL (pipeline: cuts/dissolves/pip/blur-fill/pan-zoom / test-only: J/L cuts & slide/dip transitions) | Pipeline planner emits cuts, dissolves, pip, blur-fill, still pan-zoom, ducked music, loudnorm. J/L audio offset cuts and complex transitions (dip-to-black, slide, zoom) are exercised only by the hand-crafted fixture in `test_golden_edit.py` |
+| Golden edit 16:9 + 9:16 | REAL (pipeline) | 16:9 master/proxy and derived 9:16 vertical reframing wired in pipeline (as of M5 eval fix) and tested in `test_golden_edit.py`. (Previously 9:16 was test-only) |
+| Style profiles visibly different | REAL (pipeline) | fast_explainer vs calm_documentary produce measurably different cadence from the same brief (tested in `test_golden_edit.py` and verified in evaluation pipeline) |
+| Urdu/English animated captions | REAL (pipeline) | bundled Noto Nastaliq Urdu (OFL, licence + hash recorded); Urdu verified in final pixels; font_dir fallback wired in renderer (as of M5 eval fix); ASS and SRT exported to outputs. (Previously burned captions in pipeline threw RenderPlanError) |
+| Review UI | REAL (standalone CLI / test-only) | local FastAPI app via `vp review serve`: move/trim/swap/caption/regen-mark → new immutable version + downstream invalidation; tested in `test_golden_edit.py` via TestClient; not part of batch pipeline runner |
+| OTIO interchange | REAL (standalone CLI / test-only) / UNVERIFIED (manual Resolve) | export + unsupported_features.json; import merges trims/order/markers into a new version; tested in `test_golden_edit.py` and exposed via `vp interchange`; not called in pipeline path; **manual DaVinci Resolve verification NOT performed yet** |
+| Structured logs / ops summary | REAL (pipeline) | structlog JSON with correlation ids + redaction; `vp ops-summary` |
+| Approvals (CLI) | REAL (pipeline) | hash-bound approval1/approval2; stale bundles rejected |
+| Offline end-to-end video | REAL (pipeline) | `vp demo offline-e2e` and `run_eval_pipeline.py`: playable proxy+master with owner photo + clip at their anchors |
+| Technical/edit/policy QC | REAL (pipeline) | ffprobe + black/freeze/silence/ebur128 (ebur128 loglevel fixed); gap-union/reuse/pacing/insert rules (transition-aware); fail-closed rights (publishing_blocked=true on fixtures — correct) |
+| External LLM/TTS/stock/footage adapters | REAL (disabled by policy; test-only) | External adapters registered via entry-points; tested with loopback mocks (`test_providers.py`) and simulated in `vp demo dry-run-m45`; never called in offline pipeline path |
 | First real video (M4.5) | BLOCKED | Owner approval required; pre-flight 4-item review complete; dry run verified under caps; zero paid calls until owner approves |
-| Remote-GPU protocol + reference service | REAL (UNTESTED_LOCALLY: container packaging) | M5: outbound-only HTTP client via ProviderHTTPClient, bearer token auth, ephemeral GPU storage, immediate deletion; Dockerfile.pod/startup.sh marked UNTESTED_LOCALLY (no Docker on host) |
-| Avatar adapter template + integration path | REAL | M5: AvatarAdapterTemplate + MockExternalAvatarAdapter pluggable by configuration alone; continuity groups enforced; renders inside complete video; placeholder avatar preserved as permanent deterministic fixture |
-| YouTube publisher (real) | NOT_STARTED | M6 (dry-run publisher REAL since M2) |
+| Remote-GPU protocol + reference service | REAL (test-only) | M5: outbound-only HTTP client via ProviderHTTPClient, bearer token auth, ephemeral GPU storage, immediate deletion; tested via mock transport in `test_remote_gpu.py`; no pipeline integration; Dockerfile.pod/startup.sh marked UNTESTED_LOCALLY (no Docker on host) |
+| Avatar adapter template + integration path | REAL (pipeline: placeholder / test-only: mock external) | M5: AvatarAdapterTemplate + MockExternalAvatarAdapter pluggable by configuration alone; placeholder avatar runs in pipeline; MockExternalAvatarAdapter tested only in `test_avatar.py`; isolation bench via `vp bench avatar` |
+| YouTube publisher (real) | NOT_STARTED | M6 (dry-run publisher REAL in pipeline since M2) |
 | Rights consent flow + deletion UI | NOT_STARTED | M6 (fail-closed hooks + traversal primitives REAL) |
-| Benchmark harness (blind review, isolation) | REAL (isolation) / DEFERRED (M6 blind review) | M5 delivers runnable minimal isolation-mode avatar comparison against frozen inputs across 20s/40s/60s takes (`vp bench avatar`); multi-model blind review harness deferred to M6 |
+| Benchmark harness (blind review, isolation) | REAL (standalone CLI: isolation) / DEFERRED (M6 blind review) | M5 delivers runnable minimal isolation-mode avatar comparison against frozen inputs across 20s/40s/60s takes (`vp bench avatar`); not part of pipeline run; multi-model blind review harness deferred to M6 |
 
 ## Non-functional targets (measured, reference machine)
 
