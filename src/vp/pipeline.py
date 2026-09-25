@@ -42,6 +42,8 @@ from vp.contracts.capabilities import (
     PublishResult,
     QCRequest,
     QCResult,
+    ReframingRequest,
+    ReframingResult,
     RenderRequest,
     RenderResult,
     ResearchRequest,
@@ -135,6 +137,7 @@ class OfflinePipeline:
         style: StyleProfile,
         tenant_id: str = TENANT_ID,
         auto_approve: bool = False,
+        approver: str = "cli:auto",
         render_shorts: bool = True,
     ) -> PipelineReport:
         t_all = time.monotonic()
@@ -409,7 +412,7 @@ class OfflinePipeline:
             request=SfxRequest(tenant_id=tenant_id, job_id=job.id, kind="whoosh", placement_s=0.0),
             result_type=SfxResult,
         )
-        self._run(
+        captions_res = self._run(
             C("captions"),
             adapter_id="fake_captions",
             request=CaptionsRequest(
@@ -423,6 +426,7 @@ class OfflinePipeline:
             ),
             result_type=CaptionsResult,
         )
+        report.artifacts["captions"] = captions_res.artifacts[0].artifact_id
         report.timings["asset_production_s"] = round(time.monotonic() - t2, 2)
 
         # ledger: offline profile → zero-cost reservations that are RELEASED:
@@ -504,7 +508,7 @@ class OfflinePipeline:
                     "narration_duration_s": narration_duration,
                     "total_duration_s": total_duration,
                     "word_timings": word_timings,
-                    "captions_burned": fmt == "shorts",
+                    "captions_burned": fmt == "shorts" or style.captions.style == "word_highlight",
                     "font_size_px": style.captions.font_size_px,
                 },
             ),
@@ -547,8 +551,8 @@ class OfflinePipeline:
                 self.session,
                 approval_id=apr1.id,
                 decision="approved",
-                decided_by="cli:auto",
-                notes="offline e2e auto-approval",
+                decided_by=approver,
+                notes=f"approval1 approved by {approver}",
                 bundle_hash=apr1.required_config_hash,
             )
         require_approved(
@@ -645,8 +649,8 @@ class OfflinePipeline:
                 self.session,
                 approval_id=apr2.id,
                 decision="approved",
-                decided_by="cli:auto",
-                notes="offline e2e auto-approval",
+                decided_by=approver,
+                notes=f"approval2 approved by {approver}",
                 bundle_hash=apr2.required_config_hash,
             )
         require_approved(
@@ -664,6 +668,26 @@ class OfflinePipeline:
         master_ref = _as_ref(self.store.ref_dict(master_res.artifacts[0].artifact_id))
         report.artifacts["master"] = master_ref.artifact_id
         report.timings["proxy_to_master_s"] = round(time.monotonic() - t4, 2)
+
+        if render_shorts and fmt == "long_form":
+            reframing_res = self._run(
+                C("reframing"),
+                adapter_id="fake_reframing",
+                request=ReframingRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    timeline_ref=timeline_ref,
+                    source_aspect="16:9",
+                    target_aspect="9:16",
+                ),
+                result_type=ReframingResult,
+            )
+            v_tl_ref = _as_ref(self.store.ref_dict(reframing_res.artifacts[0].artifact_id))
+            v_res = self._render(
+                C("render_vertical"), tenant_id, job.id, v_tl_ref, preset="master", fmt="shorts"
+            )
+            v_ref = _as_ref(self.store.ref_dict(v_res.artifacts[0].artifact_id))
+            report.artifacts["vertical"] = v_ref.artifact_id
 
         # 10. metadata + dry-run publishing ---------------------------------------
         meta_res = self._run(
@@ -699,12 +723,63 @@ class OfflinePipeline:
         # 11. export outputs next to the store for human review --------------------
         out_dir = self.paths.outputs_dir or (self.paths.work_dir / "outputs")
         out_dir.mkdir(parents=True, exist_ok=True)
-        for name in ("proxy", "master"):
-            aid = report.artifacts[name]
+        for name in ("proxy", "master", "vertical"):
+            if name in report.artifacts:
+                aid = report.artifacts[name]
+                data = self.store.get_bytes(aid)
+                path = out_dir / f"{job.id}_{name}.mp4"
+                path.write_bytes(data)
+                report.outputs[name] = str(path)
+        if "captions" in report.artifacts:
+            aid = report.artifacts["captions"]
             data = self.store.get_bytes(aid)
-            path = out_dir / f"{job.id}_{name}.mp4"
+            path = out_dir / f"{job.id}_captions.srt"
             path.write_bytes(data)
-            report.outputs[name] = str(path)
+            report.outputs["captions_srt"] = str(path)
+        font_dir = self.paths.font_dir or (_config_dir() / "fonts")
+        tl_obj = Timeline.model_validate(
+            json.loads(self.store.get_bytes(report.artifacts["timeline"]).decode("utf-8"))
+        )
+        if not tl_obj.caption_clips and word_timings:
+            from vp.domain.timeline import CaptionClip, CaptionWord, Track, TrackKind
+
+            step = 3
+            clips = []
+            for i in range(0, len(word_timings), step):
+                chunk = word_timings[i : i + step]
+                clips.append(
+                    CaptionClip(
+                        clip_id=f"cap_{i // step}",
+                        track_id="C1",
+                        language=language,
+                        direction="rtl" if language == "ur" else "ltr",
+                        text=" ".join(w["word"] for w in chunk),
+                        words=tuple(
+                            CaptionWord(word=w["word"], start_s=w["start_s"], end_s=w["end_s"])
+                            for w in chunk
+                        ),
+                        animation="word_highlight",
+                        font_size_px=style.captions.font_size_px,
+                        timeline_start_s=chunk[0]["start_s"],
+                        timeline_end_s=chunk[-1]["end_s"],
+                    )
+                )
+            tl_for_ass = tl_obj.model_copy(
+                update={
+                    "caption_clips": tuple(clips),
+                    "tracks": (*tl_obj.tracks, Track(track_id="C1", kind=TrackKind.CAPTION)),
+                }
+            )
+        else:
+            tl_for_ass = tl_obj
+        from vp.media.captions import build_ass
+
+        ass_str = build_ass(
+            tl_for_ass, font_dir, "bundled/NotoNastaliqUrdu-VF.ttf", style.captions.font_size_px
+        )
+        ass_path = out_dir / f"{job.id}_captions.ass"
+        ass_path.write_text(ass_str, encoding="utf-8")
+        report.outputs["captions_ass"] = str(ass_path)
         report.timings["total_s"] = round(time.monotonic() - t_all, 2)
         report.cache_hits = self._count_cache_hits(job.id)
         job.state = "delivered_dry_run"

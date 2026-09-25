@@ -34,6 +34,7 @@ Keep this file current in the same commit as behaviour changes.
 | Start local services (Postgres, S3, Temporal) | `& "C:\Program Files\Git\bin\bash.exe" C:\Users\L14\tools\content-engine-stack\stack.sh start` | m2 (needed at runtime) |
 | Services status / stop | same with `status` / `stop` | — |
 | Offline end-to-end demo (fixtures, no network) | `uv run vp demo offline-e2e` | m2 |
+| Run full multi-style offline evaluation pipeline | `uv run python scripts/run_eval_pipeline.py` | m5 |
 | Run evaluation harness (bench) | `uv run vp bench --help` | m6 |
 
 ## Test discipline

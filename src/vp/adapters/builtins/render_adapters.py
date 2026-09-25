@@ -81,7 +81,8 @@ class FFmpegRenderer:
                 media_paths,
                 out,
                 preset=request.preset,
-                font_dir=ctx.extra.get("font_dir"),
+                font_dir=ctx.extra.get("font_dir")
+                or (Path(__file__).resolve().parents[3] / "config" / "fonts"),
                 font_asset=None,
                 font_size_px=54,
             )
@@ -197,7 +198,7 @@ class FFMpegTechnicalQC:
             check("no_long_silence", len(silences) == 0, "; ".join(silences[:3]))
 
             loud = run_ffmpeg(
-                ["-i", str(p), "-af", "ebur128=peak=true", "-f", "null", "-"],
+                ["-loglevel", "info", "-i", str(p), "-af", "ebur128=peak=true", "-f", "null", "-"],
                 timeout_s=300,
             )
             m = re.search(r"I:\s*(-?[\d.]+)\s*LUFS", loud)
