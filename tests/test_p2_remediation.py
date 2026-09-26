@@ -484,6 +484,7 @@ def test_f26_recursive_deletion_traversal(tmp_path: Path) -> None:
 def test_f27_build_brief_is_verbatim() -> None:
     """F27: docs/00-build-brief.md must match parent BUILD_BRIEF_video_pipeline.md verbatim."""
     import hashlib
+
     from vp.cli import ROOT
 
     brief_path = ROOT / "docs" / "00-build-brief.md"
