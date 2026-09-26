@@ -18,7 +18,7 @@ tests pass. Last updated: M5 (post-eval audit).
 | Profile/style/targets resolution | REAL (pipeline) | override order defaults→tenant→format→job tested; freeze+hash; profiles validate against registry |
 | Timeline & edit-plan schemas | REAL (pipeline) | v1 validation: overlap, ordering, pinned inserts, durable anchors |
 | Artifact store, lineage, cache | REAL (pipeline) | filesystem object store + content-addressed tenant-scoped cache; hits record stage runs; invalidation tested (S3 backend lands with M4 provider work) |
-| Spend ledger, kill switch | REAL (pipeline: zero-cost / test-only: caps & kill switch) | Pipeline path exercises zero-cost reserve→release entries; hard budget caps, concurrency locks, and kill-switch tripping are exercised only in `test_ledger.py` and `test_failures.py` |
+| Spend ledger, kill switch | REAL (pipeline: zero-cost / paid-path: enforced / test-only: caps & kill switch) | Zero-cost reserve→release in offline pipeline; hard budget caps, kill switch, and run approvals actively enforced in ProviderHTTPClient on all external provider calls (§4.2, P0 F02); concurrency locks and synthetic trips tested in `test_ledger.py`, `test_failures.py`, and `test_p0_remediation.py` |
 | Temporal orchestration skeleton | REAL (test-only) | 1 top-level workflow, 4 task queues, typed failures, live workflow tests (in-process env in `test_workflow.py`). The user-facing pipeline path (`OfflinePipeline`) is a synchronous in-process Python loop; no CLI command runs Temporal |
 | Contract-test harness | REAL (test-only) | shared suite (`test_contract_harness.py`: manifest, round-trip, artifact integrity, seeded determinism) |
 | Offline fake adapters (all capabilities) | REAL (pipeline: 24 / test-only: 5) | 29 offline adapters; 24 called in pipeline; 5 (evidence_review, owner_media_analysis, asset_matching, graphics, animatic) tested in unit tests only |
@@ -51,4 +51,4 @@ tests pass. Last updated: M5 (post-eval audit).
 | Golden edit master render (1920×1080) | ~5–7 s | ≤5400 s for 8 min | PASS |
 | Loudness/TP | ebur128-measured, targets −14 LUFS/−1 dBTP ±2 LU | | enforced |
 | Spend | $0.00 | caps enforced by ledger | PASS (zero paid calls ever) |
-| Test suite | 136 passed / 0 failed (`artifacts/pytest_report.xml`) | | PASS |
+| Test suite | 143 passed / 0 failed (`artifacts/pytest_report.xml`) | | PASS |
