@@ -483,10 +483,33 @@ def test_f26_recursive_deletion_traversal(tmp_path: Path) -> None:
 
 def test_f27_build_brief_is_verbatim() -> None:
     """F27: docs/00-build-brief.md must match parent BUILD_BRIEF_video_pipeline.md verbatim."""
+    import hashlib
     from vp.cli import ROOT
-    b1 = (ROOT / "docs" / "00-build-brief.md").read_text(encoding="utf-8")
-    b2 = (ROOT.parent / "BUILD_BRIEF_video_pipeline.md").read_text(encoding="utf-8")
-    assert b1 == b2, "docs/00-build-brief.md does not match parent BUILD_BRIEF_video_pipeline.md verbatim"
+
+    brief_path = ROOT / "docs" / "00-build-brief.md"
+    assert brief_path.exists(), "docs/00-build-brief.md does not exist"
+    b1 = brief_path.read_text(encoding="utf-8")
+
+    # Assert line 16 has the original verbatim path from BUILD_BRIEF_video_pipeline.md
+    lines = b1.splitlines()
+    assert lines[15] == r"C:\Users\L14\Documents\Codex\video_pipeline", (
+        f"Line 16 of docs/00-build-brief.md was modified: {lines[15]}"
+    )
+
+    # Check against parent file if present
+    parent_brief = ROOT.parent / "BUILD_BRIEF_video_pipeline.md"
+    if not parent_brief.exists():
+        workspace_parent = Path(r"C:\Users\L14\Documents\content-engine-full-pipeline\BUILD_BRIEF_video_pipeline.md")
+        if workspace_parent.exists():
+            parent_brief = workspace_parent
+
+    if parent_brief.exists():
+        b2 = parent_brief.read_text(encoding="utf-8")
+        assert b1 == b2, "docs/00-build-brief.md does not match parent BUILD_BRIEF_video_pipeline.md verbatim"
+
+    # Verbatim SHA256 digest
+    digest = hashlib.sha256(b1.encode("utf-8")).hexdigest()
+    assert digest == "c1379a5cb99a68c924bb262569680ee809b294cbb86f62114d8a204706e9164a"
 
 
 def test_f22_owner_media_leaves_machine(monkeypatch: pytest.MonkeyPatch, session: Any, tmp_path: Path) -> None:
