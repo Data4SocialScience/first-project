@@ -48,11 +48,38 @@ def create_pod_app(
 ) -> FastAPI:
     app = FastAPI(title="VP Remote GPU Inference Service", version="1.0.0")
 
-    token = auth_token or os.environ.get("VP_REMOTE_GPU_TOKEN", "mock-gpu-token")
-    work_dir = storage_root or Path(tempfile.gettempdir()) / "vp_pod_jobs"
+    token = auth_token or os.environ.get("VP_REMOTE_GPU_TOKEN")
+    if not token:
+        raise ValueError(
+            "auth_token or VP_REMOTE_GPU_TOKEN must be configured; committed default tokens are prohibited"
+        )
+    work_dir = (storage_root or Path(tempfile.gettempdir()) / "vp_pod_jobs").resolve()
     work_dir.mkdir(parents=True, exist_ok=True)
 
     jobs: dict[str, dict[str, Any]] = {}
+
+    def _safe_path(*segments: str, label: str = "path") -> Path:
+        import re
+
+        for seg in segments:
+            if not seg or ".." in seg or "/" in seg or "\\" in seg or not re.match(r"^[A-Za-z0-9._-]+$", seg):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Invalid {label} {seg!r}: path traversal characters are forbidden",
+                )
+        target = work_dir.joinpath(*segments).resolve()
+        try:
+            if not target.is_relative_to(work_dir):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Path traversal detected for {label}",
+                )
+        except (ValueError, AttributeError):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Path traversal detected for {label}",
+            )
+        return target
 
     def _verify_auth(authorization: str | None) -> None:
         if not authorization or not authorization.startswith("Bearer "):
@@ -95,22 +122,22 @@ def create_pod_app(
                 detail=f"Pinned revision mismatch for {req.model_id}: expected {expected_rev!r}, got {req.model_revision!r}",
             )
 
-        job_path = work_dir / req.job_id
+        job_path = _safe_path(req.job_id, label="job_id")
         job_path.mkdir(parents=True, exist_ok=True)
 
+        t0 = time.perf_counter()
         # Generate synthetic artifact or execute model plugin
         out_file = job_path / "output.mp4"
         # 16-byte dummy video header if no ffmpeg available in pod test
         out_file.write_bytes(b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" + b"\x00" * 256)
-
-        gpu_time = float(req.payload.get("duration_s", 5.0)) * 0.45  # ~0.45 gpu-sec per output sec
+        elapsed_gpu_sec = max(0.001, time.perf_counter() - t0)
 
         jobs[req.job_id] = {
             "job_id": req.job_id,
             "status": "SUCCEEDED",
             "model_id": req.model_id,
             "model_revision": req.model_revision,
-            "gpu_seconds": round(gpu_time, 3),
+            "gpu_seconds": round(elapsed_gpu_sec, 4),
             "artifact_names": ["output.mp4"],
             "created_at": time.time(),
         }
@@ -118,7 +145,7 @@ def create_pod_app(
         return {
             "job_id": req.job_id,
             "status": "SUCCEEDED",
-            "estimated_gpu_seconds": round(gpu_time, 3),
+            "estimated_gpu_seconds": round(elapsed_gpu_sec, 4),
         }
 
     @app.get("/jobs/{job_id}")
@@ -127,6 +154,7 @@ def create_pod_app(
         authorization: str | None = Header(None),
     ) -> PodJobStatusResponse:
         _verify_auth(authorization)
+        _safe_path(job_id, label="job_id")
         rec = jobs.get(job_id)
         if not rec:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
@@ -138,6 +166,7 @@ def create_pod_app(
         authorization: str | None = Header(None),
     ) -> dict[str, Any]:
         _verify_auth(authorization)
+        _safe_path(job_id, label="job_id")
         rec = jobs.get(job_id)
         if not rec:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
@@ -151,10 +180,7 @@ def create_pod_app(
         authorization: str | None = Header(None),
     ) -> Response:
         _verify_auth(authorization)
-        rec = jobs.get(job_id)
-        if not rec:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
-        file_path = work_dir / job_id / artifact_name
+        file_path = _safe_path(job_id, artifact_name, label="artifact_name")
         if not file_path.exists():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact not found")
         return Response(content=file_path.read_bytes(), media_type="video/mp4")
@@ -166,7 +192,7 @@ def create_pod_app(
     ) -> dict[str, Any]:
         """Purge inputs and outputs from pod disk after artifact fetch (§5.3)."""
         _verify_auth(authorization)
-        job_path = work_dir / job_id
+        job_path = _safe_path(job_id, label="job_id")
         if job_path.exists():
             shutil.rmtree(job_path, ignore_errors=True)
         jobs.pop(job_id, None)

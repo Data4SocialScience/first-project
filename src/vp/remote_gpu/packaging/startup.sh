@@ -31,10 +31,10 @@ export VP_POD_STORAGE="${VP_POD_STORAGE:-/tmp/vp_pod_jobs}"
 mkdir -p "${VP_POD_STORAGE}"
 
 # Launch Uvicorn server on port 8000
-echo "Starting Uvicorn inference server on 0.0.0.0:${PORT:-8000}..."
+echo "Starting Uvicorn inference server on ${HOST:-127.0.0.1}:${PORT:-8000}..."
 exec python3.12 -m uvicorn vp.remote_gpu.service:create_pod_app \
     --factory \
-    --host 0.0.0.0 \
+    --host "${HOST:-127.0.0.1}" \
     --port "${PORT:-8000}" \
     --workers 1 \
     --log-level info
