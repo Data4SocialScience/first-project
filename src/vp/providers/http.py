@@ -15,6 +15,7 @@ Network policy (§4.1/§4.2):
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 from dataclasses import dataclass
@@ -38,8 +39,20 @@ def network_policy() -> str:
 
 
 def run_approval(run_id: str) -> dict[str, Any] | None:
-    """A run approval must exist on disk, written by the owner (§4.2)."""
-    path = Path("artifacts") / "run_approvals" / f"{run_id}.json"
+    """A run approval must exist on disk outside artifacts/, written by the owner (§4.2)."""
+    import os
+
+    env_dir = os.environ.get("VP_RUN_APPROVALS_DIR")
+    base_dir = Path(env_dir) if env_dir else Path("run_approvals")
+
+    # Security: approvals must never be stored inside artifacts/ (§4.2, F03)
+    if "artifacts" in base_dir.parts:
+        return None
+    with contextlib.suppress(Exception):
+        if "artifacts" in base_dir.resolve().parts:
+            return None
+
+    path = base_dir / f"{run_id}.json"
     if not path.exists():
         return None
     try:
@@ -50,6 +63,9 @@ def run_approval(run_id: str) -> dict[str, Any] | None:
         return None
     required = {"provider", "max_budget_minor", "currency", "purpose", "approved_by"}
     if not required <= set(data):
+        return None
+    budget = data.get("max_budget_minor")
+    if not isinstance(budget, int) or budget <= 0:
         return None
     return dict(data)
 
@@ -87,12 +103,32 @@ class ProviderHTTPClient:
         run_id: str | None = None,
         timeout_s: float = 60.0,
         transport: httpx.BaseTransport | None = None,
+        ledger: Any | None = None,
+        tenant_id: str = "tenant_default",
+        job_id: str | None = None,
     ) -> None:
         self.allowed_hosts = tuple(h.lower() for h in allowed_hosts)
         self.redirect_policy = redirect_policy
         self.run_id = run_id
         self._timeout = timeout_s
         self._transport = transport
+        self._ledger = ledger
+        self.tenant_id = tenant_id
+        self.job_id = job_id or run_id
+
+    def _get_ledger(self) -> Any:
+        if self._ledger is not None:
+            return self._ledger
+        try:
+            from vp.ledger.service import LedgerService
+
+            active = LedgerService.get_active()
+            if active is not None:
+                self._ledger = active
+                return active
+        except Exception:
+            pass
+        return None
 
     def _assert_permitted(self, url: str) -> None:
         policy = network_policy()
@@ -123,10 +159,35 @@ class ProviderHTTPClient:
                 pass  # test-only loopback mock server may use http
             else:
                 raise PipelineFailure(FailureType.POLICY_BLOCKED, "provider calls must use https")
-        if self.run_id is not None and run_approval(self.run_id) is None:
+
+        # Refuse to send when run_id is missing (§4.2, F02)
+        if not self.run_id:
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                "run_id is required for provider calls (§4.2)",
+            )
+
+        # Enforce kill switch immediately before sending (§5.11, F02)
+        ledger = self._get_ledger()
+        if ledger and ledger.kill_switch_enabled():
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                "kill switch active: new paid submissions are blocked",
+                {"run_id": self.run_id},
+            )
+
+        # Enforce valid run approval record
+        approval = run_approval(self.run_id)
+        if approval is None:
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED,
                 f"no run approval record for run {self.run_id!r} (§4.2)",
+            )
+        budget = approval.get("max_budget_minor")
+        if not isinstance(budget, int) or budget <= 0:
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                f"run approval for run {self.run_id!r} has invalid budget: {budget!r}",
             )
 
     def request(
@@ -137,11 +198,77 @@ class ProviderHTTPClient:
         json_body: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
         idempotency_key: str | None = None,
+        estimated_minor: int = 1,
+        provider_id: str | None = None,
     ) -> ProviderCall:
         self._assert_permitted(url)
         body = json.dumps(json_body).encode("utf-8") if json_body is not None else None
         if body is not None and len(body) > MAX_REQUEST_BYTES:
             raise PipelineFailure(FailureType.POLICY_BLOCKED, "request body exceeds size limit")
+
+        # Reserve before sending in ledger and enforce approval budget amount (§4.2, §5.11, F02)
+        ledger = self._get_ledger()
+        ledger_entry = None
+        if ledger and self.run_id:
+            approval = run_approval(self.run_id)
+            max_budget_minor = approval.get("max_budget_minor", 0) if approval else 0
+            job_id = self.job_id or self.run_id
+
+            committed = ledger.committed_for_job(self.tenant_id, job_id)
+            if committed + estimated_minor > max_budget_minor:
+                raise PipelineFailure(
+                    FailureType.BUDGET_BLOCKED,
+                    f"run budget exceeded: committed {committed} + {estimated_minor} > {max_budget_minor} minor (§4.2)",
+                    {
+                        "job_id": job_id,
+                        "committed": committed,
+                        "max_budget_minor": max_budget_minor,
+                    },
+                )
+
+            # Ensure placeholder Job exists if needed for FK safety
+            try:
+                from vp.db.models import Job
+
+                if hasattr(ledger, "session") and not ledger.session.get(Job, job_id):
+                    ledger.session.add(
+                        Job(
+                            id=job_id,
+                            tenant_id=self.tenant_id,
+                            title=f"Run {job_id}",
+                            state="running",
+                            format="long_form",
+                            language="en",
+                            stack_profile="external",
+                            style_profile="default",
+                            resolved_targets_hash="",
+                            stack_profile_hash="",
+                            style_profile_hash="",
+                        )
+                    )
+                    ledger.session.flush()
+            except Exception:
+                pass
+
+            effective_provider = provider_id or (httpx.URL(url).host or "provider")
+            effective_idem = idempotency_key or f"{self.run_id}:{new_id('call')}"
+            currency = approval.get("currency", "USD") if approval else "USD"
+            ledger_entry = ledger.estimate(
+                tenant_id=self.tenant_id,
+                job_id=job_id,
+                provider_id=effective_provider,
+                estimated_minor=estimated_minor,
+                currency=currency,
+                idempotency_key=effective_idem,
+            )
+            if ledger_entry.state == "ESTIMATED":
+                ledger.reserve(ledger_entry.id)
+                ledger.submit(ledger_entry.id)
+                try:
+                    ledger.session.commit()
+                except Exception:
+                    ledger.session.flush()
+
         outbound_headers = dict(headers or {})
         if idempotency_key:
             outbound_headers["Idempotency-Key"] = idempotency_key
@@ -177,19 +304,53 @@ class ProviderHTTPClient:
                         )
                     resp = client.request(method, str(target), content=body, headers=safe_headers)
             except httpx.HTTPError as exc:
-                # uncertain outcome: reconciliation, never a blind retry (§5.11)
+                if ledger and ledger_entry:
+                    ledger.mark_unknown(ledger_entry.id, detail=repr(exc))
+                    with contextlib.suppress(Exception):
+                        ledger.session.commit()
                 raise PipelineFailure(
                     FailureType.UNKNOWN_OUTCOME,
                     f"provider call failed ambiguously: {exc!r}",
                     {"url": url, "method": method},
                 ) from exc
             elapsed = time.monotonic() - t0
+
         if len(resp.content) > MAX_RESPONSE_BYTES:
+            if ledger and ledger_entry:
+                ledger.fail(ledger_entry.id, reason="response exceeds size limit")
+                with contextlib.suppress(Exception):
+                    ledger.session.commit()
             raise PipelineFailure(FailureType.POLICY_BLOCKED, "response exceeds size limit")
+
+        provider_req_id = resp.headers.get("x-request-id")
+
+        # Settle against reported usage (§5.11, F02)
+        if ledger and ledger_entry and ledger_entry.state == "SUBMITTED":
+            cost_header = (
+                resp.headers.get("x-cost-minor")
+                or resp.headers.get("x-usage-minor")
+                or resp.headers.get("x-billing-minor")
+            )
+            actual_minor = None
+            if cost_header is not None:
+                with contextlib.suppress(ValueError):
+                    actual_minor = int(cost_header)
+            if actual_minor is None:
+                actual_minor = ledger_entry.reserved_minor
+            ledger.settle(
+                ledger_entry.id,
+                actual_minor=actual_minor,
+                evidence=f"status={resp.status_code}, req_id={provider_req_id or ''}",
+            )
+            try:
+                ledger.session.commit()
+            except Exception:
+                ledger.session.flush()
+
         return ProviderCall(
             url=url,
             status=resp.status_code,
-            provider_request_id=resp.headers.get("x-request-id"),
+            provider_request_id=provider_req_id,
             body=resp.content,
             elapsed_s=round(elapsed, 3),
             redacted_request_headers=safe_headers,

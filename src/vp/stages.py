@@ -115,7 +115,10 @@ class StageRunner:
         self.store.session.flush()
 
         run_ctx = AdapterRunContext(
-            stage_ctx=ctx, stage_run_id=run.id, seed=seed if manifest.deterministic else None
+            stage_ctx=ctx,
+            stage_run_id=run.id,
+            seed=seed if manifest.deterministic else None,
+            extra={"run_id": getattr(ctx, "run_id", None) or ctx.job_id},
         )
         adapter = manifest_reg.factory(run_ctx)
         try:

@@ -24,6 +24,7 @@ class StageContext:
     store: ArtifactStore
     profile_hashes: dict[str, str]
     policy_version: str = "1"
+    run_id: str | None = None
 
 
 @dataclass

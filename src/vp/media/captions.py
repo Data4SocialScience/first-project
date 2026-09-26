@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from vp.domain.timeline import CaptionClip, Timeline
+from vp.domain.timeline import Timeline
 
 
 def _ass_time(t: float) -> str:
@@ -28,9 +28,7 @@ def _font_name(font_asset: str | None) -> str:
     return "Arial"
 
 
-def build_ass(
-    timeline: Timeline, font_dir: Path, font_asset: str | None, font_size_px: int
-) -> str:
+def build_ass(timeline: Timeline, font_dir: Path, font_asset: str | None, font_size_px: int) -> str:
     w, h = timeline.width, timeline.height
     margin_v = max(20, int(h * 0.08))
     styles: list[str] = []
@@ -46,9 +44,9 @@ Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,
 """
     # PrimaryColour = highlighted word (yellow), SecondaryColour = sung text.
     style_line = (
-        "Style: Cap,{font},{size},&H0000FFFF,&H00FFFFFF,&H00000000,&H80000000,"
-        "0,0,0,0,100,100,0,0,1,2,1,2,60,60,{margin},1"
-    ).format(font=_font_name(font_asset), size=font_size_px, margin=margin_v)
+        f"Style: Cap,{_font_name(font_asset)},{font_size_px},&H0000FFFF,&H00FFFFFF,&H00000000,&H80000000,"
+        f"0,0,0,0,100,100,0,0,1,2,1,2,60,60,{margin_v},1"
+    )
     styles.append(style_line)
 
     events: list[str] = [
@@ -66,8 +64,7 @@ Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,
             continue
         # Karaoke line: \k centisecond durations; Secondary→Primary fill per word.
         line = "\\k0".join(
-            "{\\k%d}%s" % (max(1, round((w2.end_s - w2.start_s) * 100)), w2.word)
-            for w2 in words
+            f"{{\\k{max(1, round((w2.end_s - w2.start_s) * 100))}}}{w2.word}" for w2 in words
         )
         start = min(clip.timeline_start_s, words[0].start_s)
         end = max(clip.timeline_end_s, words[-1].end_s)

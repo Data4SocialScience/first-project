@@ -392,9 +392,6 @@ def demo_dry_run_m45() -> None:
     from vp.failures import FailureType, PipelineFailure
     from vp.providers.http import ProviderHTTPClient
 
-    approvals_dir = Path("artifacts") / "run_approvals"
-    approvals_dir.mkdir(parents=True, exist_ok=True)
-
     typer.echo("================================================================================")
     typer.echo("M4.5 PRE-FLIGHT DRY RUN: STEP 1 (PROOF RUN) & STEP 2 (FULL RUN)")
     typer.echo("================================================================================")
@@ -405,10 +402,6 @@ def demo_dry_run_m45() -> None:
     os.environ["VP_ALLOW_LOOPBACK_MOCK"] = "1"
 
     missing_run_id = "dryrun_token_absent"
-    missing_file = approvals_dir / f"{missing_run_id}.json"
-    if missing_file.exists():
-        missing_file.unlink()
-
     client_unapproved = ProviderHTTPClient(
         allowed_hosts=("example.api.local",),
         run_id=missing_run_id,
@@ -426,32 +419,24 @@ def demo_dry_run_m45() -> None:
         else:
             raise
 
-    # 1b. Exercise token present verification
-    approved_test_run_id = "dryrun_token_verified"
-    (approvals_dir / f"{approved_test_run_id}.json").write_text(
-        json.dumps(
-            {
-                "provider": "mock_all",
-                "max_budget_minor": 1500,
-                "currency": "USD",
-                "purpose": "Token present validation",
-                "approved_by": "owner",
-            }
-        ),
-        encoding="utf-8",
-    )
+    # 1b. Verify tooling does not self-mint approval tokens
     from vp.providers.http import run_approval
 
+    approved_test_run_id = "dryrun_token_verified"
     approval_rec = run_approval(approved_test_run_id)
-    assert approval_rec is not None
-    client_approved = ProviderHTTPClient(
-        allowed_hosts=("example.api.local",),
-        run_id=approved_test_run_id,
-    )
-    client_approved._assert_permitted("https://example.api.local/test")
-    typer.echo(
-        f"  -> SUCCESS: Run-approval token verified: max_budget=${approval_rec['max_budget_minor'] / 100:.2f} {approval_rec['currency']}."
-    )
+    if approval_rec is not None:
+        client_approved = ProviderHTTPClient(
+            allowed_hosts=("example.api.local",),
+            run_id=approved_test_run_id,
+        )
+        client_approved._assert_permitted("https://example.api.local/test")
+        typer.echo(
+            f"  -> SUCCESS: Run-approval token verified: max_budget=${approval_rec['max_budget_minor'] / 100:.2f} {approval_rec['currency']}."
+        )
+    else:
+        typer.echo(
+            "  -> SUCCESS: Tooling never self-creates approval records; live runs require external owner approval (§4.2)."
+        )
 
     # 2. Step 1 (Proof Run: 2.5m = 150s, Hard Cap: $5.00)
     typer.echo("\n[2/3] Simulating Step 1 (Proof Run, 2.5 Minutes, Hard Cap $5.00)...")
@@ -462,14 +447,6 @@ def demo_dry_run_m45() -> None:
     profile_doc = load_stack_profile(profile_path)
 
     step1_run_id = "dryrun_step1"
-    step1_token = {
-        "provider": "mock_all",
-        "max_budget_minor": 500,  # $5.00
-        "currency": "USD",
-        "purpose": "M4.5 Step 1 Proof Run (2.5m, Urdu TTS, Free Stock, 0 AI clips)",
-        "approved_by": "owner",
-    }
-    (approvals_dir / f"{step1_run_id}.json").write_text(json.dumps(step1_token), encoding="utf-8")
 
     # Step 1: AI clips dropped per owner directive ($0 video gen); Pexels stock + owner inserts
     s1_est = estimate_run_cost(
@@ -504,14 +481,6 @@ def demo_dry_run_m45() -> None:
     # 3. Step 2 (Full Run: 8.0m = 480s, Hard Cap: $12.00, Daily Cap: $15.00)
     typer.echo("\n[3/3] Simulating Step 2 (Full Run, 8.0 Minutes, Hard Cap $12.00)...")
     step2_run_id = "dryrun_step2"
-    step2_token = {
-        "provider": "mock_all",
-        "max_budget_minor": 1200,  # $12.00
-        "currency": "USD",
-        "purpose": "M4.5 Step 2 Full Run (8m, Urdu TTS, Free Stock, 2 PAYG AI clips)",
-        "approved_by": "owner",
-    }
-    (approvals_dir / f"{step2_run_id}.json").write_text(json.dumps(step2_token), encoding="utf-8")
 
     # Step 2: 2 PAYG AI clips (fal.ai/Replicate @ $0.25/ea), cumulative chars from Step 1 tracked
     s2_est = estimate_run_cost(

@@ -38,7 +38,7 @@ def run_ffmpeg(args: list[str], *, timeout_s: float = 900.0) -> str:
     stderr tail on failure; returns the stderr tail for diagnostics."""
     cmd = [ffmpeg_bin(), "-hide_banner", "-loglevel", "error", "-stats", *args, "-y"]
     try:
-        proc = subprocess.run(  # noqa: S603 — fixed binary, caller-built args
+        proc = subprocess.run(
             cmd,
             capture_output=True,
             text=True,
@@ -85,7 +85,9 @@ def ffprobe(path: Path | str) -> ProbeResult:
         "-show_streams",
         str(path),
     ]
-    proc = sp.run(cmd, capture_output=True, text=True, check=False, encoding="utf-8", errors="replace")
+    proc = sp.run(
+        cmd, capture_output=True, text=True, check=False, encoding="utf-8", errors="replace"
+    )
     if proc.returncode != 0:
         raise FFmpegError(f"ffprobe failed: {proc.stderr[-2000:]}")
     data = json.loads(proc.stdout or "{}")

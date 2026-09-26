@@ -42,10 +42,11 @@ def resolve_voice_model(model_or_alias: str) -> str:
 
 def _client(ctx: AdapterRunContext, allowed: tuple[str, ...]) -> ProviderHTTPClient:
     transport = ctx.extra.get("http_transport")
+    run_id = ctx.extra.get("run_id") or getattr(ctx.stage_ctx, "run_id", None) or ctx.job_id
     return ProviderHTTPClient(
         allowed_hosts=allowed,
         redirect_policy="same_host",
-        run_id=ctx.extra.get("run_id"),
+        run_id=run_id,
         transport=transport,
     )
 

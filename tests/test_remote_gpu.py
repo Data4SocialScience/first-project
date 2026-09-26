@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import httpx
@@ -103,21 +102,20 @@ def test_remote_gpu_client_end_to_end_flow(monkeypatch: pytest.MonkeyPatch, tmp_
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("VP_ALLOW_LOOPBACK_MOCK", "1")
 
-    # Set up valid run approval
-    approval_dir = Path("artifacts") / "run_approvals"
-    approval_dir.mkdir(parents=True, exist_ok=True)
-    approval_file = approval_dir / "run_gpu_test.json"
-    approval_file.write_text(
-        json.dumps(
+    # Mock run approval outside artifacts
+    monkeypatch.setattr(
+        "vp.providers.http.run_approval",
+        lambda r: (
             {
                 "provider": "pod.gpu.local",
                 "max_budget_minor": 1000,
                 "currency": "USD",
                 "purpose": "test remote gpu",
-                "approved_by": "owner",
+                "approved_by": "test_fixture",
             }
+            if r == "run_gpu_test"
+            else None
         ),
-        encoding="utf-8",
     )
 
     # Reference pod FastAPI app

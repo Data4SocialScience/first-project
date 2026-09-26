@@ -36,7 +36,7 @@ class RenderPreset:
     x264_preset: str
 
     @classmethod
-    def for_timeline(cls, timeline: Timeline, preset: str) -> "RenderPreset":
+    def for_timeline(cls, timeline: Timeline, preset: str) -> RenderPreset:
         landscape = timeline.width >= timeline.height
         if preset == "proxy":
             return (
@@ -45,9 +45,7 @@ class RenderPreset:
                 else cls("proxy", 540, 960, timeline.fps, 28, "veryfast")
             )
         if preset == "master":
-            return cls(
-                "master", timeline.width, timeline.height, timeline.fps, 20, "medium"
-            )
+            return cls("master", timeline.width, timeline.height, timeline.fps, 20, "medium")
         raise RenderPlanError(f"unknown render preset {preset!r} (proxy|master)")
 
 
@@ -74,7 +72,7 @@ def _fit_filters(mode: str, w: int, h: int) -> list[str]:
     if mode == "blur_fill":
         return [
             f"split[bg{w}][fg{w}]",
-            f"[bg{w}]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},gblur=sigma=24[bgb{w}]",  # noqa: E501
+            f"[bg{w}]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},gblur=sigma=24[bgb{w}]",
             f"[fg{w}]scale={w}:{h}:force_original_aspect_ratio=decrease[fgb{w}]",
             f"[bgb{w}][fgb{w}]overlay=(W-w)/2:(H-h)/2",
         ]
@@ -152,7 +150,11 @@ def build_render_plan(
     groups: list[list[str]] = []
     for clip in ordered:
         link = trans_by_to.get(clip.clip_id)
-        prev_id = link[2] if link and link[0] in ("cross_dissolve", "dip_to_color", "slide", "zoom") else None
+        prev_id = (
+            link[2]
+            if link and link[0] in ("cross_dissolve", "dip_to_color", "slide", "zoom")
+            else None
+        )
         if prev_id and prev_id in group_of:
             gid = group_of[prev_id]
         else:
@@ -178,9 +180,7 @@ def build_render_plan(
             )
         else:
             src_dur = clip.source_out_s - clip.source_in_s
-            vlabel, _ = take_input(
-                ["-ss", f"{clip.source_in_s:.6f}", "-t", f"{src_dur:.6f}"], path
-            )
+            vlabel, _ = take_input(["-ss", f"{clip.source_in_s:.6f}", "-t", f"{src_dur:.6f}"], path)
         chain = [f"fps={fps:g}"]
         if shift:
             chain.append(f"setpts=PTS-STARTPTS+{clip.timeline_start_s:.6f}/TB")
@@ -211,15 +211,20 @@ def build_render_plan(
             clip = members[0]
             label, placement, pos = _visual_chain(clip, shift=True)
             elements.append(
-                (label, placement, pos, clip.timeline_start_s,
-                 clip.timeline_start_s + clip.timeline_duration_s)
+                (
+                    label,
+                    placement,
+                    pos,
+                    clip.timeline_start_s,
+                    clip.timeline_start_s + clip.timeline_duration_s,
+                )
             )
             continue
         # xfade chain: members are 0-based; offsets accumulate.
         acc = 0.0
         prev_label = ""
         for j, member in enumerate(members):
-            label, placement_j, pos_j = _visual_chain(member, shift=False)
+            label, _placement_j, _pos_j = _visual_chain(member, shift=False)
             if j == 0:
                 prev_label = label
                 acc = member.timeline_duration_s
@@ -240,19 +245,17 @@ def build_render_plan(
             acc = acc + member.timeline_duration_s - d
         start = members[0].timeline_start_s
         filters.append(f"[{prev_label}]setpts=PTS-STARTPTS+{start:.6f}/TB[vg{gid}]")
-        elements.append(("vg%d" % gid, "full_frame", "0:0", start, start + acc))
+        elements.append((f"vg{gid}", "full_frame", "0:0", start, start + acc))
 
     # Overlay cascade: first full-frame element is the base.
     base_idx = next((i for i, e in enumerate(elements) if e[1] == "full_frame"), None)
     if base_idx is None:
-        filters.append(
-            f"color=c=gray:s={W}x{H}:r={fps:g}:d={timeline.duration_s:.6f}[vbase0]"
-        )
+        filters.append(f"color=c=gray:s={W}x{H}:r={fps:g}:d={timeline.duration_s:.6f}[vbase0]")
         prev = "vbase0"
     else:
         filters.append(f"[{elements[base_idx][0]}]null[vbase0]")
         prev = "vbase0"
-    for i, (label, placement, pos, start, end) in enumerate(elements):
+    for i, (label, _placement, pos, start, end) in enumerate(elements):
         if base_idx is not None and i == base_idx:
             continue
         enable = f"between(t,{start - 1e-6:.6f},{end:.6f})"
@@ -286,7 +289,12 @@ def build_render_plan(
                 f"missing local media for audio artifact {aclip.artifact.artifact_id}"
             )
         _, alabel = take_input(
-            ["-ss", f"{aclip.source_in_s:.6f}", "-t", f"{(aclip.source_out_s - aclip.source_in_s):.6f}"],
+            [
+                "-ss",
+                f"{aclip.source_in_s:.6f}",
+                "-t",
+                f"{(aclip.source_out_s - aclip.source_in_s):.6f}",
+            ],
             path,
         )
         audio_specs.append((alabel, aclip))

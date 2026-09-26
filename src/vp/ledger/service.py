@@ -56,9 +56,16 @@ class InvalidTransition(Exception):
 
 
 class LedgerService:
+    _active: LedgerService | None = None
+
+    @classmethod
+    def get_active(cls) -> LedgerService | None:
+        return cls._active
+
     def __init__(self, session: Session, targets: ResolvedTargets) -> None:
         self.session = session
         self.targets = targets
+        LedgerService._active = self
 
     # --- kill switch ---------------------------------------------------------
 

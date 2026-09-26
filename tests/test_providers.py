@@ -111,10 +111,30 @@ def ctx(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> AdapterRunContext:
     monkeypatch.setenv("VP_EXAMPLE_API_BASE", f"http://127.0.0.1:{port}")
 
     store = ArtifactStore(_Session(), FilesystemObjectStore(tmp_path / "obj"))
-    sctx = StageContext(
-        tenant_id=TENANT, job_id="job_m4", stage="test", store=store, profile_hashes={}
+    approvals_dir = tmp_path / "approvals"
+    approvals_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
+    (approvals_dir / "test_run_m4.json").write_text(
+        json.dumps(
+            {
+                "provider": "example.api.local",
+                "max_budget_minor": 100000,
+                "currency": "USD",
+                "purpose": "test providers",
+                "approved_by": "test",
+            }
+        ),
+        encoding="utf-8",
     )
-    actx = AdapterRunContext(stage_ctx=sctx, stage_run_id="run_m4")
+    sctx = StageContext(
+        tenant_id=TENANT,
+        job_id="job_m4",
+        stage="test",
+        store=store,
+        profile_hashes={},
+        run_id="test_run_m4",
+    )
+    actx = AdapterRunContext(stage_ctx=sctx, stage_run_id="run_m4", extra={"run_id": "test_run_m4"})
     yield actx
     server.should_exit = True
     thread.join(timeout=5)
@@ -254,6 +274,7 @@ def test_video_gen_reconciliation_on_lost_state(ctx: AdapterRunContext) -> None:
 def test_secret_headers_never_reach_logs(ctx: AdapterRunContext) -> None:
     client = ProviderHTTPClient(
         allowed_hosts=("example.api.local",),
+        run_id="test_run_m4",
         transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"results": []})),
     )
     call = client.request(
