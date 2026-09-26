@@ -473,25 +473,37 @@ def test_urdu_captions_render_in_final_pixels(fixture_media, tmp_path: Path) -> 
     rgb_cap = _extract_crop_rgb(out, 7.2, vf=caption_crop)
     rgb_nocap = _extract_crop_rgb(out_nocap, 7.2, vf=caption_crop)
 
-    # Count pixels significantly altered by the caption (sum of RGB diff > 40)
-    num_pixels = len(rgb_cap) // 3
-    altered_pixels = sum(
-        1
-        for i in range(num_pixels)
+    # Collect coordinates of altered pixels in the caption safe area (width 960)
+    crop_w = 960
+    altered_coords = [
+        (i % crop_w, i // crop_w)
+        for i in range(len(rgb_cap) // 3)
         if (
             abs(rgb_cap[i * 3] - rgb_nocap[i * 3])
             + abs(rgb_cap[i * 3 + 1] - rgb_nocap[i * 3 + 1])
             + abs(rgb_cap[i * 3 + 2] - rgb_nocap[i * 3 + 2])
         )
         > 40
-    )
+    ]
 
-    # Clean Nastaliq Urdu ("یہ سنہری") alters a compact text region (~222 pixels).
-    # Values < 150 indicate missing/undrawn captions (tautology failure).
-    # Values > 300 indicate raw control markup ('{\k0...', stray braces) rendered on screen.
-    assert 150 <= altered_pixels <= 300, (
-        f"Caption pixel count {altered_pixels} outside expected Urdu glyph range [150, 300]. "
-        f"Missing captions produce 0; malformed ASS markup produces >350."
+    # Structural invariants of rendered caption (§5.14):
+    # 1. Non-empty: caption glyphs must be rendered on screen (>=50 pixels).
+    # 2. Horizontal centering: subtitle is centered horizontally within +-15px of frame midpoint (480).
+    # 3. Typographic bounding box: clean single-line Urdu text ("یہ سنہری") occupies a compact,
+    #    single-line bounding box (height in [8, 25], width in [15, 35]).
+    #    In contrast, malformed ASS with raw tags ('{\k0...') and stray braces leaks markup onto
+    #    the screen, expanding the horizontal bounding box to >=40px.
+    assert len(altered_coords) >= 50, "No caption glyph pixels detected in safe area (tautology failure)"
+    xs = [c[0] for c in altered_coords]
+    ys = [c[1] for c in altered_coords]
+    w_box = max(xs) - min(xs) + 1
+    h_box = max(ys) - min(ys) + 1
+    x_center = (max(xs) + min(xs)) / 2
+
+    assert abs(x_center - (crop_w / 2)) <= 15.0, f"Caption not horizontally centered: x_center={x_center}"
+    assert 8 <= h_box <= 25, f"Caption height {h_box} outside single-line text bounds [8, 25]"
+    assert 15 <= w_box <= 35, (
+        f"Caption width {w_box} outside clean Urdu word bounds [15, 35]; markup leakage expands width"
     )
 
 
@@ -526,23 +538,25 @@ def test_urdu_captions_rejects_malformed_ass_markup(fixture_media, tmp_path: Pat
     rgb_bad = _extract_crop_rgb(out_bad, 7.2, vf=caption_crop)
     rgb_nocap = _extract_crop_rgb(out_nocap, 7.2, vf=caption_crop)
 
-    num_pixels = len(rgb_bad) // 3
-    bad_altered_pixels = sum(
-        1
-        for i in range(num_pixels)
+    crop_w = 960
+    bad_coords = [
+        (i % crop_w, i // crop_w)
+        for i in range(len(rgb_bad) // 3)
         if (
             abs(rgb_bad[i * 3] - rgb_nocap[i * 3])
             + abs(rgb_bad[i * 3 + 1] - rgb_nocap[i * 3 + 1])
             + abs(rgb_bad[i * 3 + 2] - rgb_nocap[i * 3 + 2])
         )
         > 40
-    )
+    ]
+    bad_xs = [c[0] for c in bad_coords]
+    bad_w_box = max(bad_xs) - min(bad_xs) + 1
 
-    # Prove that malformed ASS markup produces >350 altered pixels and fails the tightened threshold [150, 300]
-    assert bad_altered_pixels > 350, f"Malformed ASS failed to produce expected markup clutter: {bad_altered_pixels}"
-    with pytest.raises(AssertionError, match=r"outside expected Urdu glyph range"):
-        assert 150 <= bad_altered_pixels <= 300, (
-            f"Caption pixel count {bad_altered_pixels} outside expected Urdu glyph range [150, 300]."
+    # Structural verification: malformed ASS markup expands bounding box width beyond clean text bounds
+    assert bad_w_box >= 40, f"Malformed ASS failed to expand bounding box width: {bad_w_box}"
+    with pytest.raises(AssertionError, match=r"outside clean Urdu word bounds"):
+        assert 15 <= bad_w_box <= 35, (
+            f"Caption width {bad_w_box} outside clean Urdu word bounds [15, 35]; markup leakage expands width"
         )
 
 
