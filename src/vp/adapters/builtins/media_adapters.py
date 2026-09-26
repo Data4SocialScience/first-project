@@ -195,7 +195,7 @@ def _lavfi_video(kind: str, duration: float, size: str, seed: int) -> str:
         return f"rgbtestsrc=duration={duration:.3f}:size={size}:rate=30"
     if kind == "smptebars":
         return f"smptebars=duration={duration:.3f}:size={size}:rate=30"
-    return f"gradients=size={size}:speed=0.05:nb_colors=3:duration={duration:.3f}"
+    return f"gradients=size={size}:speed=0.5:nb_colors=3:duration={duration:.3f}"
 
 
 class FakeStock:
