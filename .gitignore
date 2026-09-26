@@ -9,21 +9,22 @@
 *token*.json
 *credentials*.json
 *secret*.json
-.auth/
-oauth/
-secrets/
+/.auth/
+/oauth/
+/secrets/
 
 # --- Owner inputs and owner media library ---
-data/owner_media/
-inputs/owner_media/
-owner_media/
+/data/owner_media/
+/inputs/owner_media/
+/owner_media/
 
 # --- Generated and review media ---
-artifacts/
-media/
-output/
-out/
-renders/
+/artifacts/
+/media/
+/output/
+/out/
+/renders/
+/run_approvals/
 tests/_plan_fixtures/
 review/blind_review_*/**
 review/private_mappings/
@@ -35,10 +36,10 @@ review/private_mappings/
 *.ckpt
 *.pt
 *.pth
-models/
-weights/
-checkpoints/
-caches/
+/models/
+/weights/
+/checkpoints/
+/caches/
 .cache/
 
 # --- Python ---
@@ -53,8 +54,8 @@ venv/
 .coverage
 coverage.xml
 htmlcov/
-dist/
-build/
+/dist/
+/build/
 
 # --- Node ---
 node_modules/
@@ -64,10 +65,10 @@ node_modules/
 *.sqlite
 *.sqlite3
 *.db
-local_s3/
-postgres_data/
-seaweed_data/
-temporal_data/
+/local_s3/
+/postgres_data/
+/seaweed_data/
+/temporal_data/
 
 # --- OS / editor noise ---
 Thumbs.db
