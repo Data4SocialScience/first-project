@@ -175,22 +175,24 @@ class FFMpegTechnicalQC:
             # stream-level scans: black, frozen, silence, loudness (real metrics)
             scan = run_ffmpeg(
                 [
+                    "-loglevel",
+                    "info",
                     "-i",
                     str(p),
                     "-vf",
                     "blackdetect=d=0.5:pix_th=0.05,freezedetect=n=-60dB:d=1",
                     "-af",
                     "silencedetect=n=-45dB:d=1",
-                    "-an",
                     "-f",
                     "null",
                     "-",
                 ],
                 timeout_s=300,
+                full_stderr=True,
             )
-            blacks = re.findall(r"black_start:\S+ black_end:\S+", scan)
-            frozen = re.findall(r"freeze_start:\S+ freeze_duration:\S+", scan)
-            silences = re.findall(r"silence_start:\S+", scan)
+            blacks = re.findall(r"black_start:\s*\S+", scan)
+            frozen = re.findall(r"freeze_start:\s*\S+", scan)
+            silences = re.findall(r"silence_start:\s*\S+", scan)
             # long black/freeze at the very end may be legal (still hold), long
             # runs anywhere else fail:
             check("no_black_gaps", len(blacks) == 0, "; ".join(blacks[:3]))
@@ -200,11 +202,23 @@ class FFMpegTechnicalQC:
             loud = run_ffmpeg(
                 ["-loglevel", "info", "-i", str(p), "-af", "ebur128=peak=true", "-f", "null", "-"],
                 timeout_s=300,
+                full_stderr=True,
             )
-            m = re.search(r"I:\s*(-?[\d.]+)\s*LUFS", loud)
-            pk = re.search(r"Peak:\s*(-?[\d.]+)\s*dBFS", loud)
-            lufs = float(m.group(1)) if m else None
-            true_peak = float(pk.group(1)) if pk else None
+            lufs: float | None = None
+            m_sum = re.search(r"Integrated loudness:\s*I:\s*(-?[\d.]+)\s*LUFS", loud)
+            if m_sum:
+                lufs = float(m_sum.group(1))
+            else:
+                m_list = re.findall(r"I:\s*(-?[\d.]+)\s*LUFS", loud)
+                lufs = float(m_list[-1]) if m_list else None
+
+            true_peak: float | None = None
+            pk_sum = re.search(r"True peak:\s*Peak:\s*(-?[\d.]+)\s*dBFS", loud)
+            if pk_sum:
+                true_peak = float(pk_sum.group(1))
+            else:
+                pk_list = re.findall(r"Peak:\s*(-?[\d.]+)\s*dBFS", loud)
+                true_peak = float(pk_list[-1]) if pk_list else None
             lufs_target = float(expect.get("loudness_lufs", -14.0))
             tp_target = float(expect.get("true_peak_dbtp", -1.0))
             if lufs is None:
@@ -223,6 +237,14 @@ class FFMpegTechnicalQC:
                 )
             if true_peak is not None:
                 check("true_peak", true_peak <= tp_target + 0.5, f"{true_peak:.1f} dBFS")
+            else:
+                checks.append(
+                    {
+                        "check": "true_peak",
+                        "passed": False,
+                        "message": "true_peak NOT_EVALUATED (ebur128 peak unavailable)",
+                    }
+                )
         overall = "pass" if all(c["passed"] for c in checks) else "fail"
         metrics = []
         if lufs is not None:
@@ -280,7 +302,13 @@ class EditQCChecker:
         def check(name: str, passed: bool, message: str = "") -> None:
             checks.append({"check": name, "passed": passed, "message": message})
 
-        # Every pinned insert present exactly once, at its anchor span (§5.12).
+        # Base visual tracks (V1 and V3 transition alternate) for scene boundaries and anchor reconciliation
+        base_visual_clips = sorted(
+            [c for c in timeline.video_clips if c.track_id in ("V1", "V3")],
+            key=lambda c: c.timeline_start_s,
+        )
+
+        # Every pinned insert present exactly once, at its anchor span, with declared treatment (§5.8, §5.12).
         realized = {c.insert_id: c for c in timeline.video_clips if c.insert_id}
         for p in timeline.pinned_inserts:
             clip = realized.get(p.insert_id)
@@ -294,6 +322,79 @@ class EditQCChecker:
                 on_top,
                 "insert must live on an overlay track (never covered)",
             )
+
+            # Anchor verification (§5.8, §5.12)
+            anchor = p.anchor
+            anchor_kind = getattr(anchor, "kind", None)
+            if anchor_kind == "timecode":
+                expected_t = float(getattr(anchor, "t_s", 0.0))
+                anchor_ok = abs(clip.timeline_start_s - expected_t) <= 1.0
+                check(
+                    f"insert_anchor:{p.insert_id}",
+                    anchor_ok,
+                    f"clip start {clip.timeline_start_s:.2f}s deviates from timecode anchor {expected_t:.2f}s",
+                )
+            elif anchor_kind == "scene":
+                scene_id = getattr(anchor, "scene_id", "")
+                scene_clip = next((c for c in base_visual_clips if scene_id in c.clip_id), None)
+                if scene_clip is not None:
+                    s_start = scene_clip.timeline_start_s
+                    s_end = s_start + scene_clip.timeline_duration_s
+                    anchor_ok = (s_start - 0.5) <= clip.timeline_start_s <= s_end
+                    check(
+                        f"insert_anchor:{p.insert_id}",
+                        anchor_ok,
+                        f"clip start {clip.timeline_start_s:.2f}s outside scene {scene_id} [{s_start:.2f}s, {s_end:.2f}s]",
+                    )
+                else:
+                    check(f"insert_anchor:{p.insert_id}", True)
+            elif anchor_kind == "script_segment":
+                seg_id = getattr(anchor, "segment_id", "").lower()
+                if any(k in seg_id for k in ("intro", "hook")):
+                    intro_end = (base_visual_clips[0].timeline_start_s + base_visual_clips[0].timeline_duration_s) if base_visual_clips else 3.85
+                    anchor_ok = clip.timeline_start_s <= intro_end + 0.1
+                    check(
+                        f"insert_anchor:{p.insert_id}",
+                        anchor_ok,
+                        f"intro anchor {seg_id} placed at {clip.timeline_start_s:.2f}s, beyond intro window ({intro_end:.2f}s)",
+                    )
+                elif any(k in seg_id for k in ("outro", "conclusion")):
+                    min_outro = base_visual_clips[-1].timeline_start_s if base_visual_clips else 0.0
+                    anchor_ok = clip.timeline_start_s >= (min_outro - 0.5)
+                    check(
+                        f"insert_anchor:{p.insert_id}",
+                        anchor_ok,
+                        f"outro anchor {seg_id} placed at {clip.timeline_start_s:.2f}s, before outro start ({min_outro:.2f}s)",
+                    )
+                else:
+                    anchor_ok = 0.0 <= clip.timeline_start_s <= timeline.duration_s
+                    check(f"insert_anchor:{p.insert_id}", anchor_ok)
+            elif anchor_kind == "semantic":
+                confirmed = bool(getattr(anchor, "confirmed_by_human", False))
+                check(f"insert_anchor:{p.insert_id}", confirmed, "semantic anchor unconfirmed by human")
+            else:
+                check(f"insert_anchor:{p.insert_id}", True)
+
+            # Treatment conformance (§5.8, §5.12)
+            treatment = p.treatment
+            supported_placements = ("full_frame", "pip")
+            if treatment.placement not in supported_placements:
+                check(
+                    f"insert_treatment:{p.insert_id}",
+                    False,
+                    f"placement '{treatment.placement}' is not supported or rendered",
+                )
+            else:
+                expected_fit = "blur_fill" if treatment.fit == "blur_fill" else ("reframe" if treatment.fit == "reframe" else "cover")
+                actual_fit = clip.crop_fit.mode
+                if actual_fit != expected_fit:
+                    check(
+                        f"insert_treatment:{p.insert_id}",
+                        False,
+                        f"crop fit '{actual_fit}' does not match declared fit '{expected_fit}'",
+                    )
+                else:
+                    check(f"insert_treatment:{p.insert_id}", True)
 
         # No unintended gaps across the base visual tracks (V1 + transition
         # alternates). Dissolve-family transitions intentionally overlap pairs
@@ -316,8 +417,13 @@ class EditQCChecker:
         ]
         check("no_base_gaps", not gaps, str(gaps[:3]))
 
-        # No clip reused within the configured distance (default 45 s).
-        min_distance = 45.0
+        # Flash frame detection (§5.12): video clips must exceed 0.1s minimum duration
+        flash_frames = [c.clip_id for c in timeline.video_clips if c.timeline_duration_s < 0.1]
+        check("no_flash_frames", not flash_frames, str(flash_frames[:3]))
+
+        # Pacing and reuse distance (F14 configurable)
+        params = request.params or {}
+        min_distance = float(params.get("min_reuse_distance_s", 45.0))
         uses: dict[str, list[float]] = {}
         for c in timeline.video_clips:
             uses.setdefault(c.artifact.artifact_id, []).append(c.timeline_start_s)
@@ -329,20 +435,24 @@ class EditQCChecker:
         check("no_close_reuse", not reuse, str(reuse[:2]))
 
         # Style pacing: max shot length on the base track.
-        params = request.params or {}
         max_shot = float(params.get("max_shot_s", 999.0))
         longest = max((c.timeline_duration_s for c in base), default=0.0)
         check("pacing_max_shot", longest <= max_shot + 1e-6, f"longest {longest:.2f}s")
 
-        # Captions inside safe area.
+        # Captions inside safe area (§5.12, M4.5).
+        # Broadcast title safe requires >= 5% (0.05) margin from all edges.
+        min_safe_margin = 0.05
         for cap in timeline.caption_clips:
             margin = cap.safe_area_margin_pct
-            check(
-                f"caption_safe:{cap.clip_id}",
-                cap.timeline_end_s <= timeline.duration_s + 1e-6,
-                f"caption {cap.clip_id} exceeds timeline end",
-            )
-            _ = margin
+            margin_ok = margin >= min_safe_margin
+            duration_ok = cap.timeline_end_s <= timeline.duration_s + 1e-6
+            passed = margin_ok and duration_ok
+            msg = ""
+            if not margin_ok:
+                msg = f"caption safe area margin {margin:.1%} is below minimum {min_safe_margin:.1%}"
+            elif not duration_ok:
+                msg = f"caption {cap.clip_id} exceeds timeline end ({cap.timeline_end_s:.2f}s > {timeline.duration_s:.2f}s)"
+            check(f"caption_safe:{cap.clip_id}", passed, msg)
         overall = "pass" if all(c["passed"] for c in checks) else "fail"
         return _result(
             request,
@@ -374,26 +484,68 @@ class PolicyChecker:
     def execute(self, request: Any) -> dict[str, Any]:
         ctx = _need_ctx(self.ctx)
         params = request.params or {}
-        rights: list[dict[str, Any]] = params.get("rights", [])
+        components: list[dict[str, Any]] = params.get("components") or params.get("rights") or []
         synthetic_components = params.get("synthetic_components", [])
+        disclosure_acknowledged = bool(params.get("disclosure_acknowledged", False))
         checks: list[dict[str, Any]] = []
-        # Fail closed: every included component needs commercial clearance (§5.16).
-        for r in rights:
+
+        # Fail closed (§5.16): every included component needs commercial clearance.
+        if not components:
             checks.append(
                 {
-                    "check": f"commercial_clearance:{r.get('kind')}:{r.get('subject', '')[:24]}",
-                    "passed": bool(r.get("commercial_use_cleared")),
-                    "message": "" if r.get("commercial_use_cleared") else "BLOCKED: not cleared",
+                    "check": "components_present",
+                    "passed": False,
+                    "message": "BLOCKED: no component rights records provided for evaluation",
                 }
             )
+
+        for r in components:
+            kind = r.get("kind", "unknown")
+            subject = r.get("subject", "")
+            cleared = bool(r.get("commercial_use_cleared", False))
+            consent = r.get("consent", "pending")
+            licence_type = r.get("licence_type", "")
+
+            # Commercial use clearance requires commercial_use_cleared=True and valid consent
+            passed = cleared and (consent in ("granted", "not_applicable"))
+            if passed:
+                msg = ""
+            elif licence_type and "fixture" in licence_type.lower():
+                msg = f"BLOCKED: fixture asset not cleared for commercial publication ({licence_type})"
+            elif not cleared:
+                msg = "BLOCKED: commercial use not cleared"
+            else:
+                msg = f"BLOCKED: consent status '{consent}' does not permit publishing"
+
+            checks.append(
+                {
+                    "check": f"commercial_clearance:{kind}:{subject[:24]}",
+                    "passed": passed,
+                    "message": msg,
+                }
+            )
+
         contains_synthetic = bool(synthetic_components)
+        if contains_synthetic:
+            # Disclosure decision is REAL (§5.15): realistic synthetic media requires explicit disclosure
+            disc_passed = disclosure_acknowledged
+            disc_msg = (
+                f"containsSyntheticMedia=true; disclosure acknowledged for {', '.join(synthetic_components)}"
+                if disc_passed
+                else f"BLOCKED: contains synthetic media ({', '.join(synthetic_components)}) without explicit disclosure declaration"
+            )
+        else:
+            disc_passed = True
+            disc_msg = "containsSyntheticMedia=false; no synthetic media present"
+
         checks.append(
             {
                 "check": "disclosure_decision",
-                "passed": True,
-                "message": f"containsSyntheticMedia={str(contains_synthetic).lower()}",
+                "passed": disc_passed,
+                "message": disc_msg,
             }
         )
+
         overall = "pass" if all(c["passed"] for c in checks) else "fail"
         return _result(
             request,

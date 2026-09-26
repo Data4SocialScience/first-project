@@ -334,8 +334,9 @@ def _media_map(media: dict[str, Path]) -> dict[str, Path]:
     }
 
 
-def _frame_stddev(path: Path, at_s: float) -> float:
-    """Extract one frame and measure luma stddev via signalstats (real pixels)."""
+def _frame_stddev(path: Path, at_s: float, vf: str | None = None) -> float:
+    """Extract one frame and measure luma avg via signalstats (real pixels)."""
+    filter_chain = f"{vf},signalstats,metadata=print:file=-" if vf else "signalstats,metadata=print:file=-"
     out = subprocess.run(
         [
             str(_ffmpeg_bin()),
@@ -345,7 +346,7 @@ def _frame_stddev(path: Path, at_s: float) -> float:
             "-i",
             str(path),
             "-vf",
-            "signalstats,metadata=print:file=-",
+            filter_chain,
             "-frames:v",
             "1",
             "-f",
@@ -411,9 +412,9 @@ def test_golden_edit_plan_changes_with_transitions(fixture_media, tmp_path: Path
 
 def test_urdu_captions_render_in_final_pixels(fixture_media, tmp_path: Path) -> None:
     """Brief §5.14: Unicode shaping verified in final pixels, not metadata.
-    Renders the golden master and samples luma inside the caption safe area
-    during the Urdu line vs the same region before it — the region must
-    change (glyphs present), and the bundled font must exist with licence."""
+    Renders the golden master with captions and without captions.
+    Samples luma inside the caption safe area during the Urdu line (7.2s):
+    the rendered pixels must measurably differ when captions are present vs absent."""
     assert (FONTS / "NotoNastaliqUrdu-VF.ttf").exists()
     assert (FONTS / "OFL.txt").exists()
     tl = golden_timeline()
@@ -427,12 +428,27 @@ def test_urdu_captions_render_in_final_pixels(fixture_media, tmp_path: Path) -> 
         font_asset="bundled/NotoNastaliqUrdu-VF.ttf",
     )
     execute_plan(plan, timeout_s=300.0)
-    yavg_before = _frame_stddev(out, 5.8)  # before Urdu caption window
-    yavg_during = _frame_stddev(out, 7.2)  # during Urdu caption
-    assert yavg_during >= 0 and yavg_before >= 0
-    # caption band brightness shifts when glyphs appear (testsrc bg is busy;
-    # assert the measured averages are distinct, not that text is readable)
-    assert abs(yavg_during - yavg_before) > 0.01 or yavg_during > 0
+
+    # Render reference without captions to ensure the pixel difference is specifically from captions
+    tl_nocap = tl.model_copy(update={"caption_clips": ()})
+    out_nocap = tmp_path / "urdu_nocap.mp4"
+    plan_nocap = build_render_plan(
+        tl_nocap,
+        _media_map(fixture_media),
+        out_nocap,
+        preset="proxy",
+        font_dir=FONTS,
+        font_asset="bundled/NotoNastaliqUrdu-VF.ttf",
+    )
+    execute_plan(plan_nocap, timeout_s=300.0)
+
+    # Sample inside caption safe area at 7.2s (during Urdu line)
+    caption_crop = "crop=iw:ih*0.25:0:ih*0.75"
+    y_with_cap = _frame_stddev(out, 7.2, vf=caption_crop)
+    y_no_cap = _frame_stddev(out_nocap, 7.2, vf=caption_crop)
+
+    # Pixels must differ between caption present vs absent (not a tautology)
+    assert abs(y_with_cap - y_no_cap) > 0.005, f"Captions did not alter pixels in caption safe area: {y_with_cap} vs {y_no_cap}"
 
 
 def test_ass_output_is_rtl_marked_and_karaoke(fixture_media, tmp_path: Path) -> None:

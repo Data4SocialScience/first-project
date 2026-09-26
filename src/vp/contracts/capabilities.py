@@ -54,16 +54,6 @@ class SourceRecord(BaseModel):
     excerpt_ref: ArtifactRef | None = None  # permitted snapshot/excerpt
 
 
-class ResearchResult(BaseResult):
-    sources: tuple[SourceRecord, ...] = ()
-
-
-class EvidenceReviewRequest(BaseRequest):
-    capability: Capability = Capability.EVIDENCE_REVIEW
-    claims_ref: ArtifactRef
-    sources_ref: ArtifactRef
-
-
 class ClaimStatus(_StrEnum):
     SUPPORTED = "supported"
     CONFLICTING = "conflicting"
@@ -79,6 +69,17 @@ class ClaimMapEntry(BaseModel):
     status: ClaimStatus
     source_ids: tuple[str, ...] = ()
     note: str = ""
+
+
+class ResearchResult(BaseResult):
+    sources: tuple[SourceRecord, ...] = ()
+    claim_map: tuple[ClaimMapEntry, ...] = ()
+
+
+class EvidenceReviewRequest(BaseRequest):
+    capability: Capability = Capability.EVIDENCE_REVIEW
+    claims_ref: ArtifactRef
+    sources_ref: ArtifactRef
 
 
 class EvidenceReviewResult(BaseResult):
@@ -254,11 +255,18 @@ class StockCandidate(BaseModel):
 
     clip_ref: ArtifactRef | None = None  # set once downloaded
     preview_ref: ArtifactRef | None = None
+    clip: ArtifactRef | None = None
     provider: str
     licence_type: str
     attribution_required: bool
     retrieval_date: str
     duration_s: float | None = None
+
+    def __getitem__(self, item: str) -> Any:
+        val = getattr(self, item)
+        if isinstance(val, ArtifactRef):
+            return val.model_dump(mode="json")
+        return val
 
 
 class StockSearchResult(BaseResult):
@@ -277,6 +285,7 @@ class VideoGenerationRequest(BaseRequest):
 
 class VideoGenerationResult(BaseResult):
     video: ArtifactRef | None = None
+    provider_job_id: str | None = None
 
 
 class ImageGenerationRequest(BaseRequest):

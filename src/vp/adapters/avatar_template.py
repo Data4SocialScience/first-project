@@ -135,14 +135,12 @@ class MockExternalAvatarAdapter(AvatarAdapterTemplate):
             clean_ratio = req.aspect_ratio.replace(":", "x")
             clean_grp = req.continuity_group.replace(":", "_").replace("'", "")
             label = f"Avatar [{clean_grp}] ({clean_ratio})"
-            # Use lavender / navy color palette
-            bg_color = "0x2B4162"
             run_ffmpeg(
                 [
                     "-f",
                     "lavfi",
                     "-i",
-                    f"color=c={bg_color}:size={width}x{height}:rate=30:duration={duration_s:.3f}",
+                    f"testsrc=size={width}x{height}:rate=30:duration={duration_s:.3f}",
                     "-vf",
                     f"drawtext=text='{label}':fontcolor=white:fontsize=24:x=(w-text_w)/2:y=(h-text_h)/2",
                     "-c:v",

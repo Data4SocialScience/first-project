@@ -137,14 +137,16 @@ class PlaceholderAvatar:
 
     def execute(self, request: Any) -> dict[str, Any]:
         ctx = _need_ctx(self.ctx)
+        size = "640x360" if request.aspect_ratio == "16:9" else "360x640"
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "avatar.mp4"
+            src = _lavfi_video("gradients", request.duration_s, size, 42)
             run_ffmpeg(
                 [
                     "-f",
                     "lavfi",
                     "-i",
-                    f"color=c=0x35507B:size=640x360:rate=30:duration={request.duration_s:.3f}",
+                    src,
                     "-c:v",
                     "libx264",
                     "-preset",
@@ -225,7 +227,7 @@ class FakeStock:
             seed = int(sha256_hex(query.encode())[:8], 16)
             with tempfile.TemporaryDirectory() as td:
                 out = Path(td) / "clip.mp4"
-                src = _lavfi_video("testsrc" if n % 2 == 0 else "smptebars", 6.0, "640x360", seed)
+                src = _lavfi_video("testsrc" if n % 2 == 0 else "gradients", 6.0, "640x360", seed)
                 run_ffmpeg(
                     [
                         "-f",

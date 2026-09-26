@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 from enum import StrEnum
+from typing import ClassVar
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -56,16 +57,32 @@ class InvalidTransition(Exception):
 
 
 class LedgerService:
-    _active: LedgerService | None = None
+    _registry: ClassVar[dict[str, LedgerService]] = {}
+
+    @classmethod
+    def register_for_job(cls, job_id: str, ledger: LedgerService) -> None:
+        cls._registry[job_id] = ledger
+
+    @classmethod
+    def unregister_for_job(cls, job_id: str) -> None:
+        cls._registry.pop(job_id, None)
+
+    @classmethod
+    def for_job(cls, job_id: str) -> LedgerService | None:
+        return cls._registry.get(job_id)
 
     @classmethod
     def get_active(cls) -> LedgerService | None:
-        return cls._active
+        if len(cls._registry) == 1:
+            return next(iter(cls._registry.values()))
+        return None
 
-    def __init__(self, session: Session, targets: ResolvedTargets) -> None:
+    def __init__(self, session: Session, targets: ResolvedTargets, job_id: str | None = None) -> None:
         self.session = session
         self.targets = targets
-        LedgerService._active = self
+        self.job_id = job_id
+        if job_id:
+            LedgerService.register_for_job(job_id, self)
 
     # --- kill switch ---------------------------------------------------------
 
@@ -140,6 +157,7 @@ class LedgerService:
     def settle(self, entry_id: str, *, actual_minor: int, evidence: str) -> LedgerEntry:
         entry = self._get(entry_id)
         self._transition(entry, LedgerState.SETTLED)
+        entry.reserved_minor = 0
         entry.settled_minor = actual_minor
         entry.evidence = evidence
         return entry
@@ -228,9 +246,13 @@ class LedgerService:
         provider_id: str | None = None,
     ) -> int:
         day = self._today()
-        q = select(
-            func.coalesce(func.sum(LedgerEntry.reserved_minor + LedgerEntry.settled_minor), 0)
-        ).where(
+        from sqlalchemy import case
+
+        amount_expr = case(
+            (LedgerEntry.state == LedgerState.SETTLED.value, LedgerEntry.settled_minor),
+            else_=LedgerEntry.reserved_minor,
+        )
+        q = select(func.coalesce(func.sum(amount_expr), 0)).where(
             LedgerEntry.tenant_id == tenant_id,
             LedgerEntry.day == day,
             LedgerEntry.state.in_((*ACTIVE_STATES, "SETTLED")),

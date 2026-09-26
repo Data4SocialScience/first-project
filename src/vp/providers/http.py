@@ -19,6 +19,7 @@ import contextlib
 import json
 import re
 from dataclasses import dataclass
+from datetime import UTC
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +40,7 @@ def network_policy() -> str:
 
 
 def run_approval(run_id: str) -> dict[str, Any] | None:
-    """A run approval must exist on disk outside artifacts/, written by the owner (§4.2)."""
+    """A run approval must exist on disk outside artifacts/, written by the owner (§4.2, Review Addition 3)."""
     import os
 
     env_dir = os.environ.get("VP_RUN_APPROVALS_DIR")
@@ -67,7 +68,47 @@ def run_approval(run_id: str) -> dict[str, Any] | None:
     budget = data.get("max_budget_minor")
     if not isinstance(budget, int) or budget <= 0:
         return None
+
+    # Check consumed state (Review Addition 3)
+    if data.get("consumed", False):
+        return None
+
+    # Check expiration (Review Addition 3)
+    expires_at_raw = data.get("expires_at")
+    if expires_at_raw:
+        try:
+            from datetime import datetime
+
+            expires_at = datetime.fromisoformat(str(expires_at_raw))
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=UTC)
+            now = datetime.now(UTC)
+            if now > expires_at:
+                return None  # expired
+        except Exception:
+            return None  # unparseable expiration format fails closed
+
     return dict(data)
+
+
+def consume_run_approval(run_id: str) -> None:
+    """Mark a run approval record as consumed so it cannot be reused (Review Addition 3)."""
+    import os
+    from datetime import datetime
+
+    env_dir = os.environ.get("VP_RUN_APPROVALS_DIR")
+    base_dir = Path(env_dir) if env_dir else Path("run_approvals")
+    path = base_dir / f"{run_id}.json"
+    if not path.exists():
+        return
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            data["consumed"] = True
+            data["consumed_at"] = datetime.now(UTC).isoformat()
+            path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except Exception:
+        pass
 
 
 @dataclass(frozen=True)
@@ -90,6 +131,106 @@ def allow_loopback_mock() -> bool:
     import os
 
     return os.environ.get("VP_ALLOW_LOOPBACK_MOCK", "").strip().lower() in ("1", "true")
+
+
+def extract_actual_usage_cost(
+    resp: httpx.Response,
+    request_body: bytes | None,
+    ledger_entry: Any,
+) -> tuple[int, str]:
+    """Extract actual usage and cost from provider response body/headers (Review Addition 2)."""
+    # 1. Direct explicit cost headers (for testing or billing gateways)
+    for h in ("x-cost-minor", "x-usage-minor", "x-billing-minor"):
+        val = resp.headers.get(h)
+        if val is not None:
+            with contextlib.suppress(ValueError):
+                return int(val), f"header {h}={val}"
+
+    # Try parsing response JSON if applicable
+    json_data: dict[str, Any] | None = None
+    if resp.headers.get("content-type", "").startswith("application/json") or (
+        resp.content and resp.content[:1] in (b"{", b"[")
+    ):
+        with contextlib.suppress(Exception):
+            parsed = json.loads(resp.content.decode("utf-8"))
+            if isinstance(parsed, dict):
+                json_data = parsed
+
+    # 2. OpenAI-compatible usage reporting
+    if json_data and "usage" in json_data and isinstance(json_data["usage"], dict):
+        usage = json_data["usage"]
+        prompt_tokens = int(usage.get("prompt_tokens", 0) or 0)
+        completion_tokens = int(usage.get("completion_tokens", 0) or 0)
+        model = str(json_data.get("model", "")).lower()
+        if "mini" in model or "gpt-4o-mini" in model:
+            # gpt-4o-mini: $0.15/1M prompt, $0.60/1M completion
+            prompt_rate = 0.15 / 1_000_000
+            comp_rate = 0.60 / 1_000_000
+        else:
+            # gpt-4o: $2.50/1M prompt, $10.00/1M completion
+            prompt_rate = 2.50 / 1_000_000
+            comp_rate = 10.00 / 1_000_000
+        cost_dollars = (prompt_tokens * prompt_rate) + (completion_tokens * comp_rate)
+        actual_minor = round(cost_dollars * 100)
+        if (prompt_tokens + completion_tokens > 0) and actual_minor == 0 and cost_dollars > 0:
+            actual_minor = 1
+        return (
+            actual_minor,
+            f"openai tokens: prompt_tokens={prompt_tokens}, completion_tokens={completion_tokens}, model={model or 'default'}",
+        )
+
+    # 3. ElevenLabs usage reporting
+    char_cost_header = resp.headers.get("character-cost") or resp.headers.get("x-character-cost")
+    if char_cost_header is not None:
+        with contextlib.suppress(ValueError):
+            chars = int(char_cost_header)
+            # $0.30 per 1,000 characters = $0.00030/char = 0.03 cents/char
+            actual_minor = round(chars * 0.03)
+            if chars > 0 and actual_minor == 0:
+                actual_minor = 1
+            return actual_minor, f"elevenlabs usage: characters={chars} (from header)"
+
+    if json_data and "character_cost" in json_data:
+        with contextlib.suppress(ValueError, TypeError):
+            chars = int(json_data["character_cost"])
+            actual_minor = round(chars * 0.03)
+            if chars > 0 and actual_minor == 0:
+                actual_minor = 1
+            return actual_minor, f"elevenlabs usage: characters={chars} (from response body)"
+
+    if "/tts" in str(resp.url) and request_body:
+        with contextlib.suppress(Exception):
+            req_json = json.loads(request_body.decode("utf-8"))
+            if isinstance(req_json, dict) and "text" in req_json:
+                chars = len(req_json["text"])
+                actual_minor = round(chars * 0.03)
+                if chars > 0 and actual_minor == 0:
+                    actual_minor = 1
+                return actual_minor, f"elevenlabs usage: characters={chars} (from request text)"
+
+    # 4. GPU seconds / predict_time (Modal, Replicate, RunPod)
+    if json_data:
+        gpu_seconds = None
+        if "gpu_seconds" in json_data:
+            with contextlib.suppress(ValueError, TypeError):
+                gpu_seconds = float(json_data["gpu_seconds"])
+        elif (
+            "metrics" in json_data
+            and isinstance(json_data["metrics"], dict)
+            and "predict_time" in json_data["metrics"]
+        ):
+            with contextlib.suppress(ValueError, TypeError):
+                gpu_seconds = float(json_data["metrics"]["predict_time"])
+        if gpu_seconds is not None:
+            actual_minor = max(1, round(gpu_seconds * 0.0555))
+            return actual_minor, f"gpu compute: gpu_seconds={gpu_seconds}"
+
+    # 5. Fallback to estimate if provider does not report usage
+    provider_req_id = resp.headers.get("x-request-id") or ""
+    return (
+        ledger_entry.reserved_minor,
+        f"fallback_to_estimate (no usage reported): status={resp.status_code}, req_id={provider_req_id}",
+    )
 
 
 class ProviderHTTPClient:
@@ -122,6 +263,13 @@ class ProviderHTTPClient:
         try:
             from vp.ledger.service import LedgerService
 
+            job_key = self.run_id or self.job_id
+            if job_key:
+                job_ledger = LedgerService.for_job(job_key)
+                if job_ledger is not None:
+                    self._ledger = job_ledger
+                    return job_ledger
+
             active = LedgerService.get_active()
             if active is not None:
                 self._ledger = active
@@ -129,6 +277,13 @@ class ProviderHTTPClient:
         except Exception:
             pass
         return None
+
+    def get_cumulative_spend(self) -> int:
+        ledger = self._get_ledger()
+        if ledger and self.run_id:
+            job_key = self.job_id or self.run_id
+            return int(ledger.committed_for_job(self.tenant_id, job_key))
+        return 0
 
     def _assert_permitted(self, url: str) -> None:
         policy = network_policy()
@@ -324,23 +479,13 @@ class ProviderHTTPClient:
 
         provider_req_id = resp.headers.get("x-request-id")
 
-        # Settle against reported usage (§5.11, F02)
+        # Settle against reported usage (§5.11, F02, Review Addition 2)
         if ledger and ledger_entry and ledger_entry.state == "SUBMITTED":
-            cost_header = (
-                resp.headers.get("x-cost-minor")
-                or resp.headers.get("x-usage-minor")
-                or resp.headers.get("x-billing-minor")
-            )
-            actual_minor = None
-            if cost_header is not None:
-                with contextlib.suppress(ValueError):
-                    actual_minor = int(cost_header)
-            if actual_minor is None:
-                actual_minor = ledger_entry.reserved_minor
+            actual_minor, evidence = extract_actual_usage_cost(resp, body, ledger_entry)
             ledger.settle(
                 ledger_entry.id,
                 actual_minor=actual_minor,
-                evidence=f"status={resp.status_code}, req_id={provider_req_id or ''}",
+                evidence=evidence,
             )
             try:
                 ledger.session.commit()

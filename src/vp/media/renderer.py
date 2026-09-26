@@ -196,8 +196,8 @@ def build_render_plan(
                 frames = max(2, round(dur * fps))
                 chain += [
                     f"scale={W * 2}:{H * 2}",
-                    f"zoompan=z='min(1+0.15*on/{frames},1.15)':d=1:"
-                    f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={W}x{H}:fps={fps:g}",
+                    f"zoompan=z='min(1+0.2*on/{frames},1.2)':d=1:"
+                    f"x='(iw-iw/zoom)*(0.2+0.6*on/{frames})':y='(ih-ih/zoom)*(0.2+0.6*on/{frames})':s={W}x{H}:fps={fps:g}",
                 ]
         out = f"v{next_input}"  # unique per clip
         filters.append(f"{vlabel}{','.join(chain)}[{out}]")

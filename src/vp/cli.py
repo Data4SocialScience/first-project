@@ -7,6 +7,7 @@ configuration and database. Offline by default; no command makes a paid call.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -26,6 +27,8 @@ from vp.profiles.targets import load_targets_document, resolve_targets, targets_
 app = typer.Typer(help="video_pipeline control CLI (offline by default)", no_args_is_help=True)
 db_app = typer.Typer(help="database migrations", no_args_is_help=True)
 app.add_typer(db_app, name="db")
+approvals_app = typer.Typer(help="manage human approvals (brief §2.1, §5.17)", no_args_is_help=True)
+app.add_typer(approvals_app, name="approvals")
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = ROOT / "config"
@@ -228,6 +231,226 @@ def ops_summary_cmd() -> None:
         typer.echo(json.dumps(ops_summary(session), indent=2))
 
 
+def _cli_db_url(db_url: str | None) -> str:
+    if db_url:
+        return db_url
+    if "VP_DATABASE_URL" in os.environ:
+        return os.environ["VP_DATABASE_URL"]
+    cwd_demo_db = Path("artifacts") / "demo" / "demo.db"
+    if cwd_demo_db.exists():
+        return f"sqlite:///{cwd_demo_db.resolve()}"
+    root_demo_db = ROOT / "artifacts" / "demo" / "demo.db"
+    if root_demo_db.exists():
+        return f"sqlite:///{root_demo_db.resolve()}"
+    return database_url()
+
+
+@approvals_app.command("list")
+def approvals_list(
+    db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
+    job_id: str | None = typer.Option(None, "--job-id", help="Filter by job ID"),
+) -> None:
+    """List approval records with status and decision details."""
+    from vp.db.models import Approval
+    from vp.db.session import make_engine, session_scope
+
+    url = _cli_db_url(db_url)
+    engine = make_engine(url)
+    try:
+        with session_scope(engine) as session:
+            query = session.query(Approval)
+            if job_id:
+                query = query.filter_by(job_id=job_id)
+            approvals = query.all()
+            if not approvals:
+                typer.echo("No approvals found.")
+                return
+
+            typer.echo(
+                f"{'Approval ID':<24} {'Job ID':<24} {'Kind':<12} {'Decision':<10} {'Decided By':<16} {'Bundle Hash'}"
+            )
+            typer.echo("-" * 110)
+            for a in approvals:
+                by = a.decided_by or "-"
+                typer.echo(
+                    f"{a.id:<24} {a.job_id:<24} {a.kind:<12} {a.decision:<10} {by:<16} {a.required_config_hash[:16]}..."
+                )
+    finally:
+        engine.dispose()
+
+
+@app.command("approve")
+def approve_cmd(
+    job_id: str = typer.Argument(..., help="Job ID to approve"),
+    kind: str = typer.Argument("approval1", help="approval1 | approval2"),
+    db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
+    by: str = typer.Option("owner", "--by", help="Name/identity of the approver"),
+    notes: str = typer.Option("", "--notes", help="Approval notes"),
+) -> None:
+    """Approve a pending gate (approval1 or approval2) for a job."""
+    from vp.approvals import decide, latest
+    from vp.db.session import make_engine, session_scope
+
+    url = _cli_db_url(db_url)
+    engine = make_engine(url)
+    try:
+        with session_scope(engine) as session:
+            apr = latest(session, job_id=job_id, kind=kind)
+            if apr is None:
+                typer.echo(f"Error: No {kind} found for job {job_id}")
+                raise typer.Exit(1)
+            if apr.decision == "approved":
+                typer.echo(f"Notice: {kind} for job {job_id} is already approved by {apr.decided_by}.")
+                return
+
+            decide(
+                session,
+                approval_id=apr.id,
+                decision="approved",
+                decided_by=by,
+                notes=notes or f"approved via CLI by {by}",
+                bundle_hash=apr.required_config_hash,
+            )
+            session.commit()
+            typer.echo(f"Approved {kind} for job {job_id} by {by} (approval_id: {apr.id}).")
+    finally:
+        engine.dispose()
+
+
+@app.command("reject")
+def reject_cmd(
+    job_id: str = typer.Argument(..., help="Job ID to reject"),
+    kind: str = typer.Argument("approval1", help="approval1 | approval2"),
+    db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
+    by: str = typer.Option("owner", "--by", help="Name/identity of the rejecter"),
+    notes: str = typer.Option("", "--notes", help="Rejection notes"),
+) -> None:
+    """Reject a pending gate (approval1 or approval2) for a job."""
+    from vp.approvals import decide, latest
+    from vp.db.session import make_engine, session_scope
+
+    url = _cli_db_url(db_url)
+    engine = make_engine(url)
+    try:
+        with session_scope(engine) as session:
+            apr = latest(session, job_id=job_id, kind=kind)
+            if apr is None:
+                typer.echo(f"Error: No {kind} found for job {job_id}")
+                raise typer.Exit(1)
+
+            decide(
+                session,
+                approval_id=apr.id,
+                decision="rejected",
+                decided_by=by,
+                notes=notes or f"rejected via CLI by {by}",
+                bundle_hash=apr.required_config_hash,
+            )
+            session.commit()
+            typer.echo(f"Rejected {kind} for job {job_id} by {by} (approval_id: {apr.id}).")
+    finally:
+        engine.dispose()
+
+
+@app.command("resume")
+def resume_job(
+    job_id: str = typer.Argument(..., help="Job ID to resume"),
+    db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
+    auto_approve: bool = typer.Option(
+        False, "--auto-approve/--wait-approvals", help="Auto approve downstream gates"
+    ),
+    by: str = typer.Option("owner", "--by", help="Approver identity for downstream auto-approvals"),
+    work_dir: Path | None = typer.Option(  # noqa: B008
+        None, "--work-dir", help="Directory where artifacts and objects live"
+    ),
+) -> None:
+    """Resume a paused job after human approval."""
+    from vp.adapters.builtins import BUILTIN_ADAPTERS
+    from vp.adapters.registry import AdapterRegistry
+    from vp.db.session import make_engine, session_scope
+    from vp.pipeline import OfflinePipeline, PipelinePaths
+    from vp.storage import FilesystemObjectStore
+
+    url = _cli_db_url(db_url)
+    if work_dir is not None:
+        work = work_dir
+    elif url.startswith("sqlite:///"):
+        db_file = Path(url.replace("sqlite:///", ""))
+        work = db_file.parent
+    else:
+        work = Path("artifacts") / "demo"
+
+    engine = make_engine(url)
+    try:
+        with session_scope(engine) as session:
+            registry = AdapterRegistry()
+            registry.discover_entry_points()
+            if not registry.list_all():
+                for _adapter_id, cls in BUILTIN_ADAPTERS.items():
+                    registry.register(cls.manifest(), cls)
+
+            store_dir = work / "objects"
+            store = FilesystemObjectStore(store_dir)
+
+            pipeline = OfflinePipeline(
+                session,
+                registry,
+                store,
+                PipelinePaths(work_dir=work, font_dir=ROOT / "config" / "fonts"),
+            )
+            report = pipeline.resume(job_id, auto_approve=auto_approve, approver=by)
+            typer.echo(report.to_json())
+            if report.status == "waiting_approval":
+                typer.echo("\n" + "=" * 60)
+                typer.echo("PIPELINE PAUSED: PENDING HUMAN APPROVAL")
+                typer.echo("=" * 60)
+                typer.echo(f"Job ID: {report.job_id}")
+                typer.echo("To review and approve downstream gates, run:")
+                typer.echo(f"  vp approvals list --job-id {report.job_id}")
+                typer.echo(f"  vp approve {report.job_id} approval2 --by <your-name>")
+                typer.echo(f"  vp resume {report.job_id}")
+                typer.echo("=" * 60)
+    finally:
+        engine.dispose()
+
+
+@app.command("status")
+def job_status_cmd(
+    job_id: str = typer.Argument(..., help="Job ID to inspect"),
+    db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
+) -> None:
+    """Show current status, stage runs, and approvals for a job."""
+    from vp.approvals import latest
+    from vp.db.models import Job, StageRun
+    from vp.db.session import make_engine, session_scope
+
+    url = _cli_db_url(db_url)
+    engine = make_engine(url)
+    try:
+        with session_scope(engine) as session:
+            job = session.get(Job, job_id)
+            if job is None:
+                typer.echo(f"Job not found: {job_id}")
+                raise typer.Exit(1)
+
+            apr1 = latest(session, job_id=job_id, kind="approval1")
+            apr2 = latest(session, job_id=job_id, kind="approval2")
+            runs = session.query(StageRun).filter_by(job_id=job_id).all()
+
+            info = {
+                "job_id": job.id,
+                "state": job.state,
+                "format": job.format,
+                "language": job.language,
+                "stages_completed": len([r for r in runs if r.status == "succeeded"]),
+                "approval1": {"status": apr1.decision, "by": apr1.decided_by} if apr1 else None,
+                "approval2": {"status": apr2.decision, "by": apr2.decided_by} if apr2 else None,
+            }
+            typer.echo(json.dumps(info, indent=2))
+    finally:
+        engine.dispose()
+
+
 @demo_app.command("offline-e2e")
 def demo_offline_e2e(
     topic: str = typer.Option("the physics of paper planes", "--topic"),
@@ -368,6 +591,16 @@ def demo_offline_e2e(
             render_shorts=render_shorts_variant,
         )
         typer.echo(report.to_json())
+        if report.status == "waiting_approval":
+            typer.echo("\n" + "=" * 60)
+            typer.echo("PIPELINE PAUSED: PENDING HUMAN APPROVAL")
+            typer.echo("=" * 60)
+            typer.echo(f"Job ID: {report.job_id}")
+            typer.echo("To review and approve this job, run:")
+            typer.echo(f"  vp approvals list --job-id {report.job_id}")
+            typer.echo(f"  vp approve {report.job_id} approval1 --by <your-name>")
+            typer.echo(f"  vp resume {report.job_id}")
+            typer.echo("=" * 60)
 
 
 bench_app = typer.Typer(help="capability evaluation and benchmarking", no_args_is_help=True)

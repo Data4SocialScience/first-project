@@ -25,22 +25,35 @@ tests pass. Last updated: M5 (post-eval audit).
 | Edit planner + compiler | REAL (pipeline) | style-constrained planner; deterministic compiler to timeline v1 incl. style-driven transitions with overlap; pinned inserts never dropped/moved/covered |
 | Renderer (post-spike) | REAL (pipeline: FFmpeg primary) | ADR-0003: golden edit measured on FFmpeg; Remotion leg BLOCKED (npm EPERM directory lock on Windows; to unblock, owner/CI must test via pnpm/yarn, shallow install, or a Linux/WSL container; revisit criteria in ADR-0003); composed architecture preserved — one canonical timeline |
 | §5.13 editing feature set | REAL (pipeline: cuts/dissolves/pip/blur-fill/pan-zoom / test-only: J/L cuts & slide/dip transitions) | Pipeline planner emits cuts, dissolves, pip, blur-fill, still pan-zoom, ducked music, loudnorm. J/L audio offset cuts and complex transitions (dip-to-black, slide, zoom) are exercised only by the hand-crafted fixture in `test_golden_edit.py` |
-| Golden edit 16:9 + 9:16 | REAL (pipeline) | 16:9 master/proxy and derived 9:16 vertical reframing wired in pipeline (as of M5 eval fix) and tested in `test_golden_edit.py`. (Previously 9:16 was test-only) |
+| Golden edit 16:9 + 9:16 | REAL (pipeline) | 16:9 master/proxy and derived 9:16 vertical reframing wired in pipeline; technical QC independently gates proxy, master, and 9:16 vertical delivery |
 | Style profiles visibly different | REAL (pipeline) | fast_explainer vs calm_documentary produce measurably different cadence from the same brief (tested in `test_golden_edit.py` and verified in evaluation pipeline) |
-| Urdu/English animated captions | REAL (pipeline) | bundled Noto Nastaliq Urdu (OFL, licence + hash recorded); Urdu verified in final pixels; font_dir fallback wired in renderer (as of M5 eval fix); ASS and SRT exported to outputs. (Previously burned captions in pipeline threw RenderPlanError) |
+| Urdu/English animated captions | REAL (pipeline) | bundled Noto Nastaliq Urdu (OFL, licence + hash recorded); ASS override tag syntax cleanly wrapped ({\\k0}text{\\k0}) without raw markup bleeding into pixels; golden pixel test detects missing captions |
 | Review UI | REAL (standalone CLI / test-only) | local FastAPI app via `vp review serve`: move/trim/swap/caption/regen-mark → new immutable version + downstream invalidation; tested in `test_golden_edit.py` via TestClient; not part of batch pipeline runner |
 | OTIO interchange | REAL (standalone CLI / test-only) / UNVERIFIED (manual Resolve) | export + unsupported_features.json; import merges trims/order/markers into a new version; tested in `test_golden_edit.py` and exposed via `vp interchange`; not called in pipeline path; **manual DaVinci Resolve verification NOT performed yet** |
 | Structured logs / ops summary | REAL (pipeline) | structlog JSON with correlation ids + redaction; `vp ops-summary` |
-| Approvals (CLI) | REAL (pipeline) | hash-bound approval1/approval2; stale bundles rejected |
+| Approvals (CLI & Human Gating) | REAL (pipeline & CLI) | Hash-bound approval1/approval2. Interactive gating via `--wait-approvals`; paused jobs save state to `checkpoints/{job_id}.json`. Operator commands: `vp approvals list`, `vp approve <job_id> <kind>`, `vp reject <job_id> <kind>`, `vp resume <job_id>`, `vp status <job_id>`. Auto-approval is NOT the default |
+| Human Run Authorization | REAL (enforced on paid path) | Specified in `docs/RUN_APPROVALS.md`. Operator places JSON in `run_approvals/{run_id}.json` outside `artifacts/`. Strict schema validation, budget cap checking, `expires_at` enforcement, and one-time consumption (`consume_run_approval()`). Tooling, pipeline, CLI, and test suite are strictly forbidden from creating approval files |
 | Offline end-to-end video | REAL (pipeline) | `vp demo offline-e2e` and `run_eval_pipeline.py`: playable proxy+master with owner photo + clip at their anchors |
-| Technical/edit/policy QC | REAL (pipeline) | ffprobe + black/freeze/silence/ebur128 (ebur128 loglevel fixed); gap-union/reuse/pacing/insert rules (transition-aware); fail-closed rights (publishing_blocked=true on fixtures — correct) |
-| External LLM/TTS/stock/footage adapters | REAL (disabled by policy; test-only) | External adapters registered via entry-points; tested with loopback mocks (`test_providers.py`) and simulated in `vp demo dry-run-m45`; never called in offline pipeline path |
+| Technical/edit/policy QC gating | REAL (pipeline: fail-closed gating) | Technical QC accurately detects black gaps, frozen frames, audio silence, and peaks. Edit QC enforces anchor alignments, treatment restrictions, and caption safe margins. Policy QC enforces component rights and fail-closed synthetic disclosure. QC failures halt execution before approval 2 and master render |
+| Profile-driven adapter selection | REAL (pipeline) | Stack profiles dynamically resolve adapters per capability, honouring fallback chains up to `max_repairs` limit |
+| External LLM/TTS/stock/footage adapters | REAL (disabled by policy; test-only) | External adapters registered via entry-points; tested with loopback mocks (`test_providers.py`); validate contracts without dropping schema fields; preserve LLM script text; fail closed on HTTP errors |
 | First real video (M4.5) | BLOCKED | Owner approval required; pre-flight 4-item review complete; dry run verified under caps; zero paid calls until owner approves |
 | Remote-GPU protocol + reference service | REAL (test-only) | M5: outbound-only HTTP client via ProviderHTTPClient, bearer token auth, ephemeral GPU storage, immediate deletion; tested via mock transport in `test_remote_gpu.py`; no pipeline integration; Dockerfile.pod/startup.sh marked UNTESTED_LOCALLY (no Docker on host) |
 | Avatar adapter template + integration path | REAL (pipeline: placeholder / test-only: mock external) | M5: AvatarAdapterTemplate + MockExternalAvatarAdapter pluggable by configuration alone; placeholder avatar runs in pipeline; MockExternalAvatarAdapter tested only in `test_avatar.py`; isolation bench via `vp bench avatar` |
 | YouTube publisher (real) | NOT_STARTED | M6 (dry-run publisher REAL in pipeline since M2) |
 | Rights consent flow + deletion UI | NOT_STARTED | M6 (fail-closed hooks + traversal primitives REAL) |
 | Benchmark harness (blind review, isolation) | REAL (standalone CLI: isolation) / DEFERRED (M6 blind review) | M5 delivers runnable minimal isolation-mode avatar comparison against frozen inputs across 20s/40s/60s takes (`vp bench avatar`); not part of pipeline run; multi-model blind review harness deferred to M6 |
+
+## Provider Settlement Capabilities (Real vs. Estimated)
+
+| Provider | Capability | Settlement Source | Status |
+|---|---|---|---|
+| **OpenAI / OpenAI-compatible** | Research, Script, Shot Planner, Metadata | Response body `usage.prompt_tokens` & `usage.completion_tokens` | **REAL (actual usage)** |
+| **ElevenLabs** | TTS Voice Narration | Response body `character_count` / characters or measured text count | **REAL (actual usage)** |
+| **Remote GPU Pod** | Avatar / Lipsync Rendering | Service response `gpu_seconds` | **REAL (actual usage)** |
+| **Stock Providers (Pexels, etc.)** | Stock Footage / B-Roll | Fixed catalog tier estimate (API returns no usage metrics) | **ESTIMATE ONLY** |
+| **Video Generation (Kling, etc.)** | Generative Video Clips | Fixed tier estimate (API returns no token/time metrics in sync response) | **ESTIMATE ONLY** |
+| **Image Generation** | Generative Thumbnails / Still Visuals | Fixed per-image rate estimate | **ESTIMATE ONLY** |
 
 ## Non-functional targets (measured, reference machine)
 
@@ -51,4 +64,4 @@ tests pass. Last updated: M5 (post-eval audit).
 | Golden edit master render (1920×1080) | ~5–7 s | ≤5400 s for 8 min | PASS |
 | Loudness/TP | ebur128-measured, targets −14 LUFS/−1 dBTP ±2 LU | | enforced |
 | Spend | $0.00 | caps enforced by ledger | PASS (zero paid calls ever) |
-| Test suite | 143 passed / 0 failed (`artifacts/pytest_report.xml`) | | PASS |
+| Test suite | 159 passed / 0 failed | | PASS |

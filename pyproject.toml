@@ -100,6 +100,7 @@ ignore = ["E501"]
 "src/vp/adapters/builtins/text_adapters.py" = ["RUF001"]
 "src/vp/adapters/external.py" = ["RUF001"]
 "tests/test_golden_edit.py" = ["RUF001"]
+"tests/test_p1_remediation.py" = ["RUF001"]
 
 [tool.mypy]
 python_version = "3.12"

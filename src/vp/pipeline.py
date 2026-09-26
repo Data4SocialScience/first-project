@@ -18,7 +18,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from vp.adapters.registry import AdapterRegistry
-from vp.approvals import create_approval, decide, require_approved
+from vp.approvals import create_approval, decide, latest, require_approved
 from vp.contracts.base import ArtifactRef, Capability
 from vp.contracts.capabilities import (
     AvatarRequest,
@@ -71,9 +71,19 @@ from vp.failures import FailureType, PipelineFailure
 from vp.hashing import canonical_hash
 from vp.ids import TENANT_ID, new_id
 from vp.ledger.service import LedgerService
-from vp.profiles.stack_profile import load_stack_profile, stack_profile_hash, validate_profile
+from vp.profiles.stack_profile import (
+    StackProfileDocument,
+    load_stack_profile,
+    stack_profile_hash,
+    validate_profile,
+)
 from vp.profiles.style_profile import StyleProfile, style_profile_hash
-from vp.profiles.targets import TargetsDocument, resolve_targets, targets_hash
+from vp.profiles.targets import (
+    TargetsDocument,
+    load_targets_document,
+    resolve_targets,
+    targets_hash,
+)
 from vp.stages import StageContext, StageRunner
 from vp.storage import ArtifactStore, ObjectStore
 
@@ -92,6 +102,10 @@ class PipelinePaths:
 @dataclass
 class PipelineReport:
     job_id: str
+    status: str = "running"
+    format: str = "long_form"
+    language: str = "en"
+    errors: list[str] = field(default_factory=list)
     timings: dict[str, float] = field(default_factory=dict)
     artifacts: dict[str, str] = field(default_factory=dict)
     timeline_hash: str = ""
@@ -139,12 +153,25 @@ class OfflinePipeline:
         auto_approve: bool = False,
         approver: str = "cli:auto",
         render_shorts: bool = True,
+        stack_profile: StackProfileDocument | str | Path | None = None,
     ) -> PipelineReport:
         t_all = time.monotonic()
         report = PipelineReport(job_id="")
 
-        profile_doc = load_stack_profile(_config_dir() / "profiles" / "offline_fake.yaml")
-        validate_profile(profile_doc, self.registry, production=True)
+        if stack_profile is None:
+            profile_path = _config_dir() / "profiles" / "offline_fake.yaml"
+            profile_doc = load_stack_profile(profile_path)
+        elif isinstance(stack_profile, StackProfileDocument):
+            profile_doc = stack_profile
+        elif isinstance(stack_profile, (str, Path)):
+            p = Path(stack_profile)
+            if not p.is_file():
+                p = _config_dir() / "profiles" / f"{stack_profile}.yaml"
+            profile_doc = load_stack_profile(p)
+        else:
+            raise TypeError(f"Invalid stack_profile: {type(stack_profile)}")
+
+        self.resolved_bindings = validate_profile(profile_doc, self.registry, production=True)
         targets_doc = _targets_document()
         fmt = brief.get("format", "long_form")
         targets = resolve_targets(targets_doc, fmt=fmt, tenant_id=tenant_id)
@@ -172,7 +199,7 @@ class OfflinePipeline:
         self.session.flush()
         report.job_id = job.id
 
-        ledger = LedgerService(self.session, targets)
+        ledger = LedgerService(self.session, targets, job_id=job.id)
 
         def C(stage: str) -> StageContext:
             return self._ctx(tenant_id, job.id, stage, profile_hashes)
@@ -191,7 +218,6 @@ class OfflinePipeline:
         )
         brief_res = self._run(
             C("brief"),
-            adapter_id="fake_brief",
             request=BriefNormalizationRequest(
                 tenant_id=tenant_id,
                 job_id=job.id,
@@ -206,7 +232,6 @@ class OfflinePipeline:
         # 2. research + evidence (format policy: fixtures run a light pass) ---
         research_res = self._run(
             C("research"),
-            adapter_id="fake_research",
             request=ResearchRequest(
                 tenant_id=tenant_id,
                 job_id=job.id,
@@ -218,7 +243,6 @@ class OfflinePipeline:
         research_art = research_res.artifacts[0]
         evidence_res = self._run(
             C("evidence"),
-            adapter_id="fake_evidence_review",
             request=EvidenceReviewRequest(
                 tenant_id=tenant_id,
                 job_id=job.id,
@@ -234,7 +258,6 @@ class OfflinePipeline:
         t1 = time.monotonic()
         script_res = self._run(
             C("script"),
-            adapter_id="fake_script",
             request=ScriptWritingRequest(
                 tenant_id=tenant_id,
                 job_id=job.id,
@@ -246,7 +269,6 @@ class OfflinePipeline:
         script_ref = _as_ref(self.store.ref_dict(script_res.artifacts[0].artifact_id))
         review_res = self._run(
             C("script_review"),
-            adapter_id="fake_script_review",
             request=ScriptReviewRequest(
                 tenant_id=tenant_id, job_id=job.id, script_ref=script_ref, evidence_ref=evidence_art
             ),
@@ -261,7 +283,6 @@ class OfflinePipeline:
         # 4. shot plan ----------------------------------------------------------
         shots_res = self._run(
             C("shot_planning"),
-            adapter_id="fake_shot_planner",
             request=ShotPlanningRequest(
                 tenant_id=tenant_id,
                 job_id=job.id,
@@ -275,7 +296,6 @@ class OfflinePipeline:
         # 5. final narration (voice authority) + word timings ------------------
         voice_res = self._run(
             C("voice"),
-            adapter_id="fake_voice",
             request=VoiceRequest(
                 tenant_id=tenant_id,
                 job_id=job.id,
@@ -303,7 +323,6 @@ class OfflinePipeline:
         if "avatar" in scene_sources.values():
             avatar_res = self._run(
                 C("avatar"),
-                adapter_id="placeholder_avatar",
                 request=AvatarRequest(
                     tenant_id=tenant_id,
                     job_id=job.id,
@@ -322,11 +341,10 @@ class OfflinePipeline:
                 "duration_s": narration_duration,
                 "kind": "video",
             }
-            synthetic_components.append("placeholder_avatar")
+            synthetic_components.append(getattr(avatar_res, "adapter_id", "avatar"))
 
         stock_res = self._run(
             C("stock"),
-            adapter_id="fake_stock",
             request=StockSearchRequest(
                 tenant_id=tenant_id,
                 job_id=job.id,
@@ -348,7 +366,6 @@ class OfflinePipeline:
         )
         gen_res = self._run(
             C("video_gen"),
-            adapter_id="fake_video_gen",
             request=VideoGenerationRequest(
                 tenant_id=tenant_id,
                 job_id=job.id,
@@ -362,11 +379,10 @@ class OfflinePipeline:
         gen_ref = _as_ref(self.store.ref_dict(gen_res.artifacts[0].artifact_id))
         assets["generated_video"] = gen_ref.model_dump(mode="json")
         media_meta[gen_ref.artifact_id] = {"duration_s": 6.0, "kind": "video"}
-        synthetic_components.append("fake_video_gen")
+        synthetic_components.append(getattr(gen_res, "adapter_id", "video_generation"))
 
         img_res = self._run(
             C("image_gen"),
-            adapter_id="fake_image_gen",
             request=ImageGenerationRequest(
                 tenant_id=tenant_id,
                 job_id=job.id,
@@ -378,7 +394,7 @@ class OfflinePipeline:
         img_ref = _as_ref(self.store.ref_dict(img_res.artifacts[0].artifact_id))
         assets["generated_image"] = img_ref.model_dump(mode="json")
         media_meta[img_ref.artifact_id] = {"duration_s": 6.0, "kind": "photo"}
-        synthetic_components.append("fake_image_gen")
+        synthetic_components.append(getattr(img_res, "adapter_id", "image_generation"))
 
         for ins in owner_inserts:
             m = ins["media"]
@@ -390,7 +406,6 @@ class OfflinePipeline:
 
         music_res = self._run(
             C("music"),
-            adapter_id="fake_music",
             request=MusicRequest(
                 tenant_id=tenant_id,
                 job_id=job.id,
@@ -408,13 +423,11 @@ class OfflinePipeline:
 
         self._run(
             C("sfx"),
-            adapter_id="fake_sfx",
             request=SfxRequest(tenant_id=tenant_id, job_id=job.id, kind="whoosh", placement_s=0.0),
             result_type=SfxResult,
         )
         captions_res = self._run(
             C("captions"),
-            adapter_id="fake_captions",
             request=CaptionsRequest(
                 tenant_id=tenant_id,
                 job_id=job.id,
@@ -450,7 +463,6 @@ class OfflinePipeline:
         t3 = time.monotonic()
         plan_res = self._run(
             C("edit_planning"),
-            adapter_id="fake_edit_planner",
             request=EditPlanningRequest(
                 tenant_id=tenant_id,
                 job_id=job.id,
@@ -486,7 +498,6 @@ class OfflinePipeline:
         total_duration = (word_timings[-1]["end_s"] + 1.0) if word_timings else 10.0
         timeline_res = self._run(
             C("timeline_building"),
-            adapter_id="edit_plan_compiler",
             request=TimelineBuildingRequest(
                 tenant_id=tenant_id,
                 job_id=job.id,
@@ -555,25 +566,302 @@ class OfflinePipeline:
                 notes=f"approval1 approved by {approver}",
                 bundle_hash=apr1.required_config_hash,
             )
-        require_approved(
-            self.session,
-            job_id=job.id,
-            kind="approval1",
-            current_bundle_hash=canonical_hash(approval1_bundle),
-        )
-        report.approvals["approval1"] = apr1.id
-        report.timings["plan_to_approval1_s"] = round(time.monotonic() - t3, 2)
+            require_approved(
+                self.session,
+                job_id=job.id,
+                kind="approval1",
+                current_bundle_hash=canonical_hash(approval1_bundle),
+            )
+            report.approvals["approval1"] = apr1.id
+            report.timings["plan_to_approval1_s"] = round(time.monotonic() - t3, 2)
+        else:
+            checkpoint_data = {
+                "tenant_id": tenant_id,
+                "topic": topic,
+                "language": language,
+                "fmt": fmt,
+                "render_shorts": render_shorts,
+                "total_duration": total_duration,
+                "narration_duration": narration_duration,
+                "profile_hashes": profile_hashes,
+                "timeline_ref": timeline_ref.model_dump(mode="json"),
+                "tl_hash": tl_hash,
+                "edit_plan_ref": edit_plan_ref.model_dump(mode="json"),
+                "script_ref": script_ref.model_dump(mode="json"),
+                "style_profile": style.model_dump(mode="json"),
+                "style_name": style.name,
+                "stack_profile_name": job.stack_profile or "baseline_external_disabled",
+                "report_artifacts": report.artifacts,
+                "report_timings": report.timings,
+                "word_timings": word_timings,
+                "assets": {
+                    k: v.model_dump(mode="json") if hasattr(v, "model_dump") else v
+                    for k, v in assets.items()
+                },
+                "owner_inserts": owner_inserts,
+                "media_meta": media_meta,
+                "stock_res": stock_res.model_dump(mode="json") if hasattr(stock_res, "model_dump") else None,
+                "synthetic_components": synthetic_components,
+                "brief": brief,
+                "approval1_bundle": approval1_bundle,
+                "t_all": t_all,
+            }
+            self._save_checkpoint(job.id, checkpoint_data)
+            job.state = "waiting_approval_1"
+            self.session.commit()
+            report.status = "waiting_approval"
+            report.approvals["approval1"] = apr1.id
+            report.errors.append(
+                f"Paused at Approval 1: timeline ready for human review. "
+                f"Run 'vp approve {job.id} approval1' then 'vp resume {job.id}'."
+            )
+            return report
 
-        # 8. proxy render + QC ---------------------------------------------------
+        rep8 = self._run_step8(
+            job=job,
+            report=report,
+            tenant_id=tenant_id,
+            timeline_ref=timeline_ref,
+            tl_hash=tl_hash,
+            fmt=fmt,
+            language=language,
+            style=style,
+            targets=targets,
+            total_duration=total_duration,
+            assets=assets,
+            owner_inserts=owner_inserts,
+            stock_res=stock_res,
+            brief=brief,
+            synthetic_components=synthetic_components,
+            profile_hashes=profile_hashes,
+            auto_approve=auto_approve,
+            approver=approver,
+            checkpoint_data=None,
+        )
+        if rep8.status == "waiting_approval":
+            return rep8
+
+        return self._run_step9_to_11(
+            job=job,
+            report=report,
+            tenant_id=tenant_id,
+            timeline_ref=timeline_ref,
+            fmt=fmt,
+            language=language,
+            style=style,
+            targets=targets,
+            total_duration=total_duration,
+            render_shorts=render_shorts,
+            publishing_blocked=rep8.qc.get("policy", {}).get("publishing_blocked", False),
+            script_ref=script_ref,
+            synthetic_components=synthetic_components,
+            word_timings=word_timings,
+            profile_hashes=profile_hashes,
+            t_all=t_all,
+            t4=rep8.timings.get("proxy_start_t4", time.monotonic()),
+        )
+
+    def resume(
+        self,
+        job_id: str,
+        *,
+        auto_approve: bool = False,
+        approver: str = "owner",
+    ) -> PipelineReport:
+        """Resume execution of a job paused at an approval gate."""
+        job = self.session.get(Job, job_id)
+        if job is None:
+            return PipelineReport(job_id=job_id, status="failed", errors=[f"Job {job_id} not found"])
+
+        if job.state not in ("waiting_approval", "waiting_approval_1", "waiting_approval_2"):
+            return PipelineReport(
+                job_id=job.id,
+                status=job.state,
+                errors=[f"Job {job_id} is in state '{job.state}', cannot be resumed."],
+            )
+
+        data = self._load_checkpoint(job_id)
+        stack_name = data.get("stack_profile_name", job.stack_profile or "baseline_external_disabled")
+        profile_path = _config_dir() / "profiles" / f"{stack_name}.yaml"
+        stack_doc = (
+            load_stack_profile(profile_path)
+            if profile_path.exists()
+            else load_stack_profile(_config_dir() / "profiles" / "baseline_external_disabled.yaml")
+        )
+        self.resolved_bindings = (
+            validate_profile(stack_doc, self.registry, production=True) if stack_doc else {}
+        )
+
+        tenant_id = data["tenant_id"]
+        fmt = data["fmt"]
+        language = data["language"]
+        style = StyleProfile.model_validate(data["style_profile"])
+        targets = resolve_targets(
+            _targets_document(),
+            fmt=fmt,
+            tenant_id=tenant_id,
+        )
+        timeline_ref = _as_ref(data["timeline_ref"])
+        tl_hash = data["tl_hash"]
+        profile_hashes = data["profile_hashes"]
+        total_duration = data["total_duration"]
+        render_shorts = data["render_shorts"]
+        script_ref = _as_ref(data["script_ref"])
+        synthetic_components = data.get("synthetic_components", [])
+        word_timings = data.get("word_timings", [])
+        t_all = data.get("t_all", time.monotonic())
+
+        report = PipelineReport(
+            job_id=job.id,
+            status="delivered_dry_run",
+            format=fmt,
+            language=language,
+            timeline_hash=tl_hash,
+            artifacts=dict(data.get("report_artifacts", {})),
+            timings=dict(data.get("report_timings", {})),
+            qc=dict(data.get("report_qc", {})),
+        )
+
+        if job.state in ("waiting_approval", "waiting_approval_1"):
+            apr1 = latest(self.session, job_id=job.id, kind="approval1")
+            if not apr1 or apr1.decision != "approved":
+                report.status = "waiting_approval"
+                report.approvals["approval1"] = apr1.id if apr1 else ""
+                report.errors.append(
+                    f"Job {job.id} approval1 is {apr1.decision if apr1 else 'missing'}, not approved. "
+                    f"Run 'vp approve {job.id} approval1' before resuming."
+                )
+                return report
+
+            require_approved(
+                self.session,
+                job_id=job.id,
+                kind="approval1",
+                current_bundle_hash=canonical_hash(data["approval1_bundle"]),
+            )
+            report.approvals["approval1"] = apr1.id
+
+            rep8 = self._run_step8(
+                job=job,
+                report=report,
+                tenant_id=tenant_id,
+                timeline_ref=timeline_ref,
+                tl_hash=tl_hash,
+                fmt=fmt,
+                language=language,
+                style=style,
+                targets=targets,
+                total_duration=total_duration,
+                assets=data.get("assets", {}),
+                owner_inserts=data.get("owner_inserts", []),
+                stock_res=data.get("stock_res"),
+                brief=data.get("brief", {}),
+                synthetic_components=synthetic_components,
+                profile_hashes=profile_hashes,
+                auto_approve=auto_approve,
+                approver=approver,
+                checkpoint_data=data,
+            )
+            if rep8.status == "waiting_approval":
+                return rep8
+
+            t4 = rep8.timings.get("proxy_start_t4", time.monotonic())
+            publishing_blocked = rep8.qc.get("policy", {}).get("publishing_blocked", False)
+        else:
+            apr2 = latest(self.session, job_id=job.id, kind="approval2")
+            if not apr2 or apr2.decision != "approved":
+                report.status = "waiting_approval"
+                report.approvals["approval2"] = apr2.id if apr2 else ""
+                report.errors.append(
+                    f"Job {job.id} approval2 is {apr2.decision if apr2 else 'missing'}, not approved. "
+                    f"Run 'vp approve {job.id} approval2' before resuming."
+                )
+                return report
+
+            require_approved(
+                self.session,
+                job_id=job.id,
+                kind="approval2",
+                current_bundle_hash=canonical_hash(data["approval2_bundle"]),
+            )
+            report.approvals["approval2"] = apr2.id
+            t4 = data.get("proxy_start_t4", time.monotonic())
+            publishing_blocked = data.get("publishing_blocked", False)
+
+        return self._run_step9_to_11(
+            job=job,
+            report=report,
+            tenant_id=tenant_id,
+            timeline_ref=timeline_ref,
+            fmt=fmt,
+            language=language,
+            style=style,
+            targets=targets,
+            total_duration=total_duration,
+            render_shorts=render_shorts,
+            publishing_blocked=publishing_blocked,
+            script_ref=script_ref,
+            synthetic_components=synthetic_components,
+            word_timings=word_timings,
+            profile_hashes=profile_hashes,
+            t_all=t_all,
+            t4=t4,
+        )
+
+    def _save_checkpoint(self, job_id: str, data: dict[str, Any]) -> None:
+        def _json_default(o: Any) -> Any:
+            if hasattr(o, "model_dump"):
+                return o.model_dump(mode="json")
+            if hasattr(o, "__dict__"):
+                return o.__dict__
+            return str(o)
+
+        self.store.objects.put(
+            f"checkpoints/{job_id}.json",
+            json.dumps(data, default=_json_default).encode("utf-8"),
+            "application/json",
+        )
+
+    def _load_checkpoint(self, job_id: str) -> dict[str, Any]:
+        raw = self.store.objects.get(f"checkpoints/{job_id}.json")
+        loaded = json.loads(raw.decode("utf-8"))
+        return dict(loaded) if isinstance(loaded, dict) else {}
+
+    def _run_step8(
+        self,
+        *,
+        job: Job,
+        report: PipelineReport,
+        tenant_id: str,
+        timeline_ref: ArtifactRef,
+        tl_hash: str,
+        fmt: str,
+        language: str,
+        style: StyleProfile,
+        targets: Any,
+        total_duration: float,
+        assets: dict[str, Any],
+        owner_inserts: list[dict[str, Any]],
+        stock_res: Any,
+        brief: dict[str, Any],
+        synthetic_components: list[str],
+        profile_hashes: dict[str, str],
+        auto_approve: bool,
+        approver: str,
+        checkpoint_data: dict[str, Any] | None = None,
+    ) -> PipelineReport:
+        def c_ctx(stage: str) -> StageContext:
+            return self._ctx(tenant_id, job.id, stage, profile_hashes)
+
         t4 = time.monotonic()
         proxy_res = self._render(
-            C("render_proxy"), tenant_id, job.id, timeline_ref, preset="proxy", fmt=fmt
+            c_ctx("render_proxy"), tenant_id, job.id, timeline_ref, preset="proxy", fmt=fmt
         )
         proxy_ref = _as_ref(self.store.ref_dict(proxy_res.artifacts[0].artifact_id))
         report.artifacts["proxy"] = proxy_ref.artifact_id
 
         qc_res = self._run(
-            C("technical_qc_proxy"),
+            c_ctx("technical_qc_proxy"),
             adapter_id="ffmpeg_technical_qc",
             request=QCRequest(
                 capability=Capability.TECHNICAL_QC,
@@ -594,8 +882,7 @@ class OfflinePipeline:
         report.qc["proxy_technical"] = _qc_summary(qc_res)
 
         edit_qc = self._run(
-            C("edit_qc"),
-            adapter_id="edit_qc_checker",
+            c_ctx("edit_qc"),
             request=QCRequest(
                 capability=Capability.EDIT_QC,
                 tenant_id=tenant_id,
@@ -608,9 +895,14 @@ class OfflinePipeline:
         )
         report.qc["edit"] = _qc_summary(edit_qc)
 
+        job_components = self._collect_job_components(tenant_id, assets, owner_inserts, stock_res)
+        disclosure_acknowledged = bool(
+            brief.get("synthetic_disclosure")
+            or brief.get("disclosure_acknowledged")
+            or brief.get("disclose_synthetic")
+        )
         policy_res = self._run(
-            C("policy_qc"),
-            adapter_id="policy_checker",
+            c_ctx("policy_qc"),
             request=QCRequest(
                 capability=Capability.POLICY_QC,
                 tenant_id=tenant_id,
@@ -618,24 +910,46 @@ class OfflinePipeline:
                 subject_ref=timeline_ref,
                 checks=(),
                 params={
-                    "rights": self._rights_snapshot(tenant_id),
+                    "components": job_components,
+                    "rights": job_components,
                     "synthetic_components": synthetic_components,
+                    "disclosure_acknowledged": disclosure_acknowledged,
                 },
             ),
             result_type=QCResult,
         )
         report.qc["policy"] = _qc_summary(policy_res)
-        # Fail-closed rule (§5.16): any missing commercial clearance blocks
-        # publishing. Dry-run (no external mutation) remains allowed; the
-        # DryRunPublisher hard-refuses live uploads regardless.
-        report.qc["policy"]["publishing_blocked"] = policy_res.overall != "pass"
+        publishing_blocked = policy_res.overall != "pass"
+        report.qc["policy"]["publishing_blocked"] = publishing_blocked
+
+        qc_failures: list[str] = []
+        if qc_res.overall != "pass":
+            qc_failures.append(f"proxy_technical: {qc_res.overall}")
+        if edit_qc.overall != "pass":
+            qc_failures.append(f"edit_qc: {edit_qc.overall}")
+
+        if qc_failures:
+            job.state = "qc_rejected"
+            self.session.flush()
+            edit_failed = [c for c in report.qc.get("edit", {}).get("checks", []) if not c.get("passed")]
+            proxy_failed = [c for c in report.qc.get("proxy_technical", {}).get("checks", []) if not c.get("passed")]
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                f"Quality gate blocked: {', '.join(qc_failures)} (edit: {edit_failed}, proxy: {proxy_failed})",
+                {"qc": report.qc},
+            )
 
         approval2_bundle = {
             "kind": "approval2",
             "job_id": job.id,
             "timeline_hash": tl_hash,
-            "proxy_artifact": proxy_ref,
-            "qc": {"proxy": report.qc.get("proxy_technical"), "edit": report.qc.get("edit")},
+            "proxy_artifact": proxy_ref.model_dump(mode="json"),
+            "qc": {
+                "proxy": report.qc.get("proxy_technical"),
+                "edit": report.qc.get("edit"),
+                "policy": report.qc.get("policy"),
+            },
+            "publishing_blocked": publishing_blocked,
         }
         apr2 = create_approval(
             self.session,
@@ -644,7 +958,17 @@ class OfflinePipeline:
             kind="approval2",
             bundle=approval2_bundle,
         )
-        if auto_approve:
+        if publishing_blocked:
+            decide(
+                self.session,
+                approval_id=apr2.id,
+                decision="rejected",
+                decided_by=approver,
+                notes="Publishing blocked: policy QC commercial clearance or disclosure failed",
+                bundle_hash=apr2.required_config_hash,
+            )
+            report.approvals["approval2"] = apr2.id
+        elif auto_approve:
             decide(
                 self.session,
                 approval_id=apr2.id,
@@ -653,26 +977,102 @@ class OfflinePipeline:
                 notes=f"approval2 approved by {approver}",
                 bundle_hash=apr2.required_config_hash,
             )
-        require_approved(
-            self.session,
-            job_id=job.id,
-            kind="approval2",
-            current_bundle_hash=canonical_hash(approval2_bundle),
-        )
-        report.approvals["approval2"] = apr2.id
+            require_approved(
+                self.session,
+                job_id=job.id,
+                kind="approval2",
+                current_bundle_hash=canonical_hash(approval2_bundle),
+            )
+            report.approvals["approval2"] = apr2.id
+        else:
+            if checkpoint_data is None:
+                checkpoint_data = self._load_checkpoint(job.id)
+            checkpoint_data["proxy_ref"] = proxy_ref.model_dump(mode="json")
+            checkpoint_data["report_artifacts"] = report.artifacts
+            checkpoint_data["report_timings"] = report.timings
+            checkpoint_data["report_qc"] = report.qc
+            checkpoint_data["publishing_blocked"] = publishing_blocked
+            checkpoint_data["approval2_bundle"] = approval2_bundle
+            checkpoint_data["proxy_start_t4"] = t4
+            self._save_checkpoint(job.id, checkpoint_data)
+            job.state = "waiting_approval_2"
+            self.session.commit()
+            report.status = "waiting_approval"
+            report.approvals["approval2"] = apr2.id
+            report.errors.append(
+                f"Paused at Approval 2: proxy and QC ready for human review. "
+                f"Run 'vp approve {job.id} approval2' then 'vp resume {job.id}'."
+            )
+            return report
 
-        # 9. master render --------------------------------------------------------
+        report.timings["proxy_start_t4"] = t4
+        return report
+
+    def _run_step9_to_11(
+        self,
+        *,
+        job: Job,
+        report: PipelineReport,
+        tenant_id: str,
+        timeline_ref: ArtifactRef,
+        fmt: str,
+        language: str,
+        style: StyleProfile,
+        targets: Any,
+        total_duration: float,
+        render_shorts: bool,
+        publishing_blocked: bool,
+        script_ref: ArtifactRef,
+        synthetic_components: list[str],
+        word_timings: list[dict[str, Any]],
+        profile_hashes: dict[str, str],
+        t_all: float,
+        t4: float,
+    ) -> PipelineReport:
+        def c_ctx(stage: str) -> StageContext:
+            return self._ctx(tenant_id, job.id, stage, profile_hashes)
+
         master_res = self._render(
-            C("render_master"), tenant_id, job.id, timeline_ref, preset="master", fmt=fmt
+            c_ctx("render_master"), tenant_id, job.id, timeline_ref, preset="master", fmt=fmt
         )
         master_ref = _as_ref(self.store.ref_dict(master_res.artifacts[0].artifact_id))
         report.artifacts["master"] = master_ref.artifact_id
         report.timings["proxy_to_master_s"] = round(time.monotonic() - t4, 2)
 
+        # Technical QC on master render (§5.12, F07)
+        master_w = targets.shorts_width if fmt == "shorts" else targets.long_width
+        master_h = targets.shorts_height if fmt == "shorts" else targets.long_height
+        master_qc_res = self._run(
+            c_ctx("technical_qc_master"),
+            request=QCRequest(
+                capability=Capability.TECHNICAL_QC,
+                tenant_id=tenant_id,
+                job_id=job.id,
+                subject_ref=master_ref,
+                checks=(
+                    f"width:{master_w}",
+                    f"height:{master_h}",
+                    f"min_duration:{max(1.0, total_duration - 1.0)}",
+                    "has_audio:true",
+                    f"loudness_lufs:{targets.loudness_lufs}",
+                    f"true_peak_dbtp:{targets.true_peak_dbtp}",
+                ),
+            ),
+            result_type=QCResult,
+        )
+        report.qc["master_technical"] = _qc_summary(master_qc_res)
+        if master_qc_res.overall != "pass":
+            job.state = "qc_rejected"
+            self.session.flush()
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                f"Master technical QC failed: {master_qc_res.overall}",
+                {"qc": report.qc},
+            )
+
         if render_shorts and fmt == "long_form":
             reframing_res = self._run(
-                C("reframing"),
-                adapter_id="fake_reframing",
+                c_ctx("reframing"),
                 request=ReframingRequest(
                     tenant_id=tenant_id,
                     job_id=job.id,
@@ -684,41 +1084,69 @@ class OfflinePipeline:
             )
             v_tl_ref = _as_ref(self.store.ref_dict(reframing_res.artifacts[0].artifact_id))
             v_res = self._render(
-                C("render_vertical"), tenant_id, job.id, v_tl_ref, preset="master", fmt="shorts"
+                c_ctx("render_vertical"), tenant_id, job.id, v_tl_ref, preset="master", fmt="shorts"
             )
             v_ref = _as_ref(self.store.ref_dict(v_res.artifacts[0].artifact_id))
             report.artifacts["vertical"] = v_ref.artifact_id
 
+            # Technical QC on vertical render (9:16) (§5.12, F07)
+            vertical_qc_res = self._run(
+                c_ctx("technical_qc_vertical"),
+                request=QCRequest(
+                    capability=Capability.TECHNICAL_QC,
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    subject_ref=v_ref,
+                    checks=(
+                        f"width:{targets.shorts_width}",
+                        f"height:{targets.shorts_height}",
+                        f"min_duration:{max(1.0, total_duration - 1.0)}",
+                        "has_audio:true",
+                        f"loudness_lufs:{targets.loudness_lufs}",
+                        f"true_peak_dbtp:{targets.true_peak_dbtp}",
+                    ),
+                ),
+                result_type=QCResult,
+            )
+            report.qc["vertical_technical"] = _qc_summary(vertical_qc_res)
+            if vertical_qc_res.overall != "pass":
+                job.state = "qc_rejected"
+                self.session.flush()
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    f"Vertical technical QC failed: {vertical_qc_res.overall} - checks: {[c.model_dump() for c in vertical_qc_res.checks if not c.passed]}",
+                    {"qc": report.qc},
+                )
+
         # 10. metadata + dry-run publishing ---------------------------------------
-        meta_res = self._run(
-            C("metadata"),
-            adapter_id="fake_metadata",
-            request=MetadataRequest(
-                tenant_id=tenant_id,
-                job_id=job.id,
-                script_ref=script_ref,
-                timeline_ref=timeline_ref,
-                language=Lang(language),
-            ),
-            result_type=MetadataResult,
-        )
-        metadata_ref = _as_ref(self.store.ref_dict(meta_res.artifacts[0].artifact_id))
-        pub_res = self._run(
-            C("publish_dry_run"),
-            adapter_id="dry_run_publisher",
-            request=PublishRequest(
-                tenant_id=tenant_id,
-                job_id=job.id,
-                video_ref=master_ref,
-                metadata_ref=metadata_ref,
-                visibility="private",
-                dry_run=True,
-                contains_synthetic_media=bool(synthetic_components),
-            ),
-            result_type=PublishResult,
-        )
-        assert pub_res.artifacts, "dry-run publisher produced no intent record"
-        report.artifacts["publish_intent"] = pub_res.artifacts[0].artifact_id
+        if not publishing_blocked:
+            meta_res = self._run(
+                c_ctx("metadata"),
+                request=MetadataRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    script_ref=script_ref,
+                    timeline_ref=timeline_ref,
+                    language=Lang(language),
+                ),
+                result_type=MetadataResult,
+            )
+            metadata_ref = _as_ref(self.store.ref_dict(meta_res.artifacts[0].artifact_id))
+            pub_res = self._run(
+                c_ctx("publish_dry_run"),
+                request=PublishRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    video_ref=master_ref,
+                    metadata_ref=metadata_ref,
+                    visibility="private",
+                    dry_run=True,
+                    contains_synthetic_media=bool(synthetic_components),
+                ),
+                result_type=PublishResult,
+            )
+            assert pub_res.artifacts, "dry-run publisher produced no intent record"
+            report.artifacts["publish_intent"] = pub_res.artifacts[0].artifact_id
 
         # 11. export outputs next to the store for human review --------------------
         out_dir = self.paths.outputs_dir or (self.paths.work_dir / "outputs")
@@ -782,7 +1210,11 @@ class OfflinePipeline:
         report.outputs["captions_ass"] = str(ass_path)
         report.timings["total_s"] = round(time.monotonic() - t_all, 2)
         report.cache_hits = self._count_cache_hits(job.id)
-        job.state = "delivered_dry_run"
+        if publishing_blocked:
+            job.state = "publishing_blocked"
+        else:
+            job.state = "delivered_dry_run"
+        self.session.flush()
         return report
 
     # -- helpers ----------------------------------------------------------------
@@ -796,6 +1228,7 @@ class OfflinePipeline:
             stage=stage,
             store=self.store,
             profile_hashes=profile_hashes,
+            run_id=job_id,
         )
 
     def _render(
@@ -813,7 +1246,6 @@ class OfflinePipeline:
         ffmpeg_bin()  # fail fast with a clear error if ffmpeg is missing
         self._run(
             stage_ctx,
-            adapter_id="ffmpeg_renderer",
             request=RenderRequest(
                 tenant_id=tenant_id,
                 job_id=job_id,
@@ -828,18 +1260,167 @@ class OfflinePipeline:
 
     _last_result: Any = None
 
+    def _resolve_adapter_candidates(
+        self, request: Any, fallback_adapter_id: str | None = None
+    ) -> tuple[list[str], int]:
+        capability = getattr(request, "capability", None)
+        cap_name = getattr(capability, "value", str(capability)) if capability else None
+
+        binding = getattr(self, "resolved_bindings", {}).get(cap_name) if cap_name else None
+        if binding:
+            primary = binding["adapter"]
+            fallbacks = [fb["adapter"] for fb in binding.get("fallbacks", ())]
+            max_repairs = binding.get("max_repairs", 2)
+            return [primary, *fallbacks], max_repairs
+
+        if fallback_adapter_id:
+            return [fallback_adapter_id], 0
+        return [f"fake_{cap_name}"], 0
+
     def _run(
-        self, stage_ctx: StageContext, *, adapter_id: str, request: Any, result_type: Any
+        self,
+        stage_ctx: StageContext,
+        *,
+        request: Any,
+        result_type: Any,
+        adapter_id: str | None = None,
     ) -> Any:
-        _run, result = self.runner.execute(
-            stage_ctx,
-            adapter_id=adapter_id,
-            request=request,
-            result_type=result_type,
-            production=True,
+        candidates, max_repairs = self._resolve_adapter_candidates(request, adapter_id)
+        last_error = None
+        for attempt_idx, chosen_adapter in enumerate(candidates):
+            if attempt_idx > max_repairs:
+                break
+            try:
+                _run, result = self.runner.execute(
+                    stage_ctx,
+                    adapter_id=chosen_adapter,
+                    request=request,
+                    result_type=result_type,
+                    production=True,
+                )
+                self._last_result = result
+                return result
+            except Exception as exc:
+                last_error = exc
+                if attempt_idx < len(candidates) - 1 and attempt_idx < max_repairs:
+                    continue
+                raise
+        if last_error:
+            raise last_error
+        assert self._last_result is not None
+        return self._last_result
+
+    def _collect_job_components(
+        self,
+        tenant_id: str,
+        assets: dict[str, Any],
+        owner_inserts: list[dict[str, Any]],
+        stock_res: Any,
+    ) -> list[dict[str, Any]]:
+        from sqlalchemy import select
+
+        from vp.db.models import RightsRecordRow
+
+        rows = (
+            self.session.execute(
+                select(RightsRecordRow).where(RightsRecordRow.tenant_id == tenant_id)
+            )
+            .scalars()
+            .all()
         )
-        self._last_result = result
-        return result
+        rights_by_kind_subj = {f"{r.kind}:{r.subject}": r for r in rows}
+        rights_by_id = {r.rights_id: r for r in rows}
+
+        components: list[dict[str, Any]] = []
+
+        # 1. Stock footage
+        if "stock" in assets:
+            cand = stock_res.candidates[0] if (hasattr(stock_res, "candidates") and stock_res.candidates) else None
+            lic = getattr(cand, "licence_type", "fixture (no real licence — never publish)")
+            prov = getattr(cand, "provider", "stock")
+            rr = rights_by_kind_subj.get(f"stock_footage:{prov}") or rights_by_kind_subj.get("stock_footage:stock")
+            cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else (
+                lic.lower() in ("commercial", "commercial_royalty_free", "cc0") and "fixture" not in lic.lower()
+            )
+            components.append({
+                "kind": "stock_footage",
+                "subject": prov,
+                "licence_type": lic,
+                "commercial_use_cleared": cleared,
+                "consent": rr.consent if rr else ("granted" if cleared else "pending"),
+            })
+
+        # 2. Music
+        if "music" in assets:
+            rr = rights_by_kind_subj.get("music:background_music") or rights_by_kind_subj.get("music:music")
+            cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else False
+            components.append({
+                "kind": "music",
+                "subject": "background_music",
+                "licence_type": "commercial" if cleared else "fixture (unlicensed)",
+                "commercial_use_cleared": cleared,
+                "consent": rr.consent if rr else ("granted" if cleared else "pending"),
+            })
+
+        # 3. AI / Video gen
+        if "generated_video" in assets:
+            rr = rights_by_kind_subj.get("ai_output:generated_video") or rights_by_kind_subj.get("ai_output:video")
+            cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else False
+            components.append({
+                "kind": "ai_output",
+                "subject": "generated_video",
+                "licence_type": "commercial" if cleared else "fixture (unlicensed)",
+                "commercial_use_cleared": cleared,
+                "consent": rr.consent if rr else ("granted" if cleared else "pending"),
+            })
+
+        # 4. AI / Image gen
+        if "generated_image" in assets:
+            rr = rights_by_kind_subj.get("ai_output:generated_image") or rights_by_kind_subj.get("ai_output:image")
+            cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else False
+            components.append({
+                "kind": "ai_output",
+                "subject": "generated_image",
+                "licence_type": "commercial" if cleared else "fixture (unlicensed)",
+                "commercial_use_cleared": cleared,
+                "consent": rr.consent if rr else ("granted" if cleared else "pending"),
+            })
+
+        # 5. Avatar
+        if "avatar" in assets:
+            rr = rights_by_kind_subj.get("face:avatar") or rights_by_kind_subj.get("face:avatar_identity")
+            cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else False
+            components.append({
+                "kind": "face",
+                "subject": "avatar_identity",
+                "licence_type": "commercial" if cleared else "fixture (unlicensed)",
+                "commercial_use_cleared": cleared,
+                "consent": rr.consent if rr else ("granted" if cleared else "pending"),
+            })
+
+        # 6. Owner inserts
+        for ins in owner_inserts:
+            ins_id = ins.get("insert_id", "owner_insert")
+            rid = ins.get("rights_record_id")
+            rr = rights_by_id.get(rid) if rid else (
+                rights_by_kind_subj.get(f"owner_media:{ins_id}")
+                or rights_by_kind_subj.get(f"owner_media:{ins.get('media', {}).get('artifact_id')}")
+            )
+            if not rr:
+                for r in rows:
+                    if r.kind == "owner_media":
+                        rr = r
+                        break
+            cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else False
+            components.append({
+                "kind": "owner_media",
+                "subject": ins_id,
+                "licence_type": "owner_authorized" if cleared else "unauthorized_or_fixture",
+                "commercial_use_cleared": cleared,
+                "consent": rr.consent if rr else "pending",
+            })
+
+        return components
 
     def _rights_snapshot(self, tenant_id: str) -> list[dict[str, Any]]:
         from sqlalchemy import select
@@ -882,7 +1463,6 @@ def _config_dir() -> Path:
 
 
 def _targets_document() -> TargetsDocument:
-    from vp.profiles.targets import load_targets_document
 
     return load_targets_document(_config_dir() / "targets.yaml")
 

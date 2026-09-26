@@ -33,10 +33,18 @@ def ffmpeg_bin() -> str:
     raise FFmpegError("ffmpeg not found: set VP_FFMPEG or install the content-engine stack")
 
 
-def run_ffmpeg(args: list[str], *, timeout_s: float = 900.0) -> str:
+def run_ffmpeg(
+    args: list[str],
+    *,
+    timeout_s: float = 900.0,
+    full_stderr: bool = False,
+) -> str:
     """Run ffmpeg (args exclude the binary). Raises FFmpegError with the
     stderr tail on failure; returns the stderr tail for diagnostics."""
-    cmd = [ffmpeg_bin(), "-hide_banner", "-loglevel", "error", "-stats", *args, "-y"]
+    cmd = [ffmpeg_bin(), "-hide_banner"]
+    if "-loglevel" not in args:
+        cmd.extend(["-loglevel", "error"])
+    cmd.extend(["-stats", *args, "-y"])
     try:
         proc = subprocess.run(
             cmd,
@@ -49,10 +57,11 @@ def run_ffmpeg(args: list[str], *, timeout_s: float = 900.0) -> str:
         )
     except subprocess.TimeoutExpired as exc:
         raise FFmpegError(f"ffmpeg timed out after {timeout_s}s") from exc
-    tail = (proc.stderr or "")[-4000:]
+    raw_stderr = proc.stderr or ""
+    tail = raw_stderr if full_stderr else raw_stderr[-4000:]
     if proc.returncode != 0:
         raise FFmpegError(f"ffmpeg failed ({proc.returncode}): {tail}")
-    return tail
+    return raw_stderr if full_stderr else tail
 
 
 @dataclass(frozen=True)

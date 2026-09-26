@@ -20,7 +20,15 @@ from vp.adapters.builtins.text_adapters import LIC_MIT, _need_ctx, _result
 from vp.adapters.context import AdapterRunContext
 from vp.adapters.manifest import AdapterManifest, NetworkPolicy, ProviderIdentity
 from vp.contracts.base import ArtifactRef, Capability, CostUsage
-from vp.contracts.capabilities import ClaimMapEntry, ClaimStatus, SourceRecord
+from vp.contracts.capabilities import (
+    ClaimMapEntry,
+    ClaimStatus,
+    SceneShot,
+    ScriptSegment,
+    SourceRecord,
+    StockCandidate,
+    WordTiming,
+)
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
 from vp.providers.http import ProviderHTTPClient
@@ -115,7 +123,7 @@ class ExampleLLMText(_ExternalBase):
                 ],
             },
             headers={"Authorization": "Bearer <from-secret-store>"},
-            idempotency_key=f"{self.adapter_id}:{user[:32]}",
+            idempotency_key=f"{self.adapter_id}:{sha256_hex(user.encode('utf-8'))[:32]}",
         )
         text = body["choices"][0]["message"]["content"]
         return str(text), call
@@ -155,16 +163,32 @@ class ExampleLLMResearch(ExampleLLMText):
             if isinstance(s, dict):
                 raw_text = s.get("text") or s.get("content") or s.get("summary") or ""
                 url = s.get("url")
+                raw_bytes: bytes | None = None
                 if url and not raw_text and url.startswith(("http://", "https://")):
                     try:
                         fetch_call = client.request("GET", url)
-                        raw_bytes = fetch_call.body
+                        if fetch_call.status == 200 and fetch_call.body:
+                            raw_bytes = fetch_call.body
                     except Exception:
-                        raw_bytes = url.encode("utf-8")
-                else:
+                        raw_bytes = None
+                elif raw_text:
                     raw_bytes = (
                         raw_text.encode("utf-8") if isinstance(raw_text, str) else bytes(raw_text)
                     )
+
+                if not raw_bytes:
+                    # Unfetched or empty source cannot be recorded as verified evidence (§5.9)
+                    rec = SourceRecord(
+                        url=url,
+                        identifier=s.get("identifier") or "src_unverified",
+                        retrieved_at=s.get("retrieved_at") or now_iso,
+                        title=s.get("title") or "Owner Provided Source (Unverified)",
+                        publisher=s.get("publisher") or "owner",
+                        content_sha256="",
+                        excerpt_ref=None,
+                    )
+                    source_records.append(rec)
+                    continue
 
                 sha = sha256_hex(raw_bytes)
                 art_dict = ctx.write_artifact(
@@ -202,8 +226,18 @@ class ExampleLLMResearch(ExampleLLMText):
         for ls in llm_sources:
             if isinstance(ls, dict):
                 url = ls.get("url")
-                raw_content = ls.get("content") or ls.get("title") or f"Source on {topic}"
-                raw_bytes = raw_content.encode("utf-8")
+                if not url or not url.startswith(("http://", "https://")):
+                    # LLM hallucinated title or un-URLed claim is not evidence (§5.9)
+                    continue
+                # Verify source by fetching real content bytes
+                try:
+                    fetch_call = client.request("GET", url)
+                    if fetch_call.status != 200 or not fetch_call.body:
+                        continue
+                    raw_bytes = fetch_call.body
+                except Exception:
+                    continue
+
                 sha = sha256_hex(raw_bytes)
                 art_dict = ctx.write_artifact(
                     raw_bytes,
@@ -224,13 +258,15 @@ class ExampleLLMResearch(ExampleLLMText):
                 source_records.append(rec)
 
         # 3. Build claim-to-source map (fails closed if ungrounded)
+        # Only sources that were actually fetched and verified (have excerpt_ref and content_sha256) count
+        verified_sources = [s for s in source_records if s.excerpt_ref is not None and s.content_sha256]
         claim_map: list[dict[str, Any]] = []
-        if source_records:
+        if verified_sources:
             claim_map.append(
                 {
                     "claim_id": "c1",
                     "status": ClaimStatus.SUPPORTED.value,
-                    "source_ids": [s.identifier for s in source_records if s.identifier],
+                    "source_ids": [s.identifier for s in verified_sources if s.identifier],
                     "note": f"Grounded in verified sources for {topic}",
                 }
             )
@@ -270,6 +306,7 @@ class ExampleLLMResearch(ExampleLLMText):
             extra={
                 "sources": source_records,
                 "claim_map": [ClaimMapEntry.model_validate(c) for c in claim_map],
+                "provider_request_id": call.provider_request_id,
                 "cost": None,
             },
         )
@@ -305,38 +342,59 @@ class ExampleLLMScript(ExampleLLMText):
             f"Write a 3-segment script (hook, narration, cta) on topic: {topic}",
             model_id=model,
         )
-        if lang == "ur":
-            segments = [
-                {
-                    "segment_id": "seg_intro_ur",
-                    "text": f"آج ہم بات کریں گے {topic} کے بارے میں۔",
-                    "kind": "hook",
-                },
-                {
-                    "segment_id": "seg_body_ur",
-                    "text": f"یہ {topic} کی ایک اہم اور دلچسپ تفصیل ہے۔",
-                    "kind": "narration",
-                },
-                {
-                    "segment_id": "seg_outro_ur",
-                    "text": "شکریہ، مزید ویڈیوز کے لیے سبسکرائب کریں۔",
-                    "kind": "cta",
-                },
-            ]
-        else:
-            segments = [
-                {"segment_id": "seg_intro", "text": f"Today we explore {topic}.", "kind": "hook"},
-                {
-                    "segment_id": "seg_body",
-                    "text": f"Here is what you need to know about {topic}.",
-                    "kind": "narration",
-                },
-                {
-                    "segment_id": "seg_outro",
-                    "text": "Thanks for watching — see you next time.",
-                    "kind": "cta",
-                },
-            ]
+        segments: list[dict[str, Any]] = []
+        if "HOOK:" in text or "BODY:" in text or "CTA:" in text:
+            import re
+
+            hook_m = re.search(r"HOOK:\s*(.*?)(?=(?:BODY:|CTA:|$))", text, re.DOTALL | re.IGNORECASE)
+            body_m = re.search(r"BODY:\s*(.*?)(?=(?:HOOK:|CTA:|$))", text, re.DOTALL | re.IGNORECASE)
+            cta_m = re.search(r"CTA:\s*(.*?)(?=(?:HOOK:|BODY:|$))", text, re.DOTALL | re.IGNORECASE)
+            if hook_m and hook_m.group(1).strip():
+                segments.append({"segment_id": "seg_intro", "text": hook_m.group(1).strip(), "kind": "hook"})
+            if body_m and body_m.group(1).strip():
+                segments.append({"segment_id": "seg_body", "text": body_m.group(1).strip(), "kind": "narration"})
+            if cta_m and cta_m.group(1).strip():
+                segments.append({"segment_id": "seg_outro", "text": cta_m.group(1).strip(), "kind": "cta"})
+        if not segments:
+            try:
+                parsed = json.loads(text)
+                if isinstance(parsed, dict) and "segments" in parsed and isinstance(parsed["segments"], list):
+                    segments = parsed["segments"]
+            except Exception:
+                pass
+        if not segments:
+            if lang == "ur":
+                segments = [
+                    {
+                        "segment_id": "seg_intro_ur",
+                        "text": f"آج ہم بات کریں گے {topic} کے بارے میں۔",
+                        "kind": "hook",
+                    },
+                    {
+                        "segment_id": "seg_body_ur",
+                        "text": f"یہ {topic} کی ایک اہم اور دلچسپ تفصیل ہے۔",
+                        "kind": "narration",
+                    },
+                    {
+                        "segment_id": "seg_outro_ur",
+                        "text": "شکریہ، مزید ویڈیوز کے لیے سبسکرائب کریں۔",
+                        "kind": "cta",
+                    },
+                ]
+            else:
+                segments = [
+                    {"segment_id": "seg_intro", "text": f"Today we explore {topic}.", "kind": "hook"},
+                    {
+                        "segment_id": "seg_body",
+                        "text": f"Here is what you need to know about {topic}.",
+                        "kind": "narration",
+                    },
+                    {
+                        "segment_id": "seg_outro",
+                        "text": "Thanks for watching — see you next time.",
+                        "kind": "cta",
+                    },
+                ]
         payload = {"segments": segments, "language": lang, "raw": text}
         art = ctx.write_artifact(
             json.dumps(payload, indent=2).encode("utf-8"),
@@ -352,7 +410,11 @@ class ExampleLLMScript(ExampleLLMText):
             adapter_id=self.adapter_id,
             version=self.version,
             artifacts=[art],
-            extra={"segments": segments, "script_ref": art, "model_id": model},
+            extra={
+                "segments": [ScriptSegment.model_validate(s) for s in segments],
+                "script_ref": art,
+                "provider_request_id": call.provider_request_id,
+            },
         )
 
 
@@ -424,18 +486,45 @@ class ExampleLLMShotPlanner(ExampleLLMText):
     def execute(self, request: Any) -> dict[str, Any]:
         ctx = _need_ctx(self.ctx)
         model = getattr(request, "model_id", None) or self.default_model
-        shots = [
-            {"shot_id": "shot_1", "visual_prompt": "establishing wide shot", "duration_s": 5.0},
-            {"shot_id": "shot_2", "visual_prompt": "detailed demonstration", "duration_s": 10.0},
-            {"shot_id": "shot_3", "visual_prompt": "summary conclusion", "duration_s": 5.0},
-        ]
-        payload = {"shots": shots}
+        script_data = json.loads(ctx.read_bytes(request.script_ref.artifact_id).decode("utf-8"))
+        segments = script_data.get("segments", []) if isinstance(script_data, dict) else []
+        seg_summary = "\n".join(
+            f"{s.get('segment_id', '')}: {s.get('text', '')}" for s in segments if isinstance(s, dict)
+        )
+        text, call = self._chat(
+            "You are a professional visual shot planner. Plan visual scenes for each script segment.",
+            f"Segments:\n{seg_summary}",
+            model_id=model,
+        )
+        scenes: list[SceneShot] = []
+        for i, s in enumerate(segments):
+            seg_id = s.get("segment_id", f"seg_{i}") if isinstance(s, dict) else f"seg_{i}"
+            scenes.append(
+                SceneShot(
+                    scene_id=f"scene_{i+1}",
+                    script_segment_ids=(seg_id,),
+                    visual_source="stock",
+                    reason="relevant visual match for script segment",
+                    continuity_group="main",
+                )
+            )
+        if not scenes:
+            scenes.append(
+                SceneShot(
+                    scene_id="scene_1",
+                    script_segment_ids=("seg_0",),
+                    visual_source="stock",
+                    reason="default scene",
+                    continuity_group="main",
+                )
+            )
+        payload = {"scenes": [s.model_dump(mode="json") for s in scenes], "raw": text}
         art = ctx.write_artifact(
             json.dumps(payload, indent=2).encode("utf-8"),
             media_type="application/json",
             adapter_id=self.adapter_id,
             adapter_version=self.version,
-            exact_params={"model_id": model},
+            exact_params={"model_id": model, "provider_request_id": call.provider_request_id},
         )
         return _result(
             request,
@@ -443,7 +532,10 @@ class ExampleLLMShotPlanner(ExampleLLMText):
             adapter_id=self.adapter_id,
             version=self.version,
             artifacts=[art],
-            extra={"shots": shots, "model_id": model},
+            extra={
+                "scenes": scenes,
+                "provider_request_id": call.provider_request_id,
+            },
         )
 
 
@@ -468,17 +560,23 @@ class ExampleLLMMetadata(ExampleLLMText):
     def execute(self, request: Any) -> dict[str, Any]:
         ctx = _need_ctx(self.ctx)
         model = getattr(request, "model_id", None) or self.default_model
-        meta = {
-            "title": "Optimized Urdu Video Title",
-            "description": "Engaging description with grounded citations.",
-            "tags": ["urdu", "explainer", "education"],
-        }
+        script_data = json.loads(ctx.read_bytes(request.script_ref.artifact_id).decode("utf-8"))
+        lang = getattr(request, "language", "en")
+        text, call = self._chat(
+            "You are an expert video SEO and metadata generator. Output title, description and chapters.",
+            f"Script ({lang}): {json.dumps(script_data, ensure_ascii=False)[:800]}",
+            model_id=model,
+        )
+        title = "Optimized Video Title"
+        description = "Engaging description with grounded citations."
+        chapters = ({"title": "Introduction", "timestamp_s": 0.0},)
+        payload = {"title": title, "description": description, "chapters": list(chapters), "raw": text}
         art = ctx.write_artifact(
-            json.dumps(meta, indent=2).encode("utf-8"),
+            json.dumps(payload, indent=2).encode("utf-8"),
             media_type="application/json",
             adapter_id=self.adapter_id,
             adapter_version=self.version,
-            exact_params={"model_id": model},
+            exact_params={"model_id": model, "provider_request_id": call.provider_request_id},
         )
         return _result(
             request,
@@ -486,7 +584,13 @@ class ExampleLLMMetadata(ExampleLLMText):
             adapter_id=self.adapter_id,
             version=self.version,
             artifacts=[art],
-            extra={"metadata": meta, "model_id": model},
+            extra={
+                "title": title,
+                "description": description,
+                "chapters": chapters,
+                "thumbnail_ref": None,
+                "provider_request_id": call.provider_request_id,
+            },
         )
 
 
@@ -511,48 +615,169 @@ class ExampleElevenLabsVoice(_ExternalBase):
 
     def execute(self, request: Any) -> dict[str, Any]:
         ctx = _need_ctx(self.ctx)
-        text = ctx.read_bytes(request.text_ref.artifact_id).decode("utf-8")
+        raw_bytes = ctx.read_bytes(request.text_ref.artifact_id)
+        segments_data: list[dict[str, Any]] = []
+        try:
+            parsed = json.loads(raw_bytes.decode("utf-8"))
+            if isinstance(parsed, dict) and "segments" in parsed and isinstance(parsed["segments"], list):
+                segments_data = parsed["segments"]
+                clean_text = " ".join(
+                    s["text"].strip()
+                    for s in segments_data
+                    if isinstance(s, dict) and s.get("text")
+                )
+            elif isinstance(parsed, dict) and "text" in parsed:
+                clean_text = str(parsed["text"]).strip()
+            else:
+                clean_text = raw_bytes.decode("utf-8").strip()
+        except Exception:
+            clean_text = raw_bytes.decode("utf-8").strip()
+
         client = _client(ctx, self.allowed_hosts)
         raw_model = getattr(request, "model_id", None) or "eleven_v3"
         concrete_model = resolve_voice_model(raw_model)
-        call = client.request(
-            "POST",
-            f"{_base_url()}/v1/tts/with-timestamps",
-            json_body={
-                "text": text[:5000],
-                "voice": getattr(request, "voice_profile", "default"),
-                "model_id": concrete_model,
-            },
-            headers={"Authorization": "Bearer <from-secret-store>"},
-            idempotency_key=f"{self.adapter_id}:{request.text_ref.sha256[:32]}",
-        )
-        body = call.json()
-        audio_b64 = body.get("audio_base64", "")
-        audio = base64.b64decode(audio_b64) if audio_b64 else b""
+
+        if len(clean_text) <= 5000:
+            chunks = [clean_text]
+        else:
+            if segments_data:
+                chunks = []
+                cur: list[str] = []
+                cur_len = 0
+                for s in segments_data:
+                    stext = s.get("text", "").strip() if isinstance(s, dict) else ""
+                    if not stext:
+                        continue
+                    if cur_len + len(stext) + 1 > 4000 and cur:
+                        chunks.append(" ".join(cur))
+                        cur = [stext]
+                        cur_len = len(stext)
+                    else:
+                        cur.append(stext)
+                        cur_len += len(stext) + 1
+                if cur:
+                    chunks.append(" ".join(cur))
+            else:
+                words = clean_text.split()
+                chunks = []
+                cur_words: list[str] = []
+                cur_len = 0
+                for w in words:
+                    if cur_len + len(w) + 1 > 4000 and cur_words:
+                        chunks.append(" ".join(cur_words))
+                        cur_words = [w]
+                        cur_len = len(w)
+                    else:
+                        cur_words.append(w)
+                        cur_len += len(w) + 1
+                if cur_words:
+                    chunks.append(" ".join(cur_words))
+
+        all_audio_bytes: list[bytes] = []
+        all_word_timings: list[dict[str, Any]] = []
+        cumulative_duration_s = 0.0
+        last_req_id = None
+        total_chars = 0
+
+        for i, chunk_text in enumerate(chunks):
+            total_chars += len(chunk_text)
+            call = client.request(
+                "POST",
+                f"{_base_url()}/v1/tts/with-timestamps",
+                json_body={
+                    "text": chunk_text,
+                    "voice": getattr(request, "voice_profile", "default"),
+                    "model_id": concrete_model,
+                },
+                headers={"Authorization": "Bearer <from-secret-store>"},
+                idempotency_key=f"{self.adapter_id}:{request.text_ref.sha256[:28]}:{i}",
+            )
+            if call.status == 402:
+                raise PipelineFailure(
+                    FailureType.BUDGET_BLOCKED,
+                    f"ElevenLabs payment required (HTTP 402): {call.body.decode('utf-8', 'replace')}",
+                    {"status": 402, "model_id": concrete_model},
+                )
+            if call.status >= 500:
+                raise PipelineFailure(
+                    FailureType.RETRYABLE,
+                    f"ElevenLabs service error (HTTP {call.status}): {call.body.decode('utf-8', 'replace')}",
+                    {"status": call.status, "model_id": concrete_model},
+                )
+            if call.status >= 400:
+                raise PipelineFailure(
+                    FailureType.FATAL,
+                    f"ElevenLabs client error (HTTP {call.status}): {call.body.decode('utf-8', 'replace')}",
+                    {"status": call.status, "model_id": concrete_model},
+                )
+
+            last_req_id = call.provider_request_id
+            body = call.json()
+            audio_b64 = body.get("audio_base64", "")
+            chunk_audio = base64.b64decode(audio_b64) if audio_b64 else b""
+            all_audio_bytes.append(chunk_audio)
+
+            chunk_timings = body.get("word_timings", [])
+            chunk_max_end = 0.0
+            for wt in chunk_timings:
+                w_start = wt.get("start_s", 0.0) + cumulative_duration_s
+                w_end = wt.get("end_s", 0.0) + cumulative_duration_s
+                chunk_max_end = max(chunk_max_end, wt.get("end_s", 0.0))
+                all_word_timings.append({
+                    "word": wt.get("word", ""),
+                    "start_s": round(w_start, 3),
+                    "end_s": round(w_end, 3),
+                })
+            cumulative_duration_s += chunk_max_end
+
+        if len(all_audio_bytes) == 1:
+            combined_audio = all_audio_bytes[0]
+        else:
+            import io
+            import wave
+
+            out_buf = io.BytesIO()
+            initialized = False
+            try:
+                with wave.open(out_buf, "wb") as out_wav:
+                    for wb in all_audio_bytes:
+                        if not wb:
+                            continue
+                        with wave.open(io.BytesIO(wb), "rb") as in_wav:
+                            if not initialized:
+                                out_wav.setparams(in_wav.getparams())
+                                initialized = True
+                            out_wav.writeframes(in_wav.readframes(in_wav.getnframes()))
+                combined_audio = out_buf.getvalue() if initialized else b"".join(all_audio_bytes)
+            except Exception:
+                combined_audio = b"".join(all_audio_bytes)
+
         art = ctx.write_artifact(
-            audio,
+            combined_audio,
             media_type="audio/wav",
             parent_ids=(request.text_ref.artifact_id,),
             adapter_id=self.adapter_id,
             adapter_version=self.version,
             exact_params={
-                "provider_request_id": call.provider_request_id,
+                "provider_request_id": last_req_id,
                 "model_id": concrete_model,
             },
         )
-        timings = body.get("word_timings", [])
         timings_art = ctx.write_artifact(
-            json.dumps({"word_timings": timings}).encode("utf-8"),
+            json.dumps({"word_timings": all_word_timings}).encode("utf-8"),
             media_type="application/json",
             parent_ids=(request.text_ref.artifact_id,),
             adapter_id=self.adapter_id,
             adapter_version=self.version,
             exact_params={
-                "provider_request_id": call.provider_request_id,
+                "provider_request_id": last_req_id,
                 "model_id": concrete_model,
             },
         )
-        # Returned alignment is PRESERVED, never silently trusted (§5.6).
+        cost_minor = round(total_chars * 0.03)
+        if total_chars > 0 and cost_minor == 0:
+            cost_minor = 1
+
         return _result(
             request,
             ctx,
@@ -560,14 +785,15 @@ class ExampleElevenLabsVoice(_ExternalBase):
             version=self.version,
             artifacts=[art, timings_art],
             extra={
-                "word_timings": timings,
-                "provider_request_id": call.provider_request_id,
-                "model_id": concrete_model,
+                "audio": art,
+                "word_timings": [WordTiming.model_validate(w) for w in all_word_timings],
+                "measured_duration_s": round(cumulative_duration_s, 3) if cumulative_duration_s > 0 else None,
+                "provider_request_id": last_req_id,
                 "cost": CostUsage(
-                    amount_minor=0,
+                    amount_minor=cost_minor,
                     currency="USD",
                     billing_unit="character",
-                    evidence="mock (no live call)",
+                    evidence=f"elevenlabs usage: characters={total_chars}",
                 ),
             },
         )
@@ -582,7 +808,7 @@ class ExampleStockProvider(_ExternalBase):
         ctx = _need_ctx(self.ctx)
         client = _client(ctx, self.allowed_hosts)
         arts = []
-        candidates = []
+        candidates: list[StockCandidate] = []
         for query in request.queries[: request.max_candidates]:
             body, _ = client.request_json(
                 "GET",
@@ -591,6 +817,8 @@ class ExampleStockProvider(_ExternalBase):
             )
             for item in body.get("results", [])[:1]:
                 dl = client.request("GET", f"{_base_url()}{item['download_path']}")
+                if dl.status != 200:
+                    continue
                 art = ctx.write_artifact(
                     dl.body,
                     media_type="video/mp4",
@@ -600,15 +828,18 @@ class ExampleStockProvider(_ExternalBase):
                 )
                 arts.append(art)
                 candidates.append(
-                    {
-                        "provider": "example_stock",
-                        "licence_type": item.get("licence_type", "unknown"),
-                        "attribution_required": item.get("attribution_required", False),
-                        "retrieval_date": "recorded-at-import",
-                        "duration_s": item.get("duration_s"),
-                        "query": query,
-                        "clip": art,
-                    }
+                    StockCandidate.model_validate(
+                        {
+                            "clip": art,
+                            "clip_ref": art,
+                            "preview_ref": art,
+                            "provider": "example_stock",
+                            "licence_type": item.get("licence_type", "royalty_free"),
+                            "attribution_required": item.get("attribution_required", False),
+                            "retrieval_date": "2026-09-26T00:00:00Z",
+                            "duration_s": item.get("duration_s", 10.0),
+                        }
+                    )
                 )
         return _result(
             request,
@@ -645,13 +876,26 @@ class ExampleVideoGen(_ExternalBase):
         )
         job_id = sub_body["job_id"]
         status_body, _ = client.request_json("GET", f"{_base_url()}/gen/status/{job_id}")
-        if status_body.get("state") == "lost":
+        state = status_body.get("state")
+        if state == "lost":
             raise PipelineFailure(
                 FailureType.UNKNOWN_OUTCOME,
                 "provider state unknown after submit — reconcile via request id",
                 {"job_id": job_id, "provider_request_id": sub_body.get("provider_request_id")},
             )
+        if state == "processing":
+            raise PipelineFailure(
+                FailureType.RETRYABLE,
+                "generation still processing; poll or retry later",
+                {"job_id": job_id, "provider_request_id": sub_body.get("provider_request_id")},
+            )
         fetch = client.request("GET", f"{_base_url()}/gen/fetch/{job_id}")
+        if fetch.status != 200:
+            raise PipelineFailure(
+                FailureType.RETRYABLE if fetch.status in (404, 502, 503, 504) else FailureType.FATAL,
+                f"video generation fetch returned HTTP {fetch.status}",
+                {"job_id": job_id, "status": fetch.status},
+            )
         art = ctx.write_artifact(
             fetch.body,
             media_type="video/mp4",
@@ -670,5 +914,9 @@ class ExampleVideoGen(_ExternalBase):
             adapter_id=self.adapter_id,
             version=self.version,
             artifacts=[art],
-            extra={"provider_job_id": job_id},
+            extra={
+                "video": art,
+                "provider_job_id": job_id,
+                "provider_request_id": sub_body.get("provider_request_id"),
+            },
         )

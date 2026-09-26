@@ -63,12 +63,15 @@ Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,
             )
             continue
         # Karaoke line: \k centisecond durations; Secondary→Primary fill per word.
-        line = "\\k0".join(
-            f"{{\\k{max(1, round((w2.end_s - w2.start_s) * 100))}}}{w2.word}" for w2 in words
-        )
+        # Valid ASS: {\k<duration>}Word {\k<duration>}Word2 ...
+        parts = []
+        for w2 in words:
+            dur_cs = max(1, round((w2.end_s - w2.start_s) * 100))
+            parts.append(f"{{\\k{dur_cs}}}{w2.word}")
+        line = " ".join(parts)
         start = min(clip.timeline_start_s, words[0].start_s)
         end = max(clip.timeline_end_s, words[-1].end_s)
-        events.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Cap,,0,0,0,,{{{line}}}")
+        events.append(f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Cap,,0,0,0,,{line}")
 
     return header + "\n".join([styles[0], "\n".join(events)]) + "\n"
 
