@@ -67,10 +67,11 @@ def _minimal_brief(topic: str = "P1 test topic") -> dict[str, Any]:
     }
 
 
-def test_f05_profile_driven_adapter_selection_swaps_binding():
+def test_f05_profile_driven_adapter_selection_swaps_binding(monkeypatch: pytest.MonkeyPatch):
     """F05: Swapping a binding in the profile must cause the pipeline to run that adapter
     and record its adapter_id in stage_runs (not hard-coded fake_voice/placeholder_avatar).
     """
+    monkeypatch.setenv("VP_ALLOW_OWNER_MEDIA_EGRESS", "true")
     reg = AdapterRegistry()
     for _adapter_id, cls in BUILTIN_ADAPTERS.items():
         reg.register(cls.manifest(), cls)
@@ -144,8 +145,9 @@ def test_f05_profile_driven_adapter_selection_swaps_binding():
             engine.dispose()
 
 
-def test_f05_profile_driven_fallback_on_primary_failure():
+def test_f05_profile_driven_fallback_on_primary_failure(monkeypatch: pytest.MonkeyPatch):
     """F05: If a primary adapter fails, the pipeline must attempt configured fallbacks up to max_repairs."""
+    monkeypatch.setenv("VP_ALLOW_OWNER_MEDIA_EGRESS", "true")
     reg = AdapterRegistry()
     for _adapter_id, cls in BUILTIN_ADAPTERS.items():
         reg.register(cls.manifest(), cls)

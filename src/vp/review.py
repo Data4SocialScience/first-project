@@ -26,15 +26,18 @@ from vp.domain.timeline import Timeline, timeline_hash
 
 
 class EditRequest(PYDBase):
-    """One clip-level edit. `op` in move|trim|swap|caption|regen_mark."""
+    """One clip-level edit. `op` in move|trim|swap|caption|regen_mark|treatment|anchor|style_profile."""
 
     op: str
-    clip_id: str
+    clip_id: str = ""
     timeline_start_s: float | None = Field(default=None, ge=0)
     source_in_s: float | None = Field(default=None, ge=0)
     source_out_s: float | None = Field(default=None, gt=0)
     new_artifact: dict[str, Any] | None = None
     caption_text: str | None = None
+    new_treatment: dict[str, Any] | None = None
+    new_anchor: dict[str, Any] | None = None
+    new_style_profile: str | None = None
     note: str = ""
 
 
@@ -61,54 +64,82 @@ def apply_edit(session: Session, *, job_id: str, req: EditRequest) -> EditOutcom
 
     data = timeline.model_dump(mode="json")
     touched_artifacts: set[str] = set()
-    target = None
-    for c in data["video_clips"]:
-        if c["clip_id"] == req.clip_id:
-            target = c
-            break
-    if target is None:
-        for c in data["audio_clips"]:
-            if c["clip_id"] == req.clip_id:
-                target = c
-                break
-    if target is None:
-        for c in data["caption_clips"]:
-            if c["clip_id"] == req.clip_id:
-                target = c
-                break
-    if target is None:
-        raise HTTPException(404, f"clip {req.clip_id!r} not found")
-    if target.get("is_pinned_insert"):
-        raise HTTPException(
-            409,
-            "pinned owner inserts are immutable in review edits (§5.8); use the "
-            "owner-insert flow to change anchors or treatments",
-        )
 
-    if req.op == "move":
-        if req.timeline_start_s is None:
-            raise HTTPException(422, "move requires timeline_start_s")
-        target["timeline_start_s"] = round(req.timeline_start_s, 6)
-    elif req.op == "trim":
-        if req.source_in_s is not None:
-            target["source_in_s"] = round(max(0.0, req.source_in_s), 6)
-        if req.source_out_s is not None:
-            target["source_out_s"] = round(req.source_out_s, 6)
-        if target["source_out_s"] <= target["source_in_s"]:
-            raise HTTPException(422, "trim produces empty clip")
-    elif req.op == "swap":
-        if not req.new_artifact:
-            raise HTTPException(422, "swap requires new_artifact")
-        touched_artifacts.add(target["artifact"]["artifact_id"])
-        target["artifact"] = req.new_artifact
-    elif req.op == "caption":
-        if "text" not in target:
-            raise HTTPException(422, "caption edit requires a caption clip")
-        target["text"] = req.caption_text or target["text"]
-    elif req.op == "regen_mark":
-        target["notes"] = (target.get("notes", "") + f" [regen: {req.note}]")[:500]
+    if req.op == "style_profile":
+        if not req.new_style_profile:
+            raise HTTPException(422, "style_profile edit requires new_style_profile")
+        data["style_profile"] = req.new_style_profile
+        from vp.db.models import Job
+
+        job_row = session.get(Job, job_id)
+        if job_row:
+            job_row.style_profile = req.new_style_profile
     else:
-        raise HTTPException(422, f"unknown op {req.op!r}")
+        target = None
+        for c in data["video_clips"]:
+            if c["clip_id"] == req.clip_id:
+                target = c
+                break
+        if target is None:
+            for c in data["audio_clips"]:
+                if c["clip_id"] == req.clip_id:
+                    target = c
+                    break
+        if target is None:
+            for c in data["caption_clips"]:
+                if c["clip_id"] == req.clip_id:
+                    target = c
+                    break
+        if target is None:
+            raise HTTPException(404, f"clip {req.clip_id!r} not found")
+        if target.get("is_pinned_insert") and req.op not in ("treatment", "anchor"):
+            raise HTTPException(
+                409,
+                "pinned owner inserts are immutable in review edits (§5.8); use "
+                "treatment or anchor operations to change appearance",
+            )
+
+        if req.op == "move":
+            if req.timeline_start_s is None:
+                raise HTTPException(422, "move requires timeline_start_s")
+            target["timeline_start_s"] = round(req.timeline_start_s, 6)
+        elif req.op == "trim":
+            if req.source_in_s is not None:
+                target["source_in_s"] = round(max(0.0, req.source_in_s), 6)
+            if req.source_out_s is not None:
+                target["source_out_s"] = round(req.source_out_s, 6)
+            if target["source_out_s"] <= target["source_in_s"]:
+                raise HTTPException(422, "trim produces empty clip")
+        elif req.op == "swap":
+            if not req.new_artifact:
+                raise HTTPException(422, "swap requires new_artifact")
+            touched_artifacts.add(target["artifact"]["artifact_id"])
+            target["artifact"] = req.new_artifact
+        elif req.op == "caption":
+            if "text" not in target:
+                raise HTTPException(422, "caption edit requires a caption clip")
+            target["text"] = req.caption_text or target["text"]
+        elif req.op == "regen_mark":
+            target["notes"] = (target.get("notes", "") + f" [regen: {req.note}]")[:500]
+        elif req.op == "treatment":
+            if not req.new_treatment:
+                raise HTTPException(422, "treatment requires new_treatment")
+            fit_treatment = req.new_treatment.get("fit", "blur_fill")
+            fit_mode = "cover" if fit_treatment == "crop" else fit_treatment
+            target["crop_fit"] = {"mode": fit_mode, "rect": req.new_treatment.get("rect")}
+            for ins in data.get("pinned_inserts", []):
+                if ins.get("realized_clip_id") == req.clip_id:
+                    ins_treatment = dict(ins.get("treatment", {}))
+                    ins_treatment.update(req.new_treatment)
+                    ins["treatment"] = ins_treatment
+        elif req.op == "anchor":
+            if not req.new_anchor:
+                raise HTTPException(422, "anchor requires new_anchor")
+            for ins in data.get("pinned_inserts", []):
+                if ins.get("realized_clip_id") == req.clip_id:
+                    ins["anchor"] = req.new_anchor
+        else:
+            raise HTTPException(422, f"unknown op {req.op!r}")
 
     new_timeline = Timeline.model_validate(data)
     version = TimelineVersionRow(
@@ -135,6 +166,18 @@ def apply_edit(session: Session, *, job_id: str, req: EditRequest) -> EditOutcom
             invalidated.append(run.id)
             run.status = "invalidated" if run.status == "succeeded" else run.status
             run.error_json = {"invalidated_by": version.id, "op": req.op, "clip": req.clip_id}
+
+    # Invalidate existing approvals so unapproved revisions cannot be published
+    from vp.db.models import Approval
+
+    approvals = session.execute(
+        select(Approval).where(Approval.job_id == job_id)
+    ).scalars().all()
+    for appr in approvals:
+        if appr.decision in ("approved", "pending"):
+            appr.decision = "superseded"
+            appr.notes = f"invalidated by timeline version {version.version} ({req.op})"
+
     session.flush()
     return EditOutcome(version_row=version, timeline=new_timeline, invalidated=invalidated)
 

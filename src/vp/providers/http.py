@@ -30,13 +30,31 @@ from vp.ids import new_id
 
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024
-_REDACT_KEYS = re.compile(r"(?i)(authorization|api[-_]?key|token|secret)")
+_REDACT_KEYS = re.compile(r"(?i).*(authorization|api[-_]?key|token|secret).*")
 
 
 def network_policy() -> str:
     import os
 
     return os.environ.get("VP_NETWORK_POLICY", "deny").lower()
+
+
+def allow_owner_media_egress(ctx: Any | None = None) -> bool:
+    """Check whether owner media (face/voice) egress is permitted by policy (§4.1, §5.4)."""
+    import os
+
+    val = os.environ.get("VP_ALLOW_OWNER_MEDIA_EGRESS", "").strip().lower()
+    if val in ("1", "true", "yes"):
+        return True
+    if val in ("0", "false", "no"):
+        return False
+    if ctx is not None:
+        if getattr(ctx, "allow_owner_media_egress", None) is not None:
+            return bool(ctx.allow_owner_media_egress)
+        extra = getattr(ctx, "extra", {}) or {}
+        if extra.get("allow_owner_media_egress") is not None:
+            return bool(extra.get("allow_owner_media_egress"))
+    return False
 
 
 def run_approval(run_id: str) -> dict[str, Any] | None:
@@ -428,7 +446,7 @@ class ProviderHTTPClient:
         if idempotency_key:
             outbound_headers["Idempotency-Key"] = idempotency_key
         safe_headers = {
-            k: ("<REDACTED>" if _REDACT_KEYS.match(k) else v) for k, v in outbound_headers.items()
+            k: ("<REDACTED>" if _REDACT_KEYS.search(k) else v) for k, v in outbound_headers.items()
         }
         # Redirects are validated manually: 'deny' refuses all, 'same_host'
         # follows only within the original host (still https).

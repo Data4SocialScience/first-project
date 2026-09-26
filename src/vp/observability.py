@@ -8,22 +8,21 @@ values the process itself writes; it cannot observe other processes' egress
 from __future__ import annotations
 
 import re
+from collections.abc import MutableMapping
 from typing import Any
 
 import structlog
 
-_REDACT_PATTERNS = [
-    re.compile(r"(?i)(api[_-]?key|token|secret|password)(\s*[=:]\s*)(\S+)"),
-    re.compile(r"(sk-ant-|sk-|ghp_|xox[bpars]-|AKIA)[A-Za-z0-9_-]{8,}"),
-]
+_REDACT_KV = re.compile(r"(?i)(api[_-]?key|token|secret|password)(\s*[=:]\s*)(\S+)")
+_REDACT_PREFIX = re.compile(r"(sk-ant-|sk-|ghp_|xox[bpars]-|AKIA)[A-Za-z0-9_-]{8,}")
+_REDACT_PATTERNS = [_REDACT_KV, _REDACT_PREFIX]
 
 
 def _redact(value: Any) -> Any:
     if isinstance(value, str):
         out = value
-        for pattern in _REDACT_PATTERNS:
-            out = pattern.sub(r"\1\2<REDACTED>", out)
-            out = pattern.sub("<REDACTED>", out)
+        out = _REDACT_KV.sub(r"\1\2<REDACTED>", out)
+        out = _REDACT_PREFIX.sub(r"<REDACTED>", out)
         return out
     if isinstance(value, dict):
         return {k: _redact(v) for k, v in value.items()}
@@ -32,12 +31,20 @@ def _redact(value: Any) -> Any:
     return value
 
 
+def _redact_event_dict(
+    logger: Any, method_name: str, event_dict: MutableMapping[str, Any]
+) -> MutableMapping[str, Any]:
+    redacted = _redact(dict(event_dict))
+    return redacted if isinstance(redacted, dict) else dict(event_dict)
+
+
 def configure_logging(*, level: str = "INFO") -> None:
     structlog.configure(
         processors=[
             structlog.contextvars.merge_contextvars,
             structlog.processors.add_log_level,
             structlog.processors.TimeStamper(fmt="iso", utc=True),
+            _redact_event_dict,
             structlog.processors.StackInfoRenderer(),
             structlog.processors.format_exc_info,
             structlog.processors.JSONRenderer(),

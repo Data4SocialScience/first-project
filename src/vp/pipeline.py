@@ -199,6 +199,12 @@ class OfflinePipeline:
         self.session.flush()
         report.job_id = job.id
 
+        from vp.observability import bind_correlation_id, get_logger
+
+        bind_correlation_id(job.id)
+        logger = get_logger("vp.pipeline")
+        logger.info("pipeline.job_started", job_id=job.id, tenant_id=tenant_id, format=fmt)
+
         ledger = LedgerService(self.session, targets, job_id=job.id)
 
         def C(stage: str) -> StageContext:

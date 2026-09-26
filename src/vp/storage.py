@@ -138,21 +138,52 @@ class ArtifactStore:
         }
 
     def descendants_exclusively_owned(self, artifact_id: str) -> list[str]:
-        """Artifacts whose only parent is `artifact_id` — deletion traversal
-        seed (§5.10/§5.16). Shared artifacts are never auto-removed."""
-        children = select(LineageEdgeRow.child_id).where(LineageEdgeRow.parent_id == artifact_id)
-        exclusive: list[str] = []
-        for (child,) in self.session.execute(children).all():
-            parents = (
+        """Artifacts whose ancestors to the root are exclusively within `artifact_id`'s
+        deletion tree (§5.10/§5.16). Shared artifacts (with any external parent) are never auto-removed."""
+        exclusive_set: set[str] = {artifact_id}
+        queue = [artifact_id]
+
+        while queue:
+            curr = queue.pop(0)
+            children = (
                 self.session.execute(
-                    select(LineageEdgeRow.parent_id).where(LineageEdgeRow.child_id == child)
+                    select(LineageEdgeRow.child_id).where(LineageEdgeRow.parent_id == curr)
                 )
                 .scalars()
                 .all()
             )
-            if list(parents) == [artifact_id]:
-                exclusive.append(child)
-        return exclusive
+            for child in children:
+                if child in exclusive_set:
+                    continue
+                parents = (
+                    self.session.execute(
+                        select(LineageEdgeRow.parent_id).where(LineageEdgeRow.child_id == child)
+                    )
+                    .scalars()
+                    .all()
+                )
+                if set(parents).issubset(exclusive_set):
+                    exclusive_set.add(child)
+                    queue.append(child)
+
+        exclusive_set.discard(artifact_id)
+        return sorted(exclusive_set)
+
+    def delete(self, artifact_id: str) -> None:
+        """Delete an artifact, removing its storage object, artifact row, cache entries, and lineage edges."""
+        row = self.session.get(ArtifactRow, artifact_id)
+        if row is not None:
+            self.objects.delete(row.object_key)
+            from sqlalchemy import delete as sql_delete
+
+            self.session.execute(sql_delete(CacheEntryRow).where(CacheEntryRow.artifact_id == artifact_id))
+            self.session.execute(
+                sql_delete(LineageEdgeRow).where(
+                    (LineageEdgeRow.parent_id == artifact_id) | (LineageEdgeRow.child_id == artifact_id)
+                )
+            )
+            self.session.delete(row)
+            self.session.flush()
 
 
 def lookup_cache(

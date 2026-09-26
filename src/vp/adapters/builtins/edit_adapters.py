@@ -484,9 +484,17 @@ class FakeReframing:
         # captions; subject-aware framing flags arrive with M3 face tracking.
         data = timeline.model_dump(mode="json")
         data.update({"width": 1080, "height": 1920, "aspect_ratio": "9:16"})
-        data["video_clips"] = [
-            {**c, "crop_fit": {**c["crop_fit"], "mode": "reframe"}} for c in data["video_clips"]
-        ]
+        video_clips = []
+        flagged_scenes: list[str] = []
+        for c in data["video_clips"]:
+            current_mode = c.get("crop_fit", {}).get("mode", "cover")
+            if current_mode in ("blur_fill", "contain") or c.get("is_pinned_insert"):
+                video_clips.append(c)
+            else:
+                video_clips.append({**c, "crop_fit": {**c.get("crop_fit", {}), "mode": "reframe"}})
+                if c.get("notes") and "reframe_flag" in c.get("notes"):
+                    flagged_scenes.append(c["clip_id"])
+        data["video_clips"] = video_clips
         data["caption_clips"] = [
             {**c, "font_size_px": max(64, int(c.get("font_size_px", 64)))}
             for c in data["caption_clips"]
@@ -505,5 +513,5 @@ class FakeReframing:
             adapter_id=self.adapter_id,
             version=self.version,
             artifacts=[art],
-            extra={"flagged_scene_ids": []},
+            extra={"flagged_scene_ids": flagged_scenes},
         )

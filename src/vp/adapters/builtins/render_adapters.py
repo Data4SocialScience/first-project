@@ -87,7 +87,8 @@ class FFmpegRenderer:
                 font_size_px=54,
             )
             try:
-                execute_plan(plan, timeout_s=300.0)
+                timeout_s = min(5400.0, max(600.0, float(timeline.duration_s) * 4.0))
+                execute_plan(plan, timeout_s=timeout_s)
                 probe = probe_or_raise(out)
             except RenderPlanError as exc:
                 from vp.failures import FailureType, PipelineFailure
@@ -546,6 +547,18 @@ class PolicyChecker:
             }
         )
 
+        # Check owner media egress policy (§4.1, §5.4, §5.16)
+        if params.get("owner_media_leaves_machine", False):
+            from vp.providers.http import allow_owner_media_egress
+            egress_ok = allow_owner_media_egress()
+            checks.append(
+                {
+                    "check": "owner_media_egress_authorized",
+                    "passed": egress_ok,
+                    "message": "" if egress_ok else "BLOCKED: owner media egress not authorized by tenant policy",
+                }
+            )
+
         overall = "pass" if all(c["passed"] for c in checks) else "fail"
         return _result(
             request,
@@ -747,8 +760,7 @@ class RetentionService:
             removed = [request.target_id]
             removed += ctx.store.descendants_exclusively_owned(request.target_id)
             for aid in removed:
-                row = ctx.store.get_row(aid)
-                ctx.store.objects.delete(row.object_key)
+                ctx.store.delete(aid)
             audit["removed"] = removed
         art = ctx.write_artifact(
             json.dumps(audit, indent=2).encode("utf-8"),

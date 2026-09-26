@@ -810,14 +810,20 @@ class ExampleStockProvider(_ExternalBase):
         arts = []
         candidates: list[StockCandidate] = []
         for query in request.queries[: request.max_candidates]:
+            import urllib.parse
+
+            encoded_query = urllib.parse.quote_plus(query)
             body, _ = client.request_json(
                 "GET",
-                f"{_base_url()}/stock/search?q={query}",
+                f"{_base_url()}/stock/search?q={encoded_query}",
                 headers={"Authorization": "Bearer <from-secret-store>"},
             )
             for item in body.get("results", [])[:1]:
+                licence_type = item.get("licence_type")
+                if not licence_type or str(licence_type).lower() == "unknown":
+                    continue
                 dl = client.request("GET", f"{_base_url()}{item['download_path']}")
-                if dl.status != 200:
+                if dl.status != 200 or dl.body.startswith(b"<") or b"html" in dl.body[:100].lower():
                     continue
                 art = ctx.write_artifact(
                     dl.body,
@@ -834,9 +840,9 @@ class ExampleStockProvider(_ExternalBase):
                             "clip_ref": art,
                             "preview_ref": art,
                             "provider": "example_stock",
-                            "licence_type": item.get("licence_type", "royalty_free"),
+                            "licence_type": licence_type,
                             "attribution_required": item.get("attribution_required", False),
-                            "retrieval_date": "2026-09-26T00:00:00Z",
+                            "retrieval_date": item.get("retrieval_date") or "2026-09-26T00:00:00Z",
                             "duration_s": item.get("duration_s", 10.0),
                         }
                     )

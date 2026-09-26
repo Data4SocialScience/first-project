@@ -182,6 +182,7 @@ class LedgerService:
         self._transition(entry, outcome)
         if outcome is LedgerState.SETTLED:
             entry.settled_minor = actual_minor if actual_minor is not None else entry.reserved_minor
+        entry.reserved_minor = 0
         if evidence:
             entry.evidence = evidence
         return entry
@@ -233,6 +234,7 @@ class LedgerService:
                 {"provider_id": entry.provider_id},
             )
         if self.committed_for_day(entry.tenant_id) + amount > self.targets.daily_spend_cap_minor:
+            self.set_kill_switch(True, reason="global daily spend cap exceeded — kill switch triggers (§2.4)")
             raise PipelineFailure(
                 FailureType.BUDGET_BLOCKED,
                 "global daily spend cap exceeded — kill switch triggers (§2.4)",

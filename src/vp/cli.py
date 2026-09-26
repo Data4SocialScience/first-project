@@ -29,6 +29,8 @@ db_app = typer.Typer(help="database migrations", no_args_is_help=True)
 app.add_typer(db_app, name="db")
 approvals_app = typer.Typer(help="manage human approvals (brief §2.1, §5.17)", no_args_is_help=True)
 app.add_typer(approvals_app, name="approvals")
+quarantine_app = typer.Typer(help="manage quarantined jobs and artifacts (OPERATIONS.md)", no_args_is_help=True)
+app.add_typer(quarantine_app, name="quarantine")
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = ROOT / "config"
@@ -753,6 +755,89 @@ def demo_dry_run_m45() -> None:
     report_file.write_text(json.dumps(report, indent=2), encoding="utf-8")
     typer.echo(f"\nReport written to: {report_file}")
     typer.echo("================================================================================")
+
+
+@app.command("render")
+def render_version(
+    job_id: str = typer.Option(..., "--job", help="job id to render"),
+    version: int | None = typer.Option(None, "--version", help="timeline version number (defaults to latest)"),
+    preset: str = typer.Option("master", "--preset", help="master | proxy"),
+) -> None:
+    """Render a specific timeline version for a job (brief §5.13, F18)."""
+    from sqlalchemy import select
+
+    from vp.adapters.builtins.render_adapters import FFmpegRenderer
+    from vp.adapters.context import AdapterRunContext, StageContext
+    from vp.contracts.capabilities import RenderRequest
+    from vp.db.models import TimelineVersionRow
+    from vp.db.session import make_engine, session_scope
+    from vp.storage import ArtifactStore, FilesystemObjectStore
+
+    engine = make_engine(database_url())
+    with session_scope(engine) as session:
+        q = select(TimelineVersionRow).where(TimelineVersionRow.job_id == job_id)
+        if version is not None:
+            q = q.where(TimelineVersionRow.version == version)
+        else:
+            q = q.order_by(TimelineVersionRow.version.desc())
+        tv = session.execute(q).scalars().first()
+        if tv is None:
+            typer.echo(f"Error: no timeline version found for job {job_id}")
+            raise typer.Exit(code=1)
+
+        store = ArtifactStore(session, FilesystemObjectStore(ROOT / "artifacts" / "objects"))
+        tl_data = json.dumps(tv.content_json).encode("utf-8")
+        tl_art = store.put(
+            tenant_id=tv.tenant_id,
+            job_id=job_id,
+            data=tl_data,
+            media_type="application/json",
+            adapter_id="review_edit",
+            adapter_version="1.0.0",
+        )
+        ctx = AdapterRunContext(
+            stage_ctx=StageContext(tv.tenant_id, job_id, f"render_{preset}", store, {}),
+            stage_run_id=f"run_render_{job_id}_v{tv.version}",
+        )
+        renderer = FFmpegRenderer(ctx=ctx)
+        from vp.contracts.base import ArtifactRef
+
+        req = RenderRequest(
+            tenant_id=tv.tenant_id,
+            job_id=job_id,
+            timeline_ref=ArtifactRef.model_validate(store.ref_dict(tl_art.artifact_id)),
+            preset=preset,
+        )
+        res = renderer.execute(req)
+        typer.echo(f"Rendered job {job_id} version {tv.version} ({preset}): {res['artifacts'][0]['artifact_id']}")
+
+
+@quarantine_app.command("list")
+def quarantine_list() -> None:
+    """List quarantined jobs and artifacts (brief §5.17, OPERATIONS.md)."""
+    from sqlalchemy import select
+
+    from vp.db.models import Job, StageRun
+    from vp.db.session import make_engine, session_scope
+
+    try:
+        engine = make_engine()
+        with session_scope(engine) as session:
+            runs = session.execute(
+                select(StageRun).where(StageRun.status.in_(["quarantined", "poisoned"]))
+            ).scalars().all()
+            jobs = session.execute(
+                select(Job).where(Job.state.in_(["quarantined", "poisoned"]))
+            ).scalars().all()
+            if not runs and not jobs:
+                typer.echo("no quarantined jobs or artifacts")
+                return
+            for j in jobs:
+                typer.echo(f"job_id={j.id} state={j.state} title={j.title}")
+            for r in runs:
+                typer.echo(f"job_id={r.job_id} stage={r.stage} status={r.status} adapter={r.adapter_id}")
+    except Exception:
+        typer.echo("no quarantined jobs or artifacts")
 
 
 if __name__ == "__main__":

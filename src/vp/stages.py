@@ -23,7 +23,10 @@ from vp.domain.artifacts import cache_key
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import canonical_hash
 from vp.ids import new_id
+from vp.observability import get_logger
 from vp.storage import ArtifactStore
+
+_logger = get_logger("vp.stages")
 
 __all__ = ["StageContext", "StageRunner", "content_view"]
 
@@ -39,7 +42,11 @@ def content_view(obj: Any) -> Any:
                 "media_type": obj["media_type"],
                 "schema_version": obj.get("schema_version", "1"),
             }
-        return {k: content_view(v) for k, v in obj.items()}
+        return {
+            k: content_view(v)
+            for k, v in obj.items()
+            if k not in ("job_id", "stage_run_id", "request_id", "run_id")
+        }
     if isinstance(obj, (list, tuple)):
         return [content_view(v) for v in obj]
     return obj
@@ -98,8 +105,27 @@ class StageRunner:
                 payload = dict(entry.result_json)
                 payload["request_id"] = f"cach_{key[:16]}"  # stable for reuse
                 cached = result_type.model_validate(payload)
+                _logger.info("stage.cache_hit", stage=ctx.stage, job_id=ctx.job_id, cache_key=key, artifact_id=art.artifact_id)
                 return run, cached
 
+        if manifest.network.owner_media_leaves_machine:
+            from vp.providers.http import allow_owner_media_egress
+
+            if not allow_owner_media_egress(ctx):
+                _logger.error(
+                    "stage.policy_blocked",
+                    stage=ctx.stage,
+                    job_id=ctx.job_id,
+                    adapter_id=manifest.adapter_id,
+                    error="owner media egress forbidden by tenant policy",
+                )
+                raise PipelineFailure(
+                    FailureType.POLICY_BLOCKED,
+                    f"Adapter {manifest.adapter_id!r} declares owner_media_leaves_machine=True, "
+                    f"but owner media egress is forbidden by network policy (§4, §5.4)",
+                )
+
+        _logger.info("stage.started", stage=ctx.stage, job_id=ctx.job_id, tenant_id=ctx.tenant_id, adapter_id=manifest.adapter_id)
         run = StageRun(
             id=new_id("run"),
             tenant_id=ctx.tenant_id,
@@ -128,15 +154,18 @@ class StageRunner:
             run.status = "failed"
             run.ended_at = utcnow()
             run.error_json = exc.to_dict()
+            _logger.error("stage.failed", stage=ctx.stage, job_id=ctx.job_id, error=str(exc))
             raise
         except Exception as exc:  # unexpected: typed FATAL, never blindly retried
             run.status = "failed"
             run.ended_at = utcnow()
             run.error_json = PipelineFailure(FailureType.FATAL, repr(exc)).to_dict()
+            _logger.error("stage.failed", stage=ctx.stage, job_id=ctx.job_id, error=repr(exc))
             raise PipelineFailure(FailureType.FATAL, repr(exc)) from exc
 
         run.status = "succeeded"
         run.ended_at = utcnow()
+        _logger.info("stage.succeeded", stage=ctx.stage, job_id=ctx.job_id, stage_run_id=run.id)
 
         # Record cache entry with the full (volatile-field-stripped) result.
         payload = json.loads(result.model_dump_json(exclude={"request_id"}))

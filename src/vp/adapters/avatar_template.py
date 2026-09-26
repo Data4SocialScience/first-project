@@ -49,6 +49,7 @@ class AvatarAdapterTemplate:
     capability = Capability.AVATAR
     allowed_hosts: tuple[str, ...] = ()
     required_secrets: tuple[str, ...] = ()
+    owner_media_leaves_machine: bool = True
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -65,7 +66,7 @@ class AvatarAdapterTemplate:
                 allowed_hosts=cls.allowed_hosts,
                 redirect_policy="same_host",
                 data_retention="ephemeral; deleted after fetch",
-                owner_media_leaves_machine=False,
+                owner_media_leaves_machine=cls.owner_media_leaves_machine,
             ),
             provider=ProviderIdentity(
                 provider_id=cls.adapter_id,
@@ -94,6 +95,7 @@ class MockExternalAvatarAdapter(AvatarAdapterTemplate):
     adapter_id = "mock_external_avatar"
     version = "1.0.0"
     allowed_hosts = ("mock.avatar.local",)
+    owner_media_leaves_machine = True
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
