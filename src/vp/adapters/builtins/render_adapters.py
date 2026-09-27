@@ -121,6 +121,78 @@ class FFmpegRenderer:
             },
         )
 
+def _extract_intentional_static_intervals(
+    request: Any, ctx: AdapterRunContext
+) -> list[tuple[float, float]]:
+    """Extract deliberate held still intervals from timeline or request parameters (§5.12).
+
+    Returns a list of (start_s, end_s) intervals in timeline space where the video
+    is intentionally held static (e.g. owner photos, still clips, title/chapter/end cards,
+    or explicit freeze frames).
+    """
+    raw_intervals = None
+    params = getattr(request, "params", {}) or {}
+    if isinstance(params, dict) and "intentional_static_intervals" in params:
+        raw_intervals = params["intentional_static_intervals"]
+
+    intervals: list[tuple[float, float]] = []
+    if raw_intervals:
+        for item in raw_intervals:
+            if isinstance(item, (list, tuple)) and len(item) >= 2:
+                intervals.append((float(item[0]), float(item[1])))
+        return intervals
+
+    tl_ref = getattr(request, "timeline_ref", None) or (
+        params.get("timeline_ref") if isinstance(params, dict) else None
+    )
+    if tl_ref is not None:
+        try:
+            aid = getattr(tl_ref, "artifact_id", None) or (
+                tl_ref.get("artifact_id") if isinstance(tl_ref, dict) else None
+            )
+            if aid:
+                tl_data = ctx.read_bytes(aid)
+                tl_dict = json.loads(tl_data.decode("utf-8"))
+
+                for c in tl_dict.get("video_clips", []):
+                    kind = c.get("kind")
+                    c_start = float(c.get("timeline_start_s", 0.0))
+                    c_src_in = float(c.get("source_in_s", 0.0))
+                    c_src_out = float(c.get("source_out_s", 0.0))
+                    speed = float(c.get("speed", 1.0)) or 1.0
+                    c_dur = (c_src_out - c_src_in) / speed
+
+                    if kind == "still":
+                        intervals.append((c_start, c_start + c_dur))
+                    elif c.get("freeze"):
+                        fz = c["freeze"]
+                        fz_hold = float(fz.get("hold_s", 0.0))
+                        fz_at = float(fz.get("at_source_s", 0.0))
+                        fz_start = c_start + (fz_at - c_src_in) / speed
+                        intervals.append((fz_start, fz_start + fz_hold))
+
+                for g in tl_dict.get("graphics_clips", []):
+                    g_kind = g.get("graphic_kind", "")
+                    if g_kind in ("title", "title_card", "chapter_card", "end_screen"):
+                        g_start = float(g.get("timeline_start_s", 0.0))
+                        g_end = float(g.get("timeline_end_s", 0.0))
+                        intervals.append((g_start, g_end))
+        except Exception:
+            pass
+
+    if not intervals:
+        return []
+
+    intervals.sort(key=lambda x: x[0])
+    merged: list[tuple[float, float]] = [intervals[0]]
+    for s, e in intervals[1:]:
+        last_s, last_e = merged[-1]
+        if s <= last_e + 0.15:
+            merged[-1] = (last_s, max(last_e, e))
+        else:
+            merged.append((s, e))
+    return merged
+
 
 class FFMpegTechnicalQC:
     adapter_id = "ffmpeg_technical_qc"
@@ -192,12 +264,38 @@ class FFMpegTechnicalQC:
                 full_stderr=True,
             )
             blacks = re.findall(r"black_start:\s*\S+", scan)
-            frozen = re.findall(r"freeze_start:\s*\S+", scan)
             silences = re.findall(r"silence_start:\s*\S+", scan)
+
+            # Freeze detection (§5.12):
+            # Parse detected freeze intervals from FFmpeg output.
+            # freezedetect emits 'freeze_start: <time>' and optionally 'freeze_end: <time>'.
+            # If a freeze continues to EOF, freeze_end is omitted, extending to probe.duration_s.
+            freeze_starts = [float(x) for x in re.findall(r"freeze_start:\s*([\d.]+)", scan)]
+            freeze_ends = [float(x) for x in re.findall(r"freeze_end:\s*([\d.]+)", scan)]
+            freeze_intervals: list[tuple[float, float]] = []
+            for idx, s in enumerate(freeze_starts):
+                e = freeze_ends[idx] if idx < len(freeze_ends) else probe.duration_s
+                freeze_intervals.append((s, e))
+
+            intentional_intervals = _extract_intentional_static_intervals(request, ctx)
+            # Boundary tolerance (0.25 s) accommodates transition cut overlaps and frame quantization
+            # (1-3 frames at 24/30 fps) without loosening the strict -60dB / 1s freeze detector.
+            BOUNDARY_TOLERANCE_S = 0.25
+
+            unintended_freezes: list[str] = []
+            for f_start, f_end in freeze_intervals:
+                is_intentional = any(
+                    f_start >= (i_start - BOUNDARY_TOLERANCE_S)
+                    and f_end <= (i_end + BOUNDARY_TOLERANCE_S)
+                    for i_start, i_end in intentional_intervals
+                )
+                if not is_intentional:
+                    unintended_freezes.append(f"freeze_{f_start:.2f}s_{f_end:.2f}s")
+
             # long black/freeze at the very end may be legal (still hold), long
             # runs anywhere else fail:
             check("no_black_gaps", len(blacks) == 0, "; ".join(blacks[:3]))
-            check("no_frozen_gaps", len(frozen) == 0, "; ".join(frozen[:3]))
+            check("no_frozen_gaps", len(unintended_freezes) == 0, "; ".join(unintended_freezes[:3]))
             check("no_long_silence", len(silences) == 0, "; ".join(silences[:3]))
 
             loud = run_ffmpeg(

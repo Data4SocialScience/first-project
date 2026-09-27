@@ -874,6 +874,7 @@ class OfflinePipeline:
                 tenant_id=tenant_id,
                 job_id=job.id,
                 subject_ref=proxy_ref,
+                timeline_ref=timeline_ref,
                 checks=(
                     f"width:{targets.proxy_width}",
                     f"height:{targets.proxy_height}",
@@ -1055,6 +1056,7 @@ class OfflinePipeline:
                 tenant_id=tenant_id,
                 job_id=job.id,
                 subject_ref=master_ref,
+                timeline_ref=timeline_ref,
                 checks=(
                     f"width:{master_w}",
                     f"height:{master_h}",
@@ -1103,6 +1105,7 @@ class OfflinePipeline:
                     tenant_id=tenant_id,
                     job_id=job.id,
                     subject_ref=v_ref,
+                    timeline_ref=v_tl_ref,
                     checks=(
                         f"width:{targets.shorts_width}",
                         f"height:{targets.shorts_height}",
