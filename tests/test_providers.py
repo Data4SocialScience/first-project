@@ -258,6 +258,7 @@ def test_video_gen_reconciliation_on_lost_state(ctx: AdapterRunContext) -> None:
     job_id = res["provider_job_id"]
     assert job_id in _GEN_JOBS
     _GEN_JOBS[job_id] = {"state": "lost", "prompt": "x"}
+
     with pytest.raises(PipelineFailure) as exc:
         gen.execute(
             VideoGenerationRequest(
@@ -362,3 +363,130 @@ def _mock_app() -> object:
     from vp.providers.mock_provider import app
 
     return app
+
+
+def test_nf01_run_approval_consumed_at_point_of_use_and_second_run_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """NF01: Run approvals:
+    1. A single approval carries a complete multi-stage job through every provider call it needs.
+    2. Cumulative budget is enforced across those calls, stopping when it would be exceeded.
+    3. A second, different run presenting the same approval is refused.
+    4. An expired approval is refused.
+    5. A re-run after the first finished is refused as replay.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    from vp.providers.http import finish_run_approval
+
+    appr_dir = tmp_path / "run_approvals"
+    appr_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
+    monkeypatch.setattr("vp.providers.http.network_policy", lambda: "allow_listed")
+
+    # 1. Single approval with 50 minor budget carries multiple stages (distinct client objects)
+    run_id = "test_run_multi_01"
+    approval_file = appr_dir / f"{run_id}.json"
+    approval_file.write_text(
+        json.dumps({
+            "provider": "example",
+            "max_budget_minor": 50,
+            "currency": "USD",
+            "purpose": "test multi-stage run",
+            "approved_by": "owner",
+            "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+        })
+    )
+
+    client_stage1 = ProviderHTTPClient(
+        allowed_hosts=("example.api.local",),
+        run_id=run_id,
+        transport=httpx.MockTransport(
+            lambda req: httpx.Response(200, json={"stage": 1}, headers={"x-cost-minor": "20"})
+        ),
+    )
+    call1 = client_stage1.request("POST", "https://example.api.local/v1/stage1", estimated_minor=20)
+    assert call1.status == 200
+
+    # On-disk approval must now be marked consumed by this run
+    saved = json.loads(approval_file.read_text(encoding="utf-8"))
+    assert saved.get("consumed") is True, "Approval file was not marked consumed at point of use"
+    assert saved.get("consumed_by_run") == run_id, "consumed_by_run was not recorded"
+    assert "consumed_at" in saved, "consumed_at timestamp was not written"
+    assert saved.get("spent_minor") == 20
+
+    # Stage 2: distinct client object for next stage of the same run MUST proceed under the single approval
+    client_stage2 = ProviderHTTPClient(
+        allowed_hosts=("example.api.local",),
+        run_id=run_id,
+        transport=httpx.MockTransport(
+            lambda req: httpx.Response(200, json={"stage": 2}, headers={"x-cost-minor": "20"})
+        ),
+    )
+    call2 = client_stage2.request("POST", "https://example.api.local/v1/stage2", estimated_minor=20)
+    assert call2.status == 200
+
+    saved2 = json.loads(approval_file.read_text(encoding="utf-8"))
+    assert saved2.get("spent_minor") == 40
+
+    # 2. Cumulative budget is enforced across calls: 40 + 15 = 55 > 50 -> must be refused with BUDGET_BLOCKED
+    client_stage3 = ProviderHTTPClient(
+        allowed_hosts=("example.api.local",),
+        run_id=run_id,
+        transport=httpx.MockTransport(
+            lambda req: httpx.Response(200, json={"stage": 3}, headers={"x-cost-minor": "15"})
+        ),
+    )
+    with pytest.raises(PipelineFailure) as exc_budget:
+        client_stage3.request("POST", "https://example.api.local/v1/stage3", estimated_minor=15)
+    assert exc_budget.value.failure_type == FailureType.BUDGET_BLOCKED
+    assert "budget exceeded" in str(exc_budget.value).lower()
+
+    # 3. A second, different run presenting the same approval is refused
+    client_diff_run = ProviderHTTPClient(
+        allowed_hosts=("example.api.local",),
+        run_id="test_run_different_02",
+        approval_id=run_id,
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"ok": True})),
+    )
+    with pytest.raises(PipelineFailure) as exc_diff:
+        client_diff_run.request("POST", "https://example.api.local/v1/test", json_body={"q": 2})
+    assert exc_diff.value.failure_type == FailureType.POLICY_BLOCKED
+    assert "already been consumed" in str(exc_diff.value)
+
+    # 4. A re-run after the first finished is refused as replay
+    finish_run_approval(run_id)
+    client_replay = ProviderHTTPClient(
+        allowed_hosts=("example.api.local",),
+        run_id=run_id,
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"ok": True})),
+    )
+    with pytest.raises(PipelineFailure) as exc_replay:
+        client_replay.request("POST", "https://example.api.local/v1/replay")
+    assert exc_replay.value.failure_type == FailureType.POLICY_BLOCKED
+    assert "already finished" in str(exc_replay.value).lower()
+
+    # 5. An expired approval must fail closed
+    run_expired = "test_run_expired_01"
+    (appr_dir / f"{run_expired}.json").write_text(
+        json.dumps({
+            "provider": "example",
+            "max_budget_minor": 1000,
+            "currency": "USD",
+            "purpose": "test expired",
+            "approved_by": "owner",
+            "expires_at": (datetime.now(UTC) - timedelta(minutes=5)).isoformat(),
+        })
+    )
+    client_expired = ProviderHTTPClient(
+        allowed_hosts=("example.api.local",),
+        run_id=run_expired,
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, json={"ok": True})),
+    )
+    with pytest.raises(PipelineFailure) as exc_exp:
+        client_expired.request("POST", "https://example.api.local/v1/test", json_body={"q": 3})
+    assert exc_exp.value.failure_type == FailureType.POLICY_BLOCKED
+    assert "has expired" in str(exc_exp.value)
+
+
+

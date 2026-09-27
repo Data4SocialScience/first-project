@@ -793,7 +793,7 @@ def test_f10_grounded_research_verifies_fetches_and_fails_closed(monkeypatch):
         }))
 
         db_path = work / "test.db"
-        engine = make_engine(f"sqlite:///{db_path}")
+        engine = make_engine(f"sqlite:///{db_path.as_posix()}")
         try:
             Base.metadata.create_all(engine)
             Session = sessionmaker(bind=engine)
@@ -913,7 +913,7 @@ def test_f12_voice_adapter_sends_plain_text_not_json_and_handles_402(monkeypatch
         }))
 
         db_path = work / "test.db"
-        engine = make_engine(f"sqlite:///{db_path}")
+        engine = make_engine(f"sqlite:///{db_path.as_posix()}")
         try:
             Base.metadata.create_all(engine)
             Session = sessionmaker(bind=engine)
@@ -1038,7 +1038,7 @@ def test_addition2_real_provider_settlement(monkeypatch):
         }))
 
         db_path = work / "test.db"
-        engine = make_engine(f"sqlite:///{db_path}")
+        engine = make_engine(f"sqlite:///{db_path.as_posix()}")
         try:
             Base.metadata.create_all(engine)
             Session = sessionmaker(bind=engine)
@@ -1132,6 +1132,7 @@ def test_addition2_real_provider_settlement(monkeypatch):
             assert entry_el.settled_minor == 15, f"Expected 15 cents from 500 chars, got: {entry_el.settled_minor}"
             assert "500" in entry_el.evidence
         finally:
+            LedgerService.clear_registry()
             session.close()
             engine.dispose()
 
@@ -1184,7 +1185,7 @@ def test_f04_external_adapters_contract_conformance_and_llm_preservation(monkeyp
         }))
 
         db_path = work / "test.db"
-        engine = make_engine(f"sqlite:///{db_path}")
+        engine = make_engine(f"sqlite:///{db_path.as_posix()}")
         try:
             Base.metadata.create_all(engine)
             Session = sessionmaker(bind=engine)

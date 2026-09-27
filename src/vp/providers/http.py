@@ -57,7 +57,7 @@ def allow_owner_media_egress(ctx: Any | None = None) -> bool:
     return False
 
 
-def run_approval(run_id: str) -> dict[str, Any] | None:
+def run_approval(run_id: str, *, for_run: str | None = None) -> dict[str, Any] | None:
     """A run approval must exist on disk outside artifacts/, written by the owner (§4.2, Review Addition 3)."""
     import os
 
@@ -87,8 +87,8 @@ def run_approval(run_id: str) -> dict[str, Any] | None:
     if not isinstance(budget, int) or budget <= 0:
         return None
 
-    # Check consumed state (Review Addition 3)
-    if data.get("consumed", False):
+    # Check finished state (finished run cannot be reused or replayed)
+    if data.get("finished", False):
         return None
 
     # Check expiration (Review Addition 3)
@@ -106,11 +106,20 @@ def run_approval(run_id: str) -> dict[str, Any] | None:
         except Exception:
             return None  # unparseable expiration format fails closed
 
+    # Check consumed state:
+    # An approval is single-use per run: once consumed by run X, it authorises all calls within run X,
+    # but cannot be reused by any other run Y.
+    if data.get("consumed", False):
+        target_run = for_run or run_id
+        consumed_by = data.get("consumed_by_run")
+        if not consumed_by or consumed_by != target_run:
+            return None
+
     return dict(data)
 
 
-def consume_run_approval(run_id: str) -> None:
-    """Mark a run approval record as consumed so it cannot be reused (Review Addition 3)."""
+def consume_run_approval(run_id: str, *, by_run_id: str | None = None) -> None:
+    """Mark a run approval record as consumed (§4.2, Review Addition 3, NF01)."""
     import os
     from datetime import datetime
 
@@ -124,6 +133,31 @@ def consume_run_approval(run_id: str) -> None:
         if isinstance(data, dict):
             data["consumed"] = True
             data["consumed_at"] = datetime.now(UTC).isoformat()
+            if by_run_id:
+                data["consumed_by_run"] = by_run_id
+            else:
+                # Direct retirement without run binding (e.g. administrative consumption)
+                data["finished"] = True
+            path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def finish_run_approval(run_id: str) -> None:
+    """Mark a run approval record as finished so it cannot be replayed (§4.2, NF01)."""
+    import os
+    from datetime import datetime
+
+    env_dir = os.environ.get("VP_RUN_APPROVALS_DIR")
+    base_dir = Path(env_dir) if env_dir else Path("run_approvals")
+    path = base_dir / f"{run_id}.json"
+    if not path.exists():
+        return
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            data["finished"] = True
+            data["finished_at"] = datetime.now(UTC).isoformat()
             path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     except Exception:
         pass
@@ -260,6 +294,7 @@ class ProviderHTTPClient:
         allowed_hosts: tuple[str, ...],
         redirect_policy: str = "same_host",
         run_id: str | None = None,
+        approval_id: str | None = None,
         timeout_s: float = 60.0,
         transport: httpx.BaseTransport | None = None,
         ledger: Any | None = None,
@@ -269,6 +304,7 @@ class ProviderHTTPClient:
         self.allowed_hosts = tuple(h.lower() for h in allowed_hosts)
         self.redirect_policy = redirect_policy
         self.run_id = run_id
+        self.approval_id = approval_id or run_id
         self._timeout = timeout_s
         self._transport = transport
         self._ledger = ledger
@@ -349,19 +385,143 @@ class ProviderHTTPClient:
                 {"run_id": self.run_id},
             )
 
-        # Enforce valid run approval record
-        approval = run_approval(self.run_id)
-        if approval is None:
+        # Enforce valid run approval record (§4.2, NF01)
+        target_approval_id = getattr(self, "approval_id", None) or self.run_id
+        import os
+
+        env_dir = os.environ.get("VP_RUN_APPROVALS_DIR")
+        base_dir = Path(env_dir) if env_dir else Path("run_approvals")
+
+        # Security: approvals must never be stored inside artifacts/ (§4.2, F03)
+        if "artifacts" in base_dir.parts:
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                "approval directory cannot be inside artifacts/ (§4.2, F03)",
+            )
+        with contextlib.suppress(Exception):
+            if "artifacts" in base_dir.resolve().parts:
+                raise PipelineFailure(
+                    FailureType.POLICY_BLOCKED,
+                    "approval directory cannot be inside artifacts/ (§4.2, F03)",
+                )
+
+        p = base_dir / f"{target_approval_id}.json"
+        try:
+            appr_obj = run_approval(target_approval_id, for_run=self.run_id)
+        except TypeError:
+            appr_obj = run_approval(target_approval_id)
+        if not p.exists():
+            if appr_obj is not None:
+                self._bound_approval = appr_obj
+                budget = appr_obj.get("max_budget_minor")
+                if not isinstance(budget, int) or budget <= 0:
+                    raise PipelineFailure(
+                        FailureType.POLICY_BLOCKED,
+                        f"run approval for run {self.run_id!r} has invalid budget: {budget!r}",
+                    )
+                return
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED,
                 f"no run approval record for run {self.run_id!r} (§4.2)",
             )
-        budget = approval.get("max_budget_minor")
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except Exception as e:
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                f"unparseable run approval record for run {self.run_id!r} (§4.2): {e}",
+            )
+        if not isinstance(d, dict):
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                f"invalid run approval format for run {self.run_id!r} (§4.2)",
+            )
+
+        # 1. Expiration check
+        exp = d.get("expires_at")
+        if exp:
+            from datetime import datetime
+
+            exp_dt = datetime.fromisoformat(str(exp))
+            if exp_dt.tzinfo is None:
+                exp_dt = exp_dt.replace(tzinfo=UTC)
+            if datetime.now(UTC) > exp_dt:
+                raise PipelineFailure(
+                    FailureType.POLICY_BLOCKED,
+                    f"run approval for run {self.run_id!r} has expired (§4.2, NF01)",
+                )
+
+        # 2. Finished check (replay protection)
+        if d.get("finished", False):
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                f"run approval for run {self.run_id!r} has already finished and cannot be replayed (§4.2, NF01)",
+            )
+
+        # Check DB job state if job exists and is finished
+        try:
+            from vp.db.models import Job
+
+            ledger = self._get_ledger()
+            if ledger and hasattr(ledger, "session"):
+                job_row = ledger.session.get(Job, self.run_id)
+                if job_row and job_row.state in (
+                    "completed",
+                    "delivered_dry_run",
+                    "qc_rejected",
+                    "failed",
+                    "cancelled",
+                ):
+                    raise PipelineFailure(
+                        FailureType.POLICY_BLOCKED,
+                        f"run approval for run {self.run_id!r} belongs to a finished job (state {job_row.state!r}) and cannot be replayed (§4.2, NF01)",
+                    )
+        except PipelineFailure:
+            raise
+        except Exception:
+            pass
+
+        # 3. Consumption / Run-binding check
+        if d.get("consumed", False):
+            consumed_by = d.get("consumed_by_run")
+            if not consumed_by or consumed_by != self.run_id:
+                raise PipelineFailure(
+                    FailureType.POLICY_BLOCKED,
+                    f"run approval {target_approval_id!r} has already been consumed by run {consumed_by!r} and cannot be used by run {self.run_id!r} (§4.2, NF01)",
+                )
+        else:
+            # First use by this run: consume it now for this run
+            consume_run_approval(target_approval_id, by_run_id=self.run_id)
+            d["consumed"] = True
+            d["consumed_by_run"] = self.run_id
+
+        self._bound_approval = d
+
+        budget = d.get("max_budget_minor")
         if not isinstance(budget, int) or budget <= 0:
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED,
                 f"run approval for run {self.run_id!r} has invalid budget: {budget!r}",
             )
+
+    def _record_spend(self, amount_minor: int) -> None:
+        target_approval_id = getattr(self, "approval_id", None) or self.run_id
+        if not target_approval_id:
+            return
+        import os
+
+        env_dir = os.environ.get("VP_RUN_APPROVALS_DIR")
+        base_dir = Path(env_dir) if env_dir else Path("run_approvals")
+        p = base_dir / f"{target_approval_id}.json"
+        if p.exists():
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                data["spent_minor"] = data.get("spent_minor", 0) + amount_minor
+                p.write_text(json.dumps(data, indent=2), encoding="utf-8")
+                if hasattr(self, "_bound_approval") and isinstance(self._bound_approval, dict):
+                    self._bound_approval["spent_minor"] = data["spent_minor"]
+            except Exception:
+                pass
 
     def request(
         self,
@@ -382,11 +542,17 @@ class ProviderHTTPClient:
         # Reserve before sending in ledger and enforce approval budget amount (§4.2, §5.11, F02)
         ledger = self._get_ledger()
         ledger_entry = None
-        if ledger and self.run_id:
-            approval = run_approval(self.run_id)
-            max_budget_minor = approval.get("max_budget_minor", 0) if approval else 0
-            job_id = self.job_id or self.run_id
+        target_approval_id = getattr(self, "approval_id", None) or self.run_id
+        approval = getattr(self, "_bound_approval", None)
+        if not approval:
+            try:
+                approval = run_approval(target_approval_id, for_run=self.run_id)
+            except TypeError:
+                approval = run_approval(target_approval_id)
+        max_budget_minor = approval.get("max_budget_minor", 0) if approval else 0
+        job_id = self.job_id or self.run_id
 
+        if ledger and self.run_id:
             committed = ledger.committed_for_job(self.tenant_id, job_id)
             if committed + estimated_minor > max_budget_minor:
                 raise PipelineFailure(
@@ -441,6 +607,19 @@ class ProviderHTTPClient:
                     ledger.session.commit()
                 except Exception:
                     ledger.session.flush()
+        else:
+            # Enforce cumulative spend tracked on approval record
+            current_spent = approval.get("spent_minor", 0) if approval else 0
+            if current_spent + estimated_minor > max_budget_minor:
+                raise PipelineFailure(
+                    FailureType.BUDGET_BLOCKED,
+                    f"run budget exceeded: spent {current_spent} + {estimated_minor} > {max_budget_minor} minor (§4.2)",
+                    {
+                        "job_id": job_id,
+                        "spent": current_spent,
+                        "max_budget_minor": max_budget_minor,
+                    },
+                )
 
         outbound_headers = dict(headers or {})
         if idempotency_key:
@@ -498,6 +677,7 @@ class ProviderHTTPClient:
         provider_req_id = resp.headers.get("x-request-id")
 
         # Settle against reported usage (§5.11, F02, Review Addition 2)
+        cost_minor = estimated_minor
         if ledger and ledger_entry and ledger_entry.state == "SUBMITTED":
             actual_minor, evidence = extract_actual_usage_cost(resp, body, ledger_entry)
             ledger.settle(
@@ -505,10 +685,16 @@ class ProviderHTTPClient:
                 actual_minor=actual_minor,
                 evidence=evidence,
             )
+            cost_minor = actual_minor
             try:
                 ledger.session.commit()
             except Exception:
                 ledger.session.flush()
+        elif "x-cost-minor" in resp.headers:
+            with contextlib.suppress(ValueError):
+                cost_minor = int(resp.headers["x-cost-minor"])
+
+        self._record_spend(cost_minor)
 
         return ProviderCall(
             url=url,

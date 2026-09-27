@@ -68,6 +68,10 @@ class LedgerService:
         cls._registry.pop(job_id, None)
 
     @classmethod
+    def clear_registry(cls) -> None:
+        cls._registry.clear()
+
+    @classmethod
     def for_job(cls, job_id: str) -> LedgerService | None:
         return cls._registry.get(job_id)
 
