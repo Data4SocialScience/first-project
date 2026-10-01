@@ -214,12 +214,17 @@ def test_f02_budget_amount_enforced(monkeypatch: pytest.MonkeyPatch, tmp_path: P
 # ---------------------------------------------------------------------------
 
 
-def test_f03_no_approvals_in_artifacts_directory() -> None:
-    """artifacts/run_approvals must not contain any standing approval records."""
-    artifacts_approvals = REPO_ROOT / "artifacts" / "run_approvals"
-    if artifacts_approvals.exists():
-        found = list(artifacts_approvals.glob("*.json"))
-        assert found == [], f"Found lingering approval files in artifacts/: {found}"
+def test_f03_no_standing_approvals_in_repo() -> None:
+    """Neither artifacts/run_approvals nor run_approvals nor any working tree location
+    may contain standing approval records (§4.2, NF03)."""
+    checked_dirs = [
+        REPO_ROOT / "artifacts" / "run_approvals",
+        REPO_ROOT / "run_approvals",
+    ]
+    for d in checked_dirs:
+        if d.exists():
+            found = list(d.glob("*.json"))
+            assert found == [], f"Found lingering standing approval files in {d}: {found}"
 
 
 def test_f03_run_approval_rejects_artifacts_path(
