@@ -460,7 +460,7 @@ def demo_offline_e2e(
     fmt: str = typer.Option("long_form", "--format", help="long_form | shorts"),
     duration: int = typer.Option(20, "--duration", help="target seconds (offline demo)"),
     style: str = typer.Option("fast_explainer", "--style"),
-    auto_approve: bool = typer.Option(True, "--auto-approve/--wait-approvals"),
+    auto_approve: bool = typer.Option(False, "--auto-approve/--wait-approvals"),
     render_shorts_variant: bool = typer.Option(True, "--shorts/--no-shorts"),
 ) -> None:
     """Run the complete offline workflow and produce playable proxy + master."""
@@ -579,6 +579,11 @@ def demo_offline_e2e(
             store,
             PipelinePaths(work_dir=work, font_dir=ROOT / "config" / "fonts"),
         )
+        if auto_approve:
+            typer.echo("AUTO-APPROVE ACTIVE: downstream human approval gates will be automatically approved.")
+        else:
+            typer.echo("WAIT-APPROVALS ACTIVE: pipeline will pause at approval gates for human review.")
+
         report = pipeline.run(
             brief={
                 "topic": topic,

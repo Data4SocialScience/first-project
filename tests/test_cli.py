@@ -42,3 +42,10 @@ def test_engine_info_is_secret_free() -> None:
     assert result.exit_code == 0
     info = json.loads(result.output)
     assert info["python"] == "3.12"
+
+
+def test_demo_offline_e2e_defaults_to_wait_approvals() -> None:
+    """NF04: demo offline-e2e must default to --wait-approvals (auto_approve=False)."""
+    result = runner.invoke(app, ["demo", "offline-e2e", "--help"])
+    assert result.exit_code == 0
+    assert "[default: wait-approvals]" in result.output
