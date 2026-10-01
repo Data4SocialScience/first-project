@@ -611,15 +611,20 @@ def test_f13_policy_qc_checks_all_job_components_and_blocks_unlicensed_fixtures(
         try:
             style = StyleProfile(name="fast_explainer")
             # Run with no owner inserts and default offline fixtures (which lack commercial clearance)
-            report = pipe.run(
-                brief=_minimal_brief(),
-                style=style,
-                owner_inserts=[],
-                auto_approve=True,
-            )
+            # Under NF02, Policy QC failure gates rendering, stopping the job with PipelineFailure.
+            with pytest.raises(PipelineFailure) as exc_info:
+                pipe.run(
+                    brief=_minimal_brief(),
+                    style=style,
+                    owner_inserts=[],
+                    auto_approve=True,
+                )
 
-            # Policy QC must fail because stock, music, etc. are unlicensed fixtures
-            policy = report.qc.get("policy", {})
+            assert exc_info.value.failure_type == FailureType.INTEGRITY_FAILED
+            assert "policy" in str(exc_info.value).lower()
+
+            qc = exc_info.value.detail.get("qc", {})
+            policy = qc.get("policy", {})
             assert policy.get("overall") == "fail", f"Expected policy QC to fail, got: {policy}"
             assert policy.get("publishing_blocked") is True, "Expected publishing_blocked=True"
 
@@ -634,14 +639,14 @@ def test_f13_policy_qc_checks_all_job_components_and_blocks_unlicensed_fixtures(
             assert disc_check is not None, "disclosure_decision check missing"
             assert disc_check["passed"] is False, "Expected disclosure_decision to fail when not acknowledged"
 
-            # Job state must be publishing_blocked, NOT delivered_dry_run
+            # Job state must be qc_rejected
             job = session.query(Job).first()
-            assert job.state == "publishing_blocked", f"Expected job state 'publishing_blocked', got '{job.state}'"
+            assert job.state == "qc_rejected", f"Expected job state 'qc_rejected', got '{job.state}'"
 
-            # Approval 2 must not be approved
+            # Approval 2 must be rejected
             apr2 = session.query(Approval).filter_by(kind="approval2").first()
             assert apr2 is not None
-            assert apr2.decision != "approved", f"Approval 2 was unexpectedly approved: {apr2.decision}"
+            assert apr2.decision == "rejected", f"Approval 2 was unexpectedly: {apr2.decision}"
         finally:
             session.close()
             engine.dispose()

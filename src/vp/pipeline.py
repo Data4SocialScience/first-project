@@ -793,6 +793,20 @@ class OfflinePipeline:
             report.approvals["approval2"] = apr2.id
             t4 = data.get("proxy_start_t4", time.monotonic())
             publishing_blocked = data.get("publishing_blocked", False)
+            if publishing_blocked:
+                job.state = "qc_rejected"
+                self.session.flush()
+                try:
+                    from vp.providers.http import finish_run_approval
+
+                    finish_run_approval(job.id)
+                except Exception:
+                    pass
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    "Policy QC failure: commercial clearance or synthetic disclosure unverified; rendering blocked (§5.12, NF02)",
+                    {"qc": report.qc},
+                )
 
         return self._run_step9_to_11(
             job=job,
@@ -975,6 +989,22 @@ class OfflinePipeline:
                 bundle_hash=apr2.required_config_hash,
             )
             report.approvals["approval2"] = apr2.id
+            job.state = "qc_rejected"
+            self.session.flush()
+            try:
+                from vp.providers.http import finish_run_approval
+
+                finish_run_approval(job.id)
+            except Exception:
+                pass
+            failed_checks = [
+                c for c in report.qc.get("policy", {}).get("checks", []) if not c.get("passed")
+            ]
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                f"Policy QC failure: commercial clearance or synthetic disclosure unverified ({failed_checks})",
+                {"qc": report.qc},
+            )
         elif auto_approve:
             decide(
                 self.session,
@@ -1224,6 +1254,12 @@ class OfflinePipeline:
         else:
             job.state = "delivered_dry_run"
         self.session.flush()
+        try:
+            from vp.providers.http import finish_run_approval
+
+            finish_run_approval(job.id)
+        except Exception:
+            pass
         return report
 
     # -- helpers ----------------------------------------------------------------
