@@ -13,9 +13,18 @@ from vp.profiles.targets import TargetsDocument, load_targets_document, resolve_
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture(autouse=True)
+def clean_ledger_registry():
+    from vp.ledger.service import LedgerService
+
+    LedgerService.clear_registry()
+    yield
+    LedgerService.clear_registry()
+
+
 @pytest.fixture()
 def sqlite_url(tmp_path: Path) -> str:
-    return f"sqlite:///{tmp_path / 'test.db'}"
+    return f"sqlite:///{(tmp_path / 'test.db').as_posix()}"
 
 
 @pytest.fixture()

@@ -327,13 +327,15 @@ def test_f19_vertical_reframing_preserves_blur_fill() -> None:
 
     with tempfile.TemporaryDirectory() as td:
         from vp.db.session import make_engine, session_scope
-        engine = make_engine(f"sqlite:///{td}/test.db")
+        from vp.ledger.service import LedgerService
+        db_path = (Path(td) / "test.db").as_posix()
+        engine = make_engine(f"sqlite:///{db_path}")
         from alembic import command as alembic_command
         from alembic.config import Config as AlembicConfig
 
         from vp.cli import ROOT
         cfg = AlembicConfig(str(ROOT / "alembic.ini"))
-        cfg.set_main_option("sqlalchemy.url", f"sqlite:///{td}/test.db")
+        cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_path}")
         alembic_command.upgrade(cfg, "head")
 
         try:
@@ -353,6 +355,7 @@ def test_f19_vertical_reframing_preserves_blur_fill() -> None:
                 assert c.crop_fit.mode == "blur_fill", f"blur_fill was overwritten by reframe: {c.crop_fit.mode}"
         finally:
             engine.dispose()
+            LedgerService.clear_registry()
 
 
 def test_f21_stock_query_url_encoding(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -362,6 +365,9 @@ def test_f21_stock_query_url_encoding(monkeypatch: pytest.MonkeyPatch) -> None:
     from vp.adapters.context import AdapterRunContext
     from vp.adapters.external import ExampleStockProvider
     from vp.contracts.capabilities import StockSearchRequest
+    from vp.ledger.service import LedgerService
+
+    LedgerService.clear_registry()
 
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("VP_ALLOW_LOOPBACK_MOCK", "1")

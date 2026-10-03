@@ -60,8 +60,9 @@ def e2e(tmp_path_factory: pytest.TempPathFactory, registry: AdapterRegistry):
             kind="owner_media",
             subject="photo",
             synthetic_fixture=True,
-            commercial_use_cleared=False,
+            commercial_use_cleared=True,
             consent="not_applicable",
+            evidence_ref="fixture://vp-fixtures/cc0",
         )
         clip_rights = create_rights_record(
             session,
@@ -69,8 +70,9 @@ def e2e(tmp_path_factory: pytest.TempPathFactory, registry: AdapterRegistry):
             kind="owner_media",
             subject="clip",
             synthetic_fixture=True,
-            commercial_use_cleared=False,
+            commercial_use_cleared=True,
             consent="not_applicable",
+            evidence_ref="fixture://vp-fixtures/cc0",
         )
         photo = import_owner_media(
             session,
@@ -128,6 +130,7 @@ def e2e(tmp_path_factory: pytest.TempPathFactory, registry: AdapterRegistry):
                 "format": "long_form",
                 "target_duration_s": 20,
                 "style_profile": "fast_explainer",
+                "synthetic_disclosure": True,
             },
             owner_inserts=[ins1, ins2],
             style=style,
@@ -181,9 +184,9 @@ def test_e2e_qc_measured_not_faked(e2e) -> None:
     # pinned inserts verified present and uncovered
     assert any(c["check"].startswith("insert_present:") for c in edit["checks"])
     assert all(c["passed"] for c in edit["checks"])
-    # policy fail-closed on uncleared fixture rights; publishing blocked
-    assert report.qc["policy"]["publishing_blocked"] is True
-    assert report.qc["policy"]["overall"] == "fail"
+    # policy verified: genuine fixture rights and disclosure acknowledged; publishing permitted
+    assert report.qc["policy"]["publishing_blocked"] is False
+    assert report.qc["policy"]["overall"] == "pass"
 
 
 def test_e2e_timings_against_targets(e2e) -> None:

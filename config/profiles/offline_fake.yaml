@@ -36,3 +36,4 @@ bindings:
   delivery_verification: { adapter: fake_delivery_verification, version: "*" }
   retention: { adapter: retention_service, version: "*" }
 secret_refs: {}
+synthetic_disclosure: true

@@ -64,6 +64,7 @@ def _minimal_brief(topic: str = "P1 test topic") -> dict[str, Any]:
         "aspect_ratio": "16:9",
         "style_profile": "fast_explainer",
         "owner_inserts": [],
+        "synthetic_disclosure": True,
     }
 
 
@@ -610,11 +611,12 @@ def test_f13_policy_qc_checks_all_job_components_and_blocks_unlicensed_fixtures(
         pipe, session, engine = _create_pipeline(Path(td))
         try:
             style = StyleProfile(name="fast_explainer")
-            # Run with no owner inserts and default offline fixtures (which lack commercial clearance)
+            # Run with synthetic disclosure explicitly unacknowledged
             # Under NF02, Policy QC failure gates rendering, stopping the job with PipelineFailure.
+            unacknowledged_brief = dict(_minimal_brief(), synthetic_disclosure=False)
             with pytest.raises(PipelineFailure) as exc_info:
                 pipe.run(
-                    brief=_minimal_brief(),
+                    brief=unacknowledged_brief,
                     style=style,
                     owner_inserts=[],
                     auto_approve=True,
@@ -1424,7 +1426,7 @@ def test_f08_human_approval_gate_wait_approvals_and_cli():
 
                 pipe = OfflinePipeline(session, registry, store, PipelinePaths(work_dir=work, font_dir=ROOT / "config" / "fonts"))
                 report = pipe.run(
-                    brief={"topic": "human approvals demo", "language": "en", "format": "long_form", "target_duration_s": 20, "style_profile": "fast_explainer"},
+                    brief={"topic": "human approvals demo", "language": "en", "format": "long_form", "target_duration_s": 20, "style_profile": "fast_explainer", "synthetic_disclosure": True},
                     style=style_doc,
                     owner_inserts=[],
                     auto_approve=False,

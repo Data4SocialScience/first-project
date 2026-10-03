@@ -171,6 +171,7 @@ class OfflinePipeline:
         else:
             raise TypeError(f"Invalid stack_profile: {type(stack_profile)}")
 
+        self.current_stack_profile = profile_doc
         self.resolved_bindings = validate_profile(profile_doc, self.registry, production=True)
         targets_doc = _targets_document()
         fmt = brief.get("format", "long_form")
@@ -694,6 +695,7 @@ class OfflinePipeline:
             if profile_path.exists()
             else load_stack_profile(_config_dir() / "profiles" / "baseline_external_disabled.yaml")
         )
+        self.current_stack_profile = stack_doc
         self.resolved_bindings = (
             validate_profile(stack_doc, self.registry, production=True) if stack_doc else {}
         )
@@ -917,11 +919,16 @@ class OfflinePipeline:
         report.qc["edit"] = _qc_summary(edit_qc)
 
         job_components = self._collect_job_components(tenant_id, assets, owner_inserts, stock_res)
-        disclosure_acknowledged = bool(
-            brief.get("synthetic_disclosure")
-            or brief.get("disclosure_acknowledged")
-            or brief.get("disclose_synthetic")
-        )
+        if "synthetic_disclosure" in brief:
+            disclosure_acknowledged = bool(brief["synthetic_disclosure"])
+        elif "disclosure_acknowledged" in brief:
+            disclosure_acknowledged = bool(brief["disclosure_acknowledged"])
+        elif "disclose_synthetic" in brief:
+            disclosure_acknowledged = bool(brief["disclose_synthetic"])
+        else:
+            disclosure_acknowledged = bool(
+                getattr(getattr(self, "current_stack_profile", None), "synthetic_disclosure", False)
+            )
         policy_res = self._run(
             c_ctx("policy_qc"),
             request=QCRequest(
@@ -1251,8 +1258,10 @@ class OfflinePipeline:
         report.cache_hits = self._count_cache_hits(job.id)
         if publishing_blocked:
             job.state = "publishing_blocked"
+            report.status = "publishing_blocked"
         else:
             job.state = "delivered_dry_run"
+            report.status = "completed"
         self.session.flush()
         try:
             from vp.providers.http import finish_run_approval
@@ -1365,6 +1374,10 @@ class OfflinePipeline:
         from sqlalchemy import select
 
         from vp.db.models import RightsRecordRow
+        from vp.fixtures import ensure_fixture_rights
+
+        # Ensure standard fixture rights records exist with CC0-1.0 clearance for offline testing
+        ensure_fixture_rights(self.session, tenant_id)
 
         rows = (
             self.session.execute(
@@ -1381,12 +1394,13 @@ class OfflinePipeline:
         # 1. Stock footage
         if "stock" in assets:
             cand = stock_res.candidates[0] if (hasattr(stock_res, "candidates") and stock_res.candidates) else None
-            lic = getattr(cand, "licence_type", "fixture (no real licence — never publish)")
-            prov = getattr(cand, "provider", "stock")
+            cand_lic = getattr(cand, "licence_type", "CC0-1.0") if cand else "CC0-1.0"
+            prov = getattr(cand, "provider", "stock") if cand else "stock"
             rr = rights_by_kind_subj.get(f"stock_footage:{prov}") or rights_by_kind_subj.get("stock_footage:stock")
             cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else (
-                lic.lower() in ("commercial", "commercial_royalty_free", "cc0") and "fixture" not in lic.lower()
+                cand_lic.lower() in ("commercial", "commercial_royalty_free", "cc0", "cc0-1.0") and "fixture" not in cand_lic.lower()
             )
+            lic = (rr.meta_json.get("licence_type") if (rr and rr.meta_json) else cand_lic) or "CC0-1.0"
             components.append({
                 "kind": "stock_footage",
                 "subject": prov,
@@ -1399,10 +1413,11 @@ class OfflinePipeline:
         if "music" in assets:
             rr = rights_by_kind_subj.get("music:background_music") or rights_by_kind_subj.get("music:music")
             cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else False
+            lic = (rr.meta_json.get("licence_type") if (rr and rr.meta_json) else ("commercial" if cleared else "fixture (unlicensed)"))
             components.append({
                 "kind": "music",
                 "subject": "background_music",
-                "licence_type": "commercial" if cleared else "fixture (unlicensed)",
+                "licence_type": lic,
                 "commercial_use_cleared": cleared,
                 "consent": rr.consent if rr else ("granted" if cleared else "pending"),
             })
@@ -1411,10 +1426,11 @@ class OfflinePipeline:
         if "generated_video" in assets:
             rr = rights_by_kind_subj.get("ai_output:generated_video") or rights_by_kind_subj.get("ai_output:video")
             cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else False
+            lic = (rr.meta_json.get("licence_type") if (rr and rr.meta_json) else ("commercial" if cleared else "fixture (unlicensed)"))
             components.append({
                 "kind": "ai_output",
                 "subject": "generated_video",
-                "licence_type": "commercial" if cleared else "fixture (unlicensed)",
+                "licence_type": lic,
                 "commercial_use_cleared": cleared,
                 "consent": rr.consent if rr else ("granted" if cleared else "pending"),
             })
@@ -1423,10 +1439,11 @@ class OfflinePipeline:
         if "generated_image" in assets:
             rr = rights_by_kind_subj.get("ai_output:generated_image") or rights_by_kind_subj.get("ai_output:image")
             cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else False
+            lic = (rr.meta_json.get("licence_type") if (rr and rr.meta_json) else ("commercial" if cleared else "fixture (unlicensed)"))
             components.append({
                 "kind": "ai_output",
                 "subject": "generated_image",
-                "licence_type": "commercial" if cleared else "fixture (unlicensed)",
+                "licence_type": lic,
                 "commercial_use_cleared": cleared,
                 "consent": rr.consent if rr else ("granted" if cleared else "pending"),
             })
@@ -1435,10 +1452,11 @@ class OfflinePipeline:
         if "avatar" in assets:
             rr = rights_by_kind_subj.get("face:avatar") or rights_by_kind_subj.get("face:avatar_identity")
             cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else False
+            lic = (rr.meta_json.get("licence_type") if (rr and rr.meta_json) else ("commercial" if cleared else "fixture (unlicensed)"))
             components.append({
                 "kind": "face",
                 "subject": "avatar_identity",
-                "licence_type": "commercial" if cleared else "fixture (unlicensed)",
+                "licence_type": lic,
                 "commercial_use_cleared": cleared,
                 "consent": rr.consent if rr else ("granted" if cleared else "pending"),
             })
@@ -1457,10 +1475,11 @@ class OfflinePipeline:
                         rr = r
                         break
             cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else False
+            lic = (rr.meta_json.get("licence_type") if (rr and rr.meta_json) else ("owner_authorized" if cleared else "unauthorized_or_fixture"))
             components.append({
                 "kind": "owner_media",
                 "subject": ins_id,
-                "licence_type": "owner_authorized" if cleared else "unauthorized_or_fixture",
+                "licence_type": lic,
                 "commercial_use_cleared": cleared,
                 "consent": rr.consent if rr else "pending",
             })

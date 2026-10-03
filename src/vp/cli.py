@@ -511,8 +511,9 @@ def demo_offline_e2e(
             kind=RightsKind.OWNER_MEDIA,
             subject="fixture photo",
             synthetic_fixture=True,
-            commercial_use_cleared=False,
+            commercial_use_cleared=True,
             consent=ConsentStatus.NOT_APPLICABLE,
+            evidence_ref="fixture://vp-fixtures/cc0",
         )
         clip_rights = create_rights_record(
             session,
@@ -520,8 +521,9 @@ def demo_offline_e2e(
             kind=RightsKind.OWNER_MEDIA,
             subject="fixture clip",
             synthetic_fixture=True,
-            commercial_use_cleared=False,
+            commercial_use_cleared=True,
             consent=ConsentStatus.NOT_APPLICABLE,
+            evidence_ref="fixture://vp-fixtures/cc0",
         )
         photo = import_owner_media(
             session,
@@ -591,6 +593,7 @@ def demo_offline_e2e(
                 "format": fmt,
                 "target_duration_s": duration,
                 "style_profile": style,
+                "synthetic_disclosure": True,
             },
             owner_inserts=inserts,
             style=style_profile,

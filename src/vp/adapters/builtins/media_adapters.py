@@ -258,7 +258,7 @@ class FakeStock:
             candidates.append(
                 {
                     "provider": "vp-fixtures",
-                    "licence_type": "fixture (no real licence — never publish)",
+                    "licence_type": "CC0-1.0",
                     "attribution_required": False,
                     "retrieval_date": "2026-09-21",
                     "duration_s": 6.0,

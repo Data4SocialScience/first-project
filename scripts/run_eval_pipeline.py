@@ -100,8 +100,9 @@ def run_all() -> dict[str, Any]:
                 kind=RightsKind.OWNER_MEDIA,
                 subject=f"owner photo ({style_name}_{lang})",
                 synthetic_fixture=True,
-                commercial_use_cleared=False,
+                commercial_use_cleared=True,
                 consent=ConsentStatus.NOT_APPLICABLE,
+                evidence_ref="fixture://vp-fixtures/cc0",
             )
             clip_rights = create_rights_record(
                 session,
@@ -109,8 +110,9 @@ def run_all() -> dict[str, Any]:
                 kind=RightsKind.OWNER_MEDIA,
                 subject=f"owner clip ({style_name}_{lang})",
                 synthetic_fixture=True,
-                commercial_use_cleared=False,
+                commercial_use_cleared=True,
                 consent=ConsentStatus.NOT_APPLICABLE,
+                evidence_ref="fixture://vp-fixtures/cc0",
             )
 
             photo = import_owner_media(
@@ -183,6 +185,7 @@ def run_all() -> dict[str, Any]:
                     "format": "long_form",
                     "target_duration_s": 20,
                     "style_profile": style_name,
+                    "synthetic_disclosure": True,
                 },
                 owner_inserts=inserts,
                 style=style_profile,

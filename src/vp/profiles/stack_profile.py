@@ -44,6 +44,7 @@ class StackProfileDocument(BaseModel):
     description: str = ""
     bindings: dict[str, CapabilityBinding] = Field(default_factory=dict)  # key = capability id
     secret_refs: dict[str, str] = Field(default_factory=dict)  # name → env var name (refs only!)
+    synthetic_disclosure: bool = False
 
 
 def load_stack_profile(path: Path) -> StackProfileDocument:
