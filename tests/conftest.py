@@ -13,6 +13,21 @@ from vp.profiles.targets import TargetsDocument, load_targets_document, resolve_
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--reverse",
+        action="store_true",
+        default=False,
+        help="Run tests in reverse order",
+    )
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    if config.getoption("--reverse"):
+        items.reverse()
+
+
+
 @pytest.fixture(autouse=True)
 def clean_ledger_registry():
     from vp.ledger.service import LedgerService
