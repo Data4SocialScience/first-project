@@ -1,0 +1,122 @@
+[
+  {
+    "id": "NF01",
+    "severity": "CRITICAL",
+    "title": "Run approval tokens are never marked consumed upon paid provider calls: consume_run_approval() is defined but never called, leaving approval records reusable indefinitely",
+    "file": "src/vp/providers/http.py",
+    "line": 112,
+    "evidence_path": [
+      "evidence/010_probe_f02_consume_approval.txt",
+      "evidence/scripts/probe_f02_consume_approval.py"
+    ],
+    "exact_reproduction_steps": [
+      "Create run approval file 'test_run_123.json' in run_approvals directory.",
+      "Initialize ProviderHTTPClient with run_id='test_run_123' and a configured LedgerService.",
+      "Execute a provider request via client.request('POST', ...). The call succeeds and settles in the ledger.",
+      "Inspect 'test_run_123.json' on disk: 'consumed' is null/absent and 'consumed_at' is missing.",
+      "Call run_approval('test_run_123'): returns valid approval record.",
+      "Execute a second request via client.request('POST', ...): succeeds again using the same unconsumed approval.",
+      "grep -rn 'consume_run_approval' src -> only defined at http.py:112; never called anywhere in src/."
+    ],
+    "impact": "Run authorization records were intended to be single-use authorizations tied to a specific run and budget. Because consume_run_approval() is never called by ProviderHTTPClient or the pipeline, an approval token is never spent or invalidated on use. Any subsequent request, restart, or rogue process reusing the run_id can execute paid provider calls repeatedly up to the ledger ceiling without requiring a new approval.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "NF02",
+    "severity": "CRITICAL",
+    "title": "Policy QC failure and Approval 2 rejection do not gate master or vertical video rendering: pipeline bypasses approval gate and renders full 1080p and 9:16 videos anyway",
+    "file": "src/vp/pipeline.py",
+    "line": 968,
+    "evidence_path": [
+      "evidence/011_probe_f07_policy_qc_render_leak.txt",
+      "evidence/scripts/probe_f07_policy_qc_render_leak.py"
+    ],
+    "exact_reproduction_steps": [
+      "Run OfflinePipeline with uncleared commercial rights (commercial_use_cleared=False) or unacknowledged synthetic disclosure.",
+      "Step 8 executes: Policy QC produces overall='fail' and sets publishing_blocked=True.",
+      "pipeline.py lines 968-977 mark Approval 2 as 'decision': 'rejected' in the database.",
+      "_run_step8 does not raise PipelineFailure; it returns the report.",
+      "pipeline.py line 650 proceeds directly to call _run_step9_to_11().",
+      "Step 9 executes: renders 1080p master MP4 and 9:16 vertical shorts MP4.",
+      "Step 11 executes: exports the rendered video files to the outputs directory.",
+      "Probe confirms outputs/job_*_master.mp4 and outputs/job_*_vertical.mp4 exist on disk despite rejected approval."
+    ],
+    "impact": "Master rendering is the single most expensive computational step in the pipeline. Brief §5.12 and §5.13 require Policy QC, proxy technical QC, and Approval 2 to strictly gate before master rendering. Because publishing_blocked only guards dry-run publishing at line 1131, videos with failed commercial clearance or unapproved rights are fully encoded and rendered to disk. The Approval 2 gate is rendered completely ineffective as a render gate.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "NF03",
+    "severity": "HIGH",
+    "title": "Standing owner run-approval file 'job_eval.json' ($100 budget, valid until 2099) is committed in the subject repository's run_approvals/ directory",
+    "file": "run_approvals/job_eval.json",
+    "line": 1,
+    "evidence_path": [
+      "evidence/012_probe_f03_standing_approval.txt",
+      "evidence/scripts/probe_f03_standing_approval.py"
+    ],
+    "exact_reproduction_steps": [
+      "Read video_pipeline/run_approvals/job_eval.json directly from repository root.",
+      "File content: {'provider': '*', 'max_budget_minor': 10000, 'currency': 'USD', 'purpose': 'evaluation probe', 'approved_by': 'owner', 'expires_at': '2099-01-01T00:00:00Z', 'consumed': false}.",
+      "Call run_approval('job_eval') from repo root: returns valid approval record.",
+      "Read tests/test_p0_remediation.py:217: test_f03_no_approvals_in_artifacts_directory asserts only that 'artifacts/run_approvals' does not exist."
+    ],
+    "impact": "A pre-authorized standing token exists in the repository root granting $100 of unmonitored spend under the owner's name until 2099. Any execution specifying run_id='job_eval' bypasses the requirement for genuine human run authorization. The remediation test passed because it verified the legacy artifacts directory rather than the new location.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "NF04",
+    "severity": "HIGH",
+    "title": "CLI command 'vp demo offline-e2e' retains auto_approve=True as default option, bypassing human approval gates in standard usage",
+    "file": "src/vp/cli.py",
+    "line": 463,
+    "evidence_path": [
+      "evidence/014_probe_f08_cli_default_auto_approve.txt",
+      "evidence/scripts/probe_f08_cli_default_auto_approve.py"
+    ],
+    "exact_reproduction_steps": [
+      "Inspect src/vp/cli.py line 463: auto_approve: bool = typer.Option(True, '--auto-approve/--wait-approvals').",
+      "Run 'vp demo offline-e2e' without flags.",
+      "Inspect database approvals table: Approval 1 and Approval 2 are recorded as approved by 'cli:auto' without pausing for user confirmation."
+    ],
+    "impact": "The remediation brief mandated removing auto-approval as the default behavior. By keeping auto_approve=True on the primary demo CLI command, human approval remains opt-in rather than mandatory. Users running standard demo workflows do not experience the approval checkpoints unless they know to pass --wait-approvals.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "NF05",
+    "severity": "HIGH",
+    "title": "External adapters hardcode dummy 'Bearer <from-secret-store>' headers and restricted localhost allowed_hosts, preventing connection to real providers",
+    "file": "src/vp/adapters/external.py",
+    "line": 71,
+    "evidence_path": [
+      "evidence/013_probe_f04_adapter_credentials_and_hosts.txt",
+      "evidence/scripts/probe_f04_adapter_credentials_and_hosts.py"
+    ],
+    "exact_reproduction_steps": [
+      "Inspect src/vp/adapters/external.py: lines 125, 692, 819, 880 hardcode 'Authorization': 'Bearer <from-secret-store>'.",
+      "Inspect _ExternalBase.allowed_hosts: hardcoded to ('example.api.local',).",
+      "Set VP_EXAMPLE_API_BASE='https://api.openai.com' and attempt client.request('POST', 'https://api.openai.com/v1/chat/completions').",
+      "ProviderHTTPClient._assert_permitted raises PipelineFailure(POLICY_BLOCKED, \"host 'api.openai.com' is not on the adapter allowlist\").",
+      "grep for VP_SECRET_ in src/ shows zero code reading environment variables or secret stores."
+    ],
+    "impact": "Milestone M4.5 cannot be executed with real providers. Even if network policies permit egress, adapters cannot transmit real API keys (they send a static placeholder string) and cannot target real provider domain names. Paid provider integrations are mock-compatible only.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "NF06",
+    "severity": "MEDIUM",
+    "title": "8-minute and 20-minute long-form video rendering has never been executed or benchmarked under FFmpeg; remediation test mocks plan execution",
+    "file": "src/vp/adapters/builtins/render_adapters.py",
+    "line": 92,
+    "evidence_path": [
+      "evidence/015_probe_test_tautologies.txt",
+      "tests/test_p2_remediation.py"
+    ],
+    "exact_reproduction_steps": [
+      "Inspect tests/test_p2_remediation.py line 81 (test_f20_render_timeout_scales_with_duration): uses monkeypatch.setattr on execute_plan and probe_or_raise.",
+      "The test never executes FFmpeg or encodes video frames; it asserts only on the mathematical result captured_timeout[0] == 1920.0.",
+      "Inspect FakeScript adapter: emits exactly 3 sentences (~11 seconds of audio), regardless of requested target_duration_s."
+    ],
+    "impact": "The system's core target format (8-minute long-form, up to 20 minutes) has never been verified end-to-end under real encoding conditions. Whether FFmpeg filter graphs, memory footprint, or CPU encoding time scale safely for an 8-minute timeline remains unverified in hardware testing.",
+    "confidence": "CONFIRMED"
+  }
+]

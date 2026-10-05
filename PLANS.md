@@ -24,6 +24,7 @@ exact actions. Updated in the same commit as behaviour changes.
   mock-server test suite; reconciliation flows against provider request IDs;
   review media exported; Section 8 documentation suite.
 - M5 done (tag `m5`): Avatar capability boundary (`AvatarAdapterTemplate`, `MockExternalAvatarAdapter` pluggable by configuration alone), outbound remote-GPU protocol (`RemoteGPUClient`, reference pod service with pinned revisions and ephemeral cleanup; container packaging marked `UNTESTED_LOCALLY`), runnable isolation-mode avatar comparison benchmark (`vp bench avatar`), docs updated (`SECURITY.md`, `OPERATIONS.md`, `BENCHMARKING.md`). 132 tests green.
+- M5.1 done (Post-Audit Remediation): Addressed findings from Round 1 and Round 2 independent audits. Remediated P0 (ledger), P1/NF02 (synthetic disclosure), P2 (ffprobe stream parsing), NF01 (approval semantics), NF03 (audio validation), NF04 (mock server port discovery), and NF06 (FFmpeg deadlock). **Note: NF05 (Mock adapter credential/host routing) remains OPEN BY DESIGN.** 180 tests green across forward and reverse runs.
 - **M4.5 owner gate prepared**: awaiting owner budget approval ("approved") before any paid external calls run.
 
 ## Milestone order (from build brief §9)

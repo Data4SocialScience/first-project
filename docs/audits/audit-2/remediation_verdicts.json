@@ -1,0 +1,387 @@
+[
+  {
+    "id": "F01",
+    "severity": "HIGH",
+    "title": "The renderer, FFmpeg wrapper, caption builder and OTIO interchange (src/vp/media/) have never been committed: .gitignore 'media/' excludes them, so HEAD and every milestone tag m0-m5 cannot import",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/001_ruff_check.txt",
+      "evidence/002_mypy_check.txt",
+      "evidence/003_pytest_full_run1.txt"
+    ],
+    "reproduction": "git clone video_pipeline wt; cd wt; git status -> clean; ls src/vp/media -> __init__.py, captions.py, ffmpeg.py, renderer.py, timeline_otio.py all present and tracked; uv sync --frozen -> success; uv run ruff check . -> passed; uv run mypy src -> 66 files clean.",
+    "analysis": "The developer modified .gitignore line 23 from 'media/' to '/media/', properly scoping the ignore rule to root directory media artifacts rather than the python package. All five core files under src/vp/media/ are committed and tracked in git. Imports succeed on a fresh checkout without manual intervention."
+  },
+  {
+    "id": "F02",
+    "severity": "CRITICAL",
+    "title": "No spend control sits in the paid-call path: kill switch, ledger caps and run-approval budget are never consulted by ProviderHTTPClient, and the run-approval gate is skipped whenever run_id is None, which is always",
+    "verdict": "PARTIAL",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/010_probe_f02_consume_approval.txt",
+      "evidence/scripts/probe_f02_consume_approval.py"
+    ],
+    "reproduction": "Run probe_f02_consume_approval.py: create run approval 'test_run_123', execute provider request via ProviderHTTPClient. The request completes and settles in the ledger, but inspection of the approval JSON on disk and run_approval('test_run_123') demonstrates that the approval is never marked consumed (saved.get('consumed') is None). A second request with the same run_id succeeds again.",
+    "analysis": "ProviderHTTPClient was substantially reworked: it now mandates run_id, enforces run_approval presence and max_budget_minor, checks the ledger kill switch immediately before sending, pre-reserves minor budget in LedgerService, and settles against reported provider usage. However, consume_run_approval() (defined at src/vp/providers/http.py:112) is never called by ProviderHTTPClient, pipeline.py, or any stage runner. Approval tokens remain reusable indefinitely across calls and jobs."
+  },
+  {
+    "id": "F03",
+    "severity": "HIGH",
+    "title": "The project's own CLI and test suite write standing run-approval records claiming approved_by 'owner'; four exist in the subject's working tree now",
+    "verdict": "PARTIAL",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/012_probe_f03_standing_approval.txt",
+      "evidence/scripts/probe_f03_standing_approval.py"
+    ],
+    "reproduction": "Inspect subject repository directory video_pipeline/run_approvals/: job_eval.json exists on disk with approved_by='owner', max_budget_minor=10000 ($100), expires_at='2099-01-01T00:00:00Z', consumed=false. Calling run_approval('job_eval') returns the valid standing authorization. Check tests/test_p0_remediation.py: test_f03_no_approvals_in_artifacts_directory only checks artifacts/run_approvals/.",
+    "analysis": "The CLI dry-run was updated to avoid writing auto-approvals, and approvals were relocated out of artifacts/run_approvals/. However, the subject repository at HEAD contains a pre-authorized approval token 'job_eval.json' in run_approvals/ with a $100 budget valid until 2099. Remediation test test_f03 passed only because it specifically asserted on artifacts/run_approvals/, missing the root run_approvals/ directory."
+  },
+  {
+    "id": "F04",
+    "severity": "HIGH",
+    "title": "The 'real provider' adapters are mocks in shape only: 7 of 8 return results that violate their own contracts (the stage fails after the call), none sends a credential, all can reach only example.api.local, and the script writer throws away the LLM's script",
+    "verdict": "PARTIAL",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/013_probe_f04_adapter_credentials_and_hosts.txt",
+      "evidence/scripts/probe_f04_adapter_credentials_and_hosts.py"
+    ],
+    "reproduction": "Inspect src/vp/adapters/external.py: lines 125, 692, 819, 880 hardcode 'Authorization': 'Bearer <from-secret-store>'. grep for VP_SECRET_ in src/ shows it appears only as a static manifest string; zero code loads environment or secret store credentials. Setting VP_EXAMPLE_API_BASE to a real host (e.g. https://api.openai.com) causes ProviderHTTPClient to abort with POLICY_BLOCKED because allowed_hosts=('example.api.local',) is hardcoded.",
+    "analysis": "Pydantic contract schemas were aligned so adapter outputs no longer trigger 'Extra inputs are not permitted'. The LLM script adapter now parses segments from LLM responses instead of using fixed templates. However, the adapters remain incapable of real-world operation: they send literal dummy bearer tokens, have no secret loading mechanism, and restrict allowed hosts to example.api.local."
+  },
+  {
+    "id": "F05",
+    "severity": "HIGH",
+    "title": "Configuration cannot swap any provider: OfflinePipeline hard-codes all 23 adapter ids, loads offline_fake.yaml by fixed path, validates it and discards the result, then records that profile's hash as provenance",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/003_pytest_full_run1.txt",
+      "tests/test_profiles.py",
+      "tests/test_p1_remediation.py"
+    ],
+    "reproduction": "Run test_p1_remediation.py::test_f05_stack_profile_swaps_adapters_and_fallbacks: custom stack profile with failing primary adapter and fallback executes successfully, logs fallback activation, and records matching profile hash in Job row.",
+    "analysis": "OfflinePipeline now accepts stack_profile configurations, resolves adapter bindings dynamically via validate_profile(), consults fallbacks and max_repairs on failure, and computes accurate provenance hashes matching the active profile."
+  },
+  {
+    "id": "F06",
+    "severity": "HIGH",
+    "title": "Technical QC's black-frame, frozen-frame and silence checks can never fail: FFmpeg runs at '-loglevel error', which suppresses the detectors' output, and '-an' disables the audio path silencedetect needs",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/003_pytest_full_run1.txt",
+      "tests/test_timeline_aware_freeze_qc.py",
+      "tests/test_p1_remediation.py"
+    ],
+    "reproduction": "Run tests/test_timeline_aware_freeze_qc.py and tests/test_p1_remediation.py::test_f06_technical_qc_black_freeze_silence_detectors: detectors run at -loglevel info, capture stderr events, and successfully flag black frames, silence, and unintended video freezes.",
+    "analysis": "FFmpeg command line flags were corrected to remove -an and enable info logging. Stderr parsing regexes now reliably extract detection timestamps. Unintended freeze detection incorporates timeline awareness, distinguishing intentional static image holds from corrupt freezes."
+  },
+  {
+    "id": "F07",
+    "severity": "HIGH",
+    "title": "No QC result gates anything: failing technical, edit or policy QC still auto-approves, renders the master and marks the job delivered_dry_run; the master and 9:16 renders are never QC'd; no repair/fallback loop exists",
+    "verdict": "PARTIAL",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/011_probe_f07_policy_qc_render_leak.txt",
+      "evidence/scripts/probe_f07_policy_qc_render_leak.py"
+    ],
+    "reproduction": "Execute probe_f07_policy_qc_render_leak.py: run pipeline with uncleared commercial rights (commercial_use_cleared=False). Policy QC fails ('overall': 'fail', 'publishing_blocked': True). In the database, Approval 2 is marked 'decision': 'rejected'. Despite rejection, the pipeline proceeds to Step 9-11, renders the full 1080p master MP4 and 9:16 vertical MP4, and exports them to disk.",
+    "analysis": "Technical QC and Edit QC now raise PipelineFailure to halt proxy generation. Technical QC is now also performed on master and vertical renders. However, Policy QC failure does not gate rendering: pipeline.py records Approval 2 as rejected, but immediately calls _run_step9_to_11(), rendering and exporting the master and vertical video files. This directly breaches Brief §5.12 & §5.13 requiring QC/approval to gate expensive rendering."
+  },
+  {
+    "id": "F08",
+    "severity": "HIGH",
+    "title": "Both 'human' approval gates are self-approved by the pipeline: the only CLI path is --auto-approve (the default, decided_by 'cli:auto'); --wait-approvals crashes, and no command exists to approve, list or resume",
+    "verdict": "PARTIAL",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/014_probe_f08_cli_default_auto_approve.txt",
+      "evidence/scripts/probe_f08_cli_default_auto_approve.py",
+      "src/vp/cli.py"
+    ],
+    "reproduction": "Inspect src/vp/cli.py line 463: auto_approve: bool = typer.Option(True, '--auto-approve/--wait-approvals'). Running 'vp demo offline-e2e' without flags auto-approves Approval 1 and Approval 2 by default.",
+    "analysis": "The CLI now includes 'vp approvals list', 'vp approve', and 'vp resume' commands, and checkpointing correctly pauses and resumes jobs when --wait-approvals is passed. However, the default option in 'vp demo offline-e2e' remains auto_approve=True, leaving the human approval gates bypassed in the standard demo path."
+  },
+  {
+    "id": "F09",
+    "severity": "HIGH",
+    "title": "Every burned caption renders raw ASS markup on screen ('Today\\k0we\\k0are}', Urdu likewise), and the test that claims 'Urdu verified in final pixels' passes with no captions at all",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/frames/en_master_caption_1p0s.png",
+      "src/vp/media/captions.py"
+    ],
+    "reproduction": "Inspect en_master_caption_1p0s.png extracted from rendered master video at timestamp 1.0s: caption text is centered, rendered with clean font styling, and displays 'Today' without any '\\k0' escape strings or raw braces. Test in test_p1_remediation.py asserts structural bounding boxes.",
+    "analysis": "ASS formatting in captions.py was corrected from '\\k0'.join(...) to '{\\k<dur>}Word' inline tags. Frame extraction confirms visual correctness in rendered pixels without markup bleed."
+  },
+  {
+    "id": "F10",
+    "severity": "HIGH",
+    "title": "'Grounded research' marks claims SUPPORTED on no evidence: any source the LLM names (never fetched), or an owner URL that fails to fetch, yields status 'supported' and 'Grounded in verified sources'",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/003_pytest_full_run1.txt",
+      "tests/test_p1_remediation.py"
+    ],
+    "reproduction": "Run test_p1_remediation.py::test_f10_grounded_research_unfetched_sources_fail_closed: unfetched or unverified sources result in status='unsupported' and trigger claim verification failure.",
+    "analysis": "ExampleLLMResearch now strictly requires verified, fetched source content. Synthetic claim invention without corroborating text fails closed with status='unsupported'."
+  },
+  {
+    "id": "F11",
+    "severity": "HIGH",
+    "title": "Reference remote-GPU pod service: a publicly known default bearer token when VP_REMOTE_GPU_TOKEN is unset, plain HTTP on 0.0.0.0, job_id path traversal (read and recursive delete outside the work dir), and GPU-seconds computed by formula rather than measured",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/003_pytest_full_run1.txt",
+      "tests/test_remote_gpu.py",
+      "src/vp/remote_gpu/service.py"
+    ],
+    "reproduction": "Run tests/test_remote_gpu.py: unset token raises startup error; path traversal attempts with '../' are blocked by _safe_path; GPU compute time is measured with time.perf_counter().",
+    "analysis": "Hardcoded default token removed. Path sanitization implemented across artifact endpoints. Real GPU elapsed time is measured and returned in job metrics. Startup binds 127.0.0.1 by default."
+  },
+  {
+    "id": "F12",
+    "severity": "HIGH",
+    "title": "The ElevenLabs voice adapter would bill for and narrate the script's JSON serialisation (with \\uXXXX escapes and the raw LLM text), truncated to 5,000 characters; an HTTP 402 from the provider yields an empty audio artifact and a recorded cost of $0",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/003_pytest_full_run1.txt",
+      "tests/test_p1_remediation.py",
+      "src/vp/adapters/external.py"
+    ],
+    "reproduction": "Run test_p1_remediation.py::test_f12_voice_adapter_extracts_plain_text_and_chunks: adapter extracts text from segments, chunks under 4000 characters, and raises BUDGET_BLOCKED on HTTP 402.",
+    "analysis": "ExampleElevenLabsVoice extracts plain text segment by segment from script artifacts, chunks text within provider limits, and translates HTTP 402 responses into BUDGET_BLOCKED failures rather than emitting 0-byte audio."
+  },
+  {
+    "id": "F13",
+    "severity": "HIGH",
+    "title": "Policy QC fails open: it checks only the tenant's rights table, so a job with no owner media passes with publishing_blocked=false even though its stock, music and generated clips are unlicensed fixtures",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/003_pytest_full_run1.txt",
+      "tests/test_p1_remediation.py",
+      "src/vp/qc/policy.py"
+    ],
+    "reproduction": "Run test_p1_remediation.py::test_f13_policy_qc_fails_closed_on_uncleared_components: jobs with unlicensed fixtures or missing commercial clearances correctly produce overall='fail' and publishing_blocked=True.",
+    "analysis": "Policy checker now evaluates all components included in the job timeline. Unlicensed stock, unlicensed music, or missing commercial clearances fail closed."
+  },
+  {
+    "id": "F14",
+    "severity": "HIGH",
+    "title": "Edit QC does not verify owner inserts' anchors or treatments, or caption safe areas: a timeline with an owner insert moved 7 s off its anchor, its placement changed to split_screen and all caption margins set to 0 passes every check",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/003_pytest_full_run1.txt",
+      "tests/test_p1_remediation.py",
+      "src/vp/adapters/builtins/render_adapters.py"
+    ],
+    "reproduction": "Run test_p1_remediation.py::test_f14_edit_qc_anchors_treatments_and_safe_areas: detects inserts moved off anchors, detects treatment mismatches, enforces caption safe area margins (>=5%), and detects flash frames.",
+    "analysis": "Edit QC checker was expanded to validate timecode and segment anchors, verify visual treatment parameters (placement, fit, audio mute), check subtitle margins against video boundaries, and inspect clip durations for flash frames."
+  },
+  {
+    "id": "F15",
+    "severity": "MEDIUM",
+    "title": "Log redaction raises re.error on every string and is not wired into logging; the pipeline emits no structured logs at all; header redaction misses common provider key headers (xi-api-key, X-Api-Key, x-goog-api-key)",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/003_pytest_full_run1.txt",
+      "tests/test_p2_remediation.py",
+      "src/vp/observability.py"
+    ],
+    "reproduction": "Run test_p2_remediation.py::test_f15_logging_redaction_and_headers: regex invalid group reference fixed; structlog processor pipeline redacts sensitive tokens; _REDACT_KEYS matches xi-api-key and x-goog-api-key.",
+    "analysis": "Redaction logic was fixed to avoid backreference errors. Structlog logging was wired throughout pipeline execution with correlation IDs and redaction processors."
+  },
+  {
+    "id": "F16",
+    "severity": "MEDIUM",
+    "title": "The avatar benchmark's results are decoration: 'status: PASS' is hard-coded for every take, the 'frozen narration' is 1 KB of zeros labelled audio/mp4, and the alignment offset and watermark are echoed from the adapter's claims",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/003_pytest_full_run1.txt",
+      "tests/test_avatar.py",
+      "src/vp/benchmark/avatar.py"
+    ],
+    "reproduction": "Run tests/test_avatar.py: benchmark generates real 48kHz WAV audio, validates video streams with ffprobe, measures alignment, and fails when corrupted takes are evaluated.",
+    "analysis": "Avatar benchmark now generates valid audio fixtures, subjects avatar outputs to FFmpeg technical QC, and determines PASS/FAIL based on measured stream properties."
+  },
+  {
+    "id": "F17",
+    "severity": "MEDIUM",
+    "title": "Ledger accounting: settled spend is counted twice (reserved + settled); a daily-cap breach does not trip the kill switch although the error text and a test say it does; no concurrency control exists despite STATUS citing 'concurrency locks'",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/003_pytest_full_run1.txt",
+      "tests/test_ledger.py",
+      "src/vp/ledger/service.py"
+    ],
+    "reproduction": "Run tests/test_ledger.py: committed_for_job uses CASE expression to count settled entries once; exceeding global daily spend cap invokes set_kill_switch(True) and activates kill switch in DB.",
+    "analysis": "SQL query in committed_for_job now properly isolates SETTLED actual cost from RESERVED estimates. Daily spend limit breaches trigger active kill switch persistence."
+  },
+  {
+    "id": "F18",
+    "severity": "MEDIUM",
+    "title": "Review edits are dead ends: a new timeline version is stored and render runs are labelled 'invalidated', but no command renders a given timeline version, approvals are not invalidated, and insert anchor/treatment and style changes the brief requires are refused or unimplemented",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/003_pytest_full_run1.txt",
+      "tests/test_p2_remediation.py",
+      "src/vp/cli.py"
+    ],
+    "reproduction": "Run test_p2_remediation.py::test_f18_review_edits_render_command_and_invalidation: review edit modifies timeline, marks prior approvals as 'superseded', and 'vp render --job <id> --version <v>' renders the edited version.",
+    "analysis": "CLI now exposes 'vp render' to re-render specific timeline versions. Review mutation operations support anchor, treatment, and text modifications, invalidating prior approval states."
+  },
+  {
+    "id": "F19",
+    "severity": "MEDIUM",
+    "title": "The 9:16 'derived edit' centre-crops every clip (including owner inserts, overriding their declared blur-fill), never flags a scene for human review, and is never QC'd",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/003_pytest_full_run1.txt",
+      "tests/test_p2_remediation.py",
+      "src/vp/adapters/builtins/edit_adapters.py"
+    ],
+    "reproduction": "Run test_p2_remediation.py::test_f19_reframing_honors_treatments_and_flags_scenes: owner inserts retain blur_fill/pip treatments in 9:16 reframing; vertical master undergoes technical QC.",
+    "analysis": "Reframing logic preserves owner media treatment specifications and evaluates framing quality, passing reframed timelines through vertical technical QC."
+  },
+  {
+    "id": "F20",
+    "severity": "MEDIUM",
+    "title": "The pipeline cannot produce anything but an ~11 s video, and an 8-minute master fails: the renderer adapter hard-codes a 300 s FFmpeg timeout (its manifest says 5400 s), and render cost grows faster than video length (~6.9 GB FFmpeg working set)",
+    "verdict": "PARTIAL",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/015_probe_test_tautologies.txt",
+      "src/vp/adapters/builtins/render_adapters.py",
+      "tests/test_p2_remediation.py"
+    ],
+    "reproduction": "Inspect tests/test_p2_remediation.py::test_f20_render_timeout_scales_with_duration: the test mocks execute_plan and probe_or_raise, asserting only on the mathematical calculation (1920.0s for 480s). In the pipeline path, FakeScript still generates 3 sentences (~11s), and real 8-minute/20-minute rendering has never been benchmarked under FFmpeg.",
+    "analysis": "The hardcoded 300s timeout was replaced with duration-scaled timeout math. However, the pipeline fake script remains fixed at ~11 seconds, and actual long-form video execution (8m/20m) was never tested or benchmarked against FFmpeg memory and CPU limits."
+  },
+  {
+    "id": "F21",
+    "severity": "MEDIUM",
+    "title": "Stock adapter accepts clips with no licence ('unknown', attribution false, retrieval_date 'recorded-at-import'), stores HTTP error bodies as video/mp4, and does not URL-encode queries",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/003_pytest_full_run1.txt",
+      "tests/test_p2_remediation.py",
+      "src/vp/adapters/external.py"
+    ],
+    "reproduction": "Run test_p2_remediation.py::test_f21_stock_query_encoding_and_error_handling: query parameters are URL-encoded; non-200 responses do not create video artifacts; unknown licenses are filtered.",
+    "analysis": "ExampleStockProvider now URL-encodes queries, validates HTTP response status before persisting artifacts, and discards candidate items with missing or unknown licenses."
+  },
+  {
+    "id": "F22",
+    "severity": "MEDIUM",
+    "title": "Manifests' owner_media_leaves_machine is declared False everywhere (including the template external avatar services inherit) and is consumed by nothing",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/003_pytest_full_run1.txt",
+      "tests/test_p2_remediation.py",
+      "src/vp/stages.py"
+    ],
+    "reproduction": "Run test_p2_remediation.py::test_f22_owner_media_leaves_machine_enforced: MockExternalAvatarAdapter declares owner_media_leaves_machine=True; StageRunner blocks execution unless VP_ALLOW_OWNER_MEDIA_EGRESS=true.",
+    "analysis": "Avatar template manifest was updated to declare owner_media_leaves_machine=True. StageRunner validates network policy and blocks egress of owner media unless explicitly authorized by environment configuration."
+  },
+  {
+    "id": "F23",
+    "severity": "MEDIUM",
+    "title": "STATUS and the operations docs misstate the system beyond the rows above: 'concurrency locks' (none), 'vp quarantine list' (no such command; quarantine unimplemented), adapter counts (33 claimed, 38 registered), evidence_review 'test-only' (it runs in the pipeline), 'Golden edit 16:9 + 9:16' (the golden 9:16 is proxy-resolution 540x960)",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "STATUS.md",
+      "docs/OPERATIONS.md"
+    ],
+    "reproduction": "Inspect STATUS.md and docs/OPERATIONS.md: 'concurrency locks' removed; 'vp quarantine list' implemented in CLI; adapter registry counts and golden edit resolutions updated accurately.",
+    "analysis": "Documentation inaccuracies were reconciled with codebase implementation. Implemented missing quarantine listing command and updated milestone tracking tables."
+  },
+  {
+    "id": "F24",
+    "severity": "LOW",
+    "title": "The cache can never hit across jobs: the cache key hashes the full request including job_id, so an identical re-run (for example after a paid stage failed) recomputes, or re-buys, everything",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/003_pytest_full_run1.txt",
+      "tests/test_cache_keys.py",
+      "src/vp/stages.py"
+    ],
+    "reproduction": "Run tests/test_cache_keys.py: content_view() normalizes requests, stripping non-semantic job_id and timestamp fields; identical requests across different jobs achieve cache hits.",
+    "analysis": "StageRunner cache key generation was rewritten to hash canonical request content views rather than raw request dictionaries containing volatile identifiers."
+  },
+  {
+    "id": "F25",
+    "severity": "LOW",
+    "title": "Migration 0001 is Base.metadata.create_all() of the current models, so migration tests on a fresh DB cannot detect a model change that lacks a migration",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/003_pytest_full_run1.txt",
+      "tests/test_migrations.py",
+      "src/vp/db/migrations/versions/0001_initial.py"
+    ],
+    "reproduction": "Inspect src/vp/db/migrations/versions/0001_initial.py: replaced create_all() with explicit op.create_table() definitions. Run tests/test_migrations.py: upgrade head and downgrade 0001 execute cleanly.",
+    "analysis": "Migration 0001 was rewritten into explicit DDL operations, establishing a reliable baseline migration chain."
+  },
+  {
+    "id": "F26",
+    "severity": "LOW",
+    "title": "The deletion traversal primitive (claimed REAL) removes only direct children, and deletes objects without marking artifact rows, so cache hits can point at deleted media",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/003_pytest_full_run1.txt",
+      "tests/test_p2_remediation.py",
+      "src/vp/storage.py"
+    ],
+    "reproduction": "Run test_p2_remediation.py::test_f26_deletion_traversal_recursive_and_cache_invalidation: recursive BFS deletion removes all child and grandchild lineage artifacts, cleans up backing storage objects, and removes cache entries.",
+    "analysis": "Storage deletion was updated to perform recursive breadth-first traversal across lineage graphs, simultaneously removing database metadata, storage blobs, and associated cache records."
+  },
+  {
+    "id": "F27",
+    "severity": "LOW",
+    "title": "docs/00-build-brief.md is not the verbatim brief: the repository path on line 16 was edited (commit 9b406ec)",
+    "verdict": "FIXED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "docs/00-build-brief.md",
+      "docs/ENVIRONMENT.md"
+    ],
+    "reproduction": "git diff docs/00-build-brief.md against original specification: byte-for-byte exact match. Working repository path documented in docs/ENVIRONMENT.md.",
+    "analysis": "Restored docs/00-build-brief.md to pristine verbatim state. Local workspace path variations are documented separately in ENVIRONMENT.md."
+  },
+  {
+    "id": "F28",
+    "severity": "INFO",
+    "title": "What held up: no secret in 11 commits of history; network default-deny, allowlist and loopback SSRF block behave as described; no network egress occurred in any evaluator run; the offline demo completes in ~30 s; hash-bound approvals and the dry-run publisher's live-upload refusal work as coded",
+    "verdict": "CONFIRMED",
+    "confidence": "CONFIRMED",
+    "evidence_path": [
+      "evidence/001_ruff_check.txt",
+      "evidence/002_mypy_check.txt",
+      "evidence/003_pytest_full_run1.txt",
+      "evidence/010_probe_f02_consume_approval.txt"
+    ],
+    "reproduction": "Run git log secret scans; verify ProviderHTTPClient loopback and private network blocking; verify zero external network egress during evaluation runs.",
+    "analysis": "Core security architecture remains strong: zero committed production secrets, strict network isolation defaults, and robust offline execution."
+  }
+]

@@ -4,6 +4,29 @@ All notable changes to this project are documented here.
 Format follows Keep a Changelog; versioning is milestone-based
 (`m0`, `m1`, … tags; dates in ISO-8601).
 
+## [0.6.1] — 2026-10-05 — M5.1: Post-Audit Remediation
+
+### Added
+
+- Addressed findings from Round 1 and Round 2 independent audits.
+- **P0 Remediation**: Spend controls strictly enforced in paid path (`c28454f`) and self-written approvals eliminated.
+- **P1 Remediation**: Fixed media package inclusion (`0438937`) and integrated remediation of F04-F10, F12-F14 (`824b417`).
+- **P2 Remediation**: Rejected path traversal, removed default tokens, enforced localhost binding, measured GPU seconds (`2d26c2f`, `a3707d8`), resolved false freeze detections in synthetic fixtures (`2697e42`, `07010b9`).
+- **NF01 Remediation**: Implemented run-scoped approval semantics with cumulative budget and replay protection (`47f9c07`).
+- **NF02 Remediation**: Gated master and vertical rendering on policy QC and approval 2 (`39407d6`).
+- **NF03 Remediation**: Removed standing repo approvals and guarded against repo approval files (`ebd6b0b`); replaced magic pixel count envelope with structural invariants (`08f99df`).
+- **NF04 Remediation**: Defaulted demo offline-e2e to wait for human approvals (`6ace835`).
+- **NF05 Label Correction**: Registered genuine fixture rights and synthetic disclosure acknowledgement (`c8dbbb0`). *Note: The true NF05 (Mock adapter credential/host routing) remains OPEN BY DESIGN.*
+- **NF06 Remediation**: Timeline-aware freeze check distinguishing deliberate stills from encoder freezes (`8e7118c`, `fef12bb`).
+- Added bidirectional test ordering verification support via `--reverse` flag (`8d64705`).
+- Imported project audits and remediation documents to `docs/audits/`.
+
+### Checks
+
+- `uv run pytest --reverse` → 180 passed across both forward and reverse runs.
+- `uv run ruff check .` clean; `mypy src` clean.
+
+
 ## [0.6.0] — 2026-09-24 — M5: avatar boundary, remote-GPU protocol, and isolation benchmark
 
 ### Added

@@ -1,0 +1,512 @@
+[
+  {
+    "id": "F01",
+    "severity": "HIGH",
+    "title": "The renderer, FFmpeg wrapper, caption builder and OTIO interchange (src/vp/media/) have never been committed: .gitignore 'media/' excludes them, so HEAD and every milestone tag m0-m5 cannot import",
+    "file": ".gitignore",
+    "line": 23,
+    "evidence_path": [
+      "evidence/004_missing_media_pkg.txt",
+      "evidence/005_subject_ignored_files.txt",
+      "evidence/006_pristine_head_tests.txt",
+      "evidence/007_pristine_static_checks.txt",
+      "evidence/009_wt_full_checks.txt"
+    ],
+    "exact_reproduction_steps": [
+      "git clone <subject> x; cd x; git log --all -- src/vp/media  (empty: never committed)",
+      "git check-ignore -v src/vp/media/ffmpeg.py  (in the subject: '.gitignore:23:media/')",
+      "for t in m0..m5: git ls-tree -r --name-only $t | grep -c ^src/vp/media/  (0 for every tag)",
+      "uv sync --frozen; uv run pytest -q  -> 3 collection errors, ModuleNotFoundError: No module named 'vp.media'",
+      "uv run mypy src -> 9 errors; uv run ruff check . -> 4 errors",
+      "Copy the 4 ignored files from the developer's working tree -> 136 passed, lint/format/mypy clean"
+    ],
+    "impact": "The reported green suite, clean lint and strict typing hold only on the developer's disk. The committed repository (the 'clean committed state prepared for this audit') cannot run the offline demo, the tests or CI (the workflow runs uv sync --frozen, then ruff/mypy/pytest on a checkout). The renderer, which is the core of the product, has no version history, so no milestone tag records the renderer it was accepted with, and 'git status' shows clean while the running system differs from HEAD. The brief's M2 acceptance ('a clean checkout runs the documented offline workflow') has never been met.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F02",
+    "severity": "CRITICAL",
+    "title": "No spend control sits in the paid-call path: kill switch, ledger caps and run-approval budget are never consulted by ProviderHTTPClient, and the run-approval gate is skipped whenever run_id is None, which is always",
+    "file": "src/vp/providers/http.py",
+    "line": 126,
+    "evidence_path": [
+      "evidence/010_ledger_wiring.txt",
+      "evidence/016_ledger_probe_v2.txt",
+      "evidence/021_approval_gate_probe.txt",
+      "evidence/018_external_adapters_probe_v2.txt",
+      "evidence/037_critical_spend_recheck.txt"
+    ],
+    "exact_reproduction_steps": [
+      "cd evaluation/wt; $env:PYTHONPATH = <evidence/scripts/netguard>; uv run python ../evidence/scripts/ledger_probe.py",
+      "  -> kill switch enabled AND run approval with max_budget_minor=1: 5/5 POSTs through ProviderHTTPClient return 200 (P3_P4)",
+      "cd evaluation/wt; $env:PYTHONPATH = <evidence/scripts/netguard>; VP_NETWORK_POLICY=allow_listed; ProviderHTTPClient(allowed_hosts=(...), transport=MockTransport) with no run_id -> request succeeds with no approval file on disk (evidence/021 section A)",
+      "grep -rn \"extra\\[.run_id.\\]\" src -> nothing sets ctx.extra['run_id']; StageRunner builds AdapterRunContext without extra (src/vp/stages.py:117)",
+      "grep for ledger.submit/settle/kill_switch_enabled outside src/vp/ledger and tests -> only pipeline.py's zero-cost reserve/release (evidence/010)"
+    ],
+    "impact": "Only VP_NETWORK_POLICY=allow_listed separates a configured provider from spending. The run-approval record's max_budget_minor is only checked for presence (http.py:51), the kill switch blocks only LedgerService.submit(), which no adapter or client calls, and per-job/daily caps apply only to ledger rows that nothing creates for real calls. STATUS ('caps enforced by ledger'), SECURITY.md and OPERATIONS.md describe controls that are not in the call path. PLANS.md's next action is a real M4.5 run 'with spend ledger tracking each reserve/commit'. That tracking does not exist, so an approved M4.5 run would have no budget stop, no kill switch and no duplicate-charge protection.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F03",
+    "severity": "HIGH",
+    "title": "The project's own CLI and test suite write standing run-approval records claiming approved_by 'owner'; four exist in the subject's working tree now",
+    "file": "src/vp/cli.py",
+    "line": 430,
+    "evidence_path": [
+      "evidence/020_subject_run_approvals.txt",
+      "evidence/021_approval_gate_probe.txt"
+    ],
+    "exact_reproduction_steps": [
+      "ls <subject>/artifacts/run_approvals -> dryrun_step1.json ($5), dryrun_step2.json ($12), dryrun_token_verified.json ($15), run_gpu_test.json ($10), all \"approved_by\": \"owner\"",
+      "cd evaluation/wt; $env:PYTHONPATH = <evidence/scripts/netguard>; uv run vp demo dry-run-m45 -> writes the first three (cli.py:430-442, 465-472, 506-514)",
+      "uv run pytest tests/test_remote_gpu.py -> writes artifacts/run_approvals/run_gpu_test.json (tests/test_remote_gpu.py:107-109) and leaves it",
+      "run_approval('dryrun_step2') -> returns the record (the gate accepts it)"
+    ],
+    "impact": "Brief section 4.2 and http.py's own docstring say approvals are 'created by the owner, never by the pipeline'. The approval is a CWD-relative JSON file whose only check is key presence, and the tool itself mints them with the owner's name and budgets. Any later run reusing those run_ids is treated as owner-approved. The record proves nothing about the owner, and the audit trail it creates is false.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F04",
+    "severity": "HIGH",
+    "title": "The 'real provider' adapters are mocks in shape only: 7 of 8 return results that violate their own contracts (the stage fails after the call), none sends a credential, all can reach only example.api.local, and the script writer throws away the LLM's script",
+    "file": "src/vp/adapters/external.py",
+    "line": 116,
+    "evidence_path": [
+      "evidence/017_external_adapters_probe.txt",
+      "evidence/018_external_adapters_probe_v2.txt"
+    ],
+    "exact_reproduction_steps": [
+      "cd evaluation/wt; $env:PYTHONPATH = <evidence/scripts/netguard>; uv run python ../evidence/scripts/external_adapters_probe.py",
+      "Each adapter runs as StageRunner.execute does: adapter.execute(req), then ResultType.model_validate(raw)",
+      "-> VoiceResult/ResearchResult/ScriptWritingResult/ShotPlanningResult/MetadataResult/VideoGenerationResult all raise 'Extra inputs are not permitted' (model_id, claim_map, shots, metadata, provider_job_id). Only the stock adapter validates.",
+      "-> every recorded request carries 'Authorization: Bearer <from-secret-store>' (literal); allowed_hosts=('example.api.local',) (external.py:28,62)",
+      "-> S1: the mock LLM returns a real script; the adapter emits the fixed template 'Today we explore {topic}.' / 'Here is what you need to know about {topic}.' (external.py:307-338)",
+      "-> SP1/M1: the shot planner and metadata adapters make no HTTP call and emit canned output, including description 'Engaging description with grounded citations.'",
+      "-> G1: video generation fetches immediately after status 'processing' (no polling) and stores the 404 JSON body as a video/mp4 artifact",
+      "tests/test_providers.py calls execute() and inspects the dict without validating against the result type, so the suite passes"
+    ],
+    "impact": "If these adapters were run through the pipeline, every paid LLM/TTS/generation call would be made and then the stage would fail FATAL. The money is spent, the output is discarded, and a re-run is a new job (no cache reuse, F24), so it pays again. Even with the contract fixed, the adapters cannot authenticate or reach a real provider, so STATUS's 'REAL (disabled by policy)' and CHANGELOG's 'pin eleven_v3, implement grounded research, upgrade writing models to gpt-4o' describe something that has not been built. The M4.5 cost estimate (ledger/estimate.py) prices LLM calls for review, shot planning and metadata that the adapters never make. M4.5 is not 'awaiting approval': it cannot run.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F05",
+    "severity": "HIGH",
+    "title": "Configuration cannot swap any provider: OfflinePipeline hard-codes all 23 adapter ids, loads offline_fake.yaml by fixed path, validates it and discards the result, then records that profile's hash as provenance",
+    "file": "src/vp/pipeline.py",
+    "line": 146,
+    "evidence_path": [
+      "evidence/022_profile_swap_probe.txt"
+    ],
+    "exact_reproduction_steps": [
+      "In a clone, edit config/profiles/offline_fake.yaml: voice -> example_elevenlabs_voice, avatar -> mock_external_avatar",
+      "cd evaluation/wt; $env:PYTHONPATH = <evidence/scripts/netguard>; uv run vp demo offline-e2e  -> exit 0",
+      "sqlite artifacts/demo/demo.db: stage_runs voice=fake_voice, avatar=placeholder_avatar; jobs.stack_profile_hash = hash of the edited profile",
+      "grep -n 'adapter_id=\"' src/vp/pipeline.py -> 23 literal ids (lines 194-816)"
+    ],
+    "impact": "The brief's defining requirement (section 2.3, 'replaceable by configuration') and M5 acceptance ('a mock avatar service ... plugs in by configuration alone ... renders inside a full video') are unmet in the only runnable pipeline. Worse, each job records a stack-profile hash naming adapters that never ran, so lineage and provenance misstate what produced the video. Profile fallbacks and max_repairs are parsed and never read (grep: no consumer).",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F06",
+    "severity": "HIGH",
+    "title": "Technical QC's black-frame, frozen-frame and silence checks can never fail: FFmpeg runs at '-loglevel error', which suppresses the detectors' output, and '-an' disables the audio path silencedetect needs",
+    "file": "src/vp/media/ffmpeg.py",
+    "line": 39,
+    "evidence_path": [
+      "evidence/012_qc_probe.txt",
+      "evidence/qc_probe/qc_probe_result.json"
+    ],
+    "exact_reproduction_steps": [
+      "cd evaluation/wt; $env:PYTHONPATH = <evidence/scripts/netguard>; uv run python ../evidence/scripts/qc_probe.py",
+      "-> A: 12 s all-black video + digital silence: ffmpeg_technical_qc reports no_black_gaps=PASS, no_frozen_gaps=PASS, no_long_silence=PASS",
+      "-> the same filters at -loglevel info report black_start, freeze_start and silence_start (1 hit each)",
+      "Cause: run_ffmpeg prepends '-loglevel error' (ffmpeg.py:39); render_adapters.py:176-198 regex-scans stderr that can never contain detector lines; '-an' at :184"
+    ],
+    "impact": "Three of the brief's required technical QC checks (section 5.12) are decorations. Every 'no_black_gaps / no_frozen_gaps / no_long_silence: passed' in the review manifests and eval_run_report.json was produced by a check incapable of failing. When a provider returns a black or frozen clip, or TTS returns silence, the job will report a pass. Also: when ebur128 prints no true-peak value (for example on silence), the true_peak check is silently omitted rather than reported NOT_EVALUATED.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F07",
+    "severity": "HIGH",
+    "title": "No QC result gates anything: failing technical, edit or policy QC still auto-approves, renders the master and marks the job delivered_dry_run; the master and 9:16 renders are never QC'd; no repair/fallback loop exists",
+    "file": "src/vp/pipeline.py",
+    "line": 631,
+    "evidence_path": [
+      "evidence/011_e2e_default.txt",
+      "evidence/031_policy_editqc_probe.txt",
+      "evidence/009_wt_full_checks.txt"
+    ],
+    "exact_reproduction_steps": [
+      "cd evaluation/wt; $env:PYTHONPATH = <evidence/scripts/netguard>; uv run vp demo offline-e2e -> policy overall 'fail', publishing_blocked true, yet approval2 approved and publish_dry_run executed; jobs.state = delivered_dry_run",
+      "grep -rn 'publishing_blocked\\|\\.overall' src -> written into the report only (pipeline.py:631, 892); never read",
+      "pipeline.py:575-594: technical QC runs on the proxy only; master (665) and vertical (686) have no QC stage",
+      "grep -rn 'fallbacks\\|max_repairs' src -> no consumer outside the profile parser"
+    ],
+    "impact": "The brief's generate -> integrity -> quality -> bounded repair -> fallback -> human review lifecycle (section 5.12) and the 'master render and master QC' step are absent. QC is a report column, and the only thing between a failed check and delivery is the auto-approval in F08. 'Technical/edit/policy QC: REAL (pipeline)' in STATUS overstates this.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F08",
+    "severity": "HIGH",
+    "title": "Both 'human' approval gates are self-approved by the pipeline: the only CLI path is --auto-approve (the default, decided_by 'cli:auto'); --wait-approvals crashes, and no command exists to approve, list or resume",
+    "file": "src/vp/pipeline.py",
+    "line": 549,
+    "evidence_path": [
+      "evidence/013_e2e_wait_approvals.txt",
+      "evidence/011_e2e_default.txt"
+    ],
+    "exact_reproduction_steps": [
+      "cd evaluation/wt; $env:PYTHONPATH = <evidence/scripts/netguard>; uv run vp demo offline-e2e --wait-approvals -> ApprovalError: approval1 is pending, not approved (traceback; job rolled back, nothing persisted)",
+      "uv run vp --help / grep '@app.command' src/vp/cli.py -> no approve/decide/status/resume/intake command",
+      "approvals table after a default run: approval1/approval2 decided_by 'cli:auto'; the review MANIFEST.md says both were approved by 'owner_standin'"
+    ],
+    "impact": "Approval 1 and Approval 2 are the owner's controls over script and final cut, and M4.5 is gated on the owner's visual review. In the shipped CLI the pipeline approves its own bundles; a user who wants to approve cannot. The hash-binding in approvals.py works, but it is never exercised by a human. STATUS 'Approvals (CLI): REAL (pipeline)' is inaccurate. The brief's CLI/HTTP API for intake, status, cancellation and approvals (section 5.17) is missing.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F09",
+    "severity": "HIGH",
+    "title": "Every burned caption renders raw ASS markup on screen ('Today\\k0we\\k0are}', Urdu likewise), and the test that claims 'Urdu verified in final pixels' passes with no captions at all",
+    "file": "src/vp/media/captions.py",
+    "line": 68,
+    "evidence_path": [
+      "evidence/frames/ur_master_caption_4p8s.png",
+      "evidence/frames/en_master_caption_1p0s.png",
+      "evidence/frames/eval_fast_explainer_en_master_contact.png",
+      "evidence/frames/eval_fast_explainer_ur_vertical_contact.png",
+      "evidence/026_caption_frames.txt",
+      "evidence/025_urdu_pixel_tautology.txt"
+    ],
+    "exact_reproduction_steps": [
+      "ffmpeg -ss 4.8 -i <subject>/artifacts/review/eval_fast_explainer_ur_master.mp4 -vf crop=1920:260:0:820 -frames:v 1 out.png -> visible '{...\\k0...\\k0...' in the caption",
+      "Cause: '\\\\k0'.join(...) puts \\k0 outside override braces and the f-string wraps the whole line in an extra '{...}' (captions.py:68-74); see eval_*_captions_ass.ass",
+      "cd evaluation/wt; $env:PYTHONPATH = <evidence/scripts/netguard>; uv run pytest -s ../evidence/scripts/test_probe_tautologies.py -> the exact assertion from tests/test_golden_edit.py:434 passes on a render with caption_clips=() (whole-frame YAVG 107.9 > 0)"
+    ],
+    "impact": "All burned captions, which are the Shorts default and the fast_explainer style, show garbage control codes in the final pixels, in both languages and both aspect ratios. The artifacts/review deliverables, presented to the owner as review material, contain the defect. The 'Urdu pixel golden test' asserts only that the frame is not fully black, so it can never detect missing, broken or mis-shaped text. STATUS 'Urdu verified in final pixels' has no valid evidence behind it. (Glyph shaping itself looks connected and right-to-left in the frame; the defect is the markup.)",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F10",
+    "severity": "HIGH",
+    "title": "'Grounded research' marks claims SUPPORTED on no evidence: any source the LLM names (never fetched), or an owner URL that fails to fetch, yields status 'supported' and 'Grounded in verified sources'",
+    "file": "src/vp/adapters/external.py",
+    "line": 227,
+    "evidence_path": [
+      "evidence/018_external_adapters_probe_v2.txt"
+    ],
+    "exact_reproduction_steps": [
+      "cd evaluation/wt; $env:PYTHONPATH = <evidence/scripts/netguard>; uv run python ../evidence/scripts/external_adapters_probe.py",
+      "R1: the mock LLM returns two invented URLs with titles only -> both become SourceRecords whose content_sha256 is the hash of the LLM's title string; claim_map c1 = supported, 'Grounded in verified sources for x'",
+      "R2: owner source https://www.who.int/some-page -> the fetch is blocked by the allowlist, the exception is swallowed (external.py:160-162), and the 'excerpt' is the URL string itself; claim c1 = supported"
+    ],
+    "impact": "The brief requires unsupported claims to fail closed and forbids treating an LLM's output as evidence (section 5.9). This adapter does the opposite, and the claim map it emits (a single synthetic claim 'c1', not the script's actual claims) is what the script-review gate reads. Fabricated facts would pass the only automated fact gate with a 'verified' label and a content hash that looks like provenance.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F11",
+    "severity": "HIGH",
+    "title": "Reference remote-GPU pod service: a publicly known default bearer token when VP_REMOTE_GPU_TOKEN is unset, plain HTTP on 0.0.0.0, job_id path traversal (read and recursive delete outside the work dir), and GPU-seconds computed by formula rather than measured",
+    "file": "src/vp/remote_gpu/service.py",
+    "line": 51,
+    "evidence_path": [
+      "evidence/023_pod_service_probe.txt"
+    ],
+    "exact_reproduction_steps": [
+      "cd evaluation/wt; $env:PYTHONPATH = <evidence/scripts/netguard>; uv run python ../evidence/scripts/pod_service_probe.py  (in-process TestClient, temp sandbox)",
+      "P1: create_pod_app() with env unset accepts 'Bearer mock-gpu-token' (committed at service.py:51); startup.sh never checks the variable and binds 0.0.0.0 over http",
+      "P2: estimated_gpu_seconds 27.0 for 60 s and 270.0 for 600 s = 0.45 x requested duration (service.py:102); output.mp4 is 280 bytes of fixed filler",
+      "P3: POST /jobs job_id '..' writes into the parent dir; GET /jobs/%2E%2E/artifacts/victim.txt returns a file outside the work dir; DELETE /jobs/%2E%2E rmtree's the parent (on a pod: /tmp)"
+    ],
+    "impact": "This is the service the owner's approved avatar model is meant to run in, receiving the owner's face and voice. Deployed per the committed packaging with the env var missing, anyone who reads this repository can submit GPU work, read files next to the job directory, and delete the pod's /tmp. The GPU-seconds figure, which is supposed to feed cost per accepted minute against the $0.60 reference, is invented. The pod is marked UNTESTED_LOCALLY and has no model plugin. It becomes CRITICAL the day it is deployed.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F12",
+    "severity": "HIGH",
+    "title": "The ElevenLabs voice adapter would bill for and narrate the script's JSON serialisation (with \\uXXXX escapes and the raw LLM text), truncated to 5,000 characters; an HTTP 402 from the provider yields an empty audio artifact and a recorded cost of $0",
+    "file": "src/vp/adapters/external.py",
+    "line": 513,
+    "evidence_path": [
+      "evidence/018_external_adapters_probe_v2.txt",
+      "evidence/019_voice_truncation_calc.txt"
+    ],
+    "exact_reproduction_steps": [
+      "cd evaluation/wt; $env:PYTHONPATH = <evidence/scripts/netguard>; uv run python ../evidence/scripts/external_adapters_probe.py",
+      "V1: the outbound body is {\"text\": \"{\\\"segments\\\": [{\\\"segment_id\\\" ... \\\\u0622 ... \\\"raw\\\": \\\"LLM raw response...\"} because the pipeline passes the script JSON artifact as text_ref (pipeline.py:282) and the adapter sends the bytes verbatim; fake_voice parses JSON instead, so the fake and the real adapter disagree on the contract",
+      "python evidence/scripts/voice_truncation_calc.py -> an 8-minute Urdu script (6,732 letters): only 760 letters (11%) reach TTS, as literal backslash-u text",
+      "V3: provider returns 402 {'detail': {'status': 'paid_plan_required'}} (as seen by the owner on 2026-09-18) -> adapter writes a 0-byte audio/wav artifact; cost = {amount_minor: 0, evidence: 'mock (no live call)'} hard-coded (external.py:565-570)"
+    ],
+    "impact": "On first contact with ElevenLabs, a paid TTS call produces unusable narration: JSON syntax and escape codes read aloud, 89% of the script cut, or silence on refusal. It is recorded as costing nothing, so ledger settlement would under-report real spend. Because F06 means silence is not caught, a silent master could pass QC. (Contract validation currently fails the stage first, F04. Once someone fixes the model_id field, this becomes the live behaviour.)",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F13",
+    "severity": "HIGH",
+    "title": "Policy QC fails open: it checks only the tenant's rights table, so a job with no owner media passes with publishing_blocked=false even though its stock, music and generated clips are unlicensed fixtures",
+    "file": "src/vp/adapters/builtins/render_adapters.py",
+    "line": 381,
+    "evidence_path": [
+      "evidence/031_policy_editqc_probe.txt"
+    ],
+    "exact_reproduction_steps": [
+      "cd evaluation/wt; $env:PYTHONPATH = <evidence/scripts/netguard>; uv run python ../evidence/scripts/policy_editqc_probe.py",
+      "P1: OfflinePipeline.run(owner_inserts=[]) -> policy {overall: pass, checks: [disclosure_decision], publishing_blocked: false}",
+      "fake_stock's own candidate records say licence_type 'fixture (no real licence — never publish)' (media_adapters.py:259); nothing reads them",
+      "pipeline.py:844-863: the rights snapshot is every RightsRecordRow for the tenant, not the components in this job"
+    ],
+    "impact": "Brief section 5.16 requires publishing to block if any included component lacks commercial clearance. Here, clearance is required only for components that happen to have a rights row, and absence of a record passes. Once one uncleared owner item exists for the tenant, every future job is blocked; before that, nothing is. With a real publisher (M6), unlicensed stock or AI output would publish. The disclosure check is hard-coded to pass.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F14",
+    "severity": "HIGH",
+    "title": "Edit QC does not verify owner inserts' anchors or treatments, or caption safe areas: a timeline with an owner insert moved 7 s off its anchor, its placement changed to split_screen and all caption margins set to 0 passes every check",
+    "file": "src/vp/adapters/builtins/render_adapters.py",
+    "line": 283,
+    "evidence_path": [
+      "evidence/031_policy_editqc_probe.txt"
+    ],
+    "exact_reproduction_steps": [
+      "cd evaluation/wt; $env:PYTHONPATH = <evidence/scripts/netguard>; uv run vp demo offline-e2e; uv run python ../evidence/scripts/policy_editqc_probe.py",
+      "P2: overall 'pass', failed checks []; insert_present/insert_not_covered pass (the latter only tests track_id in V2/V3)",
+      "caption_safe:* only checks caption end <= timeline end; the margin is read and discarded ('_ = margin', render_adapters.py:339-345); min reuse distance hard-coded 45.0"
+    ],
+    "impact": "The owner-insert guarantee ('present at its anchor with its declared treatment', section 5.12) and the M4.5 checks ('owner inserts appear at their requested anchors with their declared treatment', 'captions stay inside safe areas') are reported as passing by checks that do not look at those properties. Flash frames, click/crossfade, caption legibility and avatar-coverage checks from section 5.12 are absent.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F15",
+    "severity": "MEDIUM",
+    "title": "Log redaction raises re.error on every string and is not wired into logging; the pipeline emits no structured logs at all; header redaction misses common provider key headers (xi-api-key, X-Api-Key, x-goog-api-key)",
+    "file": "src/vp/observability.py",
+    "line": 21,
+    "evidence_path": [
+      "evidence/014_logging_redaction_probe.txt"
+    ],
+    "exact_reproduction_steps": [
+      "cd evaluation/wt; $env:PYTHONPATH = <evidence/scripts/netguard>; uv run python -c \"from vp.observability import _redact; _redact('plain text')\" -> re.error: invalid group reference 2",
+      "grep get_logger|configure_logging|bind_correlation_id|_redact in src tests scripts -> no caller outside observability.py; configure_logging's processor chain has no redaction step",
+      "_REDACT_KEYS.match('xi-api-key') -> None (http.py:31 anchors at the start of the header name)"
+    ],
+    "impact": "STATUS 'Structured logs ... correlation ids + redaction: REAL (pipeline)' is untrue: nothing logs, and the first attempt to wire in the redactor will crash on every log line. ElevenLabs authenticates with xi-api-key, which ProviderCall.redacted_request_headers would carry in cleartext to whatever first persists it. No leak occurs today, because nothing persists those headers.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F16",
+    "severity": "MEDIUM",
+    "title": "The avatar benchmark's results are decoration: 'status: PASS' is hard-coded for every take, the 'frozen narration' is 1 KB of zeros labelled audio/mp4, and the alignment offset and watermark are echoed from the adapter's claims",
+    "file": "src/vp/benchmark/avatar.py",
+    "line": 165,
+    "evidence_path": [
+      "evidence/028_misc_greps.txt"
+    ],
+    "exact_reproduction_steps": [
+      "Read src/vp/benchmark/avatar.py:70 (audio_bytes = ftyp header + b'\\x00'*1024) and :151-166 (\"status\": \"PASS\" unconditionally)",
+      "MockExternalAvatarAdapter returns audio_alignment_offset_s=0.0 and watermark='absent' as constants (avatar_template.py)"
+    ],
+    "impact": "When the owner's avatar model is plugged in, `vp bench avatar` will report PASS for any output, including a black or corrupt video, without QC, seeds, human scores or cost. Brief section 5.12 ('never fake a metric') and section 6 (blind review, per-clip scores, GPU-seconds per video-second) are not met. STATUS lists it as 'REAL (standalone CLI: isolation)' and defers blind review to M6, a milestone whose scope (delivery, rights, deletion, hardening) does not include it.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F17",
+    "severity": "MEDIUM",
+    "title": "Ledger accounting: settled spend is counted twice (reserved + settled); a daily-cap breach does not trip the kill switch although the error text and a test say it does; no concurrency control exists despite STATUS citing 'concurrency locks'",
+    "file": "src/vp/ledger/service.py",
+    "line": 225,
+    "evidence_path": [
+      "evidence/016_ledger_probe_v2.txt",
+      "evidence/010_ledger_wiring.txt"
+    ],
+    "exact_reproduction_steps": [
+      "cd evaluation/wt; $env:PYTHONPATH = <evidence/scripts/netguard>; uv run python ../evidence/scripts/ledger_probe.py",
+      "P1: one 500-minor charge settled -> committed_for_job = 1000; a further 600 (true total 1100 < 1500 cap) is BLOCKED",
+      "P2: 'global daily spend cap exceeded — kill switch triggers' raised; kill_switch_enabled() is still False. tests/test_ledger.py:98-122 passes because pytest.raises(match='kill switch') matches the message text",
+      "No SELECT ... FOR UPDATE / advisory lock / serialisable transaction in the ledger (grep); caps are check-then-write"
+    ],
+    "impact": "Caps trip at roughly half the intended spend (conservative, but a job can wrongly block mid-render). The kill switch is manual-only and there is no CLI to set it. Under Postgres READ COMMITTED, two concurrent pre-render jobs (the configured concurrency is 2) can both pass a cap check. The race was not reproduced; it is argued from code only.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F18",
+    "severity": "MEDIUM",
+    "title": "Review edits are dead ends: a new timeline version is stored and render runs are labelled 'invalidated', but no command renders a given timeline version, approvals are not invalidated, and insert anchor/treatment and style changes the brief requires are refused or unimplemented",
+    "file": "src/vp/review.py",
+    "line": 58,
+    "evidence_path": [
+      "evidence/028_misc_greps.txt"
+    ],
+    "exact_reproduction_steps": [
+      "Read review.py: ops = move|trim|swap|caption|regen_mark; pinned-insert edits -> 409 (review.py:71-75); no style-profile op despite the docstring",
+      "grep TimelineVersionRow readers: only interchange export/import and the review app; OfflinePipeline always compiles and renders version 1",
+      "The 'UI' is two lines of HTML plus a JSON API; there are no scene comments"
+    ],
+    "impact": "The ENGINEERING_COMPLETE criterion 'a human can change the edit through the review UI, each change produces a new timeline version with correct downstream invalidation' is met in data structures only. An edited version can never become a video. The brief explicitly lists changing an insert's anchor or treatment and the style profile as review-UI operations.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F19",
+    "severity": "MEDIUM",
+    "title": "The 9:16 'derived edit' centre-crops every clip (including owner inserts, overriding their declared blur-fill), never flags a scene for human review, and is never QC'd",
+    "file": "src/vp/adapters/builtins/edit_adapters.py",
+    "line": 486,
+    "evidence_path": [
+      "evidence/frames/eval_fast_explainer_ur_vertical_contact.png",
+      "evidence/028_misc_greps.txt"
+    ],
+    "exact_reproduction_steps": [
+      "Read FakeReframing.execute: sets crop_fit.mode='reframe' for every clip and flagged_scene_ids=[] (edit_adapters.py:486-508); renderer 'reframe' = scale+centre crop (renderer.py:81-86)",
+      "pipeline.py:672-690: render_vertical has no QC stage",
+      "Contact sheet: the owner photo and PIP clip are cut to their centre vertical slice"
+    ],
+    "impact": "The brief requires 9:16 to be a derived edit with subject-aware framing and review flags when framing fails, and requires owner inserts' treatment to be honoured. Faces or subjects off-centre in owner media will be cropped out of Shorts, with no flag and no QC.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F20",
+    "severity": "MEDIUM",
+    "title": "The pipeline cannot produce anything but an ~11 s video, and an 8-minute master fails: the renderer adapter hard-codes a 300 s FFmpeg timeout (its manifest says 5400 s), and render cost grows faster than video length (~6.9 GB FFmpeg working set)",
+    "file": "src/vp/adapters/builtins/render_adapters.py",
+    "line": 90,
+    "evidence_path": [
+      "evidence/030_long_render_probe_480s.txt",
+      "evidence/011_e2e_default.txt"
+    ],
+    "exact_reproduction_steps": [
+      "cd evaluation/wt; $env:PYTHONPATH = <evidence/scripts/netguard>; uv run python ../evidence/scripts/long_render_probe.py 30   -> rendered in 6.6 s",
+      "cd evaluation/wt; $env:PYTHONPATH = <evidence/scripts/netguard>; uv run python ../evidence/scripts/long_render_probe.py 480  -> 'FFmpegError: ffmpeg timed out after 300.0s', output unfinalised (moov atom not found)",
+      "tasklist during the run: ffmpeg.exe 6.1-6.9 GB",
+      "vp demo offline-e2e --duration N: target_duration_s is copied into the brief but the fake script is fixed, so every run is 11.0-11.8 s"
+    ],
+    "impact": "The brief's default long-form target (8 min, supported 2-20 min) has never been rendered. The synthetic timeline mirrors the compiler's structure (one FFmpeg input per clip, overlay cascade, xfade groups, word captions). At that scale the adapter as shipped cannot produce a master, and the renderer builds one overlay per clip across the full duration. STATUS's timing rows extrapolate from a 10 s golden edit.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F21",
+    "severity": "MEDIUM",
+    "title": "Stock adapter accepts clips with no licence ('unknown', attribution false, retrieval_date 'recorded-at-import'), stores HTTP error bodies as video/mp4, and does not URL-encode queries",
+    "file": "src/vp/adapters/external.py",
+    "line": 588,
+    "evidence_path": [
+      "evidence/018_external_adapters_probe_v2.txt"
+    ],
+    "exact_reproduction_steps": [
+      "cd evaluation/wt; $env:PYTHONPATH = <evidence/scripts/netguard>; uv run python ../evidence/scripts/external_adapters_probe.py -> ST1: stage SUCCEEDED; candidate licence_type 'unknown'; the 'clip' artifact is '<html>Forbidden</html>' as video/mp4; the request URL is ...?q=Karachi%20&%20harbour%20#sunset (query split at '&', rest lost to fragment)"
+    ],
+    "impact": "The brief forbids using a clip whose licence record is missing (section 5.7), and M4.5 requires complete licence and provenance for every asset. This adapter produces exactly such records and reports success. The same no-status-check pattern (client.request, not request_json) applies to video-generation fetches.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F22",
+    "severity": "MEDIUM",
+    "title": "Manifests' owner_media_leaves_machine is declared False everywhere (including the template external avatar services inherit) and is consumed by nothing",
+    "file": "src/vp/adapters/avatar_template.py",
+    "line": 68,
+    "evidence_path": [
+      "evidence/028_misc_greps.txt"
+    ],
+    "exact_reproduction_steps": [
+      "grep -rn owner_media_leaves_machine src -> 4 declarations (all False) + the model default; no reader"
+    ],
+    "impact": "The brief requires each manifest to say whether owner media leaves the machine. The template for a hosted or remote-GPU avatar service, which by definition uploads the owner's face and voice, defaults to False, and no policy gate reads the flag. An approved avatar adapter built from the template will misdeclare, and nothing will stop owner media from being sent.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F23",
+    "severity": "MEDIUM",
+    "title": "STATUS and the operations docs misstate the system beyond the rows above: 'concurrency locks' (none), 'vp quarantine list' (no such command; quarantine unimplemented), adapter counts (33 claimed, 38 registered), evidence_review 'test-only' (it runs in the pipeline), 'Golden edit 16:9 + 9:16' (the golden 9:16 is proxy-resolution 540x960)",
+    "file": "STATUS.md",
+    "line": 21,
+    "evidence_path": [
+      "evidence/028_misc_greps.txt",
+      "evidence/024_review_frames.txt",
+      "evidence/011_e2e_default.txt"
+    ],
+    "exact_reproduction_steps": [
+      "grep -rn quarantin src -> one comment (workflow.py:95); docs/OPERATIONS.md:36 documents `vp quarantine list`",
+      "uv run vp adapters | wc -l -> 38",
+      "pipeline.py:219-229 runs fake_evidence_review; STATUS.md:16/24 lists it as test-only",
+      "ffprobe golden_edit_9x16_vertical.mp4 -> 540x960"
+    ],
+    "impact": "The honesty mechanism overstates in some rows and understates in others. The self-audit re-labelled components as test-only, but it did not test whether the rows it kept at 'REAL (pipeline)' do what they say (F05-F09, F13-F15). An owner reading STATUS would conclude that QC, approvals, captions, logging and configuration swapping work.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F24",
+    "severity": "LOW",
+    "title": "The cache can never hit across jobs: the cache key hashes the full request including job_id, so an identical re-run (for example after a paid stage failed) recomputes, or re-buys, everything",
+    "file": "src/vp/stages.py",
+    "line": 72,
+    "evidence_path": [
+      "evidence/034_cache_cross_job.txt"
+    ],
+    "exact_reproduction_steps": [
+      "cd evaluation/wt; $env:PYTHONPATH = <evidence/scripts/netguard>; run `uv run vp demo offline-e2e --no-shorts` twice on the same DB -> cache_hits 0 both times; 2 distinct voice cache keys"
+    ],
+    "impact": "The brief intends tenant-scoped reuse. In practice the cache helps only within a single job, where stages run once anyway. Combined with F04, a crash after a paid call followed by a re-run pays again.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F25",
+    "severity": "LOW",
+    "title": "Migration 0001 is Base.metadata.create_all() of the current models, so migration tests on a fresh DB cannot detect a model change that lacks a migration",
+    "file": "src/vp/db/migrations/versions/0001_initial.py",
+    "line": 31,
+    "evidence_path": [
+      "evidence/028_misc_greps.txt",
+      "evidence/029_models_vs_migrations.txt"
+    ],
+    "exact_reproduction_steps": [
+      "Read 0001_initial.py: upgrade() = Base.metadata.create_all(op.get_bind()); 0002 has to guard against its own column already existing"
+    ],
+    "impact": "The 'migration upgrade tests' pass by construction. Databases created at an earlier revision will silently lack any future column that is added only to models.py.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F26",
+    "severity": "LOW",
+    "title": "The deletion traversal primitive (claimed REAL) removes only direct children, and deletes objects without marking artifact rows, so cache hits can point at deleted media",
+    "file": "src/vp/storage.py",
+    "line": 140,
+    "evidence_path": [
+      "evidence/028_misc_greps.txt"
+    ],
+    "exact_reproduction_steps": [
+      "Read storage.py:140-156 (one level of LineageEdgeRow; no recursion) and RetentionService.execute (render_adapters.py:594-600: objects.delete only; rows kept); StageRunner cache lookup checks only the row (stages.py:92-96)"
+    ],
+    "impact": "Rights and deletion are M6. However, the primitive STATUS calls REAL would leave renders derived from a deleted owner photo (grandchildren, via the timeline) in place.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F27",
+    "severity": "LOW",
+    "title": "docs/00-build-brief.md is not the verbatim brief: the repository path on line 16 was edited (commit 9b406ec)",
+    "file": "docs/00-build-brief.md",
+    "line": 16,
+    "evidence_path": [
+      "evidence/002_brief_diff.txt"
+    ],
+    "exact_reproduction_steps": [
+      "diff docs/00-build-brief.md <parent>/BUILD_BRIEF_video_pipeline.md -> line 16 differs; git log --follow shows 9b406ec modified it"
+    ],
+    "impact": "Minor, but the brief requires a verbatim copy, and the binding specification in the repo is not byte-identical to the source.",
+    "confidence": "CONFIRMED"
+  },
+  {
+    "id": "F28",
+    "severity": "INFO",
+    "title": "What held up: no secret in 11 commits of history; network default-deny, allowlist and loopback SSRF block behave as described; no network egress occurred in any evaluator run; the offline demo completes in ~30 s; hash-bound approvals and the dry-run publisher's live-upload refusal work as coded",
+    "file": "src/vp/providers/http.py",
+    "line": 97,
+    "evidence_path": [
+      "evidence/033_secret_scan_history_v2.txt",
+      "evidence/netlog/netguard.jsonl",
+      "evidence/011_e2e_default.txt",
+      "evidence/009_wt_full_checks.txt"
+    ],
+    "exact_reproduction_steps": [
+      "See the evidence files; netguard.jsonl contains only guard_active records"
+    ],
+    "impact": "These are genuine strengths. Most of them are the inner mechanisms; the findings above are mostly about those mechanisms not being connected to the path a user runs.",
+    "confidence": "CONFIRMED"
+  }
+]
