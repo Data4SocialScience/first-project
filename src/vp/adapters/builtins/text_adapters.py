@@ -217,39 +217,46 @@ class FakeScript:
     def execute(self, request: Any) -> dict[str, Any]:
         ctx = _need_ctx(self.ctx)
         brief = json.loads(ctx.read_bytes(request.brief_ref.artifact_id).decode("utf-8"))
-        topic = brief.get("title", "topic")
+        topic = brief.get("topic") or brief.get("title", "topic")
+        target_s = float(brief.get("target_duration_s", 10.0))
+        target_words = int(target_s * 2.6)
+
         if brief.get("language") == "ur":
+            ur_topic = topic
+            if topic in ("the physics of paper planes", "topic", "untitled"):
+                ur_topic = "کاغذی طیاروں کی فزکس"
+            intro_text = f"آج ہم بات کریں گے {ur_topic} کے بارے میں۔"
+            body_sentence = f"یہ {ur_topic} کی ایک دلچسپ مثال ہے۔ "
+            outro_text = "شکریہ، ملنے کی امید۔"
+
+            intro_w = len(intro_text.split())
+            outro_w = len(outro_text.split())
+            body_w = len(body_sentence.split())
+            needed = max(1, target_words - intro_w - outro_w)
+            reps = max(1, -(-needed // max(1, body_w)))
+            body_text = " ".join((body_sentence * reps).split()[:needed])
+
             segments = [
-                {
-                    "segment_id": "seg_intro_ur",
-                    "text": f"آج ہم بات کریں گے {topic} کے بارے میں۔",
-                    "kind": "hook",
-                },
-                {
-                    "segment_id": "seg_body_ur",
-                    "text": f"یہ {topic} کی ایک دلچسپ مثال ہے۔",
-                    "kind": "narration",
-                },
-                {"segment_id": "seg_outro_ur", "text": "iaux شکریہ، ملنے کی امید۔", "kind": "cta"},
+                {"segment_id": "seg_intro_ur", "text": intro_text, "kind": "hook"},
+                {"segment_id": "seg_body_ur", "text": body_text, "kind": "narration"},
+                {"segment_id": "seg_outro_ur", "text": outro_text, "kind": "cta"},
             ]
-            segments[2]["text"] = "شکریہ، ملنے کی امید۔"
         else:
+            intro_text = f"Today we are talking about {topic}."
+            body_sentence = f"Here is what makes {topic} interesting. "
+            outro_text = "Thanks for watching — see you next time."
+
+            intro_w = len(intro_text.split())
+            outro_w = len(outro_text.split())
+            body_w = len(body_sentence.split())
+            needed = max(1, target_words - intro_w - outro_w)
+            reps = max(1, -(-needed // max(1, body_w)))
+            body_text = " ".join((body_sentence * reps).split()[:needed])
+
             segments = [
-                {
-                    "segment_id": "seg_intro",
-                    "text": f"Today we are talking about {topic}.",
-                    "kind": "hook",
-                },
-                {
-                    "segment_id": "seg_body",
-                    "text": f"Here is what makes {topic} interesting.",
-                    "kind": "narration",
-                },
-                {
-                    "segment_id": "seg_outro",
-                    "text": "Thanks for watching — see you next time.",
-                    "kind": "cta",
-                },
+                {"segment_id": "seg_intro", "text": intro_text, "kind": "hook"},
+                {"segment_id": "seg_body", "text": body_text, "kind": "narration"},
+                {"segment_id": "seg_outro", "text": outro_text, "kind": "cta"},
             ]
         payload = {"segments": segments, "language": brief.get("language", "en")}
         art = ctx.write_artifact(
@@ -291,6 +298,15 @@ class FakeScriptReview:
     def execute(self, request: Any) -> dict[str, Any]:
         ctx = _need_ctx(self.ctx)
         issues: list[str] = []
+        if request.script_ref is not None:
+            import re
+            sc = json.loads(ctx.read_bytes(request.script_ref.artifact_id).decode("utf-8"))
+            if sc.get("language") == "ur":
+                for seg in sc.get("segments", []):
+                    if re.search(r"[A-Za-z]", seg.get("text", "")):
+                        issues.append(
+                            f"script language mismatch: Urdu script segment {seg.get('segment_id')} contains Latin characters"
+                        )
         if request.evidence_ref is not None:
             ev = json.loads(ctx.read_bytes(request.evidence_ref.artifact_id).decode("utf-8"))
             for entry in ev.get("claim_map", []):

@@ -149,6 +149,7 @@ def insert_request_for(
         "anchor": anchor,
         "treatment": treatment,
         "media": store.ref_dict(art.artifact_id),
+        "rights_record_id": item.rights_record_id,
     }
 
 

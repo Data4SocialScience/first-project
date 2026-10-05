@@ -156,7 +156,12 @@ class OfflinePipeline:
         stack_profile: StackProfileDocument | str | Path | None = None,
     ) -> PipelineReport:
         t_all = time.monotonic()
-        report = PipelineReport(job_id="")
+        fmt = brief.get("format", "long_form")
+        report = PipelineReport(
+            job_id="",
+            format=fmt,
+            language=str(brief.get("language", "en")),
+        )
 
         if stack_profile is None:
             profile_path = _config_dir() / "profiles" / "offline_fake.yaml"
@@ -235,6 +240,7 @@ class OfflinePipeline:
         norm_brief = brief_res.brief
         assert norm_brief is not None, "brief normalization produced no brief"
         language = str(norm_brief.language.value)
+        report.language = language
 
         # 2. research + evidence (format policy: fixtures run a light pass) ---
         research_res = self._run(
@@ -300,6 +306,163 @@ class OfflinePipeline:
         )
         shots_ref = _as_ref(self.store.ref_dict(shots_res.artifacts[0].artifact_id))
 
+
+        approval1_bundle = {
+            "kind": "approval1",
+            "job_id": job.id,
+            "profile_hashes": profile_hashes,
+            "script_ref": script_ref.model_dump(mode="json"),
+            "shots_ref": shots_ref.model_dump(mode="json"),
+        }
+        apr1 = create_approval(
+            self.session,
+            tenant_id=tenant_id,
+            job_id=job.id,
+            kind="approval1",
+            bundle=approval1_bundle,
+        )
+        if auto_approve:
+            decide(
+                self.session,
+                approval_id=apr1.id,
+                decision="approved",
+                decided_by=approver,
+                notes=f"approval1 approved by {approver}",
+                bundle_hash=apr1.required_config_hash,
+            )
+            require_approved(
+                self.session,
+                job_id=job.id,
+                kind="approval1",
+                current_bundle_hash=canonical_hash(approval1_bundle),
+            )
+            report.approvals["approval1"] = apr1.id
+            report.timings["plan_to_approval1_s"] = round(time.monotonic() - t1, 2)
+        else:
+            checkpoint_data = {
+                "tenant_id": tenant_id,
+                "topic": str(brief.get("topic", "topic")),
+                "language": language,
+                "fmt": fmt,
+                "render_shorts": render_shorts,
+                "profile_hashes": profile_hashes,
+                "script_ref": script_ref.model_dump(mode="json"),
+                "shots_ref": shots_ref.model_dump(mode="json"),
+                "style_profile": style.model_dump(mode="json"),
+                "style_name": style.name,
+                "stack_profile_name": job.stack_profile or "baseline_external_disabled",
+                "report_artifacts": report.artifacts,
+                "report_timings": report.timings,
+                "owner_inserts": owner_inserts,
+                "brief": brief,
+                "approval1_bundle": approval1_bundle,
+                "t_all": t_all,
+                "t1": t1,
+            }
+            self._save_checkpoint(job.id, checkpoint_data)
+            job.state = "waiting_approval_1"
+            self.session.commit()
+            report.status = "waiting_approval"
+            report.approvals["approval1"] = apr1.id
+            report.errors.append(
+                f"Paused at Approval 1: planning bundle ready for human review. "
+                f"Run 'vp approve {job.id} approval1' then 'vp resume {job.id}'."
+            )
+            return report
+
+        # resume will run steps 5-7
+        rep_mid = self._run_step5_to_7(
+            job=job,
+            report=report,
+            tenant_id=tenant_id,
+            profile_hashes=profile_hashes,
+            script_ref=script_ref,
+            shots_ref=shots_ref,
+            language=language,
+            fmt=fmt,
+            style=style,
+            targets=targets,
+            brief=brief,
+            owner_inserts=owner_inserts,
+            t1=t1,
+        )
+
+        timeline_ref = rep_mid["timeline_ref"]
+        tl_hash = rep_mid["tl_hash"]
+        total_duration = rep_mid["total_duration"]
+        assets = rep_mid["assets"]
+        stock_res = rep_mid["stock_res"]
+        synthetic_components = rep_mid["synthetic_components"]
+        word_timings = rep_mid["word_timings"]
+
+        rep8 = self._run_step8(
+            job=job,
+            report=report,
+            tenant_id=tenant_id,
+            timeline_ref=timeline_ref,
+            tl_hash=tl_hash,
+            fmt=fmt,
+            language=language,
+            style=style,
+            targets=targets,
+            total_duration=total_duration,
+            assets=assets,
+            owner_inserts=owner_inserts,
+            stock_res=stock_res,
+            brief=brief,
+            synthetic_components=synthetic_components,
+            profile_hashes=profile_hashes,
+            auto_approve=auto_approve,
+            approver=approver,
+            checkpoint_data=None,
+        )
+        if rep8.status == "waiting_approval":
+            return rep8
+
+        return self._run_step9_to_11(
+            job=job,
+            report=report,
+            tenant_id=tenant_id,
+            timeline_ref=timeline_ref,
+            fmt=fmt,
+            language=language,
+            style=style,
+            targets=targets,
+            total_duration=total_duration,
+            render_shorts=render_shorts,
+            publishing_blocked=rep8.qc.get("policy", {}).get("publishing_blocked", False),
+            script_ref=script_ref,
+            synthetic_components=synthetic_components,
+            word_timings=word_timings,
+            profile_hashes=profile_hashes,
+            t_all=t_all,
+            t4=rep8.timings.get("proxy_start_t4", time.monotonic()),
+        )
+
+
+    def _run_step5_to_7(
+        self,
+        *,
+        job: Job,
+        report: PipelineReport,
+        tenant_id: str,
+        profile_hashes: dict,
+        script_ref: Any,
+        shots_ref: Any,
+        language: str,
+        fmt: str,
+        style: Any,
+        targets: Any,
+        brief: dict,
+        owner_inserts: list,
+        t1: float,
+    ):
+        def C(stage: str) -> StageContext:
+            return self._ctx(tenant_id, job.id, stage, profile_hashes)
+        
+        ledger = LedgerService(self.session, targets, job_id=job.id)
+        topic = str(brief.get("topic", "topic"))
+
         # 5. final narration (voice authority) + word timings ------------------
         voice_res = self._run(
             C("voice"),
@@ -326,7 +489,9 @@ class OfflinePipeline:
         media_meta: dict[str, dict[str, Any]] = {}
         synthetic_components: list[str] = []
 
-        scene_sources = {s.scene_id: s.visual_source for s in shots_res.scenes}
+        import json
+        shots = json.loads(self.store.get_bytes(shots_ref.artifact_id).decode("utf-8"))
+        scene_sources = {s["scene_id"]: s["visual_source"] for s in shots.get("scenes", [])}
         if "avatar" in scene_sources.values():
             avatar_res = self._run(
                 C("avatar"),
@@ -502,7 +667,10 @@ class OfflinePipeline:
         )
         edit_plan_ref = _as_ref(self.store.ref_dict(plan_res.artifacts[0].artifact_id))
 
-        total_duration = (word_timings[-1]["end_s"] + 1.0) if word_timings else 10.0
+        if "target_duration_s" in brief:
+            total_duration = float(brief["target_duration_s"])
+        else:
+            total_duration = float(targets.long_target_duration_s if fmt == "long_form" else targets.shorts_target_duration_s)
         timeline_res = self._run(
             C("timeline_building"),
             request=TimelineBuildingRequest(
@@ -550,123 +718,17 @@ class OfflinePipeline:
             )
         )
 
-        approval1_bundle = {
-            "kind": "approval1",
-            "job_id": job.id,
-            "timeline_hash": tl_hash,
-            "profile_hashes": profile_hashes,
-            "edit_plan_ref": edit_plan_ref,
+
+        return {
+            "timeline_ref": timeline_ref,
+            "tl_hash": tl_hash,
+            "total_duration": total_duration,
+            "assets": assets,
+            "stock_res": stock_res,
+            "synthetic_components": synthetic_components,
+            "word_timings": word_timings,
+            "narration_duration": narration_duration,
         }
-        apr1 = create_approval(
-            self.session,
-            tenant_id=tenant_id,
-            job_id=job.id,
-            kind="approval1",
-            bundle=approval1_bundle,
-        )
-        if auto_approve:
-            decide(
-                self.session,
-                approval_id=apr1.id,
-                decision="approved",
-                decided_by=approver,
-                notes=f"approval1 approved by {approver}",
-                bundle_hash=apr1.required_config_hash,
-            )
-            require_approved(
-                self.session,
-                job_id=job.id,
-                kind="approval1",
-                current_bundle_hash=canonical_hash(approval1_bundle),
-            )
-            report.approvals["approval1"] = apr1.id
-            report.timings["plan_to_approval1_s"] = round(time.monotonic() - t3, 2)
-        else:
-            checkpoint_data = {
-                "tenant_id": tenant_id,
-                "topic": topic,
-                "language": language,
-                "fmt": fmt,
-                "render_shorts": render_shorts,
-                "total_duration": total_duration,
-                "narration_duration": narration_duration,
-                "profile_hashes": profile_hashes,
-                "timeline_ref": timeline_ref.model_dump(mode="json"),
-                "tl_hash": tl_hash,
-                "edit_plan_ref": edit_plan_ref.model_dump(mode="json"),
-                "script_ref": script_ref.model_dump(mode="json"),
-                "style_profile": style.model_dump(mode="json"),
-                "style_name": style.name,
-                "stack_profile_name": job.stack_profile or "baseline_external_disabled",
-                "report_artifacts": report.artifacts,
-                "report_timings": report.timings,
-                "word_timings": word_timings,
-                "assets": {
-                    k: v.model_dump(mode="json") if hasattr(v, "model_dump") else v
-                    for k, v in assets.items()
-                },
-                "owner_inserts": owner_inserts,
-                "media_meta": media_meta,
-                "stock_res": stock_res.model_dump(mode="json") if hasattr(stock_res, "model_dump") else None,
-                "synthetic_components": synthetic_components,
-                "brief": brief,
-                "approval1_bundle": approval1_bundle,
-                "t_all": t_all,
-            }
-            self._save_checkpoint(job.id, checkpoint_data)
-            job.state = "waiting_approval_1"
-            self.session.commit()
-            report.status = "waiting_approval"
-            report.approvals["approval1"] = apr1.id
-            report.errors.append(
-                f"Paused at Approval 1: timeline ready for human review. "
-                f"Run 'vp approve {job.id} approval1' then 'vp resume {job.id}'."
-            )
-            return report
-
-        rep8 = self._run_step8(
-            job=job,
-            report=report,
-            tenant_id=tenant_id,
-            timeline_ref=timeline_ref,
-            tl_hash=tl_hash,
-            fmt=fmt,
-            language=language,
-            style=style,
-            targets=targets,
-            total_duration=total_duration,
-            assets=assets,
-            owner_inserts=owner_inserts,
-            stock_res=stock_res,
-            brief=brief,
-            synthetic_components=synthetic_components,
-            profile_hashes=profile_hashes,
-            auto_approve=auto_approve,
-            approver=approver,
-            checkpoint_data=None,
-        )
-        if rep8.status == "waiting_approval":
-            return rep8
-
-        return self._run_step9_to_11(
-            job=job,
-            report=report,
-            tenant_id=tenant_id,
-            timeline_ref=timeline_ref,
-            fmt=fmt,
-            language=language,
-            style=style,
-            targets=targets,
-            total_duration=total_duration,
-            render_shorts=render_shorts,
-            publishing_blocked=rep8.qc.get("policy", {}).get("publishing_blocked", False),
-            script_ref=script_ref,
-            synthetic_components=synthetic_components,
-            word_timings=word_timings,
-            profile_hashes=profile_hashes,
-            t_all=t_all,
-            t4=rep8.timings.get("proxy_start_t4", time.monotonic()),
-        )
 
     def resume(
         self,
@@ -709,14 +771,9 @@ class OfflinePipeline:
             fmt=fmt,
             tenant_id=tenant_id,
         )
-        timeline_ref = _as_ref(data["timeline_ref"])
-        tl_hash = data["tl_hash"]
         profile_hashes = data["profile_hashes"]
-        total_duration = data["total_duration"]
         render_shorts = data["render_shorts"]
         script_ref = _as_ref(data["script_ref"])
-        synthetic_components = data.get("synthetic_components", [])
-        word_timings = data.get("word_timings", [])
         t_all = data.get("t_all", time.monotonic())
 
         report = PipelineReport(
@@ -724,7 +781,7 @@ class OfflinePipeline:
             status="delivered_dry_run",
             format=fmt,
             language=language,
-            timeline_hash=tl_hash,
+            timeline_hash=data.get("tl_hash", ""),
             artifacts=dict(data.get("report_artifacts", {})),
             timings=dict(data.get("report_timings", {})),
             qc=dict(data.get("report_qc", {})),
@@ -749,6 +806,29 @@ class OfflinePipeline:
             )
             report.approvals["approval1"] = apr1.id
 
+            rep_mid = self._run_step5_to_7(
+                job=job,
+                report=report,
+                tenant_id=tenant_id,
+                profile_hashes=profile_hashes,
+                script_ref=script_ref,
+                shots_ref=_as_ref(data["shots_ref"]),
+                language=language,
+                fmt=fmt,
+                style=style,
+                targets=targets,
+                brief=data.get("brief", {}),
+                owner_inserts=data.get("owner_inserts", []),
+                t1=data.get("t1", time.monotonic()),
+            )
+            timeline_ref = rep_mid["timeline_ref"]
+            tl_hash = rep_mid["tl_hash"]
+            total_duration = rep_mid["total_duration"]
+            assets = rep_mid["assets"]
+            stock_res = rep_mid["stock_res"]
+            synthetic_components = rep_mid["synthetic_components"]
+            word_timings = rep_mid["word_timings"]
+
             rep8 = self._run_step8(
                 job=job,
                 report=report,
@@ -760,9 +840,9 @@ class OfflinePipeline:
                 style=style,
                 targets=targets,
                 total_duration=total_duration,
-                assets=data.get("assets", {}),
+                assets=assets,
                 owner_inserts=data.get("owner_inserts", []),
-                stock_res=data.get("stock_res"),
+                stock_res=stock_res,
                 brief=data.get("brief", {}),
                 synthetic_components=synthetic_components,
                 profile_hashes=profile_hashes,
@@ -776,6 +856,12 @@ class OfflinePipeline:
             t4 = rep8.timings.get("proxy_start_t4", time.monotonic())
             publishing_blocked = rep8.qc.get("policy", {}).get("publishing_blocked", False)
         else:
+            timeline_ref = _as_ref(data["timeline_ref"])
+            tl_hash = data["tl_hash"]
+            total_duration = data["total_duration"]
+            synthetic_components = data.get("synthetic_components", [])
+            word_timings = data.get("word_timings", [])
+            
             apr2 = latest(self.session, job_id=job.id, kind="approval2")
             if not apr2 or apr2.decision != "approved":
                 report.status = "waiting_approval"
@@ -895,6 +981,7 @@ class OfflinePipeline:
                     f"width:{targets.proxy_width}",
                     f"height:{targets.proxy_height}",
                     f"min_duration:{max(1.0, total_duration - 1.0)}",
+                    f"max_duration:{total_duration + 1.0}",
                     "has_audio:true",
                     f"loudness_lufs:{targets.loudness_lufs}",
                     f"true_peak_dbtp:{targets.true_peak_dbtp}",
@@ -1124,6 +1211,7 @@ class OfflinePipeline:
                     timeline_ref=timeline_ref,
                     source_aspect="16:9",
                     target_aspect="9:16",
+                    style_profile=style.model_dump() if style else None,
                 ),
                 result_type=ReframingResult,
             )

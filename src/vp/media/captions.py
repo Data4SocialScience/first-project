@@ -31,6 +31,14 @@ def _font_name(font_asset: str | None) -> str:
 def build_ass(timeline: Timeline, font_dir: Path, font_asset: str | None, font_size_px: int) -> str:
     w, h = timeline.width, timeline.height
     margin_v = max(20, int(h * 0.08))
+    align = 2
+    if timeline.caption_clips:
+        first_clip = timeline.caption_clips[0]
+        if first_clip.font_size_px:
+            font_size_px = first_clip.font_size_px
+        if first_clip.position in ("center", "middle"):
+            align = 5
+            margin_v = 0
     styles: list[str] = []
     header = f"""[Script Info]
 ScriptType: v4.00+
@@ -45,7 +53,7 @@ Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,
     # PrimaryColour = highlighted word (yellow), SecondaryColour = sung text.
     style_line = (
         f"Style: Cap,{_font_name(font_asset)},{font_size_px},&H0000FFFF,&H00FFFFFF,&H00000000,&H80000000,"
-        f"0,0,0,0,100,100,0,0,1,2,1,2,60,60,{margin_v},1"
+        f"0,0,0,0,100,100,0,0,1,2,1,{align},60,60,{margin_v},1"
     )
     styles.append(style_line)
 

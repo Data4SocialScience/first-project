@@ -425,6 +425,7 @@ class ReframingRequest(BaseRequest):
     source_aspect: str = "16:9"
     target_aspect: str = "9:16"
     face_aware: bool = True  # propose vertical framing; flag scenes when it fails (§5.13)
+    style_profile: dict[str, Any] | None = None
 
 
 class ReframingResult(BaseResult):

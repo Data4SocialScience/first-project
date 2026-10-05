@@ -495,10 +495,24 @@ class FakeReframing:
                 if c.get("notes") and "reframe_flag" in c.get("notes"):
                     flagged_scenes.append(c["clip_id"])
         data["video_clips"] = video_clips
-        data["caption_clips"] = [
-            {**c, "font_size_px": max(64, int(c.get("font_size_px", 64)))}
-            for c in data["caption_clips"]
-        ]
+        style_profile = getattr(request, "style_profile", None) or {}
+        shorts_cap = style_profile.get("shorts_captions")
+        new_captions = []
+        for c in data["caption_clips"]:
+            nc = {**c}
+            if shorts_cap:
+                for k in ("font_size_px", "position", "safe_area_margin_pct", "style", "font"):
+                    if k in shorts_cap:
+                        if k == "style":
+                            nc["animation"] = shorts_cap["style"]
+                        elif k == "font":
+                            pass # font processing might be complex, maybe skip or map to font_asset_id
+                        else:
+                            nc[k] = shorts_cap[k]
+            else:
+                nc["font_size_px"] = max(64, int(c.get("font_size_px", 64)))
+            new_captions.append(nc)
+        data["caption_clips"] = new_captions
         derived = Timeline.model_validate(data)
         art = ctx.write_artifact(
             json.dumps(derived.model_dump(mode="json"), indent=2).encode("utf-8"),

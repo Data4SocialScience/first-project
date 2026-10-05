@@ -16,6 +16,13 @@ captions:
   position: lower_third
   max_chars_per_line: 24
   safe_area_margin_pct: 0.08
+shorts_captions:
+  style: word_highlight
+  font: bundled/NotoNastaliqUrdu-VF.ttf
+  font_size_px: 96
+  position: center
+  max_chars_per_line: 16
+  safe_area_margin_pct: 0.08
 transitions: [cut, j_cut, l_cut, zoom]
 zoom_policy: punch_in
 music:

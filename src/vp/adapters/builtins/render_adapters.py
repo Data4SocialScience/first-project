@@ -76,6 +76,11 @@ class FFmpegRenderer:
                 p.write_bytes(ctx.read_bytes(aid))
                 media_paths[aid] = p
             out = work / f"out_{request.preset}.mp4"
+            font_size_px = 54
+            font_asset = None
+            if timeline.caption_clips:
+                font_size_px = timeline.caption_clips[0].font_size_px
+                font_asset = timeline.caption_clips[0].font_asset_id
             plan = build_render_plan(
                 timeline,
                 media_paths,
@@ -83,8 +88,8 @@ class FFmpegRenderer:
                 preset=request.preset,
                 font_dir=ctx.extra.get("font_dir")
                 or (Path(__file__).resolve().parents[3] / "config" / "fonts"),
-                font_asset=None,
-                font_size_px=54,
+                font_asset=font_asset,
+                font_size_px=font_size_px,
             )
             try:
                 timeout_s = min(5400.0, max(600.0, float(timeline.duration_s) * 4.0))
@@ -241,6 +246,20 @@ class FFMpegTechnicalQC:
                     "duration_min",
                     probe.duration_s >= float(expect["min_duration"]),
                     f"{probe.duration_s:.2f}s",
+                )
+            if "max_duration" in expect:
+                check(
+                    "duration_max",
+                    probe.duration_s <= float(expect["max_duration"]),
+                    f"{probe.duration_s:.2f}s",
+                )
+            if "target_duration" in expect:
+                td = float(expect["target_duration"])
+                tol = float(expect.get("duration_tolerance", 1.5))
+                check(
+                    "duration_matches_plan",
+                    abs(probe.duration_s - td) <= tol,
+                    f"{probe.duration_s:.2f}s vs target {td:.2f}s (tol {tol:.2f}s)",
                 )
             if "has_audio" in expect:
                 check("has_audio", probe.has_audio == (expect["has_audio"] == "true"))

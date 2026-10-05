@@ -60,6 +60,7 @@ class StyleProfile(BaseModel):
     description: str = ""
     pacing: Pacing = Pacing()
     captions: CaptionStyle = CaptionStyle()
+    shorts_captions: CaptionStyle | None = None
     transitions: tuple[str, ...] = ("cut", "cross_dissolve", "j_cut", "l_cut")
     zoom_policy: str = "punch_in"  # punch_in|none|dynamic
     music: MusicPolicy = MusicPolicy()
