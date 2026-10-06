@@ -67,17 +67,35 @@ class FakeEditPlanner:
 
         scenes_in = shots.get("scenes", [])
         total_words = max(1, len(word_timings))
+        n_scenes = max(1, len(scenes_in))
+        total_duration = (
+            (word_timings[-1]["end_s"] + 1.0)
+            if word_timings
+            else float(params.get("total_duration_s", 20.0))
+        )
+        total_words = max(1, len(word_timings))
         words_per_scene = max(1, -(-total_words // max(1, len(scenes_in))))
+        min_s = float(pacing.get("min_shot_s", 1.0))
+        max_s = float(pacing.get("max_shot_s", 6.0))
+        overlap_d = 0.5
+        raw_duration = total_duration + (n_scenes - 1) * overlap_d
+        base_dur = round(raw_duration / n_scenes, 3)
 
         scenes = []
         gen_used = 0.0
+        cur_start = 0.0
         for i, scene in enumerate(scenes_in):
             span = word_timings[i * words_per_scene : (i + 1) * words_per_scene]
             start = span[0]["start_s"] if span else 0.0
             end = span[-1]["end_s"] if span else float(i + 1)
-            dur = max(
-                pacing.get("min_shot_s", 1.2), min(end - start, pacing.get("max_shot_s", 6.0))
-            )
+            span_dur = end - start
+            if n_scenes > 3:
+                if i == n_scenes - 1:
+                    dur = round(max(min_s, total_duration - cur_start), 3)
+                else:
+                    dur = max(min_s, min(base_dur, max_s))
+            else:
+                dur = max(min_s, min(span_dur, max_s))
             source = scene["visual_source"]
             gen_s = 0.0
             if source == "generated_video":
@@ -89,7 +107,7 @@ class FakeEditPlanner:
                     "script_segment_ids": scene["script_segment_ids"],
                     "continuity_group": scene.get("continuity_group", "cg_main"),
                     "target_duration_s": round(dur, 3),
-                    "timeline_start_s": round(start, 3),
+                    "timeline_start_s": round(cur_start, 3),
                     "source_policy": {
                         "primary": source,
                         "fallbacks": ["stock", "generated_image"],
@@ -98,6 +116,7 @@ class FakeEditPlanner:
                     "emphasis_points": [],
                 }
             )
+            cur_start += dur - overlap_d
 
         plan = {
             "scenes": scenes,
@@ -251,9 +270,11 @@ class EditPlanCompiler:
                 kind = dxf[(idx - 1) % len(dxf)]
                 start = prev_end - overlap_d  # overlap for xfade
                 alt = not alt
+            elif idx > 0:
+                start = prev_end
             total_dur = p.get("total_duration_s")
-            if idx == len(scenes) - 1 and total_dur and float(total_dur) > start + dur:
-                dur = float(total_dur) - start
+            if idx == len(scenes) - 1 and total_dur:
+                dur = max(0.2, float(total_dur) - start)
             src_dur = min(float(media_meta.get(aid, {}).get("duration_s", dur)) or dur, dur)
             common = dict(
                 clip_id=f"clip_{scene['scene_id']}",

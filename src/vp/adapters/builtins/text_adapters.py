@@ -13,6 +13,7 @@ context; contract tests may construct without one.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 from vp.adapters.context import AdapterRunContext
@@ -347,8 +348,21 @@ class FakeShotPlanner:
         script = json.loads(ctx.read_bytes(request.script_ref.artifact_id).decode("utf-8"))
         brief = json.loads(ctx.read_bytes(request.brief_ref.artifact_id).decode("utf-8"))
         sources = ["avatar", "stock", "generated_image"]
+        segments = script.get("segments", [])
+        target_s = float(brief.get("target_duration_s", 20.0))
+        target_shots = max(len(segments), max(1, int(math.ceil((target_s - 0.5) / 2.7))))
         scenes = []
-        for i, seg in enumerate(script.get("segments", [])):
+        for i in range(target_shots):
+            if i == 0 and segments:
+                seg = segments[0]
+            elif i == target_shots - 1 and len(segments) > 1:
+                seg = segments[-1]
+            elif len(segments) > 2:
+                seg = segments[1]
+            elif segments:
+                seg = segments[min(i, len(segments) - 1)]
+            else:
+                seg = {"segment_id": "seg_main"}
             scenes.append(
                 {
                     "scene_id": f"scene_{i + 1}",

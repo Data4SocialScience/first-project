@@ -411,6 +411,7 @@ class OfflinePipeline:
             stock_res=stock_res,
             brief=brief,
             synthetic_components=synthetic_components,
+            word_timings=word_timings,
             profile_hashes=profile_hashes,
             auto_approve=auto_approve,
             approver=approver,
@@ -845,6 +846,7 @@ class OfflinePipeline:
                 stock_res=stock_res,
                 brief=data.get("brief", {}),
                 synthetic_components=synthetic_components,
+                word_timings=word_timings,
                 profile_hashes=profile_hashes,
                 auto_approve=auto_approve,
                 approver=approver,
@@ -953,6 +955,7 @@ class OfflinePipeline:
         stock_res: Any,
         brief: dict[str, Any],
         synthetic_components: list[str],
+        word_timings: list[dict[str, Any]] = (),
         profile_hashes: dict[str, str],
         auto_approve: bool,
         approver: str,
@@ -1000,7 +1003,10 @@ class OfflinePipeline:
                 job_id=job.id,
                 subject_ref=timeline_ref,
                 checks=(),
-                params={"max_shot_s": style.pacing.max_shot_s},
+                params={
+                    "max_shot_s": style.pacing.max_shot_s,
+                    "min_reuse_distance_s": float(brief.get("min_reuse_distance_s", 0.0)),
+                },
             ),
             result_type=QCResult,
         )
@@ -1119,6 +1125,11 @@ class OfflinePipeline:
         else:
             if checkpoint_data is None:
                 checkpoint_data = self._load_checkpoint(job.id)
+            checkpoint_data["timeline_ref"] = timeline_ref.model_dump(mode="json")
+            checkpoint_data["tl_hash"] = tl_hash
+            checkpoint_data["total_duration"] = total_duration
+            checkpoint_data["synthetic_components"] = synthetic_components
+            checkpoint_data["word_timings"] = word_timings
             checkpoint_data["proxy_ref"] = proxy_ref.model_dump(mode="json")
             checkpoint_data["report_artifacts"] = report.artifacts
             checkpoint_data["report_timings"] = report.timings
