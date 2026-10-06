@@ -59,8 +59,10 @@ M6 delivery, rights, deletion, hardening.
 3. Execute real pipeline run with spend ledger tracking each reserve/commit.
 4. Verify rights clearance, QC passes, and playable delivery artifacts.
 
-## Blockers
+## Blockers & Deferred Items
 
 - Remotion spike leg: BLOCKED on Windows npm EPERM (ADR-0003) — does not
   block any milestone work.
 - M4.5: awaits owner budget approval (by design; zero paid calls until approved).
+- **R3-11 (Deferred)**: Move hard-coded provider rate-card prices in `src/vp/providers/http.py` to configuration per spec §2.4.
+- **R3-13 (Deferred)**: Address broadband click in stand-in mix near music fade-out; implement click/pop detection in audio/edit QC (spec §5.13).

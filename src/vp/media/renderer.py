@@ -110,16 +110,7 @@ def build_render_plan(
     p = RenderPreset.for_timeline(timeline, preset)
     W, H, fps = p.width, p.height, p.fps
 
-    inputs: list[str] = []
-    filters: list[str] = []
-    next_input = 0
-
-    def take_input(before: list[str], path: Path) -> tuple[str, str]:
-        nonlocal next_input
-        idx = next_input
-        inputs.extend([*before, "-i", str(path)])
-        next_input += 1
-        return f"[{idx}:v]", f"[{idx}:a]"
+    video_filters: list[str] = []
 
     # --- visuals ------------------------------------------------------------
     # Overlay order: earlier clips first; at equal starts the base track (V1)
@@ -164,26 +155,37 @@ def build_render_plan(
         groups[gid].append(clip.clip_id)
 
     clip_by_id = {c.clip_id: c for c in ordered}
+    clip_idx = 0
 
     def _visual_chain(clip: VideoClip | StillClip, *, shift: bool) -> tuple[str, str, str]:
         """Prepare one clip: returns (label, placement, pos). No setpts shift
         when the clip feeds an xfade chain (offsets handle timing)."""
+        nonlocal clip_idx
+        clip_idx += 1
         path = media_paths.get(clip.artifact.artifact_id)
         if path is None or not path.exists():
             raise RenderPlanError(f"missing local media for artifact {clip.artifact.artifact_id}")
         dur = clip.timeline_duration_s
         placement, _ = _placement_of(clip, timeline)
         fit = clip.crop_fit.mode
+        path_str = str(path).replace("\\", "/").replace(":", r"\:").replace("'", r"\'")
         if isinstance(clip, StillClip):
-            vlabel, _ = take_input(
-                ["-loop", "1", "-t", f"{dur:.6f}", "-framerate", f"{fps:g}"], path
-            )
+            chain = [
+                f"movie=filename='{path_str}':loop=0",
+                f"setpts=N/({fps:g}*TB)",
+                f"trim=duration={dur:.6f}",
+            ]
         else:
             src_dur = clip.source_out_s - clip.source_in_s
-            vlabel, _ = take_input(["-ss", f"{clip.source_in_s:.6f}", "-t", f"{src_dur:.6f}"], path)
-        chain = [f"fps={fps:g}"]
+            chain = [
+                f"movie=filename='{path_str}':seek_point={clip.source_in_s:.6f}",
+                f"trim=duration={src_dur:.6f}",
+            ]
         if shift:
             chain.append(f"setpts=PTS-STARTPTS+{clip.timeline_start_s:.6f}/TB")
+        else:
+            chain.append("setpts=PTS-STARTPTS")
+        chain.append(f"fps={fps:g}")
         chain.append("setsar=1")
         pos = "0:0"
         if placement == "pip":
@@ -199,8 +201,8 @@ def build_render_plan(
                     f"zoompan=z='min(1+0.2*on/{frames},1.2)':d=1:"
                     f"x='(iw-iw/zoom)*(0.2+0.6*on/{frames})':y='(ih-ih/zoom)*(0.2+0.6*on/{frames})':s={W}x{H}:fps={fps:g}",
                 ]
-        out = f"v{next_input}"  # unique per clip
-        filters.append(f"{vlabel}{','.join(chain)}[{out}]")
+        out = f"v{clip_idx}"
+        video_filters.append(f"{','.join(chain)}[{out}]")
         return out, placement, pos
 
     # Build elements: one per group (xfade chains) or single clip.
@@ -237,30 +239,30 @@ def build_render_plan(
                     f"pair by {d}s (see docs/EDITING.md)"
                 )
             out = f"xg{gid}_{j}"
-            filters.append(
+            video_filters.append(
                 f"[{prev_label}][{label}]xfade=transition={XF[kind]}:"
                 f"duration={d:.6f}:offset={offset:.6f}[{out}]"
             )
             prev_label = out
             acc = acc + member.timeline_duration_s - d
         start = members[0].timeline_start_s
-        filters.append(f"[{prev_label}]setpts=PTS-STARTPTS+{start:.6f}/TB[vg{gid}]")
+        video_filters.append(f"[{prev_label}]setpts=PTS-STARTPTS+{start:.6f}/TB[vg{gid}]")
         elements.append((f"vg{gid}", "full_frame", "0:0", start, start + acc))
 
     # Overlay cascade: first full-frame element is the base.
     base_idx = next((i for i, e in enumerate(elements) if e[1] == "full_frame"), None)
     if base_idx is None:
-        filters.append(f"color=c=gray:s={W}x{H}:r={fps:g}:d={timeline.duration_s:.6f}[vbase0]")
+        video_filters.append(f"color=c=gray:s={W}x{H}:r={fps:g}:d={timeline.duration_s:.6f}[vbase0]")
         prev = "vbase0"
     else:
-        filters.append(f"[{elements[base_idx][0]}]null[vbase0]")
+        video_filters.append(f"[{elements[base_idx][0]}]null[vbase0]")
         prev = "vbase0"
     for i, (label, _placement, pos, start, end) in enumerate(elements):
         if base_idx is not None and i == base_idx:
             continue
         enable = f"between(t,{start - 1e-6:.6f},{end:.6f})"
         out = f"vc{i}"
-        filters.append(f"[{prev}][{label}]overlay={pos}:enable='{enable}'[{out}]")
+        video_filters.append(f"[{prev}][{label}]overlay={pos}:enable='{enable}'[{out}]")
         prev = out
     vpre = prev
 
@@ -269,18 +271,24 @@ def build_render_plan(
         if font_dir is None:
             raise RenderPlanError("caption clips present but font_dir missing")
         ass_path = out_path.with_suffix(".ass")
+        ass_path.parent.mkdir(parents=True, exist_ok=True)
         ass_path.write_text(
             build_ass(timeline, font_dir, font_asset, font_size_px), encoding="utf-8"
         )
-        filters.append(
+        video_filters.append(
             f"[{vpre}]subtitles=filename='{ass_escape_path(ass_path)}':"
-            f"fontsdir='{ass_escape_path(font_dir)}'[vsub]"
+            f"fontsdir='{ass_escape_path(font_dir)}'[out0]"
         )
-        vfinal = "vsub"
     else:
-        vfinal = vpre
+        video_filters.append(f"[{vpre}]null[out0]")
+
+    filter_complex = ";\n".join(video_filters)
+    graph_path = out_path.with_suffix(".filter_graph.txt")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    graph_path.write_text(filter_complex, encoding="utf-8")
 
     # --- audio ----------------------------------------------------------------
+    inputs: list[str] = []
     audio_specs: list[tuple[str, AudioClip]] = []
     for aclip in timeline.audio_clips:
         path = media_paths.get(aclip.artifact.artifact_id)
@@ -288,19 +296,20 @@ def build_render_plan(
             raise RenderPlanError(
                 f"missing local media for audio artifact {aclip.artifact.artifact_id}"
             )
-        _, alabel = take_input(
-            [
-                "-ss",
-                f"{aclip.source_in_s:.6f}",
-                "-t",
-                f"{(aclip.source_out_s - aclip.source_in_s):.6f}",
-            ],
-            path,
-        )
-        audio_specs.append((alabel, aclip))
+        idx = len(audio_specs) + 1  # 0 is the lavfi video demuxer
+        inputs.extend([
+            "-ss",
+            f"{aclip.source_in_s:.6f}",
+            "-t",
+            f"{(aclip.source_out_s - aclip.source_in_s):.6f}",
+            "-i",
+            str(path),
+        ])
+        audio_specs.append((f"[{idx}:a]", aclip))
 
+    audio_filters: list[str] = []
     if not audio_specs:
-        filters.append(
+        audio_filters.append(
             f"anullsrc=channel_layout=stereo:sample_rate={timeline.audio_sample_rate}:"
             f"r={timeline.audio_sample_rate},"
             f"atrim=duration={timeline.duration_s:.6f}[aout]"
@@ -320,21 +329,26 @@ def build_render_plan(
                 chain.append(f"afade=t=out:st={st:.3f}:d={aclip.fade_out_s:.3f}")
             delay_ms = int(aclip.timeline_start_s * 1000)
             parts.append(f"{alabel}{','.join(chain)},adelay={delay_ms}:all=1[an{n}]")
-        filters.extend(parts)
+        audio_filters.extend(parts)
         mix_in = "".join(f"[an{n}]" for n in range(len(audio_specs)))
-        filters.append(
+        audio_filters.append(
             f"{mix_in}amix=inputs={len(audio_specs)}:duration=longest:normalize=0,"
             f"loudnorm=I={loudness_lufs:g}:TP={true_peak_dbtp:g}:LRA=11,"
             f"aresample={timeline.audio_sample_rate}[aout]"
         )
 
-    filter_complex = ";\n".join(filters)
     args = [
+        "-f",
+        "lavfi",
+        "-graph_file",
+        str(graph_path),
+        "-i",
+        "dummy",
         *inputs,
         "-filter_complex",
-        filter_complex,
+        ";\n".join(audio_filters),
         "-map",
-        f"[{vfinal}]",
+        "0:v",
         "-map",
         "[aout]",
         "-t",
@@ -360,7 +374,11 @@ def build_render_plan(
         str(out_path),
     ]
     return RenderPlan(
-        args=args, filter_complex=filter_complex, input_count=next_input, output=out_path, preset=p
+        args=args,
+        filter_complex=filter_complex,
+        input_count=len(ordered) + len(audio_specs),
+        output=out_path,
+        preset=p,
     )
 
 
