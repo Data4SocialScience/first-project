@@ -63,24 +63,28 @@ def _fit_filters(mode: str, w: int, h: int) -> list[str]:
         return [
             f"scale={w}:{h}:force_original_aspect_ratio=increase",
             f"crop={w}:{h}",
+            "format=yuv420p",
         ]
     if mode == "contain":
         return [
             f"scale={w}:{h}:force_original_aspect_ratio=decrease",
             f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black",
+            "format=yuv420p",
         ]
     if mode == "blur_fill":
         return [
             f"split[bg{w}][fg{w}]",
-            f"[bg{w}]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},gblur=sigma=24[bgb{w}]",
+            f"[bg{w}]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},gblur=sigma=24,format=yuv420p[bgb{w}]",
             f"[fg{w}]scale={w}:{h}:force_original_aspect_ratio=decrease[fgb{w}]",
             f"[bgb{w}][fgb{w}]overlay=(W-w)/2:(H-h)/2",
+            "format=yuv420p",
         ]
     if mode == "reframe":
         # M2: centre crop; subject/face-aware framing is M3 (flagged then).
         return [
             f"scale={w}:{h}:force_original_aspect_ratio=increase",
             f"crop={w}:{h}",
+            "format=yuv420p",
         ]
     raise RenderPlanError(f"unknown fit mode {mode!r}")
 
@@ -200,6 +204,7 @@ def build_render_plan(
                     f"scale={W * 2}:{H * 2}",
                     f"zoompan=z='min(1+0.2*on/{frames},1.2)':d=1:"
                     f"x='(iw-iw/zoom)*(0.2+0.6*on/{frames})':y='(ih-ih/zoom)*(0.2+0.6*on/{frames})':s={W}x{H}:fps={fps:g}",
+                    "format=yuv420p",
                 ]
         out = f"v{clip_idx}"
         video_filters.append(f"{','.join(chain)}[{out}]")
