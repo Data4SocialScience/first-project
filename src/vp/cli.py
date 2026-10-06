@@ -36,6 +36,20 @@ ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = ROOT / "config"
 
 
+def _cli_db_url(db_url: str | None = None) -> str:
+    if db_url:
+        return db_url
+    if "VP_DATABASE_URL" in os.environ:
+        return os.environ["VP_DATABASE_URL"]
+    cwd_demo_db = Path("artifacts") / "demo" / "demo.db"
+    if cwd_demo_db.exists():
+        return f"sqlite:///{cwd_demo_db.resolve()}"
+    root_demo_db = ROOT / "artifacts" / "demo" / "demo.db"
+    if root_demo_db.exists():
+        return f"sqlite:///{root_demo_db.resolve()}"
+    return database_url()
+
+
 @app.command("adapters")
 def adapters_list() -> None:
     """List registered adapters (entry-point discovery + diagnostics)."""
@@ -78,32 +92,41 @@ def profiles_list() -> None:
 
 @app.command("capabilities")
 def capabilities_list() -> None:
-    """List the versioned capability contracts (brief Â§5.4)."""
+    """List the versioned capability contracts (brief §5.4)."""
     for cap in Capability:
         typer.echo(cap.value)
 
 
 @db_app.command("upgrade")
-def db_upgrade() -> None:
+def db_upgrade(db_url: str | None = typer.Option(None, "--db-url", help="Database URL")) -> None:
     """Apply all pending migrations to VP_DATABASE_URL (default offline sqlite)."""
     from alembic import command
     from alembic.config import Config
 
+    target_url = _cli_db_url(db_url)
     cfg = Config(str(ROOT / "alembic.ini"))
-    cfg.set_main_option("sqlalchemy.url", database_url())
+    cfg.set_main_option("script_location", str(ROOT / "src" / "vp" / "db" / "migrations"))
+    cfg.set_main_option("prepend_sys_path", str(ROOT / "src"))
+    cfg.set_main_option("sqlalchemy.url", target_url)
     command.upgrade(cfg, "head")
-    typer.echo(f"upgraded: {database_url()}")
+    typer.echo(f"upgraded: {target_url}")
 
 
 @db_app.command("downgrade")
-def db_downgrade(rev: str = typer.Argument("-1")) -> None:
+def db_downgrade(
+    rev: str = typer.Argument("-1"),
+    db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
+) -> None:
     from alembic import command
     from alembic.config import Config
 
+    target_url = _cli_db_url(db_url)
     cfg = Config(str(ROOT / "alembic.ini"))
-    cfg.set_main_option("sqlalchemy.url", database_url())
+    cfg.set_main_option("script_location", str(ROOT / "src" / "vp" / "db" / "migrations"))
+    cfg.set_main_option("prepend_sys_path", str(ROOT / "src"))
+    cfg.set_main_option("sqlalchemy.url", target_url)
     command.downgrade(cfg, rev)
-    typer.echo(f"downgraded to {rev}: {database_url()}")
+    typer.echo(f"downgraded to {rev}: {target_url}")
 
 
 @app.command("engine-info")
@@ -127,7 +150,9 @@ app.add_typer(ix_app, name="interchange")
 
 @review_app.command("serve")
 def review_serve(
-    job_id: str = typer.Option(..., "--job-id"), port: int = typer.Option(8760, "--port")
+    job_id: str = typer.Option(..., "--job-id"),
+    port: int = typer.Option(8760, "--port"),
+    db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
 ) -> None:
     """Serve the local review UI for one job's latest timeline version."""
     import uvicorn
@@ -135,7 +160,7 @@ def review_serve(
     from vp.db.session import make_engine, session_scope
     from vp.review import create_app
 
-    engine = make_engine()
+    engine = make_engine(_cli_db_url(db_url))
     with session_scope(engine) as session:
         app_ui = create_app(session)
         uvicorn.run(app_ui, host="127.0.0.1", port=port, log_level="warning")
@@ -145,6 +170,7 @@ def review_serve(
 def ix_export(
     job_id: str = typer.Option(..., "--job-id"),
     out: str = typer.Option("artifacts/interchange", "--out"),
+    db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
 ) -> None:
     """Export the latest timeline version to OTIO + unsupported_features.json."""
     from pathlib import Path
@@ -156,7 +182,7 @@ def ix_export(
     from vp.domain.timeline import Timeline
     from vp.media.interchange import export_timeline
 
-    engine = make_engine()
+    engine = make_engine(_cli_db_url(db_url))
     with session_scope(engine) as session:
         row = (
             session.execute(
@@ -178,7 +204,9 @@ def ix_export(
 
 @ix_app.command("import")
 def ix_import(
-    job_id: str = typer.Option(..., "--job-id"), otio_file: str = typer.Option(..., "--otio")
+    job_id: str = typer.Option(..., "--job-id"),
+    otio_file: str = typer.Option(..., "--otio"),
+    db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
 ) -> None:
     """Merge supported OTIO edits into a new immutable timeline version."""
     from pathlib import Path
@@ -190,7 +218,7 @@ def ix_import(
     from vp.domain.timeline import Timeline
     from vp.media.interchange import import_timeline
 
-    engine = make_engine()
+    engine = make_engine(_cli_db_url(db_url))
     with session_scope(engine) as session:
         row = (
             session.execute(
@@ -223,28 +251,16 @@ def ix_import(
 
 
 @app.command("ops-summary")
-def ops_summary_cmd() -> None:
+def ops_summary_cmd(
+    db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
+) -> None:
     """Basic operational summary (jobs, stage counts, spend)."""
     from vp.db.session import make_engine, session_scope
     from vp.observability import ops_summary
 
-    engine = make_engine()
+    engine = make_engine(_cli_db_url(db_url))
     with session_scope(engine) as session:
         typer.echo(json.dumps(ops_summary(session), indent=2))
-
-
-def _cli_db_url(db_url: str | None) -> str:
-    if db_url:
-        return db_url
-    if "VP_DATABASE_URL" in os.environ:
-        return os.environ["VP_DATABASE_URL"]
-    cwd_demo_db = Path("artifacts") / "demo" / "demo.db"
-    if cwd_demo_db.exists():
-        return f"sqlite:///{cwd_demo_db.resolve()}"
-    root_demo_db = ROOT / "artifacts" / "demo" / "demo.db"
-    if root_demo_db.exists():
-        return f"sqlite:///{root_demo_db.resolve()}"
-    return database_url()
 
 
 @approvals_app.command("list")
@@ -478,11 +494,13 @@ def demo_offline_e2e(
     from vp.pipeline import OfflinePipeline, PipelinePaths
     from vp.profiles.style_profile import load_style_profile
 
-    work = Path("artifacts") / "demo"
+    work = ROOT / "artifacts" / "demo"
     work.mkdir(parents=True, exist_ok=True)
     db_path = work / "demo.db"
-    url = f"sqlite:///{db_path}"
+    url = f"sqlite:///{db_path.resolve()}"
     cfg = AlembicConfig(str(ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(ROOT / "src" / "vp" / "db" / "migrations"))
+    cfg.set_main_option("prepend_sys_path", str(ROOT / "src"))
     cfg.set_main_option("sqlalchemy.url", url)
     alembic_command.upgrade(cfg, "head")
 
@@ -770,6 +788,7 @@ def render_version(
     job_id: str = typer.Option(..., "--job", help="job id to render"),
     version: int | None = typer.Option(None, "--version", help="timeline version number (defaults to latest)"),
     preset: str = typer.Option("master", "--preset", help="master | proxy"),
+    db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
 ) -> None:
     """Render a specific timeline version for a job (brief §5.13, F18)."""
     from sqlalchemy import select
@@ -781,7 +800,7 @@ def render_version(
     from vp.db.session import make_engine, session_scope
     from vp.storage import ArtifactStore, FilesystemObjectStore
 
-    engine = make_engine(database_url())
+    engine = make_engine(_cli_db_url(db_url))
     with session_scope(engine) as session:
         q = select(TimelineVersionRow).where(TimelineVersionRow.job_id == job_id)
         if version is not None:
@@ -821,7 +840,9 @@ def render_version(
 
 
 @quarantine_app.command("list")
-def quarantine_list() -> None:
+def quarantine_list(
+    db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
+) -> None:
     """List quarantined jobs and artifacts (brief §5.17, OPERATIONS.md)."""
     from sqlalchemy import select
 
@@ -829,7 +850,7 @@ def quarantine_list() -> None:
     from vp.db.session import make_engine, session_scope
 
     try:
-        engine = make_engine()
+        engine = make_engine(_cli_db_url(db_url))
         with session_scope(engine) as session:
             runs = session.execute(
                 select(StageRun).where(StageRun.status.in_(["quarantined", "poisoned"]))
