@@ -217,10 +217,12 @@ class EditPlanCompiler:
             Track(track_id="A1", kind=TrackKind.AUDIO, name="narration"),
             Track(track_id="A2", kind=TrackKind.MUSIC, name="music"),
             Track(track_id="A3", kind=TrackKind.SFX, name="sfx"),
+            Track(track_id="A4", kind=TrackKind.AUDIO, name="owner_audio"),
             Track(track_id="C1", kind=TrackKind.CAPTION, name="captions"),
         )
 
         video_clips: list[VideoClip | StillClip] = []
+        audio_clips: list[AudioClip] = []
         pinned: list[PinnedInsert] = []
         transitions: list[Transition] = []
 
@@ -349,6 +351,20 @@ class EditPlanCompiler:
                         is_pinned_insert=True,
                         insert_id=insert_id,
                     )
+                    if treatment.audio != "mute" and meta.get("has_audio") is not False:
+                        gain = 0.0 if treatment.audio in ("use_own", "clip_audio") else -12.0
+                        audio_clips.append(
+                            AudioClip(
+                                clip_id=f"aud_ins_{insert_id}",
+                                track_id="A4",
+                                artifact=_as_ref(media),
+                                source_in_s=trim_in,
+                                source_out_s=trim_out,
+                                timeline_start_s=start + n * dur,
+                                kind="audio",
+                                gain_db=gain,
+                            )
+                        )
                 video_clips.append(insert_clip)
                 pinned.append(
                     PinnedInsert(
@@ -363,7 +379,6 @@ class EditPlanCompiler:
         if conflicts:
             raise ValueError("; ".join(conflicts))
 
-        audio_clips: list[AudioClip] = []
         narration = assets.get("narration")
         if narration:
             audio_clips.append(
