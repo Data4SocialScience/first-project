@@ -419,13 +419,21 @@ def resume_job(
             report = pipeline.resume(job_id, auto_approve=auto_approve, approver=by)
             typer.echo(report.to_json())
             if report.status == "waiting_approval":
+                from vp.db.models import Job
+                job = session.get(Job, job_id)
+                gate = (
+                    "approval1"
+                    if (job and job.state in ("waiting_approval", "waiting_approval_1"))
+                    or any("approval1" in err for err in report.errors)
+                    else "approval2"
+                )
                 typer.echo("\n" + "=" * 60)
                 typer.echo("PIPELINE PAUSED: PENDING HUMAN APPROVAL")
                 typer.echo("=" * 60)
                 typer.echo(f"Job ID: {report.job_id}")
                 typer.echo("To review and approve downstream gates, run:")
                 typer.echo(f"  vp approvals list --job-id {report.job_id}")
-                typer.echo(f"  vp approve {report.job_id} approval2 --by <your-name>")
+                typer.echo(f"  vp approve {report.job_id} {gate} --by <your-name>")
                 typer.echo(f"  vp resume {report.job_id}")
                 typer.echo("=" * 60)
     finally:

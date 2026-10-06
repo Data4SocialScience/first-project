@@ -219,7 +219,7 @@ class InsertTreatment(BaseModel):
     photo_animation: Literal["none", "pan", "zoom", "pan_zoom"] = "pan_zoom"
     hold_s: float | None = None  # photo hold duration
     fit: Literal["crop", "blur_fill", "reframe"] = "crop"
-    audio: Literal["mute", "duck", "use_own"] = "duck"
+    audio: Literal["mute", "duck", "use_own", "clip_audio", "duck_under_narration"] = "duck"
 
 
 class PinnedInsert(BaseModel):
