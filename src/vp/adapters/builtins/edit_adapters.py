@@ -249,6 +249,9 @@ class EditPlanCompiler:
                 kind = dxf[(idx - 1) % len(dxf)]
                 start = prev_end - overlap_d  # overlap for xfade
                 alt = not alt
+            total_dur = p.get("total_duration_s")
+            if idx == len(scenes) - 1 and total_dur and float(total_dur) > start + dur:
+                dur = float(total_dur) - start
             src_dur = min(float(media_meta.get(aid, {}).get("duration_s", dur)) or dur, dur)
             common = dict(
                 clip_id=f"clip_{scene['scene_id']}",

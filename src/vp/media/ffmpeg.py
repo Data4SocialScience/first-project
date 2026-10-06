@@ -74,6 +74,8 @@ class ProbeResult:
     has_audio: bool
     codec_video: str | None
     codec_audio: str | None
+    video_duration_s: float | None = None
+    audio_duration_s: float | None = None
 
 
 def ffprobe(path: Path | str) -> ProbeResult:
@@ -112,6 +114,8 @@ def ffprobe(path: Path | str) -> ProbeResult:
             fps = float(num) / float(den or 1)
         except (ValueError, ZeroDivisionError):
             fps = None
+    v_dur = float(v.get("duration", 0.0)) if v and v.get("duration") else None
+    a_dur = float(a.get("duration", 0.0)) if a and a.get("duration") else None
     return ProbeResult(
         duration_s=float(fmt.get("duration", 0.0) or 0.0),
         width=v.get("width") if v else None,
@@ -121,4 +125,6 @@ def ffprobe(path: Path | str) -> ProbeResult:
         has_audio=a is not None,
         codec_video=v.get("codec_name") if v else None,
         codec_audio=a.get("codec_name") if a else None,
+        video_duration_s=v_dur,
+        audio_duration_s=a_dur,
     )

@@ -264,7 +264,8 @@ def build_render_plan(
         out = f"vc{i}"
         video_filters.append(f"[{prev}][{label}]overlay={pos}:enable='{enable}'[{out}]")
         prev = out
-    vpre = prev
+    video_filters.append(f"[{prev}]tpad=stop_mode=clone:stop=-1[vpad]")
+    vpre = "vpad"
 
     # --- captions -------------------------------------------------------------
     if timeline.caption_clips:

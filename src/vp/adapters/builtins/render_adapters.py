@@ -263,6 +263,17 @@ class FFMpegTechnicalQC:
                 )
             if "has_audio" in expect:
                 check("has_audio", probe.has_audio == (expect["has_audio"] == "true"))
+            if "stream_duration_match" in request.checks or "stream_duration_match" in expect:
+                tol = float(expect.get("stream_duration_tolerance", expect.get("duration_tolerance", 0.5)))
+                if probe.video_duration_s is not None and probe.audio_duration_s is not None:
+                    diff = abs(probe.video_duration_s - probe.audio_duration_s)
+                    check(
+                        "stream_duration_match",
+                        diff <= tol,
+                        f"video {probe.video_duration_s:.2f}s vs audio {probe.audio_duration_s:.2f}s (diff {diff:.2f}s, tol {tol:.2f}s)",
+                    )
+                else:
+                    check("stream_duration_match", True, "stream duration metadata missing")
 
             # stream-level scans: black, frozen, silence, loudness (real metrics)
             scan = run_ffmpeg(
@@ -533,6 +544,8 @@ class EditQCChecker:
             for (_, prev_end), (nxt_start, _) in pairwise(merged)
             if nxt_start - prev_end > 0.05
         ]
+        if merged and merged[-1][1] < timeline.duration_s - 0.05:
+            gaps.append((merged[-1][1], timeline.duration_s))
         check("no_base_gaps", not gaps, str(gaps[:3]))
 
         # Flash frame detection (§5.12): video clips must exceed 0.1s minimum duration
