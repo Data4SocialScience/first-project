@@ -686,19 +686,11 @@ def test_f14_edit_qc_verifies_anchors_treatments_and_caption_safe_margins():
             registry.register(EditQCChecker.manifest(), EditQCChecker)
             runner = StageRunner(registry, store)
 
-            # Load the timeline from artifacts/demo/demo.db if present, else fallback to golden_timeline
-            demo_db = ROOT / "artifacts" / "demo" / "demo.db"
-            if demo_db.exists():
-                con = sqlite3.connect(str(demo_db))
-                row = con.execute("select content_json from timeline_versions").fetchone()
-                con.close()
-                assert row is not None, "artifacts/demo/demo.db has no timeline"
-                tl = json.loads(row[0])
-            else:
-                from test_golden_edit import golden_timeline
+            # Build fixed timeline with pinned inserts and anchor
+            from test_golden_edit import golden_timeline
 
-                tl = golden_timeline().model_dump(mode="json")
-                tl["pinned_inserts"][0]["anchor"] = {"kind": "timecode", "t_s": 1.0}
+            tl = golden_timeline().model_dump(mode="json")
+            tl["pinned_inserts"][0]["anchor"] = {"kind": "timecode", "t_s": 1.0}
 
             # Mutate: move insert 7s away, set treatment to split_screen, set caption margin to 0
             ins = tl["pinned_inserts"][0]

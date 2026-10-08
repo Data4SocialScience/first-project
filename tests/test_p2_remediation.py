@@ -253,7 +253,15 @@ def test_f16_avatar_benchmark_narration_audio_and_status(tmp_path: Path) -> None
     reg.register(MockFailingAvatar.manifest(), MockFailingAvatar)
 
     store = FilesystemObjectStore(tmp_path / "objs")
-    res = run_benchmark(reg, store, adapter_ids=["failing_avatar"], take_durations=[1], aspect_ratios=["16:9"], db_path=tmp_path / "b.db")
+    res = run_benchmark(
+        reg,
+        store,
+        adapter_ids=["failing_avatar"],
+        take_durations=[1],
+        aspect_ratios=["16:9"],
+        output_dir=tmp_path / "avatar_bench",
+        db_path=tmp_path / "b.db",
+    )
 
     take = res["takes"][0]
     assert take["status"] == "FAIL", f"Benchmark hardcoded status PASS on failure: {take}"

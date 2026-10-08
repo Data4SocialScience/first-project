@@ -5,10 +5,13 @@ from pathlib import Path
 def test_gate1_before_paid_production(tmp_path):
     env = os.environ.copy()
     env["VP_TENANT_ID"] = "tenant_test"
+    db_file = tmp_path / "test.db"
+    env["VP_DATABASE_URL"] = f"sqlite:///{db_file.as_posix()}"
+    work_dir = tmp_path / "work"
     
     # Run the CLI up to approval 1
     res = subprocess.run(
-        ["uv", "run", "vp", "demo", "offline-e2e", "--wait-approvals", "--duration", "10"],
+        ["uv", "run", "vp", "demo", "offline-e2e", "--wait-approvals", "--duration", "10", "--work-dir", str(work_dir)],
         cwd="c:/Users/L14/Documents/content-engine-full-pipeline/video_pipeline",
         env=env,
         capture_output=True,
@@ -37,7 +40,7 @@ def test_gate1_before_paid_production(tmp_path):
         check=True
     )
     res_resume = subprocess.run(
-        ["uv", "run", "vp", "resume", job_id],
+        ["uv", "run", "vp", "resume", job_id, "--work-dir", str(work_dir)],
         cwd="c:/Users/L14/Documents/content-engine-full-pipeline/video_pipeline",
         env=env,
         capture_output=True,

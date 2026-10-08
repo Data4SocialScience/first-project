@@ -486,6 +486,10 @@ def demo_offline_e2e(
     style: str = typer.Option("fast_explainer", "--style"),
     auto_approve: bool = typer.Option(False, "--auto-approve/--wait-approvals"),
     render_shorts_variant: bool = typer.Option(True, "--shorts/--no-shorts"),
+    work_dir: Path | None = typer.Option(  # noqa: B008
+        None, "--work-dir", help="Directory where artifacts and objects live"
+    ),
+    db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
 ) -> None:
     """Run the complete offline workflow and produce playable proxy + master."""
     from pathlib import Path
@@ -502,10 +506,22 @@ def demo_offline_e2e(
     from vp.pipeline import OfflinePipeline, PipelinePaths
     from vp.profiles.style_profile import load_style_profile
 
-    work = ROOT / "artifacts" / "demo"
+    if db_url or "VP_DATABASE_URL" in os.environ:
+        url = _cli_db_url(db_url)
+        if work_dir is not None:
+            work = work_dir
+        elif url.startswith("sqlite:///"):
+            work = Path(url.replace("sqlite:///", "")).parent
+        else:
+            work = ROOT / "artifacts" / "demo"
+    else:
+        if work_dir is not None:
+            work = work_dir
+        else:
+            work = ROOT / "artifacts" / "demo"
+        db_path = work / "demo.db"
+        url = f"sqlite:///{db_path.resolve()}"
     work.mkdir(parents=True, exist_ok=True)
-    db_path = work / "demo.db"
-    url = f"sqlite:///{db_path.resolve()}"
     cfg = AlembicConfig(str(ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(ROOT / "src" / "vp" / "db" / "migrations"))
     cfg.set_main_option("prepend_sys_path", str(ROOT / "src"))

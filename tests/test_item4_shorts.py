@@ -1,3 +1,4 @@
+import os
 import subprocess
 import json
 from pathlib import Path
@@ -7,9 +8,14 @@ from vp.db.session import make_engine, session_scope
 from vp.db.models import Job, ArtifactRow, StageRun
 
 def test_shorts_captions_layout(tmp_path):
+    work_dir = tmp_path / "work"
+    db_path = work_dir / "demo.db"
+    env = os.environ.copy()
+    env["VP_DATABASE_URL"] = f"sqlite:///{db_path.as_posix()}"
     res = subprocess.run(
-        ["uv", "run", "vp", "demo", "offline-e2e", "--auto-approve", "--duration", "10"],
+        ["uv", "run", "vp", "demo", "offline-e2e", "--auto-approve", "--duration", "10", "--work-dir", str(work_dir)],
         cwd="c:/Users/L14/Documents/content-engine-full-pipeline/video_pipeline",
+        env=env,
         capture_output=True,
         text=True,
         encoding="utf-8"
@@ -21,8 +27,7 @@ def test_shorts_captions_layout(tmp_path):
     assert m, "Job ID not found in output"
     job_id = m.group(1)
     
-    db_path = Path("c:/Users/L14/Documents/content-engine-full-pipeline/video_pipeline/artifacts/demo/demo.db")
-    engine = make_engine(f"sqlite:///{db_path}")
+    engine = make_engine(f"sqlite:///{db_path.as_posix()}")
     
     with session_scope(engine) as session:
         # Find the vertical timeline artifact
@@ -37,7 +42,7 @@ def test_shorts_captions_layout(tmp_path):
         ).scalar_one()
         
         # Read file from objects dir
-        obj_path = Path("c:/Users/L14/Documents/content-engine-full-pipeline/video_pipeline/artifacts/demo/objects") / art.object_key
+        obj_path = work_dir / "objects" / art.object_key
         timeline = json.loads(obj_path.read_bytes().decode("utf-8"))
         
         # Verify caption clips have font_size_px = 96 and position = center (from shorts_captions in fast_explainer)

@@ -28,6 +28,94 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 
 
+import sys
+from typing import Any
+
+_ARTIFACTS_DIR = (ROOT / "artifacts").resolve()
+_GUARD_ACTIVE = True
+
+
+def _audit_hook(event: str, args: tuple[Any, ...]) -> None:
+    if not _GUARD_ACTIVE:
+        return
+    if event in (
+        "open",
+        "os.mkdir",
+        "os.remove",
+        "os.rmdir",
+        "os.rename",
+        "os.scandir",
+        "os.listdir",
+        "sqlite3.connect",
+    ):
+        if not args:
+            return
+        target = args[0]
+        if isinstance(target, (str, bytes, Path)):
+            s = target.decode("utf-8", "replace") if isinstance(target, bytes) else str(target)
+            if s.startswith("file:"):
+                s = s[5:].split("?")[0]
+            try:
+                p = Path(s).resolve()
+            except Exception:
+                return
+            if p == _ARTIFACTS_DIR or _ARTIFACTS_DIR in p.parents:
+                raise RuntimeError(
+                    f"Test isolation violation: test performed '{event}' on repository artifacts directory: {p}"
+                )
+
+
+sys.addaudithook(_audit_hook)
+
+
+@pytest.fixture(autouse=True)
+def guard_repo_artifacts(request: pytest.FixtureRequest):
+    """Guard against tests reading or writing to the repository's artifacts directory."""
+    global _GUARD_ACTIVE
+    artifacts_dir = _ARTIFACTS_DIR
+    _GUARD_ACTIVE = False
+    try:
+        before_exists = artifacts_dir.exists()
+        before_files: dict[Path, float] = {}
+        if before_exists:
+            for p in artifacts_dir.rglob("*"):
+                if p.is_file():
+                    try:
+                        before_files[p] = p.stat().st_mtime
+                    except OSError:
+                        pass
+    finally:
+        _GUARD_ACTIVE = True
+
+    yield
+
+    _GUARD_ACTIVE = False
+    try:
+        after_exists = artifacts_dir.exists()
+        if not before_exists and after_exists:
+            pytest.fail(
+                f"Test isolation violation: test '{request.node.name}' created repository artifacts directory: {artifacts_dir}"
+            )
+        if after_exists:
+            after_files: dict[Path, float] = {}
+            for p in artifacts_dir.rglob("*"):
+                if p.is_file():
+                    try:
+                        after_files[p] = p.stat().st_mtime
+                    except OSError:
+                        pass
+            new_or_modified = [
+                p for p, mtime in after_files.items()
+                if p not in before_files or mtime != before_files[p]
+            ]
+            if new_or_modified:
+                pytest.fail(
+                    f"Test isolation violation: test '{request.node.name}' modified repository artifacts: {new_or_modified}"
+                )
+    finally:
+        _GUARD_ACTIVE = True
+
+
 @pytest.fixture(autouse=True)
 def clean_ledger_registry():
     from vp.ledger.service import LedgerService

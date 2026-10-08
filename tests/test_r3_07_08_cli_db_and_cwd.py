@@ -32,10 +32,11 @@ def test_r3_08_alembic_upgrade_from_outside_repo_root(tmp_path: Path):
 
 def test_r3_07_interchange_and_ops_resolve_demo_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """R3-07: CLI commands (interchange, ops-summary, review) must resolve the same database as demo."""
-    # Ensure VP_DATABASE_URL is not set so commands rely on default resolution
     monkeypatch.delenv("VP_DATABASE_URL", raising=False)
+    monkeypatch.setattr("vp.cli.ROOT", tmp_path)
+    monkeypatch.chdir(tmp_path)
 
-    demo_dir = ROOT / "artifacts" / "demo"
+    demo_dir = tmp_path / "artifacts" / "demo"
     demo_dir.mkdir(parents=True, exist_ok=True)
     demo_db = demo_dir / "demo.db"
     demo_url = f"sqlite:///{demo_db.resolve()}"

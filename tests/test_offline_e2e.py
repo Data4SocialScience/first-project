@@ -302,7 +302,7 @@ def test_stage_cache_hit_reuses_artifact(tmp_path: Path, registry: AdapterRegist
         assert _run3.status == "succeeded"  # content change invalidated the cache
 
 
-def test_render_plan_is_pure_and_deterministic() -> None:
+def test_render_plan_is_pure_and_deterministic(tmp_path: Path) -> None:
     from vp.contracts.base import ArtifactRef
     from vp.domain.timeline import (
         AudioClip,
@@ -387,14 +387,14 @@ def test_render_plan_is_pure_and_deterministic() -> None:
         "art_s": media_dir / "s.png",
         "art_a": media_dir / "a.wav",
     }
-    p1 = build_render_plan(tl(), media, Path("o.mp4"), preset="master")
-    p2 = build_render_plan(tl(), media, Path("o.mp4"), preset="master")
+    p1 = build_render_plan(tl(), media, tmp_path / "o.mp4", preset="master")
+    p2 = build_render_plan(tl(), media, tmp_path / "o.mp4", preset="master")
     assert p1.filter_complex == p2.filter_complex
     assert p1.preset == RenderPreset.for_timeline(tl(), "master")
     assert p1.preset.width == 1920 and p1.preset.crf == 20
     assert "-pix_fmt" in p1.args and "yuv420p" in p1.args
     # proxy preset derives 960x540 from a 16:9 timeline
-    p3 = build_render_plan(tl(), media, Path("o.mp4"), preset="proxy")
+    p3 = build_render_plan(tl(), media, tmp_path / "o.mp4", preset="proxy")
     assert p3.preset.width == 960 and p3.preset.crf == 28
 
 

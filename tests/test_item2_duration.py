@@ -4,6 +4,9 @@ import subprocess
 def test_duration_enforced(tmp_path):
     env = os.environ.copy()
     env["VP_TENANT_ID"] = "tenant_test"
+    db_file = tmp_path / "test.db"
+    env["VP_DATABASE_URL"] = f"sqlite:///{db_file.as_posix()}"
+    work_dir = tmp_path / "work"
     
     # Run the pipeline with a very short duration that doesn't match the word timings
     # The word timings fixture usually runs about 5.6s
@@ -14,7 +17,7 @@ def test_duration_enforced(tmp_path):
     # Let's pass --duration 20 and see if it fails QC if the timeline builder doesn't pad it to 20.
     
     res = subprocess.run(
-        ["uv", "run", "vp", "demo", "offline-e2e", "--auto-approve", "--duration", "20"],
+        ["uv", "run", "vp", "demo", "offline-e2e", "--auto-approve", "--duration", "20", "--work-dir", str(work_dir)],
         cwd="c:/Users/L14/Documents/content-engine-full-pipeline/video_pipeline",
         env=env,
         capture_output=True,
