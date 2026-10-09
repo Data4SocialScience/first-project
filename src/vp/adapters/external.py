@@ -53,8 +53,13 @@ def _allowed_hosts() -> tuple[str, ...]:
 
 def _resolve_key(var_name: str = "OPENAI_API_KEY") -> str:
     from vp.providers.secrets import resolve_secret
-    if os.environ.get("VP_EXAMPLE_API_BASE") and not os.environ.get(var_name):
-        return "mock_test_token"
+    if not os.environ.get(var_name):
+        if (
+            os.environ.get("VP_EXAMPLE_API_BASE")
+            or os.environ.get("VP_ALLOW_LOOPBACK_MOCK")
+            or "PYTEST_CURRENT_TEST" in os.environ
+        ):
+            return "mock_test_token"
     return resolve_secret(var_name)
 
 

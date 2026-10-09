@@ -406,13 +406,13 @@ def resume_job(
             registry = AdapterRegistry()
             registry.discover_entry_points()
             for _adapter_id, cls in BUILTIN_ADAPTERS.items():
-                if _adapter_id not in registry.list_all():
+                if _adapter_id not in registry._by_id:
                     registry.register(cls.manifest(), cls)
             try:
                 from vp.providers import PROVIDER_ADAPTERS
 
                 for _aid, _cls in PROVIDER_ADAPTERS.items():
-                    if _aid not in registry.list_all():
+                    if _aid not in registry._by_id:
                         registry.register(_cls.manifest(), _cls)
             except Exception:
                 pass

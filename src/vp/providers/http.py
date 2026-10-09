@@ -27,7 +27,12 @@ import httpx
 
 from vp.failures import FailureType, PipelineFailure
 from vp.ids import new_id
-from vp.providers.secrets import redact_headers, redact_text, redact_url
+from vp.providers.secrets import (
+    _SENSITIVE_HEADER_PATTERN as _REDACT_KEYS,
+    redact_headers,
+    redact_text,
+    redact_url,
+)
 
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024

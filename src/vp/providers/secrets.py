@@ -32,7 +32,7 @@ _SENSITIVE_PARAM_PATTERN = re.compile(
     r"(?i)^(key|api[-_]?key|token|secret|auth|authorization|access[-_]?token)$"
 )
 _SENSITIVE_HEADER_PATTERN = re.compile(
-    r"(?i).*(authorization|api[-_]?key|token|secret|xi-api-key).*"
+    r"(?i).*(authorization|api[-_]?key|token|secret|xi-api-key|x-goog-api-key).*"
 )
 
 
