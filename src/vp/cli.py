@@ -403,9 +403,17 @@ def resume_job(
         with session_scope(engine) as session:
             registry = AdapterRegistry()
             registry.discover_entry_points()
-            if not registry.list_all():
-                for _adapter_id, cls in BUILTIN_ADAPTERS.items():
+            for _adapter_id, cls in BUILTIN_ADAPTERS.items():
+                if _adapter_id not in registry.list_all():
                     registry.register(cls.manifest(), cls)
+            try:
+                from vp.providers import PROVIDER_ADAPTERS
+
+                for _aid, _cls in PROVIDER_ADAPTERS.items():
+                    if _aid not in registry.list_all():
+                        registry.register(_cls.manifest(), _cls)
+            except Exception:
+                pass
 
             store_dir = work / "objects"
             store = FilesystemObjectStore(store_dir)

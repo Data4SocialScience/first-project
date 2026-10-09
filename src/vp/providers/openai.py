@@ -83,6 +83,12 @@ def _call_openai_chat(
         provider_id=provider_name,
     )
 
+    if call.status == 429:
+        raise PipelineFailure(
+            FailureType.RATE_LIMITED,
+            f"{provider_name} rate limit exceeded (HTTP 429)",
+            {"provider": provider_name, "status": 429},
+        )
     if call.status >= 500:
         raise PipelineFailure(
             FailureType.RETRYABLE,

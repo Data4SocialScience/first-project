@@ -167,6 +167,12 @@ class PixabayStock:
                 download_url = _append_download_param(raw_dl_url)
                 _check_rate_limit()
                 dl_call = client.request("GET", download_url, estimated_minor=0, provider_id="pixabay")
+                if dl_call.status == 429:
+                    raise PipelineFailure(
+                        FailureType.RATE_LIMITED,
+                        "Pixabay rate limit exceeded during video download (HTTP 429)",
+                        {"provider": "pixabay", "status": 429},
+                    )
                 if dl_call.status != 200 or not dl_call.body:
                     continue
 

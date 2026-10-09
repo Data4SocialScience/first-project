@@ -717,6 +717,12 @@ class ProviderHTTPClient:
         self, method: str, url: str, **kwargs: Any
     ) -> tuple[dict[str, Any], ProviderCall]:
         call = self.request(method, url, **kwargs)
+        if call.status == 429:
+            raise PipelineFailure(
+                FailureType.RATE_LIMITED,
+                "provider rate limit exceeded (HTTP 429)",
+                {"url": redact_url(url), "provider_request_id": call.provider_request_id},
+            )
         if call.status >= 400:
             raise PipelineFailure(
                 FailureType.RETRYABLE if call.status >= 500 else FailureType.FATAL,

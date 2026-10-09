@@ -260,6 +260,12 @@ class OllamaCloudResearch(OllamaCloudBase):
                     idempotency_key=f"ollama_fetch:{sha256_hex(url.encode('utf-8'))[:24]}",
                     estimated_minor=0,
                 )
+                if fetch_call.status == 429:
+                    raise PipelineFailure(
+                        FailureType.RATE_LIMITED,
+                        "Ollama Cloud rate limit exceeded during web fetch (HTTP 429)",
+                        {"provider": "ollama_cloud", "status": 429, "url": url},
+                    )
                 if fetch_call.status != 200:
                     continue
                 fetch_data = fetch_call.json()
