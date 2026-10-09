@@ -646,11 +646,20 @@ class ProviderHTTPClient:
                         )
                     location = resp.headers.get("location", "")
                     target = httpx.URL(url).join(location)
-                    if (target.host or "").lower() != (httpx.URL(url).host or "").lower():
+                    target_host = (target.host or "").lower()
+                    if target.scheme != "https" and not (
+                        target_host in ("127.0.0.1", "localhost") and allow_loopback_mock()
+                    ):
                         raise PipelineFailure(
                             FailureType.POLICY_BLOCKED,
-                            f"cross-host redirect to {target.host!r} refused",
-                            {"url": redact_url(url)},
+                            "redirects must use https",
+                            {"url": redact_url(url), "target": redact_url(str(target))},
+                        )
+                    if target_host not in self.allowed_hosts:
+                        raise PipelineFailure(
+                            FailureType.POLICY_BLOCKED,
+                            f"redirect to non-allowlisted host {target.host!r} refused",
+                            {"url": redact_url(url), "target": redact_url(str(target))},
                         )
                     resp = client.request(method, str(target), content=body, headers=outbound_headers)
             except httpx.HTTPError as exc:

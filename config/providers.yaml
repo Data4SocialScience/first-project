@@ -1,0 +1,41 @@
+# Versioned provider hosts and endpoints configuration (§4, NF05, Task 5 Requirement 2).
+# All provider URLs must use HTTPS. Redirects are followed only to allowlisted hosts.
+schema_version: "1"
+
+providers:
+  openai:
+    base_url: "https://api.openai.com/v1"
+    secret_env: "OPENAI_API_KEY"
+    allowed_hosts:
+      - "api.openai.com"
+    documentation: "https://platform.openai.com/docs/api-reference"
+
+  huggingface:
+    base_url: "https://router.huggingface.co/openai/v1"
+    secret_env: "HF_TOKEN"
+    allowed_hosts:
+      - "router.huggingface.co"
+      - "api-inference.huggingface.co"
+    documentation: "https://huggingface.co/docs/inference-endpoints/guides/openai_compatibility"
+
+  ollama_cloud:
+    base_url: "https://ollama.com"
+    secret_env: "OLLAMA_API_KEY"
+    allowed_hosts:
+      - "ollama.com"
+    documentation: "https://ollama.com/api/chat"
+
+  elevenlabs:
+    base_url: "https://api.elevenlabs.io/v1"
+    secret_env: "ELEVENLABS_API_KEY"
+    allowed_hosts:
+      - "api.elevenlabs.io"
+    documentation: "https://elevenlabs.io/docs/api-reference"
+
+  pixabay:
+    base_url: "https://pixabay.com/api"
+    secret_env: "PIXABAY_API_KEY"
+    allowed_hosts:
+      - "pixabay.com"
+      - "cdn.pixabay.com"
+    documentation: "https://pixabay.com/api/docs/"
