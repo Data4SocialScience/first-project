@@ -191,12 +191,15 @@ def extract_actual_usage_cost(
     ledger_entry: Any,
 ) -> tuple[int, str]:
     """Extract actual usage and cost from provider response body/headers (Review Addition 2)."""
+    url_str = str(resp.url).lower()
+    provider_id_str = str(getattr(ledger_entry, "provider_id", "")).lower() if ledger_entry else ""
+
     # 1. Direct explicit cost headers (for testing or billing gateways)
     for h in ("x-cost-minor", "x-usage-minor", "x-billing-minor"):
         val = resp.headers.get(h)
         if val is not None:
             with contextlib.suppress(ValueError):
-                return int(val), f"header {h}={val}"
+                return int(val), f"cost from header {h}={val}"
 
     # Try parsing response JSON if applicable
     json_data: dict[str, Any] | None = None
@@ -208,7 +211,15 @@ def extract_actual_usage_cost(
             if isinstance(parsed, dict):
                 json_data = parsed
 
-    # 2. OpenAI-compatible usage reporting
+    # 2. Ollama Cloud free included usage (§5, NEXT_DEV_TASK_5.md)
+    if "ollama.com" in url_str or "ollama" in provider_id_str:
+        return 0, "included usage (from ollama cloud free tier)"
+
+    # 3. Pixabay free API usage (NEXT_DEV_TASK_5.md)
+    if "pixabay.com" in url_str or "pixabay" in provider_id_str:
+        return 0, "included usage (from pixabay api free tier)"
+
+    # 4. OpenAI-compatible usage reporting (§5.11, Requirement 6)
     if json_data and "usage" in json_data and isinstance(json_data["usage"], dict):
         usage = json_data["usage"]
         prompt_tokens = int(usage.get("prompt_tokens", 0) or 0)
@@ -228,29 +239,38 @@ def extract_actual_usage_cost(
             actual_minor = 1
         return (
             actual_minor,
-            f"openai tokens: prompt_tokens={prompt_tokens}, completion_tokens={completion_tokens}, model={model or 'default'}",
+            f"openai token usage: prompt_tokens={prompt_tokens}, completion_tokens={completion_tokens}, model={model or 'default'} (from response body 'usage')",
         )
 
-    # 3. ElevenLabs usage reporting
-    char_cost_header = resp.headers.get("character-cost") or resp.headers.get("x-character-cost")
-    if char_cost_header is not None:
-        with contextlib.suppress(ValueError):
-            chars = int(char_cost_header)
-            # $0.30 per 1,000 characters = $0.00030/char = 0.03 cents/char
+    # 5. ElevenLabs usage reporting (Requirement 6: characters billed)
+    for h in ("character-cost", "x-character-cost", "xi-character-cost"):
+        char_cost_header = resp.headers.get(h)
+        if char_cost_header is not None:
+            with contextlib.suppress(ValueError):
+                chars = int(char_cost_header)
+                # $0.30 per 1,000 characters = $0.00030/char = 0.03 cents/char
+                actual_minor = round(chars * 0.03)
+                if chars > 0 and actual_minor == 0:
+                    actual_minor = 1
+                return actual_minor, f"elevenlabs characters billed: characters={chars} (from header '{h}')"
+
+    if json_data:
+        if "character_cost" in json_data:
+            with contextlib.suppress(ValueError, TypeError):
+                chars = int(json_data["character_cost"])
+                actual_minor = round(chars * 0.03)
+                if chars > 0 and actual_minor == 0:
+                    actual_minor = 1
+                return actual_minor, f"elevenlabs characters billed: characters={chars} (from response body 'character_cost')"
+        alignment = json_data.get("alignment")
+        if isinstance(alignment, dict) and "characters" in alignment and isinstance(alignment["characters"], list):
+            chars = len(alignment["characters"])
             actual_minor = round(chars * 0.03)
             if chars > 0 and actual_minor == 0:
                 actual_minor = 1
-            return actual_minor, f"elevenlabs usage: characters={chars} (from header)"
+            return actual_minor, f"elevenlabs characters billed: characters={chars} (from response body alignment.characters)"
 
-    if json_data and "character_cost" in json_data:
-        with contextlib.suppress(ValueError, TypeError):
-            chars = int(json_data["character_cost"])
-            actual_minor = round(chars * 0.03)
-            if chars > 0 and actual_minor == 0:
-                actual_minor = 1
-            return actual_minor, f"elevenlabs usage: characters={chars} (from response body)"
-
-    if "/tts" in str(resp.url) and request_body:
+    if ("/text-to-speech/" in url_str or "/tts" in url_str) and request_body:
         with contextlib.suppress(Exception):
             req_json = json.loads(request_body.decode("utf-8"))
             if isinstance(req_json, dict) and "text" in req_json:
@@ -258,7 +278,7 @@ def extract_actual_usage_cost(
                 actual_minor = round(chars * 0.03)
                 if chars > 0 and actual_minor == 0:
                     actual_minor = 1
-                return actual_minor, f"elevenlabs usage: characters={chars} (from request text)"
+                return actual_minor, f"elevenlabs characters billed: characters={chars} (from request payload text)"
 
     # 4. GPU seconds / predict_time (Modal, Replicate, RunPod)
     if json_data:
