@@ -53,16 +53,21 @@ All outbound provider calls must execute through `vp.providers.http.ProviderHTTP
 6. **Payload Size Caps**:
    - Request bodies are capped at 8 MB (`MAX_REQUEST_BYTES`).
    - Response bodies are capped at 64 MB (`MAX_RESPONSE_BYTES`).
-7. **Header Redaction**:
-   - Request headers matching `(?i)(authorization|api[-_]?key|token|secret)` are scrubbed to `<REDACTED>` before storage or logging.
+7. **Header & URL Redaction**:
+   - Request headers matching `(?i)(authorization|api[-_]?key|token|secret|xi-api-key)` are scrubbed to `<REDACTED>` before storage or logging.
+   - Sensitive URL query parameters (e.g. `?key=...`, `&api_key=...`, required by Pixabay) are scrubbed via `vp.providers.secrets.redact_url` before any URL is logged, stored in artifacts/metadata, or included in exception messages.
 
 ---
 
-## 4. Secret Hygiene & Commits
+## 4. Secret Hygiene, Environment Variables & Canary Protection (Task 5 / NF05)
 
-- **Secret References Only**: Profiles and database rows store secret references (such as `VP_SECRET_ELEVENLABS_API_KEY`), never actual token strings.
-- **Git Safety**: Defensive `.gitignore` prevents staging `.env`, keys, certificates, credentials, database files, and generated media.
-- **Automated Verification**: `tests/test_no_secrets.py` scans tracked repository files to verify no API tokens, private keys, or passwords exist in the tree.
+*Status: Developer-reported (tested against mock transports and schema validations).*
+
+- **Environment Variables at Call Time**: All provider API keys (`OLLAMA_API_KEY`, `ELEVENLABS_API_KEY`, `PIXABAY_API_KEY`, `OPENAI_API_KEY`, `HF_TOKEN`) are resolved exclusively from environment variables at call time via `vp.providers.secrets.resolve_secret`.
+- **Fail Closed Without Leakage**: If an environment variable is unset or empty, the pipeline halts immediately with `FailureType.POLICY_BLOCKED` before making any network call, naming the variable without showing any value.
+- **No Secret in Artifacts, Database, or Commits**: Profiles, manifests, and database tables name the variable or store redacted identifiers, never the token value. Defensive `.gitignore` prevents staging `.env`, keys, certificates, or database files.
+- **Canary Secret Leak Audit**: `tests/test_r5_canary.py` injects distinctive high-entropy canary strings for all providers, executes all pipeline operations against mock transports, and recursively inspects every written file, database column, and log line to guarantee zero secret leakage.
+- **Automated Static Scanning**: `tests/test_no_secrets.py` scans tracked repository files to verify no API tokens, private keys, or passwords exist in the tree.
 
 ---
 

@@ -209,7 +209,9 @@ class OllamaCloudResearch(OllamaCloudBase):
         topic = getattr(request, "topic", "research topic")
         model = getattr(request, "model_id", None) or self.default_model
         now_iso = datetime.now(UTC).isoformat()
-        is_time_sensitive = getattr(request, "time_sensitive", False)
+        is_time_sensitive = getattr(request, "time_sensitive", False) or bool(
+            (getattr(request, "format_policy", {}) or {}).get("time_sensitive", False)
+        )
 
         source_records: list[SourceRecord] = []
         fetched_urls: set[str] = set()

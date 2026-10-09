@@ -37,7 +37,7 @@ tests pass. Last updated: M5.1 (Post-Audit Remediation).
 | Offline end-to-end video | REAL (pipeline) | `vp demo offline-e2e` and `run_eval_pipeline.py`: playable proxy+master with owner photo + clip at their anchors |
 | Technical/edit/policy QC gating | REAL (pipeline: fail-closed gating) | Technical QC accurately detects black gaps, frozen frames, audio silence, and peaks (missing audio streams detected via ffprobe NF03). Edit QC enforces anchor alignments, treatment restrictions, and caption safe margins. Policy QC enforces component rights and fail-closed synthetic disclosure (NF02, P1). QC failures halt execution before approval 2 and master render |
 | Profile-driven adapter selection | REAL (pipeline) | Stack profiles dynamically resolve adapters per capability, honouring fallback chains up to `max_repairs` limit |
-| External LLM/TTS/stock/footage adapters | REAL (disabled by policy; test-only) | External adapters registered via entry-points; tested with loopback mocks (`test_providers.py` handles dynamic port discovery NF04); validate contracts without dropping schema fields; preserve LLM script text; fail closed on HTTP errors. **Note:** Mock testing adapter routing remains OPEN BY DESIGN (NF05) |
+| External LLM/TTS/stock/footage adapters | REAL (pipeline profile + test-only mock transports) | Task 5 (NF05) resolved: Ollama Cloud (Gemma 4 31B, web search & fetch), ElevenLabs (eleven_v3, voice EYuRJHRGEiUhUtCLc33A), Pixabay (?key=... scrubbed query), OpenAI, and HF router. Credentials read from env at call time. Host allowlisting in config/providers.yaml. Zero-leak canary verified in test_r5_canary.py (developer-reported) |
 | First real video (M4.5) | BLOCKED | Owner approval required; pre-flight 4-item review complete; dry run verified under caps; zero paid calls until owner approves |
 | Remote-GPU protocol + reference service | REAL (test-only) | M5: outbound-only HTTP client via ProviderHTTPClient, bearer token auth, ephemeral GPU storage, immediate deletion; tested via mock transport in `test_remote_gpu.py`; no pipeline integration; Dockerfile.pod/startup.sh marked UNTESTED_LOCALLY (no Docker on host) |
 | Avatar adapter template + integration path | REAL (pipeline: placeholder / test-only: mock external) | M5: AvatarAdapterTemplate + MockExternalAvatarAdapter pluggable by configuration alone; placeholder avatar runs in pipeline; MockExternalAvatarAdapter tested only in `test_avatar.py`; isolation bench via `vp bench avatar` |
@@ -50,7 +50,9 @@ tests pass. Last updated: M5.1 (Post-Audit Remediation).
 | Provider | Capability | Settlement Source | Status |
 |---|---|---|---|
 | **OpenAI / OpenAI-compatible** | Research, Script, Shot Planner, Metadata | Response body `usage.prompt_tokens` & `usage.completion_tokens` | **REAL (actual usage)** |
-| **ElevenLabs** | TTS Voice Narration | Response body `character_count` / characters or measured text count | **REAL (actual usage)** |
+| **ElevenLabs** | TTS Voice Narration | Response body `character_cost` / alignment characters / headers | **REAL (actual usage)** |
+| **Ollama Cloud** | Research (Web search/fetch), Script, Review, Edit, Metadata | Zero-cost free tier included usage | **REAL (actual usage: $0)** |
+| **Pixabay** | Stock B-roll Search & Download | Zero-cost API free tier included usage | **REAL (actual usage: $0)** |
 | **Remote GPU Pod** | Avatar / Lipsync Rendering | Service response `gpu_seconds` | **REAL (actual usage)** |
 | **Stock Providers (Pexels, etc.)** | Stock Footage / B-Roll | Fixed catalog tier estimate (API returns no usage metrics) | **ESTIMATE ONLY** |
 | **Video Generation (Kling, etc.)** | Generative Video Clips | Fixed tier estimate (API returns no token/time metrics in sync response) | **ESTIMATE ONLY** |

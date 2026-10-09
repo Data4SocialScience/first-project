@@ -40,11 +40,11 @@ The binding specification is `docs/00-build-brief.md` (kept verbatim; its stated
 
 These are the things that stand between today and a real published video, in order:
 
-1. **Real provider credentials and hosts (code).** Every external adapter still sends the placeholder header `Bearer <from-secret-store>` to `example.api.local`. A written plan exists; it is deliberately not implemented yet. **This is the single code blocker for any real call.** It needs a focused security review once written, because it is the one place a secret can leak.
-2. **Owner accounts and keys.** OpenAI (pay as you go), ElevenLabs Starter ($5/month, `eleven_v3`, the model that supports Urdu), a free Pexels key. AI-footage provider not yet chosen.
-3. **Research sources.** No search engine is wired in. Research is grounded only in sources the owner supplies; anything else is marked unsupported and fails closed.
-4. **YouTube.** Google Cloud project, OAuth consent and the API compliance audit. Until the audit, uploads stay private; the default allocation is 100 uploads per day.
-5. **First real video (milestone M4.5).** Planned in two steps: a 2–3 minute proof run with a $5 hard cap, then a full 8-minute run with a $12 cap.
+1. **Real provider credentials and hosts (code — Task 5 / NF05 complete, developer-reported):** Resolved from environment variables at call time, HTTPS allowlisted hosts in `config/providers.yaml`, Ollama Cloud, ElevenLabs (`eleven_v3`, voice `EYuRJHRGEiUhUtCLc33A`), Pixabay (`?key=...` query scrubbing), OpenAI, and Hugging Face router implemented and verified with mock transports, settlement tests, and a zero-leak canary test (`tests/test_r5_canary.py`). Ready for owner security review before any real call.
+2. **Owner accounts and keys:** Set environment variables `OLLAMA_API_KEY`, `ELEVENLABS_API_KEY`, `PIXABAY_API_KEY` (and optionally `OPENAI_API_KEY`, `HF_TOKEN`), verified via safe preflight `vp providers check --network`.
+3. **Research sources:** Ollama Cloud `/api/web_search` and `/api/web_fetch` wired into research stage for genuine source discovery, retrieval, and content hashing.
+4. **YouTube:** Google Cloud project, OAuth consent and the API compliance audit. Until the audit, uploads stay private; the default allocation is 100 uploads per day.
+5. **First real video (milestone M4.5):** Planned in two steps using profile `ollama_cloud_elevenlabs_pixabay` with `vp run examples/news_middle_east_oil_urdu.yaml`: a 2–3 minute proof run with a $5 hard cap, then a full 8-minute run with a $12 cap.
 
 Deferred, not blocking a first video: avatar (developed separately; plugs into the avatar slot through `docs/AVATAR_INTEGRATION.md`), consent and rights UI, deletion UI, multi-tenant authentication, the blind-review benchmark harness, DaVinci Resolve round-trip verification, and the Remotion renderer (blocked on a Windows npm error; FFmpeg is primary).
 
