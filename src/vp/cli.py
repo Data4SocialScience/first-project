@@ -31,6 +31,8 @@ approvals_app = typer.Typer(help="manage human approvals (brief §2.1, §5.17)",
 app.add_typer(approvals_app, name="approvals")
 quarantine_app = typer.Typer(help="manage quarantined jobs and artifacts (OPERATIONS.md)", no_args_is_help=True)
 app.add_typer(quarantine_app, name="quarantine")
+providers_app = typer.Typer(help="provider credentials and preflight checks (Task 5)", no_args_is_help=True)
+app.add_typer(providers_app, name="providers")
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = ROOT / "config"
@@ -1087,5 +1089,48 @@ def quarantine_list(
         typer.echo("no quarantined jobs or artifacts")
 
 
+@providers_app.command("check")
+def providers_check_cmd(
+    network: bool = typer.Option(
+        False, "--network", help="Perform live read-only verification against provider endpoints"
+    ),
+) -> None:
+    """Preflight check on provider credentials. Refuses network calls without --network."""
+    from vp.providers.preflight import run_preflight_checks
+
+    results = run_preflight_checks(network=network)
+    has_errors = False
+
+    typer.echo("=" * 60)
+    typer.echo(f"PROVIDER PREFLIGHT CHECK (network={'enabled' if network else 'disabled'})")
+    typer.echo("=" * 60)
+    for r in results:
+        status_tag = (
+            "[OK]"
+            if r.valid
+            else ("[FAIL]" if r.valid is False else "[KEY DETECTED]" if r.present else "[MISSING]")
+        )
+        typer.echo(f"{status_tag:16} {r.provider:14} (${r.env_var}): {r.details}")
+        if r.valid is False or (
+            not network
+            and not r.present
+            and r.provider in ("ollama_cloud", "elevenlabs", "pixabay")
+        ):
+            has_errors = True
+
+    typer.echo("=" * 60)
+    if not network:
+        typer.echo("SAFE PREFLIGHT: No network calls were made.")
+        typer.echo("Run with --network to verify credentials against live read-only provider endpoints:")
+        typer.echo("  vp providers check --network")
+    else:
+        typer.echo("LIVE PREFLIGHT COMPLETE: 0 spend recorded (read-only verification).")
+    typer.echo("=" * 60)
+
+    if has_errors:
+        raise typer.Exit(code=1)
+
+
 if __name__ == "__main__":
     app()
+
