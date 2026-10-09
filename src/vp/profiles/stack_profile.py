@@ -20,7 +20,11 @@ from vp.hashing import canonical_hash
 
 STACK_PROFILE_SCHEMA_VERSION = "1"
 
-RUNNABLE_PROFILES = ("offline_fake", "baseline_external_disabled")
+RUNNABLE_PROFILES = (
+    "offline_fake",
+    "baseline_external_disabled",
+    "ollama_cloud_elevenlabs_pixabay",
+)
 NON_RUNNABLE_TEMPLATES = ("self_hosted_gpu_template",)
 
 
@@ -30,6 +34,7 @@ class CapabilityBinding(BaseModel):
     adapter: str
     version: str = "*"  # exact pin recommended; "*" means latest registered
     model: str | None = None
+    voice_id: str | None = None
     fallbacks: tuple[str, ...] = ()
     max_repairs: int = Field(default=2, ge=0)
     repair_policy: dict[str, Any] = Field(default_factory=dict)

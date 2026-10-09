@@ -477,6 +477,192 @@ def job_status_cmd(
         engine.dispose()
 
 
+@app.command("run")
+def run_job(
+    brief_file: Path = typer.Argument(..., help="Path to YAML brief file (UTF-8 encoded)"),
+    db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
+    work_dir: Path | None = typer.Option(None, "--work-dir", help="Directory where artifacts and objects live"),
+    auto_approve: bool = typer.Option(
+        False, "--auto-approve/--wait-approvals", help="Auto approve downstream gates (test only)"
+    ),
+    by: str = typer.Option("owner", "--by", help="Approver identity for auto-approvals"),
+) -> None:
+    """Create and run a real production job from a UTF-8 YAML brief file (§4, NF05, Task 5)."""
+    import yaml
+    from alembic import command as alembic_command
+    from alembic.config import Config as AlembicConfig
+    from vp.adapters.builtins import BUILTIN_ADAPTERS
+    from vp.adapters.registry import AdapterRegistry
+    from vp.db.session import make_engine, session_scope
+    from vp.pipeline import OfflinePipeline, PipelinePaths
+    from vp.profiles.stack_profile import load_stack_profile
+    from vp.profiles.style_profile import load_style_profile
+    from vp.providers import PROVIDER_ADAPTERS
+    from vp.storage import FilesystemObjectStore
+
+    if not brief_file.exists():
+        typer.echo(f"Error: brief file not found: {brief_file}", err=True)
+        raise typer.Exit(1)
+
+    # Validate UTF-8 encoding
+    try:
+        raw_bytes = brief_file.read_bytes()
+        text = raw_bytes.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        typer.echo(f"Error: brief file {brief_file} must be valid UTF-8: {exc}", err=True)
+        raise typer.Exit(1)
+
+    try:
+        data = yaml.safe_load(text)
+    except Exception as exc:
+        typer.echo(f"Error: failed to parse YAML from {brief_file}: {exc}", err=True)
+        raise typer.Exit(1)
+
+    if not isinstance(data, dict):
+        typer.echo("Error: brief file must contain a YAML mapping", err=True)
+        raise typer.Exit(1)
+
+    topic = str(data.get("topic", "")).strip()
+    if not topic:
+        typer.echo("Error: 'topic' is required in brief file", err=True)
+        raise typer.Exit(1)
+
+    language = str(data.get("language", "ur")).strip()
+    fmt = str(data.get("format", "long_form")).strip()
+    duration = float(data.get("target_duration_s", 150))
+    style_name = str(data.get("style", "fast_explainer")).strip()
+    profile_name = str(data.get("profile", "ollama_cloud_elevenlabs_pixabay")).strip()
+    render_short = bool(data.get("render_short", True))
+    time_sensitive = bool(data.get("time_sensitive", False))
+
+    profile_path = ROOT / "config" / "profiles" / f"{profile_name}.yaml"
+    if not profile_path.exists():
+        typer.echo(f"Error: profile {profile_name!r} not found at {profile_path}", err=True)
+        raise typer.Exit(1)
+
+    style_path = ROOT / "config" / "style_profiles" / f"{style_name}.yaml"
+    if not style_path.exists():
+        typer.echo(f"Error: style profile {style_name!r} not found at {style_path}", err=True)
+        raise typer.Exit(1)
+
+    url = _cli_db_url(db_url)
+    if work_dir is not None:
+        work = work_dir
+    elif url.startswith("sqlite:///"):
+        work = Path(url.replace("sqlite:///", "")).parent
+    else:
+        work = ROOT / "artifacts" / "demo"
+    work.mkdir(parents=True, exist_ok=True)
+
+    # Migrations
+    cfg = AlembicConfig(str(ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(ROOT / "src" / "vp" / "db" / "migrations"))
+    cfg.set_main_option("prepend_sys_path", str(ROOT / "src"))
+    cfg.set_main_option("sqlalchemy.url", url)
+    alembic_command.upgrade(cfg, "head")
+
+    registry = AdapterRegistry()
+    registry.discover_entry_points()
+    for _adapter_id, cls in BUILTIN_ADAPTERS.items():
+        if _adapter_id not in registry._by_id:
+            registry.register(cls.manifest(), cls)
+    for _adapter_id, cls in PROVIDER_ADAPTERS.items():
+        if _adapter_id not in registry._by_id:
+            registry.register(cls.manifest(), cls)
+
+    env_dir = os.environ.get("VP_RUN_APPROVALS_DIR")
+    approvals_dir = Path(env_dir) if env_dir else Path("run_approvals")
+
+    typer.echo("=" * 60)
+    typer.echo("STARTING PRODUCTION VIDEO RUN")
+    typer.echo("=" * 60)
+    typer.echo(f"Topic: {topic}")
+    typer.echo(f"Language: {language}")
+    typer.echo(f"Format: {fmt} ({duration}s)")
+    typer.echo(f"Profile: {profile_name}")
+    typer.echo(f"Style: {style_name}")
+    typer.echo(f"Time-sensitive: {time_sensitive}")
+    typer.echo(f"Render Short: {render_short}")
+
+    engine = make_engine(url)
+    try:
+        with session_scope(engine) as session:
+            from vp.db.models import Job
+            from vp.ids import new_id
+
+            job_id = new_id("job")
+            job = Job(
+                id=job_id,
+                tenant_id="tenant_default",
+                title=topic[:120],
+                state="waiting_approval_1",
+                format=fmt,
+                language=language,
+                stack_profile=profile_name,
+                style_profile=style_name,
+            )
+            session.add(job)
+            session.commit()
+
+            approval_file_path = approvals_dir / f"{job_id}.json"
+            typer.echo("\n" + "=" * 60)
+            typer.echo("JOB CREATED & WAITING FOR HUMAN APPROVAL")
+            typer.echo("=" * 60)
+            typer.echo(f"Job ID: {job_id}")
+            typer.echo("Required run approval file path:")
+            typer.echo(f"  {approval_file_path}")
+            typer.echo("\nApproval template (unfilled):")
+            template = {
+                "provider": profile_name,
+                "max_budget_minor": 500,
+                "currency": "USD",
+                "purpose": f"Video run: {topic[:50]}",
+                "approved_by": "owner",
+            }
+            typer.echo(json.dumps(template, indent=2))
+            typer.echo("\nNext commands to run:")
+            typer.echo(f"  1. Review and create the run approval file above.")
+            typer.echo(f"  2. vp approve {job_id} approval1 --by {by}")
+            typer.echo(f"  3. vp resume {job_id}")
+            typer.echo("=" * 60)
+
+            if auto_approve:
+                store = FilesystemObjectStore(work / "objects")
+                style_profile = load_style_profile(style_path)
+                stack_profile = load_stack_profile(profile_path)
+
+                pipeline = OfflinePipeline(
+                    session,
+                    registry,
+                    store,
+                    PipelinePaths(work_dir=work, font_dir=ROOT / "config" / "fonts"),
+                )
+
+                brief_payload = {
+                    "topic": topic,
+                    "language": language,
+                    "format": fmt,
+                    "target_duration_s": duration,
+                    "style_profile": style_name,
+                    "stack_profile": profile_name,
+                    "synthetic_disclosure": True,
+                    "time_sensitive": time_sensitive,
+                }
+
+                report = pipeline.run(
+                    brief=brief_payload,
+                    owner_inserts=[],
+                    style=style_profile,
+                    auto_approve=auto_approve,
+                    approver=by,
+                    render_shorts=render_short,
+                    stack_profile=stack_profile,
+                )
+                typer.echo("\n" + report.to_json())
+    finally:
+        engine.dispose()
+
+
 @demo_app.command("offline-e2e")
 def demo_offline_e2e(
     topic: str = typer.Option("the physics of paper planes", "--topic"),
@@ -688,11 +874,11 @@ def demo_dry_run_m45() -> None:
 
     missing_run_id = "dryrun_token_absent"
     client_unapproved = ProviderHTTPClient(
-        allowed_hosts=("example.api.local",),
+        allowed_hosts=("api.openai.com",),
         run_id=missing_run_id,
     )
     try:
-        client_unapproved.request("GET", "https://example.api.local/test")
+        client_unapproved.request("GET", "https://api.openai.com/test")
         typer.echo("ERROR: Unapproved call unexpectedly succeeded!")
         raise typer.Exit(1)
     except PipelineFailure as exc:
@@ -711,10 +897,10 @@ def demo_dry_run_m45() -> None:
     approval_rec = run_approval(approved_test_run_id)
     if approval_rec is not None:
         client_approved = ProviderHTTPClient(
-            allowed_hosts=("example.api.local",),
+            allowed_hosts=("api.openai.com",),
             run_id=approved_test_run_id,
         )
-        client_approved._assert_permitted("https://example.api.local/test")
+        client_approved._assert_permitted("https://api.openai.com/test")
         typer.echo(
             f"  -> SUCCESS: Run-approval token verified: max_budget=${approval_rec['max_budget_minor'] / 100:.2f} {approval_rec['currency']}."
         )

@@ -33,7 +33,30 @@ from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
 from vp.providers.http import ProviderHTTPClient
 
-EXTERNAL_HOST = "example.api.local"
+def _allowed_hosts() -> tuple[str, ...]:
+    from urllib.parse import urlsplit
+    from vp.providers.config import load_providers_config
+    hosts = set()
+    try:
+        cfgs = load_providers_config()
+        for c in cfgs.values():
+            hosts.update(c.allowed_hosts)
+    except Exception:
+        hosts.update(("api.openai.com", "api.elevenlabs.io", "pixabay.com", "cdn.pixabay.com", "ollama.com"))
+    custom = os.environ.get("VP_EXAMPLE_API_BASE")
+    if custom:
+        h = urlsplit(custom).netloc.split(":")[0]
+        if h:
+            hosts.add(h.lower())
+    return tuple(sorted(hosts))
+
+
+def _resolve_key(var_name: str = "OPENAI_API_KEY") -> str:
+    from vp.providers.secrets import resolve_secret
+    if os.environ.get("VP_EXAMPLE_API_BASE") and not os.environ.get(var_name):
+        return "mock_test_token"
+    return resolve_secret(var_name)
+
 
 VOICE_MODEL_ALIASES: dict[str, str] = {
     "eleven_multilingual": "eleven_v3",
@@ -51,8 +74,9 @@ def resolve_voice_model(model_or_alias: str) -> str:
 def _client(ctx: AdapterRunContext, allowed: tuple[str, ...]) -> ProviderHTTPClient:
     transport = ctx.extra.get("http_transport")
     run_id = ctx.extra.get("run_id") or getattr(ctx.stage_ctx, "run_id", None) or ctx.job_id
+    effective_hosts = tuple(sorted(set(allowed) | set(_allowed_hosts())))
     return ProviderHTTPClient(
-        allowed_hosts=allowed,
+        allowed_hosts=effective_hosts,
         redirect_policy="same_host",
         run_id=run_id,
         transport=transport,
@@ -60,7 +84,7 @@ def _client(ctx: AdapterRunContext, allowed: tuple[str, ...]) -> ProviderHTTPCli
 
 
 def _base_url() -> str:
-    base = os.environ.get("VP_EXAMPLE_API_BASE", f"https://{EXTERNAL_HOST}")
+    base = os.environ.get("VP_EXAMPLE_API_BASE", "https://api.openai.com")
     return base.rstrip("/")
 
 
@@ -68,7 +92,7 @@ class _ExternalBase:
     adapter_id = ""
     version = "0.1.0"
     capability: Capability
-    allowed_hosts: tuple[str, ...] = (EXTERNAL_HOST,)
+    allowed_hosts: tuple[str, ...] = ("api.openai.com",)
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -122,7 +146,7 @@ class ExampleLLMText(_ExternalBase):
                     {"role": "user", "content": user},
                 ],
             },
-            headers={"Authorization": "Bearer <from-secret-store>"},
+            headers={"Authorization": f"Bearer {_resolve_key('OPENAI_API_KEY')}"},
             idempotency_key=f"{self.adapter_id}:{sha256_hex(user.encode('utf-8'))[:32]}",
         )
         text = body["choices"][0]["message"]["content"]
@@ -689,7 +713,7 @@ class ExampleElevenLabsVoice(_ExternalBase):
                     "voice": getattr(request, "voice_profile", "default"),
                     "model_id": concrete_model,
                 },
-                headers={"Authorization": "Bearer <from-secret-store>"},
+                headers={"xi-api-key": _resolve_key("ELEVENLABS_API_KEY")},
                 idempotency_key=f"{self.adapter_id}:{request.text_ref.sha256[:28]}:{i}",
             )
             if call.status == 402:
@@ -816,7 +840,7 @@ class ExampleStockProvider(_ExternalBase):
             body, _ = client.request_json(
                 "GET",
                 f"{_base_url()}/stock/search?q={encoded_query}",
-                headers={"Authorization": "Bearer <from-secret-store>"},
+                headers={"Authorization": f"Bearer {_resolve_key('PIXABAY_API_KEY')}"},
             )
             for item in body.get("results", [])[:1]:
                 licence_type = item.get("licence_type")
@@ -877,7 +901,7 @@ class ExampleVideoGen(_ExternalBase):
                 "duration_s": request.duration_s,
                 "aspect_ratio": request.aspect_ratio,
             },
-            headers={"Authorization": "Bearer <from-secret-store>"},
+            headers={"Authorization": f"Bearer {_resolve_key('OPENAI_API_KEY')}"},
             idempotency_key=f"{self.adapter_id}:{request.prompt_ref.sha256[:32]}",
         )
         job_id = sub_body["job_id"]

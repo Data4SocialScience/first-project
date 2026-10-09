@@ -1,0 +1,43 @@
+# ollama_cloud_elevenlabs_pixabay (brief §5.5, Task 5):
+# Production stack profile using Ollama Cloud (gemma4:31b) for text/research,
+# ElevenLabs (eleven_v3, voice EYuRJHRGEiUhUtCLc33A) for Urdu narration,
+# and Pixabay for stock B-roll footage.
+schema_version: "1"
+name: ollama_cloud_elevenlabs_pixabay
+runnable: true
+description: Production stack profile with Ollama Cloud (Gemma), ElevenLabs voice, and Pixabay stock.
+bindings:
+  research: { adapter: ollama_cloud_research, version: "*", model: "gemma4:31b" }
+  evidence_review: { adapter: fake_evidence_review, version: "*" }
+  brief_normalization: { adapter: fake_brief, version: "*" }
+  script_writing: { adapter: ollama_cloud_script, version: "*", model: "gemma4:31b" }
+  script_review: { adapter: ollama_cloud_script_review, version: "*", model: "gemma4:31b" }
+  shot_planning: { adapter: ollama_cloud_shot_planner, version: "*", model: "gemma4:31b" }
+  edit_planning: { adapter: fake_edit_planner, version: "*" }
+  planning_preview: { adapter: fake_animatic, version: "*" }
+  voice: { adapter: elevenlabs_voice, version: "*", model: "eleven_v3", voice_id: "EYuRJHRGEiUhUtCLc33A" }
+  avatar: { adapter: placeholder_avatar, version: "*" }
+  stock_broll: { adapter: pixabay_stock, version: "*" }
+  video_generation: { adapter: fake_video_gen, version: "*" }
+  image_generation: { adapter: fake_image_gen, version: "*" }
+  owner_media_analysis: { adapter: fake_owner_media_analysis, version: "*" }
+  asset_matching: { adapter: fake_asset_matching, version: "*" }
+  graphics: { adapter: fake_graphics, version: "*" }
+  captions: { adapter: fake_captions, version: "*" }
+  music: { adapter: fake_music, version: "*" }
+  sfx: { adapter: fake_sfx, version: "*" }
+  reframing: { adapter: fake_reframing, version: "*" }
+  timeline_building: { adapter: edit_plan_compiler, version: "*" }
+  rendering: { adapter: ffmpeg_renderer, version: "*" }
+  technical_qc: { adapter: ffmpeg_technical_qc, version: "*" }
+  edit_qc: { adapter: edit_qc_checker, version: "*" }
+  policy_qc: { adapter: policy_checker, version: "*" }
+  metadata_thumbnail: { adapter: ollama_cloud_metadata, version: "*", model: "gemma4:31b" }
+  publishing: { adapter: dry_run_publisher, version: "*" }
+  delivery_verification: { adapter: fake_delivery_verification, version: "*" }
+  retention: { adapter: retention_service, version: "*" }
+secret_refs:
+  ollama_api_key: OLLAMA_API_KEY
+  elevenlabs_api_key: ELEVENLABS_API_KEY
+  pixabay_api_key: PIXABAY_API_KEY
+synthetic_disclosure: true

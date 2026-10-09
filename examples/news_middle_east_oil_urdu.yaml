@@ -1,0 +1,14 @@
+# Production video job brief (§4, NF05, Task 5).
+# Encoded in UTF-8 to preserve Urdu characters without Windows console corruption.
+topic: "مشرق وسطی میں جنگ کے باعث تیل کی قیمتیں بڑھ رہی ہیں"
+language: "ur"
+format: "long_form"
+target_duration_s: 150
+style: "fast_explainer"
+profile: "ollama_cloud_elevenlabs_pixabay"
+render_short: true
+time_sensitive: true
+topic_category: "conflict_news"
+representation_rules:
+  no_ai_generated_combat_or_victims: true
+  stock_must_be_representational: true
