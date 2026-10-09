@@ -261,6 +261,7 @@ class StockCandidate(BaseModel):
     attribution_required: bool
     retrieval_date: str
     duration_s: float | None = None
+    source_page_url: str | None = None
 
     def __getitem__(self, item: str) -> Any:
         val = getattr(self, item)
