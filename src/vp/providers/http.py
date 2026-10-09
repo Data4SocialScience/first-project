@@ -27,10 +27,10 @@ import httpx
 
 from vp.failures import FailureType, PipelineFailure
 from vp.ids import new_id
+from vp.providers.secrets import redact_headers, redact_text, redact_url
 
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024
-_REDACT_KEYS = re.compile(r"(?i).*(authorization|api[-_]?key|token|secret).*")
 
 
 def network_policy() -> str:
@@ -624,9 +624,7 @@ class ProviderHTTPClient:
         outbound_headers = dict(headers or {})
         if idempotency_key:
             outbound_headers["Idempotency-Key"] = idempotency_key
-        safe_headers = {
-            k: ("<REDACTED>" if _REDACT_KEYS.search(k) else v) for k, v in outbound_headers.items()
-        }
+        safe_headers = redact_headers(outbound_headers)
         # Redirects are validated manually: 'deny' refuses all, 'same_host'
         # follows only within the original host (still https).
         with httpx.Client(
@@ -644,7 +642,7 @@ class ProviderHTTPClient:
                         raise PipelineFailure(
                             FailureType.POLICY_BLOCKED,
                             "redirects are denied by policy",
-                            {"url": url},
+                            {"url": redact_url(url)},
                         )
                     location = resp.headers.get("location", "")
                     target = httpx.URL(url).join(location)
@@ -652,18 +650,19 @@ class ProviderHTTPClient:
                         raise PipelineFailure(
                             FailureType.POLICY_BLOCKED,
                             f"cross-host redirect to {target.host!r} refused",
-                            {"url": url},
+                            {"url": redact_url(url)},
                         )
-                    resp = client.request(method, str(target), content=body, headers=safe_headers)
+                    resp = client.request(method, str(target), content=body, headers=outbound_headers)
             except httpx.HTTPError as exc:
+                exc_msg = redact_text(repr(exc))
                 if ledger and ledger_entry:
-                    ledger.mark_unknown(ledger_entry.id, detail=repr(exc))
+                    ledger.mark_unknown(ledger_entry.id, detail=exc_msg)
                     with contextlib.suppress(Exception):
                         ledger.session.commit()
                 raise PipelineFailure(
                     FailureType.UNKNOWN_OUTCOME,
-                    f"provider call failed ambiguously: {exc!r}",
-                    {"url": url, "method": method},
+                    f"provider call failed ambiguously: {exc_msg}",
+                    {"url": redact_url(url), "method": method},
                 ) from exc
             elapsed = time.monotonic() - t0
 
@@ -697,7 +696,7 @@ class ProviderHTTPClient:
         self._record_spend(cost_minor)
 
         return ProviderCall(
-            url=url,
+            url=redact_url(url),
             status=resp.status_code,
             provider_request_id=provider_req_id,
             body=resp.content,
@@ -713,7 +712,7 @@ class ProviderHTTPClient:
             raise PipelineFailure(
                 FailureType.RETRYABLE if call.status >= 500 else FailureType.FATAL,
                 f"provider returned {call.status}",
-                {"url": url, "provider_request_id": call.provider_request_id},
+                {"url": redact_url(url), "provider_request_id": call.provider_request_id},
             )
         return call.json(), call
 

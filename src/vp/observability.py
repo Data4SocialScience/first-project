@@ -13,19 +13,30 @@ from typing import Any
 
 import structlog
 
-_REDACT_KV = re.compile(r"(?i)(api[_-]?key|token|secret|password)(\s*[=:]\s*)(\S+)")
+_REDACT_KV = re.compile(r"(?i)(\b(?:key|api[_-]?key|token|secret|password)\b)(\s*[=:]\s*)(\S+)")
+_REDACT_URL_QUERY = re.compile(r"(?i)([?&](?:key|api[_-]?key|token|secret)=)[^&\s\"'\`)]*")
 _REDACT_PREFIX = re.compile(r"(sk-ant-|sk-|ghp_|xox[bpars]-|AKIA)[A-Za-z0-9_-]{8,}")
-_REDACT_PATTERNS = [_REDACT_KV, _REDACT_PREFIX]
+_REDACT_PATTERNS = [_REDACT_KV, _REDACT_URL_QUERY, _REDACT_PREFIX]
+
+
+_SENSITIVE_DICT_KEY = re.compile(r"(?i)^(key|api[_-]?key|token|secret|password|authorization|xi-api-key)$")
 
 
 def _redact(value: Any) -> Any:
     if isinstance(value, str):
         out = value
+        out = _REDACT_URL_QUERY.sub(r"\1<REDACTED>", out)
         out = _REDACT_KV.sub(r"\1\2<REDACTED>", out)
         out = _REDACT_PREFIX.sub(r"<REDACTED>", out)
         return out
     if isinstance(value, dict):
-        return {k: _redact(v) for k, v in value.items()}
+        res = {}
+        for k, v in value.items():
+            if isinstance(k, str) and _SENSITIVE_DICT_KEY.search(k):
+                res[k] = "<REDACTED>"
+            else:
+                res[k] = _redact(v)
+        return res
     if isinstance(value, (list, tuple)):
         return [_redact(v) for v in value]
     return value
