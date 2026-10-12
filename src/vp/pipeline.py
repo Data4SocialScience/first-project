@@ -179,7 +179,7 @@ class OfflinePipeline:
 
         self.current_stack_profile = profile_doc
         self.resolved_bindings = validate_profile(
-            profile_doc, self.registry, production=bool(getattr(profile_doc, "production", False))
+            profile_doc, self.registry, production=True
         )
         targets_doc = _targets_document()
         fmt = brief.get("format", "long_form")
@@ -924,7 +924,7 @@ class OfflinePipeline:
         self.current_stack_profile = stack_doc
         self.resolved_bindings = (
             validate_profile(
-                stack_doc, self.registry, production=bool(getattr(stack_doc, "production", False))
+                stack_doc, self.registry, production=True
             )
             if stack_doc
             else {}

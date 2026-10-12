@@ -21,6 +21,7 @@ from vp.adapters.builtins.media_adapters import (
     FakeVideoGen,
     FakeVoice,
     PlaceholderAvatar,
+    SrtCaptions,
 )
 from vp.adapters.builtins.render_adapters import (
     DryRunPublisher,
@@ -60,6 +61,7 @@ BUILTIN_ADAPTERS: dict[str, type[Any]] = {
     "fake_asset_matching": FakeAssetMatching,
     "fake_graphics": FakeGraphics,
     "fake_captions": FakeCaptions,
+    "srt_captions": SrtCaptions,
     "fake_music": FakeMusic,
     "fake_sfx": FakeSfx,
     "fake_edit_planner": FakeEditPlanner,
@@ -76,5 +78,5 @@ BUILTIN_ADAPTERS: dict[str, type[Any]] = {
     "retention_service": RetentionService,
 }
 
-__all__ = ["BUILTIN_ADAPTERS", "BriefNormalizer", "EditPlanner"]
+__all__ = ["BUILTIN_ADAPTERS", "BriefNormalizer", "EditPlanner", "SrtCaptions"]
 

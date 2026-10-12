@@ -550,6 +550,15 @@ def run_job(
         typer.echo(f"Error: profile {profile_name!r} not found at {profile_path}", err=True)
         raise typer.Exit(1)
 
+    profile_doc = load_stack_profile(profile_path)
+    if not bool(getattr(profile_doc, "production", False)):
+        typer.echo(
+            f"Error: profile {profile_name!r} is not marked 'production: true'. "
+            f"'vp run' refuses non-production profiles (§3.1).",
+            err=True,
+        )
+        raise typer.Exit(1)
+
     style_path = ROOT / "config" / "style_profiles" / f"{style_name}.yaml"
     if not style_path.exists():
         typer.echo(f"Error: style profile {style_name!r} not found at {style_path}", err=True)

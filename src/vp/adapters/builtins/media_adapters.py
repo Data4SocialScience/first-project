@@ -541,8 +541,8 @@ class FakeGraphics:
         )
 
 
-class FakeCaptions:
-    adapter_id = "fake_captions"
+class SrtCaptions:
+    adapter_id = "srt_captions"
     version = "1.0.0"
 
     @classmethod
@@ -555,7 +555,7 @@ class FakeCaptions:
             deterministic=True,
             languages=("ur", "en"),
             licences=LIC_MIT,  # type: ignore[arg-type]
-            synthetic_output=True,
+            synthetic_output=False,
         )
 
     def __init__(self, ctx: AdapterRunContext | None = None) -> None:
@@ -586,6 +586,15 @@ class FakeCaptions:
         return _result(
             request, ctx, adapter_id=self.adapter_id, version=self.version, artifacts=[art]
         )
+
+
+class FakeCaptions(SrtCaptions):
+    adapter_id = "fake_captions"
+
+    @classmethod
+    def manifest(cls) -> AdapterManifest:
+        m = super().manifest()
+        return m.model_copy(update={"adapter_id": cls.adapter_id, "synthetic_output": True})
 
 
 class FakeMusic:

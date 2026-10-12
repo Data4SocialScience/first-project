@@ -40,6 +40,7 @@ fake_owner_media_analysis = "vp.adapters.builtins.media_adapters:FakeOwnerMediaA
 fake_asset_matching = "vp.adapters.builtins.media_adapters:FakeAssetMatching"
 fake_graphics = "vp.adapters.builtins.media_adapters:FakeGraphics"
 fake_captions = "vp.adapters.builtins.media_adapters:FakeCaptions"
+srt_captions = "vp.adapters.builtins.media_adapters:SrtCaptions"
 fake_music = "vp.adapters.builtins.media_adapters:FakeMusic"
 fake_sfx = "vp.adapters.builtins.media_adapters:FakeSfx"
 fake_edit_planner = "vp.adapters.builtins.edit_adapters:FakeEditPlanner"

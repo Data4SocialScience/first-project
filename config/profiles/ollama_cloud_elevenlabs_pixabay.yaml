@@ -19,7 +19,6 @@ not_used:
   - planning_preview      # Disables animatic video preview
   - owner_media_analysis  # Disables owner media AI analysis
   - asset_matching        # Disables external asset matching
-  - captions              # Disables synthetic subtitle generation
   - reframing             # Disables automated visual reframing
   - delivery_verification # Disables external delivery verification
 bindings:
@@ -39,7 +38,7 @@ bindings:
   owner_media_analysis: { adapter: fake_owner_media_analysis, version: "*" }
   asset_matching: { adapter: fake_asset_matching, version: "*" }
   graphics: { adapter: fake_graphics, version: "*" }
-  captions: { adapter: fake_captions, version: "*" }
+  captions: { adapter: srt_captions, version: "*" }
   music: { adapter: fake_music, version: "*" }
   sfx: { adapter: fake_sfx, version: "*" }
   reframing: { adapter: fake_reframing, version: "*" }
