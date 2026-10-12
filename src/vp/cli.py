@@ -614,6 +614,44 @@ def run_job(
             session.add(job)
             session.commit()
 
+            store = FilesystemObjectStore(work / "objects")
+            style_profile = load_style_profile(style_path)
+            stack_profile = load_stack_profile(profile_path)
+
+            pipeline = OfflinePipeline(
+                session,
+                registry,
+                store,
+                PipelinePaths(work_dir=work, font_dir=ROOT / "config" / "fonts"),
+            )
+
+            brief_payload = {
+                "topic": topic,
+                "language": language,
+                "format": fmt,
+                "target_duration_s": duration,
+                "style_profile": style_name,
+                "stack_profile": profile_name,
+                "synthetic_disclosure": True,
+                "time_sensitive": time_sensitive,
+            }
+
+            init_data = {
+                "tenant_id": "tenant_default",
+                "topic": topic,
+                "language": language,
+                "fmt": fmt,
+                "target_duration_s": duration,
+                "style_name": style_name,
+                "stack_profile_name": profile_name,
+                "render_shorts": render_short,
+                "time_sensitive": time_sensitive,
+                "brief": brief_payload,
+                "style_profile": style_profile.model_dump(mode="json"),
+                "status": "waiting_approval",
+            }
+            pipeline._save_checkpoint(job_id, init_data)
+
             approval_file_path = approvals_dir / f"{job_id}.json"
             typer.echo("\n" + "=" * 60)
             typer.echo("JOB CREATED & WAITING FOR HUMAN APPROVAL")
@@ -637,37 +675,7 @@ def run_job(
             typer.echo("=" * 60)
 
             if auto_approve:
-                store = FilesystemObjectStore(work / "objects")
-                style_profile = load_style_profile(style_path)
-                stack_profile = load_stack_profile(profile_path)
-
-                pipeline = OfflinePipeline(
-                    session,
-                    registry,
-                    store,
-                    PipelinePaths(work_dir=work, font_dir=ROOT / "config" / "fonts"),
-                )
-
-                brief_payload = {
-                    "topic": topic,
-                    "language": language,
-                    "format": fmt,
-                    "target_duration_s": duration,
-                    "style_profile": style_name,
-                    "stack_profile": profile_name,
-                    "synthetic_disclosure": True,
-                    "time_sensitive": time_sensitive,
-                }
-
-                report = pipeline.run(
-                    brief=brief_payload,
-                    owner_inserts=[],
-                    style=style_profile,
-                    auto_approve=auto_approve,
-                    approver=by,
-                    render_shorts=render_short,
-                    stack_profile=stack_profile,
-                )
+                report = pipeline.resume(job_id, auto_approve=True, approver=by)
                 typer.echo("\n" + report.to_json())
     finally:
         engine.dispose()

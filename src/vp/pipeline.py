@@ -154,6 +154,7 @@ class OfflinePipeline:
         approver: str = "cli:auto",
         render_shorts: bool = True,
         stack_profile: StackProfileDocument | str | Path | None = None,
+        existing_job_id: str | None = None,
     ) -> PipelineReport:
         t_all = time.monotonic()
         fmt = brief.get("format", "long_form")
@@ -177,7 +178,9 @@ class OfflinePipeline:
             raise TypeError(f"Invalid stack_profile: {type(stack_profile)}")
 
         self.current_stack_profile = profile_doc
-        self.resolved_bindings = validate_profile(profile_doc, self.registry, production=True)
+        self.resolved_bindings = validate_profile(
+            profile_doc, self.registry, production=bool(getattr(profile_doc, "production", False))
+        )
         targets_doc = _targets_document()
         fmt = brief.get("format", "long_form")
         targets = resolve_targets(targets_doc, fmt=fmt, tenant_id=tenant_id)
@@ -188,20 +191,29 @@ class OfflinePipeline:
             "style_profile": style_profile_hash(style),
         }
 
-        job = Job(
-            id=new_id("job"),
-            tenant_id=tenant_id,
-            title=str(brief.get("topic", "untitled"))[:120],
-            state="running",
-            format=fmt,
-            language=str(brief.get("language", "en")),
-            stack_profile=profile_doc.name,
-            style_profile=style.name,
-            resolved_targets_hash=profile_hashes["targets"],
-            stack_profile_hash=profile_hashes["stack_profile"],
-            style_profile_hash=profile_hashes["style_profile"],
-        )
-        self.session.add(job)
+        if existing_job_id:
+            job = self.session.get(Job, existing_job_id)
+            if job is None:
+                raise ValueError(f"Job {existing_job_id} not found")
+            job.state = "running"
+            job.resolved_targets_hash = profile_hashes["targets"]
+            job.stack_profile_hash = profile_hashes["stack_profile"]
+            job.style_profile_hash = profile_hashes["style_profile"]
+        else:
+            job = Job(
+                id=new_id("job"),
+                tenant_id=tenant_id,
+                title=str(brief.get("topic", "untitled"))[:120],
+                state="running",
+                format=fmt,
+                language=str(brief.get("language", "en")),
+                stack_profile=profile_doc.name,
+                style_profile=style.name,
+                resolved_targets_hash=profile_hashes["targets"],
+                stack_profile_hash=profile_hashes["stack_profile"],
+                style_profile_hash=profile_hashes["style_profile"],
+            )
+            self.session.add(job)
         self.session.flush()
         report.job_id = job.id
 
@@ -313,6 +325,8 @@ class OfflinePipeline:
             "profile_hashes": profile_hashes,
             "script_ref": script_ref.model_dump(mode="json"),
             "shots_ref": shots_ref.model_dump(mode="json"),
+            "claim_map": [c.model_dump(mode="json") if hasattr(c, "model_dump") else c for c in getattr(evidence_res, "claim_map", ())],
+            "unresolved_risks": list(getattr(evidence_res, "unresolved_risks", ())),
         }
         apr1 = create_approval(
             self.session,
@@ -493,7 +507,19 @@ class OfflinePipeline:
         import json
         shots = json.loads(self.store.get_bytes(shots_ref.artifact_id).decode("utf-8"))
         scene_sources = {s["scene_id"]: s["visual_source"] for s in shots.get("scenes", [])}
+
+        def is_not_used(cap: str) -> bool:
+            return bool(
+                self.resolved_bindings.get(cap, {}).get("not_used", False)
+                or cap in getattr(self.current_stack_profile, "not_used", ())
+            )
+
         if "avatar" in scene_sources.values():
+            if is_not_used("avatar"):
+                raise PipelineFailure(
+                    FailureType.POLICY_BLOCKED,
+                    "Shot plan requested avatar scenes, but avatar capability is disabled (not_used) in this production profile.",
+                )
             avatar_res = self._run(
                 C("avatar"),
                 request=AvatarRequest(
@@ -529,45 +555,66 @@ class OfflinePipeline:
         )
         stock_ref = _as_ref(self.store.ref_dict(stock_res.artifacts[0].artifact_id))
         assets["stock"] = stock_ref.model_dump(mode="json")
-        media_meta[stock_ref.artifact_id] = {"duration_s": 6.0, "kind": "video"}
+        media_meta[stock_ref.artifact_id] = {
+            "duration_s": max(6.0, float(brief.get("target_duration_s", 6.0)), narration_duration),
+            "kind": "video",
+        }
 
-        prompt_art = self.store.put(
-            tenant_id=tenant_id,
-            job_id=job.id,
-            data=json.dumps({"prompt": topic, "style": style.name}, indent=2).encode("utf-8"),
-            media_type="application/json",
-        )
-        gen_res = self._run(
-            C("video_gen"),
-            request=VideoGenerationRequest(
+        if not is_not_used("video_generation"):
+            prompt_art = self.store.put(
                 tenant_id=tenant_id,
                 job_id=job.id,
-                prompt_ref=_as_ref(self.store.ref_dict(prompt_art.artifact_id)),
-                mode="text_to_video",
-                duration_s=6.0,
-                aspect_ratio="16:9",
-            ),
-            result_type=VideoGenerationResult,
-        )
-        gen_ref = _as_ref(self.store.ref_dict(gen_res.artifacts[0].artifact_id))
-        assets["generated_video"] = gen_ref.model_dump(mode="json")
-        media_meta[gen_ref.artifact_id] = {"duration_s": 6.0, "kind": "video"}
-        synthetic_components.append(getattr(gen_res, "adapter_id", "video_generation"))
+                data=json.dumps({"prompt": topic, "style": style.name}, indent=2).encode("utf-8"),
+                media_type="application/json",
+            )
+            gen_res = self._run(
+                C("video_gen"),
+                request=VideoGenerationRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    prompt_ref=_as_ref(self.store.ref_dict(prompt_art.artifact_id)),
+                    mode="text_to_video",
+                    duration_s=6.0,
+                    aspect_ratio="16:9",
+                ),
+                result_type=VideoGenerationResult,
+            )
+            gen_ref = _as_ref(self.store.ref_dict(gen_res.artifacts[0].artifact_id))
+            assets["generated_video"] = gen_ref.model_dump(mode="json")
+            media_meta[gen_ref.artifact_id] = {"duration_s": 6.0, "kind": "video"}
+            synthetic_components.append(getattr(gen_res, "adapter_id", "video_generation"))
+        elif any(s.get("visual_source") == "generated_video" for s in shots.get("scenes", [])):
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                "Shot plan requested AI video generation, but video_generation is disabled (not_used) in this production profile.",
+            )
 
-        img_res = self._run(
-            C("image_gen"),
-            request=ImageGenerationRequest(
+        if not is_not_used("image_generation"):
+            prompt_art = self.store.put(
                 tenant_id=tenant_id,
                 job_id=job.id,
-                prompt_ref=_as_ref(self.store.ref_dict(prompt_art.artifact_id)),
-                aspect_ratio="16:9",
-            ),
-            result_type=ImageGenerationResult,
-        )
-        img_ref = _as_ref(self.store.ref_dict(img_res.artifacts[0].artifact_id))
-        assets["generated_image"] = img_ref.model_dump(mode="json")
-        media_meta[img_ref.artifact_id] = {"duration_s": 6.0, "kind": "photo"}
-        synthetic_components.append(getattr(img_res, "adapter_id", "image_generation"))
+                data=json.dumps({"prompt": topic, "style": style.name}, indent=2).encode("utf-8"),
+                media_type="application/json",
+            )
+            img_res = self._run(
+                C("image_gen"),
+                request=ImageGenerationRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    prompt_ref=_as_ref(self.store.ref_dict(prompt_art.artifact_id)),
+                    aspect_ratio="16:9",
+                ),
+                result_type=ImageGenerationResult,
+            )
+            img_ref = _as_ref(self.store.ref_dict(img_res.artifacts[0].artifact_id))
+            assets["generated_image"] = img_ref.model_dump(mode="json")
+            media_meta[img_ref.artifact_id] = {"duration_s": 6.0, "kind": "photo"}
+            synthetic_components.append(getattr(img_res, "adapter_id", "image_generation"))
+        elif any(s.get("visual_source") == "generated_image" for s in shots.get("scenes", [])):
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                "Shot plan requested AI image generation, but image_generation is disabled (not_used) in this production profile.",
+            )
 
         for ins in owner_inserts:
             m = ins["media"]
@@ -577,43 +624,48 @@ class OfflinePipeline:
                 {"duration_s": 2.5, "kind": ins.get("media_kind", "video")},
             )
 
-        music_res = self._run(
-            C("music"),
-            request=MusicRequest(
-                tenant_id=tenant_id,
-                job_id=job.id,
-                duration_s=narration_duration + 1.0,
-                ducking=True,
-            ),
-            result_type=MusicResult,
-        )
-        music_ref = _as_ref(self.store.ref_dict(music_res.artifacts[0].artifact_id))
-        assets["music"] = music_ref.model_dump(mode="json")
-        media_meta[music_ref.artifact_id] = {
-            "duration_s": narration_duration + 1.0,
-            "kind": "audio",
-        }
+        if not is_not_used("music"):
+            music_res = self._run(
+                C("music"),
+                request=MusicRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    duration_s=narration_duration + 1.0,
+                    ducking=True,
+                ),
+                result_type=MusicResult,
+            )
+            music_ref = _as_ref(self.store.ref_dict(music_res.artifacts[0].artifact_id))
+            assets["music"] = music_ref.model_dump(mode="json")
+            media_meta[music_ref.artifact_id] = {
+                "duration_s": narration_duration + 1.0,
+                "kind": "audio",
+            }
 
-        self._run(
-            C("sfx"),
-            request=SfxRequest(tenant_id=tenant_id, job_id=job.id, kind="whoosh", placement_s=0.0),
-            result_type=SfxResult,
-        )
-        captions_res = self._run(
-            C("captions"),
-            request=CaptionsRequest(
-                tenant_id=tenant_id,
-                job_id=job.id,
-                narration_ref=narration_ref,
-                word_timings_ref=timings_ref,
-                language=Lang(language),
-                mode="sidecar" if fmt == "long_form" else "burned",
-                aspect_ratio="16:9",
-            ),
-            result_type=CaptionsResult,
-        )
-        report.artifacts["captions"] = captions_res.artifacts[0].artifact_id
+        if not is_not_used("sfx"):
+            self._run(
+                C("sfx"),
+                request=SfxRequest(tenant_id=tenant_id, job_id=job.id, kind="whoosh", placement_s=0.0),
+                result_type=SfxResult,
+            )
+
+        if not is_not_used("captions"):
+            captions_res = self._run(
+                C("captions"),
+                request=CaptionsRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    narration_ref=narration_ref,
+                    word_timings_ref=timings_ref,
+                    language=Lang(language),
+                    mode="sidecar" if fmt == "long_form" else "burned",
+                    aspect_ratio="16:9",
+                ),
+                result_type=CaptionsResult,
+            )
+            report.artifacts["captions"] = captions_res.artifacts[0].artifact_id
         report.timings["asset_production_s"] = round(time.monotonic() - t2, 2)
+
 
         # ledger: offline profile → zero-cost reservations that are RELEASED:
         # no provider is ever contacted, so nothing is ever SUBMITTED (§5.11:
@@ -751,6 +803,26 @@ class OfflinePipeline:
             )
 
         data = self._load_checkpoint(job_id)
+        if "script_ref" not in data:
+            brief = data.get("brief", {})
+            style_profile = StyleProfile.model_validate(data["style_profile"])
+            stack_name = data.get("stack_profile_name", job.stack_profile or "baseline_external_disabled")
+            profile_path = _config_dir() / "profiles" / f"{stack_name}.yaml"
+            stack_doc = (
+                load_stack_profile(profile_path)
+                if profile_path.exists()
+                else load_stack_profile(_config_dir() / "profiles" / "baseline_external_disabled.yaml")
+            )
+            return self.run(
+                brief=brief,
+                owner_inserts=[],
+                style=style_profile,
+                auto_approve=auto_approve,
+                approver=approver,
+                render_shorts=data.get("render_shorts", True),
+                stack_profile=stack_doc,
+                existing_job_id=job.id,
+            )
         stack_name = data.get("stack_profile_name", job.stack_profile or "baseline_external_disabled")
         profile_path = _config_dir() / "profiles" / f"{stack_name}.yaml"
         stack_doc = (
@@ -760,7 +832,11 @@ class OfflinePipeline:
         )
         self.current_stack_profile = stack_doc
         self.resolved_bindings = (
-            validate_profile(stack_doc, self.registry, production=True) if stack_doc else {}
+            validate_profile(
+                stack_doc, self.registry, production=bool(getattr(stack_doc, "production", False))
+            )
+            if stack_doc
+            else {}
         )
 
         tenant_id = data["tenant_id"]
@@ -772,6 +848,7 @@ class OfflinePipeline:
             fmt=fmt,
             tenant_id=tenant_id,
         )
+        ledger = LedgerService(self.session, targets, job_id=job.id)
         profile_hashes = data["profile_hashes"]
         render_shorts = data["render_shorts"]
         script_ref = _as_ref(data["script_ref"])

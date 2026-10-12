@@ -1,19 +1,35 @@
-# ollama_cloud_elevenlabs_pixabay (brief §5.5, Task 5):
-# Production stack profile using Ollama Cloud (gemma4:31b) for text/research,
+# ollama_cloud_elevenlabs_pixabay (brief §5.5, Task 5, Task 6):
+# Production stack profile using Ollama Cloud (gemma4:31b) for text/research/evidence review,
 # ElevenLabs (eleven_v3, voice EYuRJHRGEiUhUtCLc33A) for Urdu narration,
 # and Pixabay for stock B-roll footage.
 schema_version: "1"
 name: ollama_cloud_elevenlabs_pixabay
 runnable: true
+production: true
 description: Production stack profile with Ollama Cloud (Gemma), ElevenLabs voice, and Pixabay stock.
+not_used:
+  # Explicitly disabled capabilities that have no external provider configured.
+  # The pipeline enforces fail-closed behavior and inserts NO synthetic fixture media.
+  - video_generation      # Disables AI video generation (no checkerboards / test patterns)
+  - image_generation      # Disables AI image generation (no synthetic photos)
+  - avatar                # Disables avatar synthesis (no placeholder avatar)
+  - music                 # Disables synthetic music (no test tone; audio relies on voice or owner CC0 music)
+  - sfx                   # Disables synthetic sound effects (no frequency sweeps)
+  - graphics              # Disables motion graphics synthesis
+  - planning_preview      # Disables animatic video preview
+  - owner_media_analysis  # Disables owner media AI analysis
+  - asset_matching        # Disables external asset matching
+  - captions              # Disables synthetic subtitle generation
+  - reframing             # Disables automated visual reframing
+  - delivery_verification # Disables external delivery verification
 bindings:
   research: { adapter: ollama_cloud_research, version: "*", model: "gemma4:31b" }
-  evidence_review: { adapter: fake_evidence_review, version: "*" }
-  brief_normalization: { adapter: fake_brief, version: "*" }
+  evidence_review: { adapter: ollama_cloud_evidence_review, version: "*", model: "gemma4:31b" }
+  brief_normalization: { adapter: brief_normalizer, version: "*" }
   script_writing: { adapter: ollama_cloud_script, version: "*", model: "gemma4:31b" }
   script_review: { adapter: ollama_cloud_script_review, version: "*", model: "gemma4:31b" }
   shot_planning: { adapter: ollama_cloud_shot_planner, version: "*", model: "gemma4:31b" }
-  edit_planning: { adapter: fake_edit_planner, version: "*" }
+  edit_planning: { adapter: edit_planner, version: "*" }
   planning_preview: { adapter: fake_animatic, version: "*" }
   voice: { adapter: elevenlabs_voice, version: "*", model: "eleven_v3", voice_id: "EYuRJHRGEiUhUtCLc33A" }
   avatar: { adapter: placeholder_avatar, version: "*" }

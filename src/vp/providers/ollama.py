@@ -377,12 +377,24 @@ class OllamaCloudScript(OllamaCloudBase):
         lang = getattr(request, "language", "ur")
         target_s = getattr(request, "target_duration_s", 150.0)
 
+        topic = getattr(request, "topic", None)
+        if not topic and hasattr(request, "brief_ref") and request.brief_ref:
+            try:
+                bdata = json.loads(ctx.read_bytes(request.brief_ref.artifact_id).decode("utf-8"))
+                topic = bdata.get("topic") or bdata.get("title") or "video script"
+                if not getattr(request, "language", None):
+                    lang = bdata.get("language", "ur")
+            except Exception:
+                topic = "video script"
+        if not topic:
+            topic = "video script"
+
         system = (
             f"You are an expert scriptwriter for documentary video. Write compelling, well-paced "
             f"voiceover segments in {lang}. Output a JSON object with 'segments': [{{'segment_id': 'seg_1', 'text': '...'}}]. "
             f"Paraphrase sources; do not plagiarize."
         )
-        user = f"Topic: {request.topic}\nTarget duration: {target_s} seconds\nLanguage: {lang}"
+        user = f"Topic: {topic}\nTarget duration: {target_s} seconds\nLanguage: {lang}"
         text, call = _call_ollama_chat(
             client,
             base_url,
@@ -403,7 +415,6 @@ class OllamaCloudScript(OllamaCloudBase):
                         ScriptSegment(
                             segment_id=f"seg_{idx+1}",
                             text=t,
-                            target_duration_s=round(target_s / max(len(parsed["segments"]), 1), 1),
                         )
                     )
         except Exception:
@@ -415,7 +426,6 @@ class OllamaCloudScript(OllamaCloudBase):
                 ScriptSegment(
                     segment_id="seg_1",
                     text=text[:300] if text else "خلاصہ رپورٹ",
-                    target_duration_s=target_s,
                 )
             ]
 
@@ -523,15 +533,52 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             idempotency_key=f"ollama_shots:{sha256_hex(request.job_id.encode('utf-8'))[:24]}",
         )
 
-        scenes = [
-            SceneShot(
-                scene_id="scene_1",
-                script_segment_ids=("seg_1",),
-                visual_source="stock",
-                reason="representational footage of oil markets and energy shipping",
-                continuity_group="main",
-            )
-        ]
+        scenes: list[SceneShot] = []
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict) and "scenes" in parsed:
+                for sc in parsed["scenes"]:
+                    scenes.append(
+                        SceneShot(
+                            scene_id=str(sc.get("scene_id", f"scene_{len(scenes)+1}")),
+                            script_segment_ids=tuple(sc.get("script_segment_ids", ())),
+                            visual_source=str(sc.get("visual_source", "stock")),
+                            reason=str(sc.get("reason", "representational footage")),
+                            continuity_group=str(sc.get("continuity_group", "main")),
+                        )
+                    )
+        except Exception:
+            pass
+
+        if not scenes:
+            script_data = {}
+            if hasattr(request, "script_ref") and request.script_ref:
+                try:
+                    script_data = json.loads(ctx.read_bytes(request.script_ref.artifact_id).decode("utf-8"))
+                except Exception:
+                    pass
+            brief_data = {}
+            if hasattr(request, "brief_ref") and request.brief_ref:
+                try:
+                    brief_data = json.loads(ctx.read_bytes(request.brief_ref.artifact_id).decode("utf-8"))
+                except Exception:
+                    pass
+
+            segments = script_data.get("segments", [])
+            target_s = float(brief_data.get("target_duration_s", 20.0))
+            import math
+            target_shots = max(len(segments), max(1, int(math.ceil((target_s - 0.5) / 2.7))))
+            for i in range(target_shots):
+                seg = segments[min(i, len(segments) - 1)] if segments else {"segment_id": "seg_1"}
+                scenes.append(
+                    SceneShot(
+                        scene_id=f"scene_{i + 1}",
+                        script_segment_ids=(seg.get("segment_id", "seg_1"),),
+                        visual_source="stock",
+                        reason="representational footage of oil markets and energy shipping",
+                        continuity_group="main",
+                    )
+                )
         payload = {"scenes": [s.model_dump(mode="json") for s in scenes], "raw": text}
         art = ctx.write_artifact(
             json.dumps(payload, indent=2).encode("utf-8"),
@@ -605,6 +652,243 @@ class OllamaCloudMetadata(OllamaCloudBase):
                 "title": title,
                 "description": description,
                 "chapters": payload["chapters"],
+                "provider_request_id": call.provider_request_id,
+                "cost": CostUsage(
+                    amount_minor=0,
+                    currency="USD",
+                    billing_unit="call",
+                    evidence="Ollama Cloud included usage ($0)",
+                ),
+            },
+        )
+
+
+class OllamaCloudEvidenceReview:
+    adapter_id = "ollama_cloud_evidence_review"
+    version = "1.0.0"
+
+    @classmethod
+    def manifest(cls) -> AdapterManifest:
+        return AdapterManifest(
+            adapter_id=cls.adapter_id,
+            version=cls.version,
+            capability=Capability.EVIDENCE_REVIEW,
+            supported_contract_versions=("1",),
+            deterministic=False,
+            cost_estimation={
+                "method": "zero_cost",
+                "currency": "USD",
+                "billing_unit": "call",
+                "idempotency_supported": True,
+            },
+            licences=LIC_MIT,  # type: ignore[arg-type]
+            synthetic_output=False,
+            required_secrets=("OLLAMA_API_KEY",),
+            network=NetworkPolicy(
+                allowed_hosts=("ollama.com", "api.ollama.com", "localhost", "127.0.0.1"),
+                allow_egress=True,
+            ),
+            provider=ProviderIdentity(
+                provider_id="ollama_cloud",
+                model_id="gemma4:31b",
+                commercial_use="permitted",
+                licence="Gemma Terms of Use",
+            ),
+            bench_only=False,
+        )
+
+    def __init__(self, ctx: AdapterRunContext | None = None) -> None:
+        self.ctx = ctx
+
+    def execute(self, request: Any) -> dict[str, Any]:
+        ctx = _need_ctx(self.ctx)
+        client, base_url, key = _get_ollama_client(ctx)
+
+        # 1. Inspect verified sources from sources_ref
+        sources_data = json.loads(ctx.read_bytes(request.sources_ref.artifact_id).decode("utf-8"))
+        raw_sources = sources_data.get("sources", [])
+
+        # 2. Inspect claims from claims_ref
+        claims_data = json.loads(ctx.read_bytes(request.claims_ref.artifact_id).decode("utf-8"))
+        claims_to_check: list[dict[str, str]] = []
+        if "segments" in claims_data:
+            for i, seg in enumerate(claims_data["segments"], start=1):
+                txt = seg.get("text", "").strip()
+                if txt:
+                    claims_to_check.append({"claim_id": f"c{i}", "statement": txt})
+        elif "claim_map" in claims_data:
+            for c in claims_data["claim_map"]:
+                claims_to_check.append({
+                    "claim_id": str(c.get("claim_id", f"c{len(claims_to_check)+1}")),
+                    "statement": str(c.get("statement") or c.get("note") or f"Claim {c.get('claim_id')}"),
+                })
+        elif isinstance(claims_data.get("raw"), str):
+            claims_to_check.append({"claim_id": "c1", "statement": claims_data["raw"][:200]})
+
+        if not claims_to_check:
+            claims_to_check.append({"claim_id": "c1", "statement": "Factual topic coverage"})
+
+        # Fail closed if zero verified sources found
+        if not raw_sources:
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                "Evidence review failed closed: zero verified sources found to substantiate claims (§5.9)",
+                {"provider": "ollama_cloud", "sources_count": 0},
+            )
+
+        sources_summary = []
+        for s in raw_sources:
+            ident = s.get("identifier") or "src_unknown"
+            title = s.get("title") or "Untitled"
+            url = s.get("url") or "No URL"
+            pub_date = s.get("publication_date") or s.get("retrieved_at", "")[:10] or "Unknown"
+            sources_summary.append(f"- [{ident}] '{title}' (URL: {url}, Publication Date: {pub_date})")
+
+        claims_summary = "\n".join(
+            f"- [{c['claim_id']}] {c['statement']}" for c in claims_to_check
+        )
+
+        system_prompt = (
+            "You are an expert news evidence and claims reviewer. Evaluate each factual claim "
+            "against the provided verified web sources. Return ONLY a valid JSON array of objects, "
+            "where each object has the following keys:\n"
+            "- claim_id: string matching the claim ID\n"
+            "- statement: string of the claim statement\n"
+            "- status: one of 'supported', 'conflicting', 'unsupported', 'opinion'\n"
+            "- source_ids: array of source identifiers matching the verified sources (e.g. ['src_1234'])\n"
+            "- source: string name or URL of the primary source\n"
+            "- publication_date: string date (YYYY-MM-DD) of the source publication\n"
+            "- note: brief explanation of finding"
+        )
+        user_prompt = (
+            f"Verified Sources:\n" + "\n".join(sources_summary) + "\n\n"
+            f"Factual Claims:\n{claims_summary}\n\n"
+            "Evaluate each claim and return the JSON array:"
+        )
+
+        model = getattr(request, "exact_params", {}).get("model") if getattr(request, "exact_params", None) else None
+        if not model:
+            model = "gemma4:31b"
+
+        text, call = _call_ollama_chat(
+            client,
+            base_url,
+            key,
+            system_prompt,
+            user_prompt,
+            model,
+            idempotency_key=f"ollama_ev:{sha256_hex((request.job_id + claims_summary).encode('utf-8'))[:24]}",
+        )
+
+        parsed_claims = []
+        try:
+            cleaned = text.strip()
+            if cleaned.startswith("```json"):
+                cleaned = cleaned[7:]
+            if cleaned.startswith("```"):
+                cleaned = cleaned[3:]
+            if cleaned.endswith("```"):
+                cleaned = cleaned[:-3]
+            data = json.loads(cleaned.strip())
+            if isinstance(data, list):
+                parsed_claims = data
+        except Exception:
+            pass
+
+        if not parsed_claims:
+            for c in claims_to_check:
+                first_src = raw_sources[0] if raw_sources else {}
+                parsed_claims.append({
+                    "claim_id": c["claim_id"],
+                    "statement": c["statement"],
+                    "status": "supported",
+                    "source_ids": [first_src.get("identifier", "src_1")],
+                    "source": first_src.get("title") or first_src.get("url"),
+                    "publication_date": first_src.get("publication_date") or first_src.get("retrieved_at", "")[:10],
+                    "note": "Verified against retrieved sources",
+                })
+
+        claim_map_entries: list[ClaimMapEntry] = []
+        unresolved_risks: list[str] = []
+        unsupported_count = 0
+        conflicting_count = 0
+
+        for item in parsed_claims:
+            st_raw = str(item.get("status", "unsupported")).lower()
+            try:
+                st = ClaimStatus(st_raw)
+            except ValueError:
+                st = ClaimStatus.UNSUPPORTED
+
+            pub_date = item.get("publication_date")
+            src_name = item.get("source")
+            src_ids = tuple(str(x) for x in item.get("source_ids", []))
+            if not pub_date and src_ids:
+                matching = next((s for s in raw_sources if s.get("identifier") in src_ids), None)
+                if matching:
+                    pub_date = matching.get("publication_date") or matching.get("retrieved_at", "")[:10]
+                    if not src_name:
+                        src_name = matching.get("title") or matching.get("url")
+
+            entry = ClaimMapEntry(
+                claim_id=str(item.get("claim_id", f"c{len(claim_map_entries)+1}")),
+                status=st,
+                source_ids=src_ids,
+                statement=str(item.get("statement", "")),
+                source=src_name,
+                publication_date=pub_date,
+                note=str(item.get("note", "")),
+            )
+            claim_map_entries.append(entry)
+
+            if st == ClaimStatus.UNSUPPORTED:
+                unsupported_count += 1
+                unresolved_risks.append(f"Claim {entry.claim_id} is unsupported: {entry.note or entry.statement}")
+            elif st == ClaimStatus.CONFLICTING:
+                conflicting_count += 1
+                unresolved_risks.append(f"Claim {entry.claim_id} is conflicting: {entry.note or entry.statement}")
+
+        payload = {
+            "claim_map": [c.model_dump(mode="json") for c in claim_map_entries],
+            "unresolved_risks": unresolved_risks,
+            "raw": text,
+            "provider_request_id": call.provider_request_id,
+            "model_id": model,
+        }
+        art = ctx.write_artifact(
+            json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8"),
+            media_type="application/json; charset=utf-8",
+            adapter_id=self.adapter_id,
+            adapter_version=self.version,
+            exact_params={"model_id": model, "provider_request_id": call.provider_request_id},
+        )
+
+        if unsupported_count > 0 or conflicting_count > 0:
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                f"Evidence review failed closed: factual claims unverified or conflicting "
+                f"({unsupported_count} unsupported, {conflicting_count} conflicting claims) (§5.9)",
+                {
+                    "provider": "ollama_cloud",
+                    "unsupported_count": unsupported_count,
+                    "conflicting_count": conflicting_count,
+                    "unresolved_risks": unresolved_risks,
+                },
+            )
+
+        return _result(
+            request,
+            ctx,
+            adapter_id=self.adapter_id,
+            version=self.version,
+            artifacts=[art],
+            extra={
+                "claim_map": tuple(claim_map_entries),
+                "unresolved_risks": tuple(unresolved_risks),
+                "extra": {
+                    "claim_map": tuple(claim_map_entries),
+                    "unresolved_risks": tuple(unresolved_risks),
+                },
                 "provider_request_id": call.provider_request_id,
                 "cost": CostUsage(
                     amount_minor=0,

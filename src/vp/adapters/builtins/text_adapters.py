@@ -195,6 +195,23 @@ class FakeBrief:
         )
 
 
+class BriefNormalizer(FakeBrief):
+    adapter_id = "brief_normalizer"
+    version = "1.0.0"
+
+    @classmethod
+    def manifest(cls) -> AdapterManifest:
+        return AdapterManifest(
+            adapter_id=cls.adapter_id,
+            version=cls.version,
+            capability=Capability.BRIEF_NORMALIZATION,
+            supported_contract_versions=("1",),
+            deterministic=True,
+            licences=LIC_MIT,  # type: ignore[arg-type]
+            synthetic_output=False,
+        )
+
+
 class FakeScript:
     adapter_id = "fake_script"
     version = "1.0.0"

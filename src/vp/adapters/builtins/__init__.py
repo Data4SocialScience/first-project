@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from vp.adapters.builtins.edit_adapters import EditPlanCompiler, FakeEditPlanner, FakeReframing
+from vp.adapters.builtins.edit_adapters import EditPlanCompiler, EditPlanner, FakeEditPlanner, FakeReframing
 from vp.adapters.builtins.media_adapters import (
     FakeAnimatic,
     FakeAssetMatching,
@@ -33,6 +33,7 @@ from vp.adapters.builtins.render_adapters import (
     RetentionService,
 )
 from vp.adapters.builtins.text_adapters import (
+    BriefNormalizer,
     FakeBrief,
     FakeEvidenceReview,
     FakeResearch,
@@ -45,6 +46,7 @@ BUILTIN_ADAPTERS: dict[str, type[Any]] = {
     "fake_research": FakeResearch,
     "fake_evidence_review": FakeEvidenceReview,
     "fake_brief": FakeBrief,
+    "brief_normalizer": BriefNormalizer,
     "fake_script": FakeScript,
     "fake_script_review": FakeScriptReview,
     "fake_shot_planner": FakeShotPlanner,
@@ -61,6 +63,7 @@ BUILTIN_ADAPTERS: dict[str, type[Any]] = {
     "fake_music": FakeMusic,
     "fake_sfx": FakeSfx,
     "fake_edit_planner": FakeEditPlanner,
+    "edit_planner": EditPlanner,
     "fake_reframing": FakeReframing,
     "edit_plan_compiler": EditPlanCompiler,
     "ffmpeg_renderer": FFmpegRenderer,
@@ -73,4 +76,5 @@ BUILTIN_ADAPTERS: dict[str, type[Any]] = {
     "retention_service": RetentionService,
 }
 
-__all__ = ["BUILTIN_ADAPTERS"]
+__all__ = ["BUILTIN_ADAPTERS", "BriefNormalizer", "EditPlanner"]
+

@@ -46,8 +46,10 @@ class StackProfileDocument(BaseModel):
     schema_version: str = STACK_PROFILE_SCHEMA_VERSION
     name: str
     runnable: bool = True
+    production: bool = False
     description: str = ""
     bindings: dict[str, CapabilityBinding] = Field(default_factory=dict)  # key = capability id
+    not_used: tuple[str, ...] = Field(default_factory=tuple)  # capabilities explicitly exempted/disabled
     secret_refs: dict[str, str] = Field(default_factory=dict)  # name → env var name (refs only!)
     synthetic_disclosure: bool = False
 
@@ -74,14 +76,29 @@ def validate_profile(
 ) -> dict[str, Any]:
     """Full validation used before job creation: every bound adapter must be
     registered, match the capability and contract, and (production) not be
-    BENCH_ONLY. Returns the resolved binding map with exact versions and
-    resolved models."""
+    BENCH_ONLY or unexempted fixture. Returns the resolved binding map with exact
+    versions and resolved models."""
     if not doc.runnable:
         raise ValueError(f"profile {doc.name!r} is a non-runnable template")
+    is_prod_profile = bool(doc.production)
     resolved: dict[str, Any] = {}
     for cap_name, binding in doc.bindings.items():
         capability = Capability(cap_name)
-        chosen = registry.require(binding.adapter, capability=capability, production=production)
+        is_cap_not_used = cap_name in doc.not_used
+        pass_prod_check = bool(production or is_prod_profile) and not is_cap_not_used
+        chosen = registry.require(binding.adapter, capability=capability, production=pass_prod_check)
+        if is_prod_profile and not is_cap_not_used:
+            is_fixture = (
+                chosen.manifest.synthetic_output
+                or chosen.manifest.bench_only
+                or chosen.adapter_id.startswith(("fake_", "placeholder_"))
+            )
+            if is_fixture:
+                raise ValueError(
+                    f"Production profile '{doc.name}' cannot bind fixture adapter "
+                    f"'{binding.adapter}' for capability '{cap_name}' without explicit exemption in 'not_used'"
+                )
+
         if binding.version != "*" and chosen.version != binding.version:
             raise ValueError(
                 f"profile {doc.name!r} pins {binding.adapter!r} at {binding.version}, "
@@ -89,7 +106,7 @@ def validate_profile(
             )
         fallbacks = []
         for fb in binding.fallbacks:
-            fb_reg = registry.require(fb, capability=capability, production=production)
+            fb_reg = registry.require(fb, capability=capability, production=pass_prod_check)
             fallbacks.append({"adapter": fb, "version": fb_reg.version})
         model_id = binding.model
         if model_id is None and chosen.manifest.provider:
@@ -104,6 +121,7 @@ def validate_profile(
             "model": model_id,
             "fallbacks": tuple(fallbacks),
             "max_repairs": binding.max_repairs,
+            "not_used": is_cap_not_used,
         }
     return resolved
 

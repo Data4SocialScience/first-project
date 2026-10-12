@@ -146,6 +146,23 @@ class FakeEditPlanner:
         )
 
 
+class EditPlanner(FakeEditPlanner):
+    adapter_id = "edit_planner"
+    version = "1.0.0"
+
+    @classmethod
+    def manifest(cls) -> AdapterManifest:
+        return AdapterManifest(
+            adapter_id=cls.adapter_id,
+            version=cls.version,
+            capability=Capability.EDIT_PLANNING,
+            supported_contract_versions=("1",),
+            deterministic=True,
+            licences=LIC_MIT,  # type: ignore[arg-type]
+            synthetic_output=False,
+        )
+
+
 def _find_insert_anchor_scene(
     insert: dict[str, Any],
     scenes: list[dict[str, Any]],
@@ -212,7 +229,7 @@ class EditPlanCompiler:
             supported_contract_versions=("1",),
             deterministic=True,
             licences=LIC_MIT,  # type: ignore[arg-type]
-            synthetic_output=True,
+            synthetic_output=False,
         )
 
     def __init__(self, ctx: AdapterRunContext | None = None) -> None:

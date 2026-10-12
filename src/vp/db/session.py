@@ -25,7 +25,7 @@ def database_url() -> str:
 def make_engine(url: str | None = None) -> Engine:
     url = url or database_url()
     if url.startswith("sqlite"):
-        return create_engine(url, connect_args={"check_same_thread": False})
+        return create_engine(url, connect_args={"check_same_thread": False, "timeout": 60})
     return create_engine(url, pool_pre_ping=True)
 
 

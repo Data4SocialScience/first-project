@@ -68,7 +68,13 @@ class ClaimMapEntry(BaseModel):
     claim_id: str
     status: ClaimStatus
     source_ids: tuple[str, ...] = ()
+    statement: str = ""
+    source: str | None = None
+    publication_date: str | None = None
     note: str = ""
+
+    def __getitem__(self, item: str) -> Any:
+        return getattr(self, item)
 
 
 class ResearchResult(BaseResult):

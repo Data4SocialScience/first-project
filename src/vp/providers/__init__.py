@@ -6,6 +6,7 @@ from typing import Any
 
 from vp.providers.elevenlabs import ElevenLabsVoice
 from vp.providers.ollama import (
+    OllamaCloudEvidenceReview,
     OllamaCloudMetadata,
     OllamaCloudResearch,
     OllamaCloudScript,
@@ -17,6 +18,7 @@ from vp.providers.pixabay import PixabayStock
 
 PROVIDER_ADAPTERS: dict[str, type[Any]] = {
     "ollama_cloud_research": OllamaCloudResearch,
+    "ollama_cloud_evidence_review": OllamaCloudEvidenceReview,
     "ollama_cloud_script": OllamaCloudScript,
     "ollama_cloud_script_review": OllamaCloudScriptReview,
     "ollama_cloud_shot_planner": OllamaCloudShotPlanner,
@@ -29,6 +31,7 @@ PROVIDER_ADAPTERS: dict[str, type[Any]] = {
 
 __all__ = [
     "ElevenLabsVoice",
+    "OllamaCloudEvidenceReview",
     "OllamaCloudMetadata",
     "OllamaCloudResearch",
     "OllamaCloudScript",
@@ -39,3 +42,4 @@ __all__ = [
     "PROVIDER_ADAPTERS",
     "PixabayStock",
 ]
+

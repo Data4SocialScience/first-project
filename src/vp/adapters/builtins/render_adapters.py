@@ -50,7 +50,7 @@ class FFmpegRenderer:
             timeout_s=5400.0,
             heartbeat_s=10.0,
             licences=LIC_MIT,  # type: ignore[arg-type]
-            synthetic_output=True,
+            synthetic_output=False,
             limitations="M2 baseline: cuts/pip/blur-fill/pan-zoom/karaoke captions; "
             "J/L cuts, transitions and keyframed curves are M3",
         )
