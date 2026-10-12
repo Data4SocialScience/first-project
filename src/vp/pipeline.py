@@ -329,6 +329,32 @@ class OfflinePipeline:
         )
         shots_ref = _as_ref(self.store.ref_dict(shots_res.artifacts[0].artifact_id))
 
+        # Validate shot plan against profile before approval 1 (§2.6)
+        def is_not_used(cap: str) -> bool:
+            return bool(
+                self.resolved_bindings.get(cap, {}).get("not_used", False)
+                or cap in getattr(self.current_stack_profile, "not_used", ())
+            )
+
+        scenes_plan = getattr(shots_res, "scenes", ())
+        for sc in scenes_plan:
+            v_src = getattr(sc, "visual_source", "")
+            if v_src == "avatar" and is_not_used("avatar"):
+                raise PipelineFailure(
+                    FailureType.POLICY_BLOCKED,
+                    "Shot plan requested avatar scenes, but avatar capability is disabled (not_used) in this profile.",
+                )
+            if v_src == "generated_video" and is_not_used("video_generation"):
+                raise PipelineFailure(
+                    FailureType.POLICY_BLOCKED,
+                    "Shot plan requested AI video generation, but video_generation is disabled (not_used) in this profile.",
+                )
+            if v_src == "generated_image" and is_not_used("image_generation"):
+                raise PipelineFailure(
+                    FailureType.POLICY_BLOCKED,
+                    "Shot plan requested AI image generation, but image_generation is disabled (not_used) in this profile.",
+                )
+
 
         claim_map_entries = getattr(evidence_res, "claim_map", ())
         approval1_bundle = {
@@ -509,7 +535,76 @@ class OfflinePipeline:
         ledger = LedgerService(self.session, targets, job_id=job.id)
         topic = str(brief.get("topic", "topic"))
 
-        # 5. final narration (voice authority) + word timings ------------------
+        import json
+        shots = json.loads(self.store.get_bytes(shots_ref.artifact_id).decode("utf-8"))
+        scene_sources = {s["scene_id"]: s.get("visual_source") for s in shots.get("scenes", [])}
+
+        def is_not_used(cap: str) -> bool:
+            return bool(
+                self.resolved_bindings.get(cap, {}).get("not_used", False)
+                or cap in getattr(self.current_stack_profile, "not_used", ())
+            )
+
+        if "avatar" in scene_sources.values() and is_not_used("avatar"):
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                "Shot plan requested avatar scenes, but avatar capability is disabled (not_used) in this production profile.",
+            )
+        if any(s.get("visual_source") == "generated_video" for s in shots.get("scenes", [])) and is_not_used("video_generation"):
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                "Shot plan requested AI video generation, but video_generation is disabled (not_used) in this production profile.",
+            )
+        if any(s.get("visual_source") == "generated_image" for s in shots.get("scenes", [])) and is_not_used("image_generation"):
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                "Shot plan requested AI image generation, but image_generation is disabled (not_used) in this production profile.",
+            )
+
+        # 5a. Free steps: stock footage search & download BEFORE paid voice call (§2.2)
+        stock_queries: list[str] = []
+        for sc in shots.get("scenes", []):
+            vq = str(sc.get("visual_query") or "").strip()
+            if vq and all(ord(c) < 128 for c in vq):
+                if vq not in stock_queries:
+                    stock_queries.append(vq)
+        if not stock_queries:
+            stock_queries = ["oil refinery", "crude oil tanker", "fuel pump", "stock market chart"]
+
+        stock_res = self._run(
+            C("stock"),
+            request=StockSearchRequest(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                queries=tuple(stock_queries),
+                aspect_ratio="16:9" if fmt == "long_form" else "9:16",
+                max_candidates=max(4, len(shots.get("scenes", []))),
+            ),
+            result_type=StockSearchResult,
+        )
+
+        if not stock_res.artifacts:
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                f"Zero usable stock clips returned for visual queries: {stock_queries}",
+                {"queries": stock_queries},
+            )
+
+        stock_refs = [_as_ref(self.store.ref_dict(art.artifact_id)) for art in stock_res.artifacts]
+        assets: dict[str, Any] = {
+            "stock": stock_refs[0].model_dump(mode="json"),
+            "stock_clips": [r.model_dump(mode="json") for r in stock_refs],
+        }
+        media_meta: dict[str, dict[str, Any]] = {}
+        stock_cands = list(getattr(stock_res, "candidates", ()))
+        for i, sref in enumerate(stock_refs):
+            dur = float(stock_cands[i].duration_s) if i < len(stock_cands) and stock_cands[i].duration_s else 15.0
+            media_meta[sref.artifact_id] = {
+                "duration_s": dur,
+                "kind": "video",
+            }
+
+        # 5b. final narration (voice authority) + word timings (PAID CALL)
         voice_res = self._run(
             C("voice"),
             request=VoiceRequest(
@@ -527,30 +622,13 @@ class OfflinePipeline:
         ]
         narration_duration = float(voice_res.measured_duration_s or 1.0)
         report.timings["script_voice_s"] = round(time.monotonic() - t1, 2)
+        assets["narration"] = narration_ref.model_dump(mode="json")
 
         # 6. parallel asset production (sequential offline) --------------------
         t2 = time.monotonic()
-        topic = str(brief.get("topic", "topic"))
-        assets: dict[str, dict[str, Any]] = {"narration": narration_ref.model_dump(mode="json")}
-        media_meta: dict[str, dict[str, Any]] = {}
         synthetic_components: list[str] = []
 
-        import json
-        shots = json.loads(self.store.get_bytes(shots_ref.artifact_id).decode("utf-8"))
-        scene_sources = {s["scene_id"]: s["visual_source"] for s in shots.get("scenes", [])}
-
-        def is_not_used(cap: str) -> bool:
-            return bool(
-                self.resolved_bindings.get(cap, {}).get("not_used", False)
-                or cap in getattr(self.current_stack_profile, "not_used", ())
-            )
-
         if "avatar" in scene_sources.values():
-            if is_not_used("avatar"):
-                raise PipelineFailure(
-                    FailureType.POLICY_BLOCKED,
-                    "Shot plan requested avatar scenes, but avatar capability is disabled (not_used) in this production profile.",
-                )
             avatar_res = self._run(
                 C("avatar"),
                 request=AvatarRequest(
@@ -572,24 +650,6 @@ class OfflinePipeline:
                 "kind": "video",
             }
             synthetic_components.append(getattr(avatar_res, "adapter_id", "avatar"))
-
-        stock_res = self._run(
-            C("stock"),
-            request=StockSearchRequest(
-                tenant_id=tenant_id,
-                job_id=job.id,
-                queries=(topic, f"{topic} detail"),
-                aspect_ratio="16:9",
-                max_candidates=4,
-            ),
-            result_type=StockSearchResult,
-        )
-        stock_ref = _as_ref(self.store.ref_dict(stock_res.artifacts[0].artifact_id))
-        assets["stock"] = stock_ref.model_dump(mode="json")
-        media_meta[stock_ref.artifact_id] = {
-            "duration_s": max(6.0, float(brief.get("target_duration_s", 6.0)), narration_duration),
-            "kind": "video",
-        }
 
         if not is_not_used("video_generation"):
             prompt_art = self.store.put(
@@ -1169,11 +1229,29 @@ class OfflinePipeline:
                 {"qc": report.qc},
             )
 
+        distinct_clips_count = 0
+        try:
+            tl_data = json.loads(self.store.get_bytes(timeline_ref.artifact_id).decode("utf-8"))
+            if isinstance(tl_data, dict):
+                v_clips = tl_data.get("video_clips") or []
+                distinct_aids = set()
+                for c in v_clips:
+                    if isinstance(c, dict):
+                        art = c.get("artifact")
+                        if isinstance(art, dict) and "artifact_id" in art:
+                            distinct_aids.add(art["artifact_id"])
+                        elif hasattr(art, "artifact_id"):
+                            distinct_aids.add(art.artifact_id)
+                distinct_clips_count = len(distinct_aids)
+        except Exception:
+            pass
+
         approval2_bundle = {
             "kind": "approval2",
             "job_id": job.id,
             "timeline_hash": tl_hash,
             "proxy_artifact": proxy_ref.model_dump(mode="json"),
+            "distinct_clips_count": distinct_clips_count,
             "qc": {
                 "proxy": report.qc.get("proxy_technical"),
                 "edit": report.qc.get("edit"),

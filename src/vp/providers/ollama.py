@@ -519,9 +519,17 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
         # real events or people; stock footage must be representational (oil, fuel, markets, shipping),
         # never presented as footage of the actual events."
         system = (
-            "You are a visual director. Plan scenes and stock visual queries for script segments. "
-            "For war or conflict topics, NEVER request AI generation of real people or combat events; "
-            "use representational stock footage (e.g. oil refineries, shipping tankers, financial markets, fuel gauges)."
+            "You are a visual director for news and documentary videos. "
+            "Plan scenes and short English stock visual queries for script segments. "
+            "Follow representation rules: NEVER request AI-generated footage of combat or real victims. "
+            "Use representational stock footage (e.g. 'oil refinery', 'crude oil tanker', 'fuel pump', 'stock market chart'). "
+            "Return ONLY a JSON object with 'scenes': array of scene objects, where each object has:\n"
+            "- scene_id: string (e.g. 'scene_1')\n"
+            "- script_segment_ids: array of segment IDs\n"
+            "- visual_source: 'stock'\n"
+            "- visual_query: short English visual search query (e.g. 'oil refinery')\n"
+            "- reason: explanation\n"
+            "- continuity_group: 'main'"
         )
         user = f"Plan scenes for job {request.job_id}"
         text, call = _call_ollama_chat(
@@ -536,14 +544,22 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
 
         scenes: list[SceneShot] = []
         try:
-            parsed = json.loads(text)
-            if isinstance(parsed, dict) and "scenes" in parsed:
+            cleaned = text.strip()
+            if cleaned.startswith("```json"):
+                cleaned = cleaned[7:]
+            if cleaned.startswith("```"):
+                cleaned = cleaned[3:]
+            if cleaned.endswith("```"):
+                cleaned = cleaned[:-3]
+            parsed = json.loads(cleaned.strip())
+            if isinstance(parsed, dict) and "scenes" in parsed and isinstance(parsed["scenes"], list):
                 for sc in parsed["scenes"]:
                     scenes.append(
                         SceneShot(
                             scene_id=str(sc.get("scene_id", f"scene_{len(scenes)+1}")),
                             script_segment_ids=tuple(sc.get("script_segment_ids", ())),
                             visual_source=str(sc.get("visual_source", "stock")),
+                            visual_query=str(sc.get("visual_query") or sc.get("query", "")),
                             reason=str(sc.get("reason", "representational footage")),
                             continuity_group=str(sc.get("continuity_group", "main")),
                         )
@@ -552,34 +568,11 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             pass
 
         if not scenes:
-            script_data = {}
-            if hasattr(request, "script_ref") and request.script_ref:
-                try:
-                    script_data = json.loads(ctx.read_bytes(request.script_ref.artifact_id).decode("utf-8"))
-                except Exception:
-                    pass
-            brief_data = {}
-            if hasattr(request, "brief_ref") and request.brief_ref:
-                try:
-                    brief_data = json.loads(ctx.read_bytes(request.brief_ref.artifact_id).decode("utf-8"))
-                except Exception:
-                    pass
-
-            segments = script_data.get("segments", [])
-            target_s = float(brief_data.get("target_duration_s", 20.0))
-            import math
-            target_shots = max(len(segments), max(1, int(math.ceil((target_s - 0.5) / 2.7))))
-            for i in range(target_shots):
-                seg = segments[min(i, len(segments) - 1)] if segments else {"segment_id": "seg_1"}
-                scenes.append(
-                    SceneShot(
-                        scene_id=f"scene_{i + 1}",
-                        script_segment_ids=(seg.get("segment_id", "seg_1"),),
-                        visual_source="stock",
-                        reason="representational footage of oil markets and energy shipping",
-                        continuity_group="main",
-                    )
-                )
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                "Shot planner response could not be parsed into scenes",
+                {"raw": text, "provider": "ollama_cloud"},
+            )
         payload = {"scenes": [s.model_dump(mode="json") for s in scenes], "raw": text}
         art = ctx.write_artifact(
             json.dumps(payload, indent=2).encode("utf-8"),

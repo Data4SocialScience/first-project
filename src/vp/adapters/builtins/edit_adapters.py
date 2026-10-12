@@ -275,10 +275,29 @@ class EditPlanCompiler:
         prev_clip_id: str | None = None
         prev_end = 0.0
         alt = False
+
+        stock_clips: list[dict[str, Any]] = []
+        if "stock_clips" in assets and isinstance(assets["stock_clips"], list) and assets["stock_clips"]:
+            stock_clips = assets["stock_clips"]
+        elif "stock" in assets:
+            stock_clips = [assets["stock"]]
+
+        clip_reuse_counts: dict[str, int] = {}
+        prev_aid: str | None = None
+
         for idx, scene in enumerate(scenes):
             primary = scene["source_policy"]["primary"]
-            ref = assets.get(primary) or assets["stock"]
+            if primary == "stock" and stock_clips:
+                n_stock = len(stock_clips)
+                pick_idx = idx % n_stock
+                if n_stock > 1 and stock_clips[pick_idx]["artifact_id"] == prev_aid:
+                    pick_idx = (pick_idx + 1) % n_stock
+                ref = stock_clips[pick_idx]
+            else:
+                ref = assets.get(primary) or (stock_clips[0] if stock_clips else assets.get("stock"))
+
             aid = ref["artifact_id"]
+            prev_aid = aid
             is_still = ref["media_type"] == "image/png"
             dur = float(scene["target_duration_s"])
             start = float(scene.get("timeline_start_s", 0.0))
@@ -292,12 +311,24 @@ class EditPlanCompiler:
             total_dur = p.get("total_duration_s")
             if idx == len(scenes) - 1 and total_dur:
                 dur = max(0.2, float(total_dur) - start)
-            src_dur = min(float(media_meta.get(aid, {}).get("duration_s", dur)) or dur, dur)
+
+            clip_real_dur = float(media_meta.get(aid, {}).get("duration_s", dur)) or dur
+
+            # When a clip must be reused, use a different in-point, never starting at 0.0s each time
+            reuse_idx = clip_reuse_counts.get(aid, 0)
+            clip_reuse_counts[aid] = reuse_idx + 1
+            if reuse_idx > 0 and clip_real_dur > dur + 0.5:
+                max_in = max(0.0, clip_real_dur - dur)
+                in_s = round((reuse_idx * 2.5) % max_in, 3)
+            else:
+                in_s = 0.0
+
+            src_out = min(clip_real_dur, in_s + dur)
             common = dict(
                 clip_id=f"clip_{scene['scene_id']}",
                 track_id="V1" if not alt else "V3",
-                source_in_s=0.0,
-                source_out_s=max(0.2, src_dur),
+                source_in_s=in_s,
+                source_out_s=max(round(in_s + 0.2, 3), round(src_out, 3)),
                 timeline_start_s=round(start, 6),
                 continuity_group=scene.get("continuity_group", ""),
             )

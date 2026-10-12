@@ -168,6 +168,7 @@ class SceneShot(BaseModel):
     scene_id: str
     script_segment_ids: tuple[str, ...] = ()
     visual_source: str  # avatar|stock|generated_video|generated_image|owner_media|graphics
+    visual_query: str = ""  # short English visual query for stock search
     reason: str = ""  # why this source was chosen (§5.7)
     continuity_group: str = ""
 

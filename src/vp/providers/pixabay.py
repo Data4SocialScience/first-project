@@ -145,16 +145,20 @@ class PixabayStock:
                 items = body.get("hits", []) if isinstance(body, dict) else []
                 _SEARCH_CACHE[query] = (now_mono, items)
 
-            for item in items[:1]:
+            for item in items:
+                if len(candidates) >= max_candidates:
+                    break
                 item_id = str(item.get("id", "0"))
+                if any(getattr(c, "clip", None) and getattr(c.clip, "exact_params", {}).get("provider_clip_id") == item_id for c in candidates):
+                    continue
                 page_url = item.get("pageURL") or f"https://pixabay.com/videos/id-{item_id}/"
                 duration_s = float(item.get("duration", 10.0))
 
-                # Extract best video URL
+                # Extract best video URL: prefer medium (1920x1080) to avoid 4K large downloads exceeding response cap
                 videos_obj = item.get("videos", {})
                 best_video = (
-                    videos_obj.get("large")
-                    or videos_obj.get("medium")
+                    videos_obj.get("medium")
+                    or videos_obj.get("large")
                     or videos_obj.get("small")
                     or videos_obj.get("tiny")
                     or {}
