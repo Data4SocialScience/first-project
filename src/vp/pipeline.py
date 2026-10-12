@@ -254,32 +254,29 @@ class OfflinePipeline:
         language = str(norm_brief.language.value)
         report.language = language
 
-        # 2. research + evidence (format policy: fixtures run a light pass) ---
+        # 2. research (format policy: pass time_sensitive and claim_bearing) ---
+        is_time_sensitive = bool(brief.get("time_sensitive", False))
+        topic_category = str(brief.get("topic_category", ""))
+        is_claim_bearing = is_time_sensitive or bool("news" in topic_category.lower())
+        format_policy = {
+            "claim_bearing": is_claim_bearing,
+            "time_sensitive": is_time_sensitive,
+            "topic_category": topic_category,
+        }
         research_res = self._run(
             C("research"),
             request=ResearchRequest(
                 tenant_id=tenant_id,
                 job_id=job.id,
                 topic=str(brief.get("topic", "topic")),
-                format_policy={"claim_bearing": False},
+                format_policy=format_policy,
             ),
             result_type=ResearchResult,
         )
         research_art = research_res.artifacts[0]
-        evidence_res = self._run(
-            C("evidence"),
-            request=EvidenceReviewRequest(
-                tenant_id=tenant_id,
-                job_id=job.id,
-                claims_ref=research_art,
-                sources_ref=research_art,
-            ),
-            result_type=EvidenceReviewResult,
-        )
-        evidence_art = evidence_res.artifacts[0]
         report.timings["intake_research_s"] = round(time.monotonic() - t0, 2)
 
-        # 3. script + review ---------------------------------------------------
+        # 3. script + evidence review + script review --------------------------
         t1 = time.monotonic()
         script_res = self._run(
             C("script"),
@@ -292,6 +289,20 @@ class OfflinePipeline:
             result_type=ScriptWritingResult,
         )
         script_ref = _as_ref(self.store.ref_dict(script_res.artifacts[0].artifact_id))
+
+        # Evidence review runs on the script's factual claims against fetched sources
+        evidence_res = self._run(
+            C("evidence"),
+            request=EvidenceReviewRequest(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                claims_ref=script_ref,
+                sources_ref=research_art,
+            ),
+            result_type=EvidenceReviewResult,
+        )
+        evidence_art = evidence_res.artifacts[0]
+
         review_res = self._run(
             C("script_review"),
             request=ScriptReviewRequest(
@@ -319,13 +330,33 @@ class OfflinePipeline:
         shots_ref = _as_ref(self.store.ref_dict(shots_res.artifacts[0].artifact_id))
 
 
+        claim_map_entries = getattr(evidence_res, "claim_map", ())
         approval1_bundle = {
             "kind": "approval1",
             "job_id": job.id,
             "profile_hashes": profile_hashes,
             "script_ref": script_ref.model_dump(mode="json"),
             "shots_ref": shots_ref.model_dump(mode="json"),
-            "claim_map": [c.model_dump(mode="json") if hasattr(c, "model_dump") else c for c in getattr(evidence_res, "claim_map", ())],
+            "claim_map": [
+                {
+                    "claim_id": getattr(c, "claim_id", ""),
+                    "statement": getattr(c, "statement", ""),
+                    "status": (
+                        c.status.value
+                        if hasattr(getattr(c, "status", None), "value")
+                        else str(getattr(c, "status", ""))
+                    ),
+                    "source": getattr(c, "source", None),
+                    "source_url": getattr(c, "source_url", None),
+                    "publication_date": getattr(c, "publication_date", "unknown") or "unknown",
+                    "retrieval_date": getattr(c, "retrieval_date", None),
+                    "source_ids": list(getattr(c, "source_ids", ())),
+                    "note": getattr(c, "note", ""),
+                }
+                if hasattr(c, "claim_id")
+                else c
+                for c in claim_map_entries
+            ],
             "unresolved_risks": list(getattr(evidence_res, "unresolved_risks", ())),
         }
         apr1 = create_approval(

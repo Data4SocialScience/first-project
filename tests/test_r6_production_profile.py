@@ -229,7 +229,8 @@ def test_ollama_cloud_evidence_review_checks_sources_and_records_dates(tmp_path:
     assert len(claim_map) == 2
     c1 = next(c for c in claim_map if c["claim_id"] == "c1")
     assert c1["status"] == "supported"
-    assert c1["source"] == "https://example.org/oil-news"
+    assert c1["source"] == "Middle East Oil Prices Rise"
+    assert c1["source_url"] == "https://example.org/oil-news"
     assert c1["publication_date"] == "2026-10-10"
 
 

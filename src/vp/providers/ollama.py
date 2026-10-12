@@ -291,6 +291,7 @@ class OllamaCloudResearch(OllamaCloudBase):
                     title=fetch_data.get("title") or title,
                     publisher="ollama_web_fetch",
                     content_sha256=sha,
+                    publication_date=fetch_data.get("publication_date") or fetch_data.get("published_date") or fetch_data.get("date"),
                     excerpt_ref=ArtifactRef.model_validate(art_dict),
                 )
                 source_records.append(rec)
@@ -780,33 +781,67 @@ class OllamaCloudEvidenceReview:
             idempotency_key=f"ollama_ev:{sha256_hex((request.job_id + claims_summary).encode('utf-8'))[:24]}",
         )
 
-        parsed_claims = []
-        try:
-            cleaned = text.strip()
-            if cleaned.startswith("```json"):
-                cleaned = cleaned[7:]
-            if cleaned.startswith("```"):
-                cleaned = cleaned[3:]
-            if cleaned.endswith("```"):
-                cleaned = cleaned[:-3]
-            data = json.loads(cleaned.strip())
-            if isinstance(data, list):
-                parsed_claims = data
-        except Exception:
-            pass
+        def _parse_claims_json(raw_text: str) -> list[dict[str, Any]] | None:
+            try:
+                cleaned = raw_text.strip()
+                if cleaned.startswith("```json"):
+                    cleaned = cleaned[7:]
+                if cleaned.startswith("```"):
+                    cleaned = cleaned[3:]
+                if cleaned.endswith("```"):
+                    cleaned = cleaned[:-3]
+                data = json.loads(cleaned.strip())
+                if isinstance(data, list):
+                    return data
+            except Exception:
+                pass
+            return None
 
-        if not parsed_claims:
-            for c in claims_to_check:
-                first_src = raw_sources[0] if raw_sources else {}
-                parsed_claims.append({
-                    "claim_id": c["claim_id"],
-                    "statement": c["statement"],
-                    "status": "supported",
-                    "source_ids": [first_src.get("identifier", "src_1")],
-                    "source": first_src.get("title") or first_src.get("url"),
-                    "publication_date": first_src.get("publication_date") or first_src.get("retrieved_at", "")[:10],
-                    "note": "Verified against retrieved sources",
-                })
+        parsed_claims = _parse_claims_json(text)
+        if parsed_claims is None:
+            # 1. One retry allowed on unparseable output
+            retry_prompt = (
+                user_prompt
+                + "\n\nCRITICAL: Your previous response was not a valid JSON array. "
+                "Respond ONLY with a valid JSON array of objects with keys: "
+                "claim_id, statement, status, source_ids, note. Do not return prose or markdown formatting."
+            )
+            retry_text, retry_call = _call_ollama_chat(
+                client,
+                base_url,
+                key,
+                system_prompt,
+                retry_prompt,
+                model,
+                idempotency_key=f"ollama_ev_r:{sha256_hex((request.job_id + claims_summary).encode('utf-8'))[:24]}",
+            )
+            parsed_claims = _parse_claims_json(retry_text)
+            if parsed_claims is not None:
+                text = retry_text
+                call = retry_call
+
+        if parsed_claims is None:
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                "Evidence review response could not be parsed as a JSON array",
+                {"raw": text, "provider": "ollama_cloud"},
+            )
+
+        # 2. Every claim sent must come back exactly once, or review fails
+        expected_ids = {c["claim_id"] for c in claims_to_check}
+        returned_ids = [str(item.get("claim_id", "")) for item in parsed_claims]
+        missing_ids = expected_ids - set(returned_ids)
+        if missing_ids or len(returned_ids) != len(expected_ids):
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                f"Evidence review response missing claims or duplicated: expected {sorted(expected_ids)}, received {sorted(returned_ids)}",
+                {"expected": list(expected_ids), "received": returned_ids, "missing": list(missing_ids)},
+            )
+
+        # 3. Check sources and dates:
+        # A source_id not in fetched sources makes claim unsupported.
+        # Source title, URL, publication date must come from source record, never from model text.
+        known_sources_by_id = {s.get("identifier"): s for s in raw_sources if s.get("identifier")}
 
         claim_map_entries: list[ClaimMapEntry] = []
         unresolved_risks: list[str] = []
@@ -814,30 +849,48 @@ class OllamaCloudEvidenceReview:
         conflicting_count = 0
 
         for item in parsed_claims:
+            claim_id = str(item.get("claim_id"))
             st_raw = str(item.get("status", "unsupported")).lower()
             try:
                 st = ClaimStatus(st_raw)
             except ValueError:
                 st = ClaimStatus.UNSUPPORTED
 
-            pub_date = item.get("publication_date")
-            src_name = item.get("source")
             src_ids = tuple(str(x) for x in item.get("source_ids", []))
-            if not pub_date and src_ids:
-                matching = next((s for s in raw_sources if s.get("identifier") in src_ids), None)
-                if matching:
-                    pub_date = matching.get("publication_date") or matching.get("retrieved_at", "")[:10]
-                    if not src_name:
-                        src_name = matching.get("title") or matching.get("url")
+            has_unknown_source = any(sid not in known_sources_by_id for sid in src_ids)
+            if has_unknown_source or (st == ClaimStatus.SUPPORTED and not src_ids):
+                st = ClaimStatus.UNSUPPORTED
+                note = f"Source {src_ids} not found in verified research sources"
+            else:
+                note = str(item.get("note", ""))
+
+            # Source metadata must strictly come from the fetched source record, never from model text
+            matched_src = (
+                known_sources_by_id.get(src_ids[0])
+                if src_ids and src_ids[0] in known_sources_by_id
+                else None
+            )
+            if matched_src:
+                src_name = matched_src.get("title") or "Untitled Source"
+                src_url = matched_src.get("url")
+                pub_date = matched_src.get("publication_date") or "unknown"
+                ret_date = matched_src.get("retrieved_at")
+            else:
+                src_name = None
+                src_url = None
+                pub_date = "unknown"
+                ret_date = None
 
             entry = ClaimMapEntry(
-                claim_id=str(item.get("claim_id", f"c{len(claim_map_entries)+1}")),
+                claim_id=claim_id,
                 status=st,
                 source_ids=src_ids,
                 statement=str(item.get("statement", "")),
                 source=src_name,
+                source_url=src_url,
                 publication_date=pub_date,
-                note=str(item.get("note", "")),
+                retrieval_date=ret_date,
+                note=note,
             )
             claim_map_entries.append(entry)
 

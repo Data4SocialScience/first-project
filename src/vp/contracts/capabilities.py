@@ -51,6 +51,7 @@ class SourceRecord(BaseModel):
     title: str
     publisher: str
     content_sha256: str
+    publication_date: str | None = None
     excerpt_ref: ArtifactRef | None = None  # permitted snapshot/excerpt
 
 
@@ -70,7 +71,9 @@ class ClaimMapEntry(BaseModel):
     source_ids: tuple[str, ...] = ()
     statement: str = ""
     source: str | None = None
+    source_url: str | None = None
     publication_date: str | None = None
+    retrieval_date: str | None = None
     note: str = ""
 
     def __getitem__(self, item: str) -> Any:
