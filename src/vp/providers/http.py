@@ -23,7 +23,17 @@ from datetime import UTC
 from pathlib import Path
 from typing import Any
 
+import logging
+
 import httpx
+
+# Explicitly ensure httpx and httpcore loggers are set to WARNING (§NF05)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+from vp.observability import install_redacting_filter
+
+install_redacting_filter()
 
 from vp.failures import FailureType, PipelineFailure
 from vp.ids import new_id

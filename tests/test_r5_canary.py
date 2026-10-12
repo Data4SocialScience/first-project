@@ -153,6 +153,13 @@ def test_canary_leakage_audit_across_all_providers(monkeypatch, tmp_path: Path, 
     cfg.set_main_option("sqlalchemy.url", f"sqlite:///{db_path}")
     command.upgrade(cfg, "head")
 
+    # Re-attach caplog handler if fileConfig replaced root handlers, and force httpx to INFO
+    if caplog.handler not in logging.getLogger().handlers:
+        logging.getLogger().addHandler(caplog.handler)
+    httpx_logger = logging.getLogger("httpx")
+    httpx_logger.setLevel(logging.INFO)
+    httpx_logger.disabled = False
+
     run_id = "run_canary_test_01"
     appr_dir = tmp_path / "approvals"
     appr_dir.mkdir(parents=True, exist_ok=True)
@@ -309,6 +316,9 @@ def test_canary_leakage_audit_across_all_providers(monkeypatch, tmp_path: Path, 
                         leaks.append(f"LEAK in StageRun {r.id}.{col}: found {canary}")
 
     # AUDIT PHASE: Scan all captured log records
+    httpx_records = [r for r in caplog.records if "HTTP Request" in r.getMessage()]
+    assert len(httpx_records) > 0, "No HTTP Request log records captured from httpx"
+
     for record in caplog.records:
         msg = record.getMessage()
         for canary in ALL_CANARIES:

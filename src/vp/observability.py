@@ -13,33 +13,39 @@ from typing import Any
 
 import structlog
 
-_REDACT_KV = re.compile(r"(?i)(\b(?:key|api[_-]?key|token|secret|password)\b)(\s*[=:]\s*)(\S+)")
-_REDACT_URL_QUERY = re.compile(r"(?i)([?&](?:key|api[_-]?key|token|secret)=)[^&\s\"'\`)]*")
-_REDACT_PREFIX = re.compile(r"(sk-ant-|sk-|ghp_|xox[bpars]-|AKIA)[A-Za-z0-9_-]{8,}")
-_REDACT_PATTERNS = [_REDACT_KV, _REDACT_URL_QUERY, _REDACT_PREFIX]
+import logging
+import os
+
+from vp.redaction import (
+    RedactingFilter,
+    _REDACTING_FILTER,
+    _REDACT_KV,
+    _REDACT_PATTERNS,
+    _REDACT_PREFIX,
+    _REDACT_URL_QUERY,
+    _SENSITIVE_DICT_KEY,
+    _redact,
+    install_redacting_filter,
+)
+
+# Install globally on import so third-party loggers (e.g. httpx, urllib3) are filtered
+install_redacting_filter()
+
+# Ensure any Handler handle() call scrubs records even if new handlers are attached later
+_orig_handler_handle = logging.Handler.handle
 
 
-_SENSITIVE_DICT_KEY = re.compile(r"(?i)^(key|api[_-]?key|token|secret|password|authorization|xi-api-key)$")
+def _redacting_handler_handle(self: logging.Handler, record: logging.LogRecord) -> bool:
+    _REDACTING_FILTER.filter(record)
+    return _orig_handler_handle(self, record)
 
 
-def _redact(value: Any) -> Any:
-    if isinstance(value, str):
-        out = value
-        out = _REDACT_URL_QUERY.sub(r"\1<REDACTED>", out)
-        out = _REDACT_KV.sub(r"\1\2<REDACTED>", out)
-        out = _REDACT_PREFIX.sub(r"<REDACTED>", out)
-        return out
-    if isinstance(value, dict):
-        res = {}
-        for k, v in value.items():
-            if isinstance(k, str) and _SENSITIVE_DICT_KEY.search(k):
-                res[k] = "<REDACTED>"
-            else:
-                res[k] = _redact(v)
-        return res
-    if isinstance(value, (list, tuple)):
-        return [_redact(v) for v in value]
-    return value
+if logging.Handler.handle != _redacting_handler_handle:
+    logging.Handler.handle = _redacting_handler_handle
+
+# Set third-party HTTP transport loggers to WARNING by default
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 def _redact_event_dict(
@@ -50,6 +56,9 @@ def _redact_event_dict(
 
 
 def configure_logging(*, level: str = "INFO") -> None:
+    install_redacting_filter()
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     structlog.configure(
         processors=[
             structlog.contextvars.merge_contextvars,
