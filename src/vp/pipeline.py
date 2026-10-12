@@ -262,6 +262,7 @@ class OfflinePipeline:
             "claim_bearing": is_claim_bearing,
             "time_sensitive": is_time_sensitive,
             "topic_category": topic_category,
+            "representation_rules": brief.get("representation_rules"),
         }
         research_res = self._run(
             C("research"),
@@ -579,6 +580,7 @@ class OfflinePipeline:
                 queries=tuple(stock_queries),
                 aspect_ratio="16:9" if fmt == "long_form" else "9:16",
                 max_candidates=max(4, len(shots.get("scenes", []))),
+                representation_rules=brief.get("representation_rules"),
             ),
             result_type=StockSearchResult,
         )

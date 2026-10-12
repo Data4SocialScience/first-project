@@ -12,3 +12,5 @@ topic_category: "conflict_news"
 representation_rules:
   no_ai_generated_combat_or_victims: true
   stock_must_be_representational: true
+synthetic_disclosure: true
+

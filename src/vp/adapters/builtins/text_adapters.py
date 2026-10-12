@@ -178,6 +178,14 @@ class FakeBrief:
             "style_profile": raw.get("style_profile", "fast_explainer"),
             "owner_inserts": list(raw.get("owner_inserts", [])),
         }
+        if "topic_category" in raw:
+            brief["topic_category"] = raw["topic_category"]
+        if "representation_rules" in raw:
+            brief["representation_rules"] = raw["representation_rules"]
+        if "synthetic_disclosure" in raw:
+            brief["synthetic_disclosure"] = raw["synthetic_disclosure"]
+        if "time_sensitive" in raw:
+            brief["time_sensitive"] = raw["time_sensitive"]
         art = ctx.write_artifact(
             json.dumps(brief, indent=2).encode("utf-8"),
             media_type="application/json",

@@ -545,6 +545,10 @@ def run_job(
     render_short = bool(data.get("render_short", True))
     time_sensitive = bool(data.get("time_sensitive", False))
 
+    topic_category = data.get("topic_category")
+    representation_rules = data.get("representation_rules")
+    synthetic_disclosure = data.get("synthetic_disclosure")
+
     profile_path = ROOT / "config" / "profiles" / f"{profile_name}.yaml"
     if not profile_path.exists():
         typer.echo(f"Error: profile {profile_name!r} not found at {profile_path}", err=True)
@@ -634,16 +638,21 @@ def run_job(
                 PipelinePaths(work_dir=work, font_dir=ROOT / "config" / "fonts"),
             )
 
-            brief_payload = {
+            brief_payload: dict[str, Any] = {
                 "topic": topic,
                 "language": language,
                 "format": fmt,
                 "target_duration_s": duration,
                 "style_profile": style_name,
                 "stack_profile": profile_name,
-                "synthetic_disclosure": True,
                 "time_sensitive": time_sensitive,
             }
+            if topic_category is not None:
+                brief_payload["topic_category"] = topic_category
+            if representation_rules is not None:
+                brief_payload["representation_rules"] = representation_rules
+            if synthetic_disclosure is not None:
+                brief_payload["synthetic_disclosure"] = bool(synthetic_disclosure)
 
             init_data = {
                 "tenant_id": "tenant_default",
@@ -655,6 +664,8 @@ def run_job(
                 "stack_profile_name": profile_name,
                 "render_shorts": render_short,
                 "time_sensitive": time_sensitive,
+                "topic_category": topic_category,
+                "representation_rules": representation_rules,
                 "brief": brief_payload,
                 "style_profile": style_profile.model_dump(mode="json"),
                 "status": "waiting_approval",

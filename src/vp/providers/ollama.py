@@ -514,6 +514,22 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
         client, base_url, key = _get_ollama_client(ctx)
         model = getattr(request, "model_id", None) or self.default_model
 
+        brief_data: dict[str, Any] = {}
+        if hasattr(request, "brief_ref") and request.brief_ref:
+            try:
+                brief_bytes = ctx.read_bytes(request.brief_ref.artifact_id)
+                brief_data = json.loads(brief_bytes.decode("utf-8"))
+            except Exception:
+                pass
+
+        topic_category = brief_data.get("topic_category", "")
+        rep_rules = brief_data.get("representation_rules") or {}
+        extra_instructions = ""
+        if topic_category:
+            extra_instructions += f" Topic category is {topic_category}."
+        if rep_rules:
+            extra_instructions += f" Specific representation rules: {json.dumps(rep_rules)}."
+
         # Conflict topics rule (§4, NF05, Task 5):
         # "For conflict topics, the shot plan must not request AI-generated footage depicting
         # real events or people; stock footage must be representational (oil, fuel, markets, shipping),
@@ -523,6 +539,7 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             "Plan scenes and short English stock visual queries for script segments. "
             "Follow representation rules: NEVER request AI-generated footage of combat or real victims. "
             "Use representational stock footage (e.g. 'oil refinery', 'crude oil tanker', 'fuel pump', 'stock market chart'). "
+            f"{extra_instructions} "
             "Return ONLY a JSON object with 'scenes': array of scene objects, where each object has:\n"
             "- scene_id: string (e.g. 'scene_1')\n"
             "- script_segment_ids: array of segment IDs\n"

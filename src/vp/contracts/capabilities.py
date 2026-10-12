@@ -113,6 +113,9 @@ class NormalizedBrief(BaseModel):
     target_duration_s: int
     style_profile: str
     owner_inserts: tuple[dict[str, Any], ...] = ()  # InsertRequest dicts, §5.8
+    topic_category: str | None = None
+    representation_rules: Any = None
+    synthetic_disclosure: bool | None = None
 
 
 class BriefNormalizationResult(BaseResult):
@@ -258,6 +261,7 @@ class StockSearchRequest(BaseRequest):
     queries: tuple[str, ...]
     aspect_ratio: str
     max_candidates: int = Field(default=10, ge=1, le=100)
+    representation_rules: Any = None
 
 
 class StockCandidate(BaseModel):
