@@ -570,7 +570,11 @@ class OfflinePipeline:
                 if vq not in stock_queries:
                     stock_queries.append(vq)
         if not stock_queries:
-            stock_queries = ["oil refinery", "crude oil tanker", "fuel pump", "stock market chart"]
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                "Shot plan contains no usable English visual queries for stock footage search",
+                {"scenes": shots.get("scenes", [])},
+            )
 
         stock_res = self._run(
             C("stock"),

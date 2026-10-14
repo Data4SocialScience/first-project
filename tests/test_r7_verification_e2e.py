@@ -238,10 +238,10 @@ def test_news_middle_east_oil_urdu_e2e_verification(tmp_path: Path, monkeypatch)
                 # Shot plan adhering to representation rules: representational stock footage with short English queries
                 # 50 scenes across 150 seconds (3.0s each) complying with fast_explainer pacing (min 1.0s, max 4.0s)
                 queries = [
-                    ("oil refinery", "representational footage of oil infrastructure"),
-                    ("crude oil tanker", "representational shipping footage"),
-                    ("fuel pump", "representational energy retail footage"),
-                    ("stock market chart", "representational commodity market footage"),
+                    ("container cargo ship port", "representational shipping and trade footage"),
+                    ("industrial energy pipeline", "representational energy supply infrastructure"),
+                    ("fuel storage terminal", "representational commodity storage facilities"),
+                    ("currency exchange market display", "representational global financial markets"),
                 ]
                 scenes = []
                 for i in range(50):
@@ -448,7 +448,12 @@ def test_news_middle_east_oil_urdu_e2e_verification(tmp_path: Path, monkeypatch)
         for q in stock_queries_used:
             print(f"  - {q}")
         assert len(stock_queries_used) >= 4
-        expected_terms = {"oil refinery", "crude oil tanker", "fuel pump", "stock market chart"}
+        expected_terms = {
+            "container cargo ship port",
+            "industrial energy pipeline",
+            "fuel storage terminal",
+            "currency exchange market display",
+        }
         assert expected_terms <= set(stock_queries_used)
         assert all(all(ord(ch) < 128 for ch in q) for q in stock_queries_used), "All stock queries must be English"
 
@@ -561,7 +566,7 @@ def test_negative_zero_pixabay_hits_fails_closed_before_paid_call(tmp_path: Path
             if "script review" in all_content:
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"approved": True, "issues": []})}})
             if "visual director" in all_content:
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"scenes": [{"scene_id": "scene_1", "script_segment_ids": ["seg_1"], "visual_source": "stock", "visual_query": "oil refinery", "reason": "refinery"}]})}})
+                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"scenes": [{"scene_id": "scene_1", "script_segment_ids": ["seg_1"], "visual_source": "stock", "visual_query": "container cargo ship port", "reason": "shipping"}]})}})
             return httpx.Response(200, json={"message": {"role": "assistant", "content": "{}"}})
 
         # Pixabay returns ZERO hits for all queries

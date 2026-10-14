@@ -534,17 +534,37 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
         # "For conflict topics, the shot plan must not request AI-generated footage depicting
         # real events or people; stock footage must be representational (oil, fuel, markets, shipping),
         # never presented as footage of the actual events."
+        stock_examples = []
+        if isinstance(rep_rules, dict):
+            terms = (
+                rep_rules.get("stock_terms")
+                or rep_rules.get("examples")
+                or rep_rules.get("representational_footage")
+            )
+            if isinstance(terms, (list, tuple)) and terms:
+                stock_examples = [str(t) for t in terms]
+            elif isinstance(terms, str) and terms:
+                stock_examples = [t.strip() for t in terms.split(",") if t.strip()]
+
+        if stock_examples:
+            ex_str = ", ".join(f"'{q}'" for q in stock_examples[:4])
+            stock_directive = f"Use representational stock footage relevant to the topic (e.g. {ex_str})."
+            query_hint = f"short English visual search query (e.g. '{stock_examples[0]}')"
+        else:
+            stock_directive = "Use topic-relevant representational stock footage matching each script segment."
+            query_hint = "short English visual search query describing the scene"
+
         system = (
             "You are a visual director for news and documentary videos. "
             "Plan scenes and short English stock visual queries for script segments. "
             "Follow representation rules: NEVER request AI-generated footage of combat or real victims. "
-            "Use representational stock footage (e.g. 'oil refinery', 'crude oil tanker', 'fuel pump', 'stock market chart'). "
+            f"{stock_directive} "
             f"{extra_instructions} "
             "Return ONLY a JSON object with 'scenes': array of scene objects, where each object has:\n"
             "- scene_id: string (e.g. 'scene_1')\n"
             "- script_segment_ids: array of segment IDs\n"
             "- visual_source: 'stock'\n"
-            "- visual_query: short English visual search query (e.g. 'oil refinery')\n"
+            f"- visual_query: {query_hint}\n"
             "- reason: explanation\n"
             "- continuity_group: 'main'"
         )
