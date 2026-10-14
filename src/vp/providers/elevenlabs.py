@@ -31,6 +31,139 @@ from vp.providers.secrets import resolve_secret
 DEFAULT_OWNER_VOICE_ID = "EYuRJHRGEiUhUtCLc33A"
 DEFAULT_MODEL = "eleven_v3"
 
+# ElevenLabs official per-request character limit for eleven_v3:
+# Official documentation: https://elevenlabs.io/docs/api-reference/text-to-speech/convert-with-timestamps
+# The per-request character limit is 5,000 characters.
+MAX_REQUEST_CHARACTERS = 5000
+
+
+def split_text_into_chunks(text: str, max_chars: int = MAX_REQUEST_CHARACTERS) -> list[str]:
+    """Split text at sentence boundaries so no chunk exceeds max_chars.
+
+    Supports both Urdu sentence terminators (۔, ؟, !) and standard punctuation (., ?, !, \n).
+    """
+    text = text.strip()
+    if not text or len(text) <= max_chars:
+        return [text] if text else []
+
+    import re
+
+    # Split after sentence delimiters: Urdu full stop (۔), Arabic question mark (؟), !, ., ?, \n
+    sentence_pattern = r"(?<=[۔؟!.\n])\s+"
+    raw_sentences = [s.strip() for s in re.split(sentence_pattern, text) if s.strip()]
+    if not raw_sentences:
+        raw_sentences = [text]
+
+    chunks: list[str] = []
+    current_chunk: list[str] = []
+    current_len = 0
+
+    for sentence in raw_sentences:
+        if len(sentence) > max_chars:
+            if current_chunk:
+                chunks.append(" ".join(current_chunk))
+                current_chunk = []
+                current_len = 0
+
+            clause_pattern = r"(?<=[،,;:])\s+"
+            clauses = [c.strip() for c in re.split(clause_pattern, sentence) if c.strip()]
+            for clause in clauses:
+                if len(clause) > max_chars:
+                    words = clause.split()
+                    w_chunk: list[str] = []
+                    w_len = 0
+                    for w in words:
+                        w_needed = len(w) + (1 if w_chunk else 0)
+                        if w_len + w_needed > max_chars:
+                            if w_chunk:
+                                chunks.append(" ".join(w_chunk))
+                            w_chunk = [w]
+                            w_len = len(w)
+                        else:
+                            w_chunk.append(w)
+                            w_len += w_needed
+                    if w_chunk:
+                        chunks.append(" ".join(w_chunk))
+                else:
+                    needed = len(clause) + (1 if current_chunk else 0)
+                    if current_len + needed > max_chars:
+                        if current_chunk:
+                            chunks.append(" ".join(current_chunk))
+                        current_chunk = [clause]
+                        current_len = len(clause)
+                    else:
+                        current_chunk.append(clause)
+                        current_len += needed
+        else:
+            needed = len(sentence) + (1 if current_chunk else 0)
+            if current_len + needed > max_chars:
+                if current_chunk:
+                    chunks.append(" ".join(current_chunk))
+                current_chunk = [sentence]
+                current_len = len(sentence)
+            else:
+                current_chunk.append(sentence)
+                current_len += needed
+
+    if current_chunk:
+        chunks.append(" ".join(current_chunk))
+
+    return chunks
+
+
+def _stitch_audio_chunks(chunks: list[bytes]) -> bytes:
+    """Stitch multiple audio chunks into a single audio byte stream.
+
+    If chunks are WAV, parses and combines PCM frames under a single unified header.
+    Otherwise, concatenates the raw audio stream.
+    """
+    if not chunks:
+        return b""
+    if len(chunks) == 1:
+        return chunks[0]
+
+    if all(len(c) >= 44 and c.startswith(b"RIFF") and b"WAVE" in c[:16] for c in chunks):
+        try:
+            import io
+            import wave
+            out_buf = io.BytesIO()
+            params = None
+            raw_frames = []
+            for c in chunks:
+                with wave.open(io.BytesIO(c), "rb") as r:
+                    if params is None:
+                        params = r.getparams()
+                    raw_frames.append(r.readframes(r.getnframes()))
+            if params is not None:
+                with wave.open(out_buf, "wb") as w:
+                    w.setparams(params)
+                    for f in raw_frames:
+                        w.writeframes(f)
+                return out_buf.getvalue()
+        except Exception:
+            pass
+
+    return b"".join(chunks)
+
+
+def _get_audio_duration_s(audio_bytes: bytes, fallback_words: int = 0) -> float:
+    """Compute audio duration in seconds from WAV header or fallback word count."""
+    if len(audio_bytes) >= 44 and audio_bytes.startswith(b"RIFF") and b"WAVE" in audio_bytes[:16]:
+        try:
+            import io
+            import wave
+            with wave.open(io.BytesIO(audio_bytes), "rb") as r:
+                frames = r.getnframes()
+                rate = r.getframerate()
+                if rate > 0:
+                    return round(frames / float(rate), 3)
+        except Exception:
+            pass
+    if fallback_words > 0:
+        return max(round(fallback_words * 0.4, 3), 1.0)
+    return 0.0
+
+
 
 def _derive_word_timings_from_alignment(alignment: dict[str, Any]) -> list[dict[str, Any]]:
     """Derive word-level start and end times from character-level alignment."""
@@ -155,83 +288,151 @@ class ElevenLabsVoice:
             "Content-Type": "application/json",
             "Accept": "application/json",
         }
-        body = {
-            "text": clean_text,
-            "model_id": model_id,
-        }
+        chunks = split_text_into_chunks(clean_text, max_chars=MAX_REQUEST_CHARACTERS)
+        if not chunks:
+            chunks = ["آواز ریکارڈنگ"]
 
-        call = client.request(
-            "POST",
-            url,
-            json_body=body,
-            headers=headers,
-            idempotency_key=f"el_tts:{request.text_ref.sha256[:28]}",
-            estimated_minor=round(len(clean_text) * 0.03),
-            provider_id="elevenlabs",
-        )
+        audio_chunks: list[bytes] = []
+        all_word_timings: list[dict[str, Any]] = []
+        all_characters: list[str] = []
+        all_char_starts: list[float] = []
+        all_char_ends: list[float] = []
+        provider_request_ids: list[str] = []
+        total_billed_chars = 0
+        total_cost_minor = 0
+        time_offset_s = 0.0
 
-        if call.status == 402:
-            raise PipelineFailure(
-                FailureType.BUDGET_BLOCKED,
-                "ElevenLabs payment required / quota exhausted (HTTP 402)",
-                {"status": 402, "model_id": model_id},
-            )
-        if call.status == 429:
-            raise PipelineFailure(
-                FailureType.RATE_LIMITED,
-                "ElevenLabs rate limit exceeded (HTTP 429)",
-                {"status": 429, "model_id": model_id},
-            )
-        if call.status >= 500:
-            raise PipelineFailure(
-                FailureType.RETRYABLE,
-                f"ElevenLabs service error (HTTP {call.status})",
-                {"status": call.status, "model_id": model_id},
-            )
-        if call.status >= 400:
-            raise PipelineFailure(
-                FailureType.FATAL,
-                f"ElevenLabs client error (HTTP {call.status})",
-                {"status": call.status, "model_id": model_id},
+        for chunk_idx, chunk_text in enumerate(chunks):
+            body = {
+                "text": chunk_text,
+                "model_id": model_id,
+            }
+
+            # Settle each chunk's characters in the ledger via client.request
+            call = client.request(
+                "POST",
+                url,
+                json_body=body,
+                headers=headers,
+                idempotency_key=f"el_tts:{request.text_ref.sha256[:20]}_c{chunk_idx}",
+                estimated_minor=round(len(chunk_text) * 0.03),
+                provider_id="elevenlabs",
             )
 
-        resp_data = call.json()
-        audio_b64 = resp_data.get("audio_base64", "")
-        audio_bytes = base64.b64decode(audio_b64) if audio_b64 else b""
+            if call.status == 402:
+                raise PipelineFailure(
+                    FailureType.BUDGET_BLOCKED,
+                    "ElevenLabs payment required / quota exhausted (HTTP 402)",
+                    {"status": 402, "model_id": model_id, "chunk_index": chunk_idx},
+                )
+            if call.status == 429:
+                raise PipelineFailure(
+                    FailureType.RATE_LIMITED,
+                    "ElevenLabs rate limit exceeded (HTTP 429)",
+                    {"status": 429, "model_id": model_id, "chunk_index": chunk_idx},
+                )
+            if call.status >= 500:
+                raise PipelineFailure(
+                    FailureType.RETRYABLE,
+                    f"ElevenLabs service error (HTTP {call.status})",
+                    {"status": call.status, "model_id": model_id, "chunk_index": chunk_idx},
+                )
+            if call.status >= 400:
+                raise PipelineFailure(
+                    FailureType.FATAL,
+                    f"ElevenLabs client error (HTTP {call.status})",
+                    {"status": call.status, "model_id": model_id, "chunk_index": chunk_idx},
+                )
 
-        word_timings = resp_data.get("word_timings", [])
-        if not word_timings and "alignment" in resp_data:
-            word_timings = _derive_word_timings_from_alignment(resp_data["alignment"])
+            resp_data = call.json()
+            audio_b64 = resp_data.get("audio_base64", "")
+            chunk_audio = base64.b64decode(audio_b64) if audio_b64 else b""
+            audio_chunks.append(chunk_audio)
+            if call.provider_request_id:
+                provider_request_ids.append(call.provider_request_id)
 
-        # Fallback duration calculation
-        dur_s = 0.0
-        if word_timings:
-            dur_s = max(w.get("end_s", 0.0) for w in word_timings)
-        if dur_s <= 0.0 and len(audio_bytes) > 44:
-            # Estimate from wav/audio size or words
-            dur_s = max(len(clean_text.split()) * 0.4, 3.0)
+            chunk_words = resp_data.get("word_timings", [])
+            alignment = resp_data.get("alignment", {})
+            if not chunk_words and alignment:
+                chunk_words = _derive_word_timings_from_alignment(alignment)
 
+            # Stitch character alignment
+            chars = alignment.get("characters", [])
+            starts = alignment.get("character_start_times_seconds", [])
+            ends = alignment.get("character_end_times_seconds", [])
+            if chars and len(chars) == len(starts) == len(ends):
+                all_characters.extend(chars)
+                all_char_starts.extend([round(s + time_offset_s, 3) for s in starts])
+                all_char_ends.extend([round(e + time_offset_s, 3) for e in ends])
+
+            # Make word timings continuous across chunks
+            for w in chunk_words:
+                all_word_timings.append({
+                    "word": w.get("word", ""),
+                    "start_s": round(float(w.get("start_s", 0.0)) + time_offset_s, 3),
+                    "end_s": round(float(w.get("end_s", 0.0)) + time_offset_s, 3),
+                })
+
+            # Calculate chunk duration to advance time_offset_s
+            chunk_dur = 0.0
+            if chunk_words:
+                chunk_dur = max(float(w.get("end_s", 0.0)) for w in chunk_words)
+            elif ends:
+                chunk_dur = max(float(e) for e in ends)
+            else:
+                chunk_dur = _get_audio_duration_s(chunk_audio, fallback_words=len(chunk_text.split()))
+
+            if chunk_dur <= 0.0:
+                chunk_dur = _get_audio_duration_s(chunk_audio, fallback_words=len(chunk_text.split()))
+
+            time_offset_s = round(time_offset_s + chunk_dur, 3)
+
+            chunk_chars = len(chunk_text)
+            total_billed_chars += chunk_chars
+            c_minor = round(chunk_chars * 0.03)
+            if chunk_chars > 0 and c_minor == 0:
+                c_minor = 1
+            total_cost_minor += c_minor
+
+        stitched_audio = _stitch_audio_chunks(audio_chunks)
+        dur_s = time_offset_s
+        if all_word_timings:
+            dur_s = max(dur_s, max(w["end_s"] for w in all_word_timings))
+
+        combined_req_id = ",".join(provider_request_ids) if provider_request_ids else "tts_req"
         art_audio = ctx.write_artifact(
-            audio_bytes,
+            stitched_audio,
             media_type="audio/wav",
             parent_ids=(request.text_ref.artifact_id,),
             adapter_id=self.adapter_id,
             adapter_version=self.version,
-            exact_params={"voice_id": voice_id, "model_id": model_id, "provider_request_id": call.provider_request_id},
+            exact_params={
+                "voice_id": voice_id,
+                "model_id": model_id,
+                "provider_request_id": combined_req_id,
+                "chunks_count": len(chunks),
+            },
         )
+        combined_timings_payload: dict[str, Any] = {"word_timings": all_word_timings}
+        if all_characters:
+            combined_timings_payload["alignment"] = {
+                "characters": all_characters,
+                "character_start_times_seconds": all_char_starts,
+                "character_end_times_seconds": all_char_ends,
+            }
         art_timings = ctx.write_artifact(
-            json.dumps({"word_timings": word_timings}).encode("utf-8"),
+            json.dumps(combined_timings_payload).encode("utf-8"),
             media_type="application/json",
             parent_ids=(request.text_ref.artifact_id,),
             adapter_id=self.adapter_id,
             adapter_version=self.version,
-            exact_params={"voice_id": voice_id, "model_id": model_id, "provider_request_id": call.provider_request_id},
+            exact_params={
+                "voice_id": voice_id,
+                "model_id": model_id,
+                "provider_request_id": combined_req_id,
+                "chunks_count": len(chunks),
+            },
         )
-
-        billed_chars = len(clean_text)
-        cost_minor = round(billed_chars * 0.03)
-        if billed_chars > 0 and cost_minor == 0:
-            cost_minor = 1
 
         return _result(
             request,
@@ -241,14 +442,14 @@ class ElevenLabsVoice:
             artifacts=[art_audio, art_timings],
             extra={
                 "audio": art_audio,
-                "word_timings": [WordTiming.model_validate(w) for w in word_timings],
+                "word_timings": [WordTiming.model_validate(w) for w in all_word_timings],
                 "measured_duration_s": round(dur_s, 3),
-                "provider_request_id": call.provider_request_id,
+                "provider_request_id": combined_req_id,
                 "cost": CostUsage(
-                    amount_minor=cost_minor,
+                    amount_minor=total_cost_minor,
                     currency="USD",
                     billing_unit="character",
-                    evidence=f"ElevenLabs usage: characters={billed_chars}",
+                    evidence=f"ElevenLabs usage: chunks={len(chunks)}, characters={total_billed_chars}",
                 ),
             },
         )
