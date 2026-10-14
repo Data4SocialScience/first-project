@@ -63,6 +63,15 @@ def _audit_hook(event: str, args: tuple[Any, ...]) -> None:
                 raise RuntimeError(
                     f"Test isolation violation: test performed '{event}' on repository artifacts directory: {p}"
                 )
+            if event == "sqlite3.connect" or (isinstance(target, (str, bytes, Path)) and str(target).endswith(".db")):
+                if s and s != ":memory:" and not s.startswith("file::memory:"):
+                    import tempfile
+                    temp_dir = Path(tempfile.gettempdir()).resolve()
+                    is_temp = temp_dir in p.parents or "pytest" in str(p).lower()
+                    if p.name == "vp_dev.db" or (not is_temp and (p == ROOT or ROOT in p.parents)):
+                        raise RuntimeError(
+                            f"Test isolation violation: test performed '{event}' on database file outside tmp_path: {p}"
+                        )
 
 
 sys.addaudithook(_audit_hook)

@@ -45,8 +45,13 @@ def test_vp_run_preserves_topic_category_and_representation_rules_and_reads_disc
         encoding="utf-8",
     )
 
+    db_file = tmp_path / "test.db"
+    db_url = f"sqlite:///{db_file.resolve()}"
     work_dir = tmp_path / "work"
-    result = runner.invoke(app, ["run", str(brief_file), "--work-dir", str(work_dir)])
+    result = runner.invoke(
+        app,
+        ["run", str(brief_file), "--work-dir", str(work_dir), "--db-url", db_url],
+    )
     assert result.exit_code == 0
 
     # Read saved checkpoint
@@ -72,8 +77,13 @@ def test_vp_run_without_synthetic_disclosure_omits_it_from_brief(tmp_path: Path)
         "style: fast_explainer\n",
         encoding="utf-8",
     )
+    db_file = tmp_path / "test.db"
+    db_url = f"sqlite:///{db_file.resolve()}"
     work_dir = tmp_path / "work"
-    result = runner.invoke(app, ["run", str(brief_file), "--work-dir", str(work_dir)])
+    result = runner.invoke(
+        app,
+        ["run", str(brief_file), "--work-dir", str(work_dir), "--db-url", db_url],
+    )
     assert result.exit_code == 0
     checkpoints = list((work_dir / "objects" / "checkpoints").glob("*.json"))
     assert checkpoints
