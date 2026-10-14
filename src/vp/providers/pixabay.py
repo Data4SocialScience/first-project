@@ -199,6 +199,8 @@ class PixabayStock:
                         retrieval_date=now_iso,
                         duration_s=duration_s,
                         source_page_url=page_url,
+                        query=query,
+                        provider_clip_id=item_id,
                     )
                 )
 

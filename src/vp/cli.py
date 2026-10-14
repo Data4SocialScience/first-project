@@ -465,9 +465,13 @@ def approvals_show(
 
                 lines.append(f"\nProxy Video Path: {proxy_path}")
 
-                # 2. Distinct clips count
+                # 2. Distinct clips count & Scene matching count
                 distinct_count = bundle.get("distinct_clips_count", ckpt.get("distinct_clips_count", 0))
                 lines.append(f"Distinct Clips Count: {distinct_count}")
+                matched_count = bundle.get("scenes_matching_own_query_count", ckpt.get("scenes_matching_own_query_count"))
+                total_stock_count = bundle.get("total_stock_scenes_count", ckpt.get("total_stock_scenes_count"))
+                if matched_count is not None:
+                    lines.append(f"Scenes Matching Own Query Count: {matched_count}/{total_stock_count}")
 
                 # 3. QC results
                 lines.append("\n--- QC RESULTS ---")

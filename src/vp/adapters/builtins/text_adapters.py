@@ -376,6 +376,8 @@ class FakeShotPlanner:
         segments = script.get("segments", [])
         target_s = float(brief.get("target_duration_s", 20.0))
         target_shots = max(len(segments), max(1, int(math.ceil((target_s - 0.5) / 2.7))))
+        title = brief.get("title") or brief.get("topic") or "explainer"
+        clean_title = "".join(c for c in str(title) if ord(c) < 128).strip() or "explainer topic"
         scenes = []
         for i in range(target_shots):
             if i == 0 and segments:
@@ -393,6 +395,7 @@ class FakeShotPlanner:
                     "scene_id": f"scene_{i + 1}",
                     "script_segment_ids": [seg["segment_id"]],
                     "visual_source": sources[i % len(sources)],
+                    "visual_query": f"{clean_title} visual scene {i + 1}",
                     "reason": "offline rotation policy across available sources",
                     "continuity_group": "cg_main",
                 }

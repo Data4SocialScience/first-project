@@ -105,6 +105,7 @@ class FakeEditPlanner:
                 {
                     "scene_id": scene["scene_id"],
                     "script_segment_ids": scene["script_segment_ids"],
+                    "visual_query": scene.get("visual_query") or scene.get("query", ""),
                     "continuity_group": scene.get("continuity_group", "cg_main"),
                     "target_duration_s": round(dur, 3),
                     "timeline_start_s": round(cur_start, 3),
@@ -282,17 +283,40 @@ class EditPlanCompiler:
         elif "stock" in assets:
             stock_clips = [assets["stock"]]
 
+        query_to_clips: dict[str, list[dict[str, Any]]] = {}
+        for c in stock_clips:
+            q = c.get("query")
+            if q:
+                norm_q = str(q).strip().lower()
+                query_to_clips.setdefault(norm_q, []).append(c)
+
+        query_rotation_idx: dict[str, int] = {}
+        matched_scenes_count = 0
+        total_stock_scenes = 0
+
         clip_reuse_counts: dict[str, int] = {}
         prev_aid: str | None = None
 
         for idx, scene in enumerate(scenes):
             primary = scene["source_policy"]["primary"]
             if primary == "stock" and stock_clips:
-                n_stock = len(stock_clips)
-                pick_idx = idx % n_stock
-                if n_stock > 1 and stock_clips[pick_idx]["artifact_id"] == prev_aid:
-                    pick_idx = (pick_idx + 1) % n_stock
-                ref = stock_clips[pick_idx]
+                total_stock_scenes += 1
+                scene_query = str(scene.get("visual_query") or scene.get("query") or "").strip().lower()
+                matching_clips = query_to_clips.get(scene_query, [])
+                if matching_clips:
+                    matched_scenes_count += 1
+                    q_idx = query_rotation_idx.get(scene_query, 0)
+                    pick_idx = q_idx % len(matching_clips)
+                    if len(matching_clips) > 1 and matching_clips[pick_idx]["artifact_id"] == prev_aid:
+                        pick_idx = (pick_idx + 1) % len(matching_clips)
+                    ref = matching_clips[pick_idx]
+                    query_rotation_idx[scene_query] = pick_idx + 1
+                else:
+                    n_stock = len(stock_clips)
+                    pick_idx = idx % n_stock
+                    if n_stock > 1 and stock_clips[pick_idx]["artifact_id"] == prev_aid:
+                        pick_idx = (pick_idx + 1) % n_stock
+                    ref = stock_clips[pick_idx]
             else:
                 ref = assets.get(primary) or (stock_clips[0] if stock_clips else assets.get("stock"))
 
@@ -537,7 +561,11 @@ class EditPlanCompiler:
             adapter_id=self.adapter_id,
             version=self.version,
             artifacts=[art],
-            extra={"timeline_hash": timeline_hash(timeline)},
+            extra={
+                "timeline_hash": timeline_hash(timeline),
+                "scenes_matching_own_query_count": matched_scenes_count,
+                "total_stock_scenes_count": total_stock_scenes,
+            },
         )
 
 

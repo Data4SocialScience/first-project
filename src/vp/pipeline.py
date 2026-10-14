@@ -488,6 +488,8 @@ class OfflinePipeline:
             auto_approve=auto_approve,
             approver=approver,
             checkpoint_data=None,
+            scenes_matching_own_query_count=rep_mid.get("scenes_matching_own_query_count"),
+            total_stock_scenes_count=rep_mid.get("total_stock_scenes_count"),
         )
         if rep8.status == "waiting_approval":
             return rep8
@@ -597,12 +599,21 @@ class OfflinePipeline:
             )
 
         stock_refs = [_as_ref(self.store.ref_dict(art.artifact_id)) for art in stock_res.artifacts]
+        stock_cands = list(getattr(stock_res, "candidates", ()))
+        stock_clip_dicts = []
+        for i, r in enumerate(stock_refs):
+            d = r.model_dump(mode="json")
+            if i < len(stock_cands):
+                cand_q = getattr(stock_cands[i], "query", None)
+                if cand_q:
+                    d["query"] = cand_q
+            stock_clip_dicts.append(d)
+
         assets: dict[str, Any] = {
-            "stock": stock_refs[0].model_dump(mode="json"),
-            "stock_clips": [r.model_dump(mode="json") for r in stock_refs],
+            "stock": stock_clip_dicts[0] if stock_clip_dicts else stock_refs[0].model_dump(mode="json"),
+            "stock_clips": stock_clip_dicts,
         }
         media_meta: dict[str, dict[str, Any]] = {}
-        stock_cands = list(getattr(stock_res, "candidates", ()))
         for i, sref in enumerate(stock_refs):
             dur = float(stock_cands[i].duration_s) if i < len(stock_cands) and stock_cands[i].duration_s else 15.0
             media_meta[sref.artifact_id] = {
@@ -878,6 +889,8 @@ class OfflinePipeline:
             "synthetic_components": synthetic_components,
             "word_timings": word_timings,
             "narration_duration": narration_duration,
+            "scenes_matching_own_query_count": getattr(timeline_res, "scenes_matching_own_query_count", None),
+            "total_stock_scenes_count": getattr(timeline_res, "total_stock_scenes_count", None),
         }
 
     def resume(
@@ -1025,6 +1038,8 @@ class OfflinePipeline:
                 auto_approve=auto_approve,
                 approver=approver,
                 checkpoint_data=data,
+                scenes_matching_own_query_count=rep_mid.get("scenes_matching_own_query_count"),
+                total_stock_scenes_count=rep_mid.get("total_stock_scenes_count"),
             )
             if rep8.status == "waiting_approval":
                 return rep8
@@ -1134,6 +1149,8 @@ class OfflinePipeline:
         auto_approve: bool,
         approver: str,
         checkpoint_data: dict[str, Any] | None = None,
+        scenes_matching_own_query_count: int | None = None,
+        total_stock_scenes_count: int | None = None,
     ) -> PipelineReport:
         def c_ctx(stage: str) -> StageContext:
             return self._ctx(tenant_id, job.id, stage, profile_hashes)
@@ -1263,15 +1280,24 @@ class OfflinePipeline:
                     "licence_type": lic,
                 })
 
-        out_dir = self.paths.outputs_dir or (self.paths.work_dir / "outputs")
-        out_dir.mkdir(parents=True, exist_ok=True)
-        proxy_path = out_dir / f"{job.id}_proxy.mp4"
-        try:
-            proxy_bytes = self.store.get_bytes(proxy_ref.artifact_id)
-            proxy_path.write_bytes(proxy_bytes)
-            report.outputs["proxy"] = str(proxy_path)
-        except Exception:
-            pass
+        proxy_path = ""
+        if hasattr(self.store, "store") and hasattr(self.store.store, "_path"):
+            try:
+                p = self.store.store._path(proxy_ref.object_key)
+                if p.exists():
+                    proxy_path = str(p.resolve())
+            except Exception:
+                pass
+        if not proxy_path:
+            proxies_dir = self.paths.work_dir / "proxies"
+            proxies_dir.mkdir(parents=True, exist_ok=True)
+            p = proxies_dir / f"{job.id}_proxy.mp4"
+            try:
+                proxy_bytes = self.store.get_bytes(proxy_ref.artifact_id)
+                p.write_bytes(proxy_bytes)
+                proxy_path = str(p.resolve())
+            except Exception:
+                pass
 
         approval2_bundle = {
             "kind": "approval2",
@@ -1280,6 +1306,8 @@ class OfflinePipeline:
             "proxy_artifact": proxy_ref.model_dump(mode="json"),
             "proxy_path": str(proxy_path),
             "distinct_clips_count": distinct_clips_count,
+            "scenes_matching_own_query_count": scenes_matching_own_query_count,
+            "total_stock_scenes_count": total_stock_scenes_count,
             "qc": {
                 "proxy": report.qc.get("proxy_technical"),
                 "edit": report.qc.get("edit"),
@@ -1350,6 +1378,8 @@ class OfflinePipeline:
             checkpoint_data["report_timings"] = report.timings
             checkpoint_data["report_qc"] = report.qc
             checkpoint_data["publishing_blocked"] = publishing_blocked
+            checkpoint_data["scenes_matching_own_query_count"] = scenes_matching_own_query_count
+            checkpoint_data["total_stock_scenes_count"] = total_stock_scenes_count
             checkpoint_data["approval2_bundle"] = approval2_bundle
             checkpoint_data["proxy_start_t4"] = t4
             self._save_checkpoint(job.id, checkpoint_data)

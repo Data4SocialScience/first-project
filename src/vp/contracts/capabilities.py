@@ -277,6 +277,8 @@ class StockCandidate(BaseModel):
     retrieval_date: str
     duration_s: float | None = None
     source_page_url: str | None = None
+    query: str | None = None
+    provider_clip_id: str | None = None
 
     def __getitem__(self, item: str) -> Any:
         val = getattr(self, item)
@@ -417,6 +419,8 @@ class TimelineBuildingRequest(BaseRequest):
 class TimelineBuildingResult(BaseResult):
     timeline_ref: ArtifactRef | None = None
     timeline_hash: str | None = None
+    scenes_matching_own_query_count: int | None = None
+    total_stock_scenes_count: int | None = None
 
 
 class RenderRequest(BaseRequest):
