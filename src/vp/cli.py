@@ -299,6 +299,215 @@ def approvals_list(
         engine.dispose()
 
 
+@approvals_app.command("show")
+def approvals_show(
+    job_id: str = typer.Argument(..., help="Job ID to inspect"),
+    kind: str = typer.Argument("approval1", help="approval1 | approval2"),
+    db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
+    work_dir: Path | None = typer.Option(None, "--work-dir", help="Work directory"),
+) -> None:
+    """Show readable details for approval1 or approval2 and write a UTF-8 summary to outputs/."""
+    from vp.db.models import Job
+    from vp.db.session import make_engine, session_scope
+    from vp.storage import FilesystemObjectStore
+
+    if kind not in ("approval1", "approval2"):
+        typer.echo(f"Error: Unknown approval kind '{kind}'. Must be 'approval1' or 'approval2'.")
+        raise typer.Exit(1)
+
+    if db_url or "VP_DATABASE_URL" in os.environ:
+        url = _cli_db_url(db_url)
+        if work_dir is not None:
+            work = work_dir
+        elif url.startswith("sqlite:///"):
+            work = Path(url.replace("sqlite:///", "")).parent
+        else:
+            work = ROOT / "artifacts" / "demo"
+    else:
+        if work_dir is not None:
+            work = work_dir
+        else:
+            work = ROOT / "artifacts" / "demo"
+        db_path = work / "demo.db"
+        url = f"sqlite:///{db_path.resolve()}"
+
+    store_dir = work / "objects"
+    store = FilesystemObjectStore(store_dir)
+    outputs_dir = work / "outputs"
+    outputs_dir.mkdir(parents=True, exist_ok=True)
+
+    engine = make_engine(url)
+    try:
+        with session_scope(engine) as session:
+            job = session.get(Job, job_id)
+            if job is None:
+                typer.echo(f"Error: Job '{job_id}' not found in database.")
+                raise typer.Exit(1)
+
+            raw_ckpt = None
+            try:
+                raw_ckpt = store.get(f"checkpoints/{job_id}.json")
+            except Exception:
+                pass
+
+            if not raw_ckpt:
+                typer.echo(f"Error: Checkpoint for job '{job_id}' not found in object store.")
+                raise typer.Exit(1)
+
+            ckpt = json.loads(raw_ckpt.decode("utf-8"))
+            lines: list[str] = []
+
+            if kind == "approval1":
+                bundle = ckpt.get("approval1_bundle") or {}
+                if not bundle:
+                    typer.echo(f"Error: approval1 data not found for job '{job_id}'. Run 'vp resume {job_id}' first.")
+                    raise typer.Exit(1)
+
+                lines.append("=" * 80)
+                lines.append(f"APPROVAL 1 REVIEW: {job_id}")
+                lines.append("=" * 80)
+
+                # 1. Full Urdu script, segment by segment
+                lines.append("\n--- URDU SCRIPT (Segment by Segment) ---")
+                script_ref = bundle.get("script_ref") or ckpt.get("script_ref")
+                segments: list[dict[str, Any]] = []
+                if script_ref:
+                    try:
+                        s_bytes = store.get(script_ref.get("object_key", ""))
+                        s_data = json.loads(s_bytes.decode("utf-8"))
+                        segments = s_data.get("segments", [])
+                    except Exception:
+                        pass
+                if not segments and "segments" in ckpt:
+                    segments = ckpt["segments"]
+
+                if segments:
+                    for idx, seg in enumerate(segments, 1):
+                        seg_id = seg.get("segment_id", f"seg_{idx}")
+                        kind_str = seg.get("kind", "narration")
+                        text = seg.get("text", "")
+                        lines.append(f"[{idx}] Segment ID: {seg_id} | Kind: {kind_str}")
+                        lines.append(f"    {text}")
+                else:
+                    lines.append("  (No script segments found)")
+
+                # 2. Claim map: statement, status, source title and URL, publication date or 'unknown', retrieval date
+                lines.append("\n--- CLAIM MAP ---")
+                claim_map = bundle.get("claim_map", [])
+                if claim_map:
+                    for idx, c in enumerate(claim_map, 1):
+                        stmt = c.get("statement", "")
+                        status = c.get("status", "")
+                        source_title = c.get("source") or c.get("source_title") or "unknown"
+                        source_url = c.get("source_url") or "unknown"
+                        pub_date = c.get("publication_date") or "unknown"
+                        ret_date = c.get("retrieval_date") or "unknown"
+                        lines.append(f"Claim {idx}:")
+                        lines.append(f"  Statement:        {stmt}")
+                        lines.append(f"  Status:           {status}")
+                        lines.append(f"  Source Title:     {source_title}")
+                        lines.append(f"  Source URL:       {source_url}")
+                        lines.append(f"  Publication Date: {pub_date}")
+                        lines.append(f"  Retrieval Date:   {ret_date}")
+                else:
+                    lines.append("  (No claims in claim map)")
+
+                # 3. Shot plan with each scene's visual query
+                lines.append("\n--- SHOT PLAN ---")
+                shots_ref = bundle.get("shots_ref") or ckpt.get("shots_ref")
+                scenes: list[dict[str, Any]] = []
+                if shots_ref:
+                    try:
+                        sh_bytes = store.get(shots_ref.get("object_key", ""))
+                        sh_data = json.loads(sh_bytes.decode("utf-8"))
+                        scenes = sh_data.get("scenes", [])
+                    except Exception:
+                        pass
+                if scenes:
+                    for sc in scenes:
+                        sc_id = sc.get("scene_id", "")
+                        source = sc.get("visual_source", "")
+                        v_query = sc.get("visual_query") or sc.get("query", "")
+                        lines.append(f"Scene: {sc_id} | Source: {source}")
+                        lines.append(f"  Visual Query: {v_query}")
+                else:
+                    lines.append("  (No scenes in shot plan)")
+
+                lines.append("\n" + "=" * 80)
+
+            elif kind == "approval2":
+                bundle = ckpt.get("approval2_bundle") or {}
+                if not bundle:
+                    typer.echo(f"Error: approval2 data not found for job '{job_id}'. Resume pipeline to approval2 gate first.")
+                    raise typer.Exit(1)
+
+                lines.append("=" * 80)
+                lines.append(f"APPROVAL 2 REVIEW: {job_id}")
+                lines.append("=" * 80)
+
+                # 1. Proxy video path
+                proxy_path = bundle.get("proxy_path") or ckpt.get("proxy_path")
+                if not proxy_path:
+                    cand_proxy = outputs_dir / f"{job_id}_proxy.mp4"
+                    if cand_proxy.exists():
+                        proxy_path = str(cand_proxy)
+                    else:
+                        proxy_art = bundle.get("proxy_artifact") or ckpt.get("proxy_ref")
+                        if proxy_art and "object_key" in proxy_art:
+                            try:
+                                p_data = store.get(proxy_art["object_key"])
+                                cand_proxy.write_bytes(p_data)
+                                proxy_path = str(cand_proxy)
+                            except Exception:
+                                proxy_path = "unknown"
+                        else:
+                            proxy_path = "unknown"
+
+                lines.append(f"\nProxy Video Path: {proxy_path}")
+
+                # 2. Distinct clips count
+                distinct_count = bundle.get("distinct_clips_count", ckpt.get("distinct_clips_count", 0))
+                lines.append(f"Distinct Clips Count: {distinct_count}")
+
+                # 3. QC results
+                lines.append("\n--- QC RESULTS ---")
+                qc = bundle.get("qc") or ckpt.get("report_qc") or {}
+                for qc_name, qc_data in qc.items():
+                    if isinstance(qc_data, dict):
+                        overall = qc_data.get("overall", "unknown")
+                        lines.append(f"{qc_name.capitalize()} QC: {overall}")
+                        for chk in qc_data.get("checks", []):
+                            c_name = chk.get("name", "")
+                            c_pass = "passed" if chk.get("passed") else "failed"
+                            lines.append(f"  - {c_name}: {c_pass}")
+                    elif qc_data:
+                        lines.append(f"{qc_name.capitalize()} QC: {qc_data}")
+
+                # 4. Stock clips Pixabay page URL and licence
+                lines.append("\n--- STOCK FOOTAGE CLIPS ---")
+                stock_clips = bundle.get("stock_clips") or ckpt.get("stock_clips") or []
+                if stock_clips:
+                    for idx, c in enumerate(stock_clips, 1):
+                        url_val = c.get("source_page_url") or "unknown"
+                        lic_val = c.get("licence") or c.get("licence_type") or "Pixabay License"
+                        lines.append(f"Clip {idx}:")
+                        lines.append(f"  Pixabay Page URL: {url_val}")
+                        lines.append(f"  Licence:          {lic_val}")
+                else:
+                    lines.append("  (No stock clips recorded)")
+
+                lines.append("\n" + "=" * 80)
+
+            summary_text = "\n".join(lines)
+            typer.echo(summary_text)
+
+            # Write UTF-8 file next to outputs
+            out_file = outputs_dir / f"{job_id}_{kind}.txt"
+            out_file.write_text(summary_text, encoding="utf-8")
+    finally:
+        engine.dispose()
+
+
 @app.command("approve")
 def approve_cmd(
     job_id: str = typer.Argument(..., help="Job ID to approve"),

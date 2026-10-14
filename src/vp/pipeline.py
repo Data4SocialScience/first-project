@@ -1248,17 +1248,40 @@ class OfflinePipeline:
         except Exception:
             pass
 
+        stock_clips_info: list[dict[str, Any]] = []
+        if hasattr(stock_res, "candidates") and stock_res.candidates:
+            for cand in stock_res.candidates:
+                page_url = getattr(cand, "source_page_url", None) or ""
+                lic = getattr(cand, "licence_type", None) or getattr(cand, "license", "Pixabay License")
+                stock_clips_info.append({
+                    "source_page_url": page_url,
+                    "licence": lic,
+                    "licence_type": lic,
+                })
+
+        out_dir = self.paths.outputs_dir or (self.paths.work_dir / "outputs")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        proxy_path = out_dir / f"{job.id}_proxy.mp4"
+        try:
+            proxy_bytes = self.store.get_bytes(proxy_ref.artifact_id)
+            proxy_path.write_bytes(proxy_bytes)
+            report.outputs["proxy"] = str(proxy_path)
+        except Exception:
+            pass
+
         approval2_bundle = {
             "kind": "approval2",
             "job_id": job.id,
             "timeline_hash": tl_hash,
             "proxy_artifact": proxy_ref.model_dump(mode="json"),
+            "proxy_path": str(proxy_path),
             "distinct_clips_count": distinct_clips_count,
             "qc": {
                 "proxy": report.qc.get("proxy_technical"),
                 "edit": report.qc.get("edit"),
                 "policy": report.qc.get("policy"),
             },
+            "stock_clips": stock_clips_info,
             "publishing_blocked": publishing_blocked,
         }
         apr2 = create_approval(
