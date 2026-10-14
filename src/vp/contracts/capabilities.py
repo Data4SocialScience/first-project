@@ -94,6 +94,7 @@ class EvidenceReviewRequest(BaseRequest):
 class EvidenceReviewResult(BaseResult):
     claim_map: tuple[ClaimMapEntry, ...] = ()
     unresolved_risks: tuple[str, ...] = ()
+    extra: dict[str, Any] = Field(default_factory=dict)
 
 
 # --- brief & script ----------------------------------------------------------
