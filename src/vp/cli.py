@@ -433,6 +433,21 @@ def approvals_show(
                 else:
                     lines.append("  (No scenes in shot plan)")
 
+                # 4. Editorial script review verdict, reasons, and hash
+                lines.append("\n--- EDITORIAL SCRIPT REVIEW ---")
+                verdict = bundle.get("review_verdict") or "unknown"
+                reasons = bundle.get("review_reasons") or []
+                s_hash = bundle.get("script_sha256") or (bundle.get("script_ref", {}).get("sha256") if isinstance(bundle.get("script_ref"), dict) else "")
+                lines.append(f"Review Verdict: {verdict}")
+                if reasons:
+                    lines.append("Review Reasons:")
+                    for r in reasons:
+                        lines.append(f"  - {r}")
+                else:
+                    lines.append("Review Reasons: (None)")
+                if s_hash:
+                    lines.append(f"Reviewed Script SHA256: {s_hash}")
+
                 lines.append("\n" + "=" * 80)
 
             elif kind == "approval2":

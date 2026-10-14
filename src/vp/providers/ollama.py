@@ -555,8 +555,78 @@ class OllamaCloudScriptReview(OllamaCloudBase):
         client, base_url, key = _get_ollama_client(ctx)
         model = getattr(request, "model_id", None) or self.default_model
 
-        system = "You are an editorial review expert. Check accuracy, tone, and pacing. Approve if grounded."
-        user = f"Review script for job {request.job_id}"
+        script_ref = getattr(request, "script_ref", None)
+        if not script_ref:
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                "Script review request missing script_ref",
+                {"provider": "ollama_cloud"},
+            )
+
+        script_bytes = ctx.read_bytes(script_ref.artifact_id)
+        script_sha256 = sha256_hex(script_bytes)
+
+        # 1. Extract full script text
+        script_text = ""
+        try:
+            s_data = json.loads(script_bytes.decode("utf-8"))
+            if isinstance(s_data, dict) and "segments" in s_data:
+                segs = s_data["segments"]
+                script_text = "\n".join(
+                    f"[{s.get('segment_id', f'seg_{idx+1}')}] {s.get('text', '')}"
+                    if isinstance(s, dict)
+                    else str(s)
+                    for idx, s in enumerate(segs)
+                )
+            elif isinstance(s_data, list):
+                script_text = "\n".join(
+                    f"[{s.get('segment_id', f'seg_{idx+1}')}] {s.get('text', '')}"
+                    if isinstance(s, dict)
+                    else str(s)
+                    for idx, s in enumerate(s_data)
+                )
+            elif isinstance(s_data, dict) and "text" in s_data:
+                script_text = str(s_data["text"])
+        except Exception:
+            pass
+        if not script_text:
+            script_text = script_bytes.decode("utf-8", errors="replace")
+
+        # 2. Extract claim map
+        claim_map_text = "No claim map provided."
+        evidence_ref = getattr(request, "evidence_ref", None)
+        if evidence_ref:
+            try:
+                ev_bytes = ctx.read_bytes(evidence_ref.artifact_id)
+                ev_data = json.loads(ev_bytes.decode("utf-8"))
+                claims = ev_data.get("claim_map", [])
+                if claims:
+                    formatted_claims = []
+                    for c in claims:
+                        cid = c.get("claim_id", "")
+                        stmt = c.get("statement", "")
+                        status = c.get("status", "")
+                        src = c.get("source") or c.get("source_ids") or ""
+                        note = c.get("note", "")
+                        formatted_claims.append(f"- [{cid}] (Status: {status}) {stmt} (Source: {src}; Note: {note})")
+                    claim_map_text = "\n".join(formatted_claims)
+            except Exception:
+                pass
+
+        system = (
+            "You are an editorial review expert for documentary video production. "
+            "Review the full script against the claim map, editorial accuracy, and pacing.\n"
+            "You must output strict JSON with a structured verdict ('approve' or 'reject') and reasons:\n"
+            '{"verdict": "approve"|"reject", "reasons": ["reason 1", "reason 2"]}'
+        )
+        user = (
+            f"Review Script for Job: {request.job_id}\n\n"
+            f"=== FULL SCRIPT TEXT ===\n{script_text}\n\n"
+            f"=== CLAIM MAP ===\n{claim_map_text}\n\n"
+            f"Evaluate the script against the claim map and editorial guidelines. "
+            f'Output strict JSON: {{"verdict": "approve"|"reject", "reasons": [...]}}.'
+        )
+
         text, call = _call_ollama_chat(
             client,
             base_url,
@@ -564,13 +634,75 @@ class OllamaCloudScriptReview(OllamaCloudBase):
             system,
             user,
             model,
-            idempotency_key=f"ollama_review:{sha256_hex(request.job_id.encode('utf-8'))[:24]}",
+            idempotency_key=f"ollama_review:{sha256_hex((request.job_id + script_sha256).encode('utf-8'))[:24]}",
+            format="json",
         )
 
-        payload = {"status": "approved", "feedback": text, "review_notes": "Editorial review passed"}
+        clean = text.strip()
+        if clean.startswith("```"):
+            lines = clean.splitlines()
+            if lines and lines[0].startswith("```"):
+                lines = lines[1:]
+            if lines and lines[-1].startswith("```"):
+                lines = lines[:-1]
+            clean = "\n".join(lines).strip()
+
+        parsed = None
+        try:
+            parsed = json.loads(clean)
+        except Exception:
+            pass
+
+        if not isinstance(parsed, dict):
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                f"Editorial script review response could not be parsed as JSON: {text[:200]}",
+                {"provider": "ollama_cloud", "model": model, "raw_snippet": text[:200]},
+            )
+
+        verdict_val = parsed.get("verdict")
+        if verdict_val is None and "approved" in parsed:
+            verdict_val = "approve" if parsed["approved"] else "reject"
+
+        if not verdict_val:
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                f"Editorial script review response missing structured verdict: {text[:200]}",
+                {"provider": "ollama_cloud", "model": model, "raw_snippet": text[:200]},
+            )
+
+        verdict_str = str(verdict_val).strip().lower()
+        if verdict_str in ("approve", "approved", "pass"):
+            verdict_norm = "approve"
+        elif verdict_str in ("reject", "rejected", "fail"):
+            verdict_norm = "reject"
+        else:
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                f"Editorial script review returned invalid verdict '{verdict_str}'. Must be 'approve' or 'reject'.",
+                {"provider": "ollama_cloud", "model": model, "verdict": verdict_str},
+            )
+
+        reasons_raw = parsed.get("reasons") or parsed.get("issues") or []
+        if isinstance(reasons_raw, str):
+            reasons_list = [reasons_raw]
+        elif isinstance(reasons_raw, (list, tuple)):
+            reasons_list = [str(r) for r in reasons_raw]
+        else:
+            reasons_list = [str(reasons_raw)]
+
+        is_approved = (verdict_norm == "approve")
+
+        payload = {
+            "verdict": verdict_norm,
+            "approved": is_approved,
+            "reasons": reasons_list,
+            "script_sha256": script_sha256,
+            "raw": text,
+        }
         art = ctx.write_artifact(
-            json.dumps(payload, indent=2).encode("utf-8"),
-            media_type="application/json",
+            json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8"),
+            media_type="application/json; charset=utf-8",
             adapter_id=self.adapter_id,
             adapter_version=self.version,
             exact_params={"model_id": model, "provider_request_id": call.provider_request_id},
@@ -582,7 +714,11 @@ class OllamaCloudScriptReview(OllamaCloudBase):
             version=self.version,
             artifacts=[art],
             extra={
-                "approved": True,
+                "approved": is_approved,
+                "verdict": verdict_norm,
+                "reasons": tuple(reasons_list),
+                "issues": tuple(reasons_list) if not is_approved else (),
+                "script_sha256": script_sha256,
                 "provider_request_id": call.provider_request_id,
                 "cost": CostUsage(
                     amount_minor=0,

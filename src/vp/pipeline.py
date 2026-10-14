@@ -312,9 +312,16 @@ class OfflinePipeline:
             result_type=ScriptReviewResult,
         )
         if not review_res.approved:
+            reasons_str = "; ".join(review_res.reasons or review_res.issues)
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED,
-                "script review failed closed: " + "; ".join(review_res.issues),
+                f"Editorial script review rejected script before approval 1: {reasons_str}",
+                {
+                    "stage": "script_review",
+                    "verdict": getattr(review_res, "verdict", "reject"),
+                    "reasons": list(getattr(review_res, "reasons", ()) or getattr(review_res, "issues", ())),
+                    "script_sha256": getattr(review_res, "script_sha256", ""),
+                },
             )
 
         # 4. shot plan ----------------------------------------------------------
@@ -357,12 +364,24 @@ class OfflinePipeline:
                 )
 
 
+        # Bind reviewed script text to bundle by hash (§2.2)
+        reviewed_script_sha = getattr(review_res, "script_sha256", "") or script_ref.sha256
+        if getattr(review_res, "script_sha256", "") and review_res.script_sha256 != script_ref.sha256:
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                f"Reviewed script hash ({review_res.script_sha256}) does not match script artifact hash ({script_ref.sha256})",
+                {"reviewed_sha256": review_res.script_sha256, "bundle_sha256": script_ref.sha256},
+            )
+
         claim_map_entries = getattr(evidence_res, "claim_map", ())
         approval1_bundle = {
             "kind": "approval1",
             "job_id": job.id,
             "profile_hashes": profile_hashes,
             "script_ref": script_ref.model_dump(mode="json"),
+            "script_sha256": reviewed_script_sha,
+            "review_verdict": getattr(review_res, "verdict", "approve"),
+            "review_reasons": list(getattr(review_res, "reasons", ()) or getattr(review_res, "issues", ())),
             "shots_ref": shots_ref.model_dump(mode="json"),
             "claim_map": [
                 {

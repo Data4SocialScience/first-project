@@ -156,6 +156,9 @@ class ScriptReviewResult(BaseResult):
     approved: bool
     issues: tuple[str, ...] = ()
     claim_map_ref: ArtifactRef | None = None
+    verdict: str = "approve"
+    reasons: tuple[str, ...] = ()
+    script_sha256: str = ""
 
 
 # --- planning ----------------------------------------------------------------

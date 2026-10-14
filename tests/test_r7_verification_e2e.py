@@ -232,7 +232,7 @@ def test_news_middle_east_oil_urdu_e2e_verification(tmp_path: Path, monkeypatch)
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(script)}})
 
             if "script review" in all_content or "editorial" in all_content:
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"approved": True, "issues": []})}})
+                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"verdict": "approve", "reasons": ["Editorial review passed"]})}})
 
             if "visual director" in all_content or "plan scenes" in all_content:
                 # Shot plan adhering to representation rules: representational stock footage with short English queries
@@ -563,8 +563,8 @@ def test_negative_zero_pixabay_hits_fails_closed_before_paid_call(tmp_path: Path
                 src_ids = re.findall(r"\[(src_[a-f0-9]+)\]", user_msg)
                 src = src_ids[0] if src_ids else "src_neg"
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps([{"claim_id": "c1", "statement": "تیل کی قیمتیں", "status": "supported", "source_ids": [src]}])}})
-            if "script review" in all_content:
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"approved": True, "issues": []})}})
+            if "script review" in all_content or "editorial" in all_content:
+                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"verdict": "approve", "reasons": ["Editorial review passed"]})}})
             if "visual director" in all_content:
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"scenes": [{"scene_id": "scene_1", "script_segment_ids": ["seg_1"], "visual_source": "stock", "visual_query": "container cargo ship port", "reason": "shipping"}]})}})
             return httpx.Response(200, json={"message": {"role": "assistant", "content": "{}"}})
