@@ -898,9 +898,11 @@ def run_job(
             }
             typer.echo(json.dumps(template, indent=2))
             typer.echo("\nNext commands to run:")
-            typer.echo(f"  1. Review and create the run approval file above.")
-            typer.echo(f"  2. vp approve {job_id} approval1 --by {by}")
-            typer.echo(f"  3. vp resume {job_id}")
+            typer.echo("  1. Review and create the run approval file above.")
+            typer.echo(f"  2. vp resume {job_id} (runs planning, then stops at approval 1)")
+            typer.echo(f"  3. vp approvals show {job_id} approval1")
+            typer.echo(f"  4. vp approve {job_id} approval1 --by {by}")
+            typer.echo(f"  5. vp resume {job_id}")
             typer.echo("=" * 60)
 
             if auto_approve:
