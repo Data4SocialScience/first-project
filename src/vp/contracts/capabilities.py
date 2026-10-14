@@ -138,6 +138,7 @@ class ScriptSegment(BaseModel):
     segment_id: str
     text: str
     kind: str = "narration"  # narration|hook|cta|chapter
+    target_duration_s: float | None = None
 
 
 class ScriptWritingResult(BaseResult):

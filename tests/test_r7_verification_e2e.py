@@ -223,10 +223,10 @@ def test_news_middle_east_oil_urdu_e2e_verification(tmp_path: Path, monkeypatch)
                 # 4 distinct Urdu narration segments
                 script = {
                     "segments": [
-                        {"segment_id": "seg_1", "text": "مشرق وسطی میں کشیدگی کی وجہ سے خام تیل کی فراہمی متاثر ہو رہی ہے۔"},
-                        {"segment_id": "seg_2", "text": "عالمی منڈی میں برینٹ خام تیل کی قیمتیں اسی ڈالر فی بیرل سے تجاوز کر گئی ہیں۔"},
-                        {"segment_id": "seg_3", "text": "آبنائے ہرمز کے راستے جہاز رانی کے اخراجات میں اضافہ ہوا ہے۔"},
-                        {"segment_id": "seg_4", "text": "توانائی کی بڑھتی قیمتیں عالمی معیشت پر دباؤ ڈالیں گی۔"},
+                        {"segment_id": "seg_1", "text": "مشرق وسطی میں کشیدگی کی وجہ سے خام تیل کی فراہمی متاثر ہو رہی ہے۔", "target_duration_s": 37.5},
+                        {"segment_id": "seg_2", "text": "عالمی منڈی میں برینٹ خام تیل کی قیمتیں اسی ڈالر فی بیرل سے تجاوز کر گئی ہیں۔", "target_duration_s": 37.5},
+                        {"segment_id": "seg_3", "text": "آبنائے ہرمز کے راستے جہاز رانی کے اخراجات میں اضافہ ہوا ہے۔", "target_duration_s": 37.5},
+                        {"segment_id": "seg_4", "text": "توانائی کی بڑھتی قیمتیں عالمی معیشت پر دباؤ ڈالیں گی۔", "target_duration_s": 37.5},
                     ]
                 }
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(script)}})
@@ -556,8 +556,8 @@ def test_negative_zero_pixabay_hits_fails_closed_before_paid_call(tmp_path: Path
 
             if "research" in all_content or "format_policy" in all_content:
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": "Findings."}})
-            if "script writing" in all_content:
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"segments": [{"segment_id": "seg_1", "text": "تیل کی قیمتیں"}]})}})
+            if "scriptwriter" in all_content or "script writing" in all_content or "write script" in all_content:
+                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"segments": [{"segment_id": "seg_1", "text": "تیل کی قیمتیں", "target_duration_s": 150.0}]})}})
             if "evidence review" in all_content or "factual claims" in all_content:
                 import re
                 src_ids = re.findall(r"\[(src_[a-f0-9]+)\]", user_msg)

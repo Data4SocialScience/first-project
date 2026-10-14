@@ -108,10 +108,11 @@ def _call_ollama_chat(
     user: str,
     model: str,
     idempotency_key: str,
+    format: str | dict[str, Any] | None = None,
 ) -> tuple[str, Any]:
     url = f"{base_url}/api/chat"
     headers = {"Authorization": f"Bearer {key}"}
-    body = {
+    body: dict[str, Any] = {
         "model": model,
         "messages": [
             {"role": "system", "content": system},
@@ -119,6 +120,12 @@ def _call_ollama_chat(
         ],
         "stream": False,
     }
+    # Ollama strict JSON output documentation:
+    # https://github.com/ollama/ollama/blob/main/docs/api.md#generate-a-chat-completion
+    # Setting "format": "json" (or schema) forces Ollama to output valid JSON.
+    if format is not None:
+        body["format"] = format
+
     call = client.request(
         "POST",
         url,
@@ -375,27 +382,85 @@ class OllamaCloudScript(OllamaCloudBase):
         ctx = _need_ctx(self.ctx)
         client, base_url, key = _get_ollama_client(ctx)
         model = getattr(request, "model_id", None) or self.default_model
-        lang = getattr(request, "language", "ur")
-        target_s = getattr(request, "target_duration_s", 150.0)
+        lang = getattr(request, "language", None)
+        target_s = getattr(request, "target_duration_s", None)
 
         topic = getattr(request, "topic", None)
-        if not topic and hasattr(request, "brief_ref") and request.brief_ref:
+        if hasattr(request, "brief_ref") and request.brief_ref:
             try:
                 bdata = json.loads(ctx.read_bytes(request.brief_ref.artifact_id).decode("utf-8"))
-                topic = bdata.get("topic") or bdata.get("title") or "video script"
-                if not getattr(request, "language", None):
+                if not topic:
+                    topic = bdata.get("topic") or bdata.get("title") or "video script"
+                if not lang:
                     lang = bdata.get("language", "ur")
+                if target_s is None and bdata.get("target_duration_s") is not None:
+                    target_s = float(bdata["target_duration_s"])
             except Exception:
-                topic = "video script"
+                pass
         if not topic:
             topic = "video script"
+        if not lang:
+            lang = "ur"
+        if target_s is None:
+            target_s = 150.0
+        else:
+            target_s = float(target_s)
 
         system = (
-            f"You are an expert scriptwriter for documentary video. Write compelling, well-paced "
-            f"voiceover segments in {lang}. Output a JSON object with 'segments': [{{'segment_id': 'seg_1', 'text': '...'}}]. "
+            f"You are an expert scriptwriter for documentary video script writing. Write compelling, well-paced "
+            f"voiceover segments in {lang}. "
+            f"You must output strict JSON with a list of segments. Each segment must specify 'segment_id', "
+            f"'text', and 'target_duration_s' (target duration in seconds). "
+            f"The sum of 'target_duration_s' across all segments must equal {target_s} seconds (within ±10%). "
+            f"Example format:\n"
+            f'{{"segments": [{{"segment_id": "seg_1", "text": "...", "target_duration_s": 30.0}}]}}\n'
             f"Paraphrase sources; do not plagiarize."
         )
-        user = f"Topic: {topic}\nTarget duration: {target_s} seconds\nLanguage: {lang}"
+        user = (
+            f"Topic: {topic}\n"
+            f"Target total duration: {target_s} seconds\n"
+            f"Language: {lang}\n"
+            f"Provide segments with target_duration_s summing to {target_s} seconds. Strict JSON output."
+        )
+
+        def _try_parse(raw_text: str) -> list[ScriptSegment] | None:
+            clean = raw_text.strip()
+            if clean.startswith("```"):
+                lines = clean.splitlines()
+                if lines and lines[0].startswith("```"):
+                    lines = lines[1:]
+                if lines and lines[-1].startswith("```"):
+                    lines = lines[:-1]
+                clean = "\n".join(lines).strip()
+            try:
+                parsed = json.loads(clean)
+                if isinstance(parsed, dict) and "segments" in parsed and isinstance(parsed["segments"], list):
+                    segs: list[ScriptSegment] = []
+                    for idx, s in enumerate(parsed["segments"]):
+                        if isinstance(s, dict):
+                            t = s.get("text", "")
+                            dur = s.get("target_duration_s")
+                            dur_val = float(dur) if dur is not None else None
+                            seg_id = s.get("segment_id") or f"seg_{idx+1}"
+                        else:
+                            t = str(s)
+                            dur_val = None
+                            seg_id = f"seg_{idx+1}"
+                        segs.append(
+                            ScriptSegment(
+                                segment_id=seg_id,
+                                text=t,
+                                target_duration_s=dur_val,
+                            )
+                        )
+                    if segs:
+                        return segs
+            except Exception:
+                pass
+            return None
+
+        # Request strict JSON output per Ollama documentation:
+        # https://github.com/ollama/ollama/blob/main/docs/api.md#generate-a-chat-completion
         text, call = _call_ollama_chat(
             client,
             base_url,
@@ -404,31 +469,55 @@ class OllamaCloudScript(OllamaCloudBase):
             user,
             model,
             idempotency_key=f"ollama_script:{sha256_hex(user.encode('utf-8'))[:24]}",
+            format="json",
         )
 
-        segments = []
-        try:
-            parsed = json.loads(text)
-            if isinstance(parsed, dict) and "segments" in parsed:
-                for idx, s in enumerate(parsed["segments"]):
-                    t = s.get("text", "") if isinstance(s, dict) else str(s)
-                    segments.append(
-                        ScriptSegment(
-                            segment_id=f"seg_{idx+1}",
-                            text=t,
-                        )
-                    )
-        except Exception:
-            pass
+        segments = _try_parse(text)
+        if segments is None:
+            # If parsing fails, retry once with an explicit format reminder
+            retry_user = (
+                f"{user}\n\nIMPORTANT FORMAT REMINDER: The previous output was not valid JSON. "
+                f"You must output valid JSON only, matching format: "
+                f'{{"segments": [{{"segment_id": "seg_1", "text": "...", "target_duration_s": <seconds>}}]}}'
+            )
+            text, call = _call_ollama_chat(
+                client,
+                base_url,
+                key,
+                system,
+                retry_user,
+                model,
+                idempotency_key=f"ollama_script_retry:{sha256_hex(retry_user.encode('utf-8'))[:24]}",
+                format="json",
+            )
+            segments = _try_parse(text)
 
         if not segments:
-            # Deterministic fallback segment
-            segments = [
-                ScriptSegment(
-                    segment_id="seg_1",
-                    text=text[:300] if text else "خلاصہ رپورٹ",
-                )
-            ]
+            # Never fall back to a stub; fail with a typed error
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                f"Ollama script generation returned invalid JSON after retry: {text[:200]}",
+                {"provider": "ollama_cloud", "model": model, "raw_snippet": text[:200]},
+            )
+
+        # Validate that the segment durations sum to target_duration_s within ±10%
+        has_missing = any(s.target_duration_s is None for s in segments)
+        total_duration = sum(s.target_duration_s for s in segments if s.target_duration_s is not None)
+        diff = abs(total_duration - target_s)
+        allowed_margin = 0.10 * target_s
+
+        if has_missing or diff > allowed_margin:
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                f"Script segment durations sum to {total_duration:.1f}s, missing target {target_s:.1f}s "
+                f"by more than 10% (allowed range: {target_s - allowed_margin:.1f}s - {target_s + allowed_margin:.1f}s)",
+                {
+                    "provider": "ollama_cloud",
+                    "target_duration_s": target_s,
+                    "actual_duration_s": total_duration,
+                    "allowed_margin_s": allowed_margin,
+                },
+            )
 
         payload = {"segments": [s.model_dump(mode="json") for s in segments], "raw": text}
         art = ctx.write_artifact(
