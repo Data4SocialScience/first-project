@@ -585,7 +585,7 @@ class OfflinePipeline:
                 job_id=job.id,
                 queries=tuple(stock_queries),
                 aspect_ratio="16:9" if fmt == "long_form" else "9:16",
-                max_candidates=max(4, len(shots.get("scenes", []))),
+                max_candidates=min(12, max(4, len(shots.get("scenes", [])))),
                 representation_rules=brief.get("representation_rules"),
             ),
             result_type=StockSearchResult,

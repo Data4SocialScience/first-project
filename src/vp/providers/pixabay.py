@@ -125,7 +125,7 @@ class PixabayStock:
         arts = []
         candidates: list[StockCandidate] = []
         queries = getattr(request, "queries", ["market"])
-        max_candidates = getattr(request, "max_candidates", 5)
+        max_candidates = min(12, getattr(request, "max_candidates", 5))
 
         for query in queries[:max_candidates]:
             # 1. Check 24-hour cache
@@ -149,7 +149,7 @@ class PixabayStock:
                 if len(candidates) >= max_candidates:
                     break
                 item_id = str(item.get("id", "0"))
-                if any(getattr(c, "clip", None) and getattr(c.clip, "exact_params", {}).get("provider_clip_id") == item_id for c in candidates):
+                if any(str(getattr(c, "provider_clip_id", "")) == item_id for c in candidates):
                     continue
                 page_url = item.get("pageURL") or f"https://pixabay.com/videos/id-{item_id}/"
                 duration_s = float(item.get("duration", 10.0))
