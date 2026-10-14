@@ -526,6 +526,8 @@ class PublishRequest(BaseRequest):
     video_ref: ArtifactRef
     metadata_ref: ArtifactRef
     captions_ref: ArtifactRef | None = None
+    vertical_video_ref: ArtifactRef | None = None
+    publish_record_ref: ArtifactRef | None = None
     visibility: str = "private"  # dry-run default; private-first (§5.15)
     dry_run: bool = True  # CI can never perform a real upload
     contains_synthetic_media: bool = False
@@ -533,9 +535,12 @@ class PublishRequest(BaseRequest):
 
 class PublishResult(BaseResult):
     remote_video_id: str | None = None
+    remote_short_id: str | None = None
     upload_url_ref: ArtifactRef | None = None  # resumable session (dry-run: intent record)
     intent_record_ref: ArtifactRef | None = None  # auditable intent before execution (§4)
     dry_run: bool = True
+    uploaded_videos: dict[str, str] = Field(default_factory=dict)
+
 
 
 class DeliveryVerificationRequest(BaseRequest):

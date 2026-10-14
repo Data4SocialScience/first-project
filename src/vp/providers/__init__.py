@@ -15,6 +15,7 @@ from vp.providers.ollama import (
 )
 from vp.providers.openai import OpenAILLMResearch, OpenAILLMScript
 from vp.providers.pixabay import PixabayStock
+from vp.providers.youtube import YouTubePrivatePublisher
 
 PROVIDER_ADAPTERS: dict[str, type[Any]] = {
     "ollama_cloud_research": OllamaCloudResearch,
@@ -27,9 +28,11 @@ PROVIDER_ADAPTERS: dict[str, type[Any]] = {
     "pixabay_stock": PixabayStock,
     "openai_research": OpenAILLMResearch,
     "openai_script": OpenAILLMScript,
+    "youtube_private": YouTubePrivatePublisher,
 }
 
 __all__ = [
+    "PROVIDER_ADAPTERS",
     "ElevenLabsVoice",
     "OllamaCloudEvidenceReview",
     "OllamaCloudMetadata",
@@ -39,7 +42,7 @@ __all__ = [
     "OllamaCloudShotPlanner",
     "OpenAILLMResearch",
     "OpenAILLMScript",
-    "PROVIDER_ADAPTERS",
     "PixabayStock",
+    "YouTubePrivatePublisher",
 ]
 

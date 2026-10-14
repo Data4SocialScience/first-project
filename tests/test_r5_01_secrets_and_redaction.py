@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-import os
 import httpx
 import pytest
 
@@ -32,8 +31,11 @@ def test_allowed_secret_env_vars():
         "PIXABAY_API_KEY",
         "OPENAI_API_KEY",
         "HF_TOKEN",
+        "YOUTUBE_CLIENT_ID",
+        "YOUTUBE_CLIENT_SECRET",
+        "YOUTUBE_REFRESH_TOKEN",
     }
-    assert ALLOWED_SECRET_ENV_VARS == expected
+    assert expected == ALLOWED_SECRET_ENV_VARS
 
 
 def test_resolve_secret_success(monkeypatch):

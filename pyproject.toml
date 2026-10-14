@@ -74,6 +74,8 @@ elevenlabs_voice = "vp.providers.elevenlabs:ElevenLabsVoice"
 pixabay_stock = "vp.providers.pixabay:PixabayStock"
 openai_research = "vp.providers.openai:OpenAILLMResearch"
 openai_script = "vp.providers.openai:OpenAILLMScript"
+youtube_private = "vp.providers.youtube:YouTubePrivatePublisher"
+
 
 [dependency-groups]
 dev = [

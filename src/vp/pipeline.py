@@ -1544,21 +1544,42 @@ class OfflinePipeline:
                 result_type=MetadataResult,
             )
             metadata_ref = _as_ref(self.store.ref_dict(meta_res.artifacts[0].artifact_id))
+            captions_ref = (
+                _as_ref(self.store.ref_dict(report.artifacts["captions"]))
+                if "captions" in report.artifacts
+                else None
+            )
+            vertical_ref = (
+                _as_ref(self.store.ref_dict(report.artifacts["vertical"]))
+                if "vertical" in report.artifacts
+                else None
+            )
+            pub_binding = getattr(self, "resolved_bindings", {}).get("publishing", {})
+            pub_adapter = pub_binding.get("adapter", "dry_run_publisher")
+            is_dry = pub_adapter == "dry_run_publisher"
             pub_res = self._run(
-                c_ctx("publish_dry_run"),
+                c_ctx("publish_dry_run" if is_dry else "publish"),
                 request=PublishRequest(
                     tenant_id=tenant_id,
                     job_id=job.id,
                     video_ref=master_ref,
                     metadata_ref=metadata_ref,
+                    captions_ref=captions_ref,
+                    vertical_video_ref=vertical_ref,
                     visibility="private",
-                    dry_run=True,
+                    dry_run=is_dry,
                     contains_synthetic_media=bool(synthetic_components),
                 ),
                 result_type=PublishResult,
             )
-            assert pub_res.artifacts, "dry-run publisher produced no intent record"
+            assert pub_res.artifacts, "publisher produced no record"
             report.artifacts["publish_intent"] = pub_res.artifacts[0].artifact_id
+            report.artifacts["publish_record"] = pub_res.artifacts[0].artifact_id
+            if pub_res.remote_video_id:
+                report.outputs["remote_video_id"] = pub_res.remote_video_id
+            if pub_res.remote_short_id:
+                report.outputs["remote_short_id"] = pub_res.remote_short_id
+
 
         # 11. export outputs next to the store for human review --------------------
         out_dir = self.paths.outputs_dir or (self.paths.work_dir / "outputs")

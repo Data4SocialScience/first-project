@@ -17,13 +17,11 @@ from __future__ import annotations
 
 import contextlib
 import json
-import re
+import logging
 from dataclasses import dataclass
 from datetime import UTC
 from pathlib import Path
 from typing import Any
-
-import logging
 
 import httpx
 
@@ -233,6 +231,11 @@ def extract_actual_usage_cost(
     # 3. Pixabay free API usage (NEXT_DEV_TASK_5.md)
     if "pixabay.com" in url_str or "pixabay" in provider_id_str:
         return 0, "included usage (from pixabay api free tier)"
+
+    # 4. YouTube Data API zero cost in ledger (NEXT_DEV_TASK_9.md §3)
+    if "googleapis.com" in url_str or "youtube" in provider_id_str:
+        return 0, "included usage (from youtube data api quota)"
+
 
     # 4. OpenAI-compatible usage reporting (§5.11, Requirement 6)
     if json_data and "usage" in json_data and isinstance(json_data["usage"], dict):
@@ -563,6 +566,7 @@ class ProviderHTTPClient:
         method: str,
         url: str,
         *,
+        body: bytes | None = None,
         json_body: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
         idempotency_key: str | None = None,
@@ -570,9 +574,15 @@ class ProviderHTTPClient:
         provider_id: str | None = None,
     ) -> ProviderCall:
         self._assert_permitted(url)
-        body = json.dumps(json_body).encode("utf-8") if json_body is not None else None
-        if body is not None and len(body) > MAX_REQUEST_BYTES:
+        if body is None and json_body is not None:
+            body = json.dumps(json_body).encode("utf-8")
+        if (
+            body is not None
+            and len(body) > MAX_REQUEST_BYTES
+            and not ("upload/youtube" in url or "uploadType=resumable" in url or "upload_id=" in url)
+        ):
             raise PipelineFailure(FailureType.POLICY_BLOCKED, "request body exceeds size limit")
+
 
         # Reserve before sending in ledger and enforce approval budget amount (§4.2, §5.11, F02)
         ledger = self._get_ledger()

@@ -10,10 +10,8 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Any
 
 import httpx
-import pytest
 
 from vp.adapters.context import AdapterRunContext, StageContext
 from vp.contracts.base import ArtifactRef
@@ -22,14 +20,14 @@ from vp.contracts.capabilities import (
     StockSearchRequest,
     VoiceRequest,
 )
-from vp.db.models import Approval, ArtifactRow, Job, LedgerEntry, StageRun
+from vp.db.models import ArtifactRow, Job, LedgerEntry, StageRun
 from vp.db.session import make_engine, session_scope
 from vp.failures import PipelineFailure
 from vp.ledger.service import LedgerService
 from vp.profiles.targets import ResolvedTargets
 from vp.providers.elevenlabs import ElevenLabsVoice
 from vp.providers.http import ProviderHTTPClient
-from vp.providers.ollama import OllamaCloudResearch, OllamaCloudScript
+from vp.providers.ollama import OllamaCloudResearch
 from vp.providers.openai import OpenAILLMResearch
 from vp.providers.pixabay import PixabayStock
 from vp.storage import ArtifactStore, FilesystemObjectStore
@@ -39,6 +37,9 @@ CANARY_ELEVEN = "CANARY_ELEVEN_SECRET_123456789_FOOBAR"
 CANARY_PIXABAY = "CANARY_PIXABAY_KEY_555666777_QUXBAZ"
 CANARY_OPENAI = "CANARY_OPENAI_KEY_111222333_SECRET"
 CANARY_HF = "CANARY_HF_TOKEN_444555666_TOKEN"
+CANARY_YOUTUBE_CLIENT_ID = "CANARY_YT_CLIENT_ID_999888777_APPS_GOOGLE"
+CANARY_YOUTUBE_CLIENT_SECRET = "CANARY_YT_CLIENT_SECRET_GOCSPX_333222111"
+CANARY_YOUTUBE_REFRESH_TOKEN = "CANARY_YT_REFRESH_TOKEN_1_04AAAAABBBBB_XYZ"
 
 ALL_CANARIES = (
     CANARY_OLLAMA,
@@ -46,6 +47,9 @@ ALL_CANARIES = (
     CANARY_PIXABAY,
     CANARY_OPENAI,
     CANARY_HF,
+    CANARY_YOUTUBE_CLIENT_ID,
+    CANARY_YOUTUBE_CLIENT_SECRET,
+    CANARY_YOUTUBE_REFRESH_TOKEN,
 )
 
 
@@ -127,6 +131,22 @@ class MockCanaryTransport(httpx.BaseTransport):
                 },
             )
 
+        if "oauth2.googleapis.com" in url_str:
+            return httpx.Response(
+                200,
+                json={"access_token": "canary_access_token_123", "token_type": "Bearer", "expires_in": 3600},
+            )
+
+        if "www.googleapis.com" in url_str:
+            if "/upload/youtube/v3/videos" in url_str:
+                if request.method == "POST":
+                    return httpx.Response(200, headers={"Location": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=canary_session"})
+                return httpx.Response(200, json={"id": "canary_yt_vid_999"})
+            if "/upload/youtube/v3/captions" in url_str:
+                if request.method == "POST":
+                    return httpx.Response(200, headers={"Location": "https://www.googleapis.com/upload/youtube/v3/captions?upload_id=canary_cap_session"})
+                return httpx.Response(200, json={"id": "canary_yt_cap_888"})
+
         return httpx.Response(200, json={"status": "ok"})
 
 
@@ -140,6 +160,9 @@ def test_canary_leakage_audit_across_all_providers(monkeypatch, tmp_path: Path, 
     monkeypatch.setenv("PIXABAY_API_KEY", CANARY_PIXABAY)
     monkeypatch.setenv("OPENAI_API_KEY", CANARY_OPENAI)
     monkeypatch.setenv("HF_TOKEN", CANARY_HF)
+    monkeypatch.setenv("YOUTUBE_CLIENT_ID", CANARY_YOUTUBE_CLIENT_ID)
+    monkeypatch.setenv("YOUTUBE_CLIENT_SECRET", CANARY_YOUTUBE_CLIENT_SECRET)
+    monkeypatch.setenv("YOUTUBE_REFRESH_TOKEN", CANARY_YOUTUBE_REFRESH_TOKEN)
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
 
     db_path = tmp_path / "canary_test.db"
@@ -256,6 +279,34 @@ def test_canary_leakage_audit_across_all_providers(monkeypatch, tmp_path: Path, 
         oa_research = OpenAILLMResearch(ctx=ctx)
         res_oa = oa_research.execute(req_res)
         assert res_oa["artifacts"]
+
+        # 5. Execute YouTube Private Publisher
+        from vp.contracts.capabilities import PublishRequest
+        from vp.providers.youtube import YouTubePrivatePublisher
+        yt_pub = YouTubePrivatePublisher(ctx=ctx)
+        canary_meta = ctx.write_artifact(
+            b'{"title": "Canary video", "description": "Canary desc"}',
+            media_type="application/json",
+            adapter_id="canary_meta",
+            adapter_version="0.1.0",
+        )
+        canary_vid = ctx.write_artifact(
+            b'fake_video_mp4_bytes',
+            media_type="video/mp4",
+            adapter_id="canary_render",
+            adapter_version="0.1.0",
+        )
+        req_pub = PublishRequest(
+            tenant_id="tenant_canary",
+            job_id=run_id,
+            video_ref=ArtifactRef.model_validate(canary_vid),
+            metadata_ref=ArtifactRef.model_validate(canary_meta),
+            visibility="private",
+            dry_run=False,
+            contains_synthetic_media=True,
+        )
+        res_pub = yt_pub.execute(req_pub)
+        assert res_pub["artifacts"]
 
         # 5. Provoke policy and rate errors to test error messages
         client = ProviderHTTPClient(

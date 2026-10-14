@@ -85,3 +85,61 @@ uv run python -m vp.cli run examples/news_middle_east_oil_urdu.yaml
   - The job ID.
   - The exact approval template path and unfilled contents.
   - The exact approval and resume commands (`vp approve <job_id> approval1 --by <name>`, `vp resume <job_id>`).
+
+---
+
+## 6. Private YouTube Upload Setup (`youtube_private`)
+
+The pipeline includes a private publishing adapter (`youtube_private`) that performs resumable uploads for 16:9 master videos, 9:16 Shorts, and `.srt` sidecar captions directly to YouTube Data API v3.
+
+### Quota Costs
+- `videos.insert`: 1600 quota units
+- `captions.insert`: 50 quota units (~3.1% of video upload; reasonable per task brief)
+- Quota reference: [YouTube Data API Quota Costs](https://developers.google.com/youtube/v3/determine_quota_cost)
+- Zero financial spend is billed in the ledger.
+
+### One-Time Owner Setup Steps
+
+1. **Create Google Cloud Project:**
+   - Navigate to the [Google Cloud Console](https://console.cloud.google.com/).
+   - Create a new project (e.g. `video-pipeline-publisher`).
+
+2. **Enable YouTube Data API v3:**
+   - In APIs & Services > Library, search for **YouTube Data API v3**.
+   - Click **Enable**.
+
+3. **Configure OAuth Consent Screen:**
+   - Under APIs & Services > OAuth consent screen, select **External** user type.
+   - Set app name (e.g., `Video Pipeline Publisher`) and support email.
+   - Keep publishing status in **Testing** mode.
+   - Add your Google account email under **Test users** so your account is authorized to generate tokens.
+   - Add scope: `https://www.googleapis.com/auth/youtube.upload`.
+
+4. **Create OAuth 2.0 Credentials:**
+   - Under APIs & Services > Credentials, click **Create Credentials > OAuth client ID**.
+   - Application type: **Web application** (or **Desktop app**).
+   - Set authorized redirect URI to `https://developers.google.com/oauthplayground` (if using OAuth Playground to generate the token).
+   - Save your **Client ID** and **Client Secret**.
+
+5. **Obtain Refresh Token:**
+   - Go to [Google OAuth 2.0 Playground](https://developers.google.com/oauthplayground/).
+   - Click the gear icon in the top right, check **Use your own OAuth credentials**, and enter your Client ID and Client Secret.
+   - Under Step 1, select `YouTube Data API v3 > https://www.googleapis.com/auth/youtube.upload`.
+   - Authorize with your test account.
+   - Under Step 2, click **Exchange authorization code for tokens**.
+   - Copy the resulting **refresh_token**.
+
+6. **Set Environment Variables:**
+   ```bash
+   export YOUTUBE_CLIENT_ID="<your-client-id>.apps.googleusercontent.com"
+   export YOUTUBE_CLIENT_SECRET="<your-client-secret>"
+   export YOUTUBE_REFRESH_TOKEN="<your-refresh-token>"
+   ```
+   *(On Windows PowerShell, use `$env:YOUTUBE_CLIENT_ID="..."`)*.
+
+7. **Switch Profile Binding:**
+   The default profile binding in `config/profiles/*.yaml` is `dry_run_publisher`. After your first manual inspection, switch the profile's `publishing` binding to enable live private uploads:
+   ```yaml
+   publishing: { adapter: youtube_private, version: "*" }
+   ```
+

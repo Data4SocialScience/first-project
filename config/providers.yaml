@@ -39,3 +39,13 @@ providers:
       - "pixabay.com"
       - "cdn.pixabay.com"
     documentation: "https://pixabay.com/api/docs/"
+
+  youtube:
+    base_url: "https://www.googleapis.com"
+    secret_env: "YOUTUBE_REFRESH_TOKEN"
+    allowed_hosts:
+      - "oauth2.googleapis.com"
+      - "www.googleapis.com"
+      - "youtube.googleapis.com"
+    documentation: "https://developers.google.com/youtube/v3/guides/uploading_a_video"
+

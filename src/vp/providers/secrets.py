@@ -26,6 +26,9 @@ ALLOWED_SECRET_ENV_VARS: frozenset[str] = frozenset({
     "PIXABAY_API_KEY",
     "OPENAI_API_KEY",
     "HF_TOKEN",
+    "YOUTUBE_CLIENT_ID",
+    "YOUTUBE_CLIENT_SECRET",
+    "YOUTUBE_REFRESH_TOKEN",
 })
 
 _SENSITIVE_PARAM_PATTERN = re.compile(
