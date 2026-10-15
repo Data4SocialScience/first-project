@@ -733,3 +733,64 @@ def test_youtube_private_pipeline_e2e_both_videos_and_captions(monkeypatch, tmp_
         assert "short" in kinds
         assert "captions" in kinds
 
+
+def test_missing_video_id_fails_with_unknown_outcome(monkeypatch, tmp_path: Path):
+    """Item 1: A reply without a real ID is a typed failure (UNKNOWN_OUTCOME), and nothing is recorded as uploaded."""
+    monkeypatch.setenv("YOUTUBE_CLIENT_ID", "client_id_test")
+    monkeypatch.setenv("YOUTUBE_CLIENT_SECRET", "client_secret_test")
+    monkeypatch.setenv("YOUTUBE_REFRESH_TOKEN", "refresh_token_test")
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("VP_ALLOW_OWNER_MEDIA_EGRESS", "1")
+    monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(tmp_path / "approvals"))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url_str = str(request.url)
+        if "/token" in url_str:
+            return httpx.Response(200, json={"access_token": "token_test", "token_type": "Bearer"})
+        if "/upload/youtube/v3/videos" in url_str:
+            if request.method == "POST":
+                return httpx.Response(200, headers={"Location": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=session_1"})
+            if request.method == "PUT":
+                # Returns 200 OK without "id"
+                return httpx.Response(200, json={})
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    artifacts = {"art_vid": b"video_bytes", "art_meta": b'{"title": "Test Title", "description": "Test Desc"}'}
+    ctx = _make_ctx(tmp_path, "run_missing_id", transport, artifacts)
+    publisher = YouTubePrivatePublisher(ctx=ctx)
+
+    req = PublishRequest(
+        tenant_id="tenant_test",
+        job_id="job_test_yt",
+        video_ref=ArtifactRef.model_validate({
+            "artifact_id": "art_vid",
+            "tenant_id": "tenant_test",
+            "object_key": "obj_vid",
+            "sha256": "sha_vid",
+            "media_type": "video/mp4",
+            "schema_version": "1",
+            "size_bytes": 11,
+            "synthetic": False,
+        }),
+        metadata_ref=ArtifactRef.model_validate({
+            "artifact_id": "art_meta",
+            "tenant_id": "tenant_test",
+            "object_key": "obj_meta",
+            "sha256": "sha_meta",
+            "media_type": "application/json",
+            "schema_version": "1",
+            "size_bytes": 10,
+            "synthetic": False,
+        }),
+        visibility="private",
+        dry_run=False,
+    )
+
+    with pytest.raises(PipelineFailure) as exc_info:
+        publisher.execute(req)
+
+    assert exc_info.value.failure_type == FailureType.UNKNOWN_OUTCOME
+    assert "missing" in exc_info.value.message.lower()
+
+

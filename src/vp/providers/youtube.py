@@ -307,7 +307,13 @@ class YouTubePrivatePublisher:
                     f"videos.insert upload failed with HTTP {put_call.status}",
                 )
             master_data = put_call.json()
-            master_video_id = master_data.get("id") or "yt_master_uploaded"
+            master_video_id = master_data.get("id") if isinstance(master_data, dict) else None
+            if not master_video_id:
+                raise PipelineFailure(
+                    FailureType.UNKNOWN_OUTCOME,
+                    "videos.insert upload response missing video id",
+                    {"response": master_data},
+                )
             uploaded_videos["master"] = master_video_id
 
         # 6. Resumable upload for 9:16 Short (if rendered)
@@ -378,7 +384,13 @@ class YouTubePrivatePublisher:
                     f"videos.insert (short) upload failed with HTTP {short_put_call.status}",
                 )
             short_data = short_put_call.json()
-            short_video_id = short_data.get("id") or "yt_short_uploaded"
+            short_video_id = short_data.get("id") if isinstance(short_data, dict) else None
+            if not short_video_id:
+                raise PipelineFailure(
+                    FailureType.UNKNOWN_OUTCOME,
+                    "videos.insert (short) upload response missing video id",
+                    {"response": short_data},
+                )
             uploaded_videos["short"] = short_video_id
 
         # 7. Resumable upload for .srt captions
@@ -444,7 +456,14 @@ class YouTubePrivatePublisher:
                     f"captions.insert upload failed with HTTP {cap_put_call.status}",
                 )
             cap_data = cap_put_call.json()
-            uploaded_videos["captions"] = cap_data.get("id") or "yt_caption_uploaded"
+            cap_id = cap_data.get("id") if isinstance(cap_data, dict) else None
+            if not cap_id:
+                raise PipelineFailure(
+                    FailureType.UNKNOWN_OUTCOME,
+                    "captions.insert upload response missing caption id",
+                    {"response": cap_data},
+                )
+            uploaded_videos["captions"] = cap_id
 
         # 8. Record publish artifact for auditability and idempotent retries (§4)
         publish_record = {
