@@ -18,7 +18,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC
 from pathlib import Path
 from typing import Any
@@ -184,6 +184,7 @@ class ProviderCall:
     body: bytes
     elapsed_s: float
     redacted_request_headers: dict[str, str]
+    headers: dict[str, str] = field(default_factory=dict)
 
     def json(self) -> dict[str, Any]:
         import json as _json
@@ -756,6 +757,7 @@ class ProviderHTTPClient:
             body=resp.content,
             elapsed_s=round(elapsed, 3),
             redacted_request_headers=safe_headers,
+            headers=dict(resp.headers),
         )
 
     def request_json(

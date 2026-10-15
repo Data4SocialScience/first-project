@@ -794,3 +794,64 @@ def test_missing_video_id_fails_with_unknown_outcome(monkeypatch, tmp_path: Path
     assert "missing" in exc_info.value.message.lower()
 
 
+def test_missing_location_header_fails_with_typed_error(monkeypatch, tmp_path: Path):
+    """Item 2: If start-upload reply has no Location header, fail with typed error."""
+    monkeypatch.setenv("YOUTUBE_CLIENT_ID", "client_id_test")
+    monkeypatch.setenv("YOUTUBE_CLIENT_SECRET", "client_secret_test")
+    monkeypatch.setenv("YOUTUBE_REFRESH_TOKEN", "refresh_token_test")
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("VP_ALLOW_OWNER_MEDIA_EGRESS", "1")
+    monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(tmp_path / "approvals"))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url_str = str(request.url)
+        if "/token" in url_str:
+            return httpx.Response(200, json={"access_token": "token_test", "token_type": "Bearer"})
+        if "/upload/youtube/v3/videos" in url_str:
+            if request.method == "POST":
+                # Returns 200 without Location header!
+                return httpx.Response(200)
+            if request.method == "PUT":
+                return httpx.Response(200, json={"id": "fake_yt_id"})
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    artifacts = {"art_vid": b"video_bytes", "art_meta": b'{"title": "Test Title", "description": "Test Desc"}'}
+    ctx = _make_ctx(tmp_path, "run_missing_loc", transport, artifacts)
+    publisher = YouTubePrivatePublisher(ctx=ctx)
+
+    req = PublishRequest(
+        tenant_id="tenant_test",
+        job_id="job_test_yt",
+        video_ref=ArtifactRef.model_validate({
+            "artifact_id": "art_vid",
+            "tenant_id": "tenant_test",
+            "object_key": "obj_vid",
+            "sha256": "sha_vid",
+            "media_type": "video/mp4",
+            "schema_version": "1",
+            "size_bytes": 11,
+            "synthetic": False,
+        }),
+        metadata_ref=ArtifactRef.model_validate({
+            "artifact_id": "art_meta",
+            "tenant_id": "tenant_test",
+            "object_key": "obj_meta",
+            "sha256": "sha_meta",
+            "media_type": "application/json",
+            "schema_version": "1",
+            "size_bytes": 10,
+            "synthetic": False,
+        }),
+        visibility="private",
+        dry_run=False,
+    )
+
+    with pytest.raises(PipelineFailure) as exc_info:
+        publisher.execute(req)
+
+    assert exc_info.value.failure_type in (FailureType.UNKNOWN_OUTCOME, FailureType.FATAL)
+    assert "location" in exc_info.value.message.lower()
+
+
+

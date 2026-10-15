@@ -285,8 +285,11 @@ class YouTubePrivatePublisher:
                 upload_url = client._last_response.headers.get("location")
 
             if not upload_url:
-                # In mock tests or certain gateways, Location might be in call or constructed
-                upload_url = "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=session_master"
+                raise PipelineFailure(
+                    FailureType.UNKNOWN_OUTCOME,
+                    "videos.insert initiation response missing Location header",
+                    {"status": init_call.status, "headers": getattr(init_call, "headers", {})},
+                )
 
             put_call = client.request(
                 "PUT",
@@ -363,7 +366,11 @@ class YouTubePrivatePublisher:
             if not short_upload_url and hasattr(client, "_last_response") and client._last_response is not None:
                 short_upload_url = client._last_response.headers.get("location")
             if not short_upload_url:
-                short_upload_url = "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=session_short"
+                raise PipelineFailure(
+                    FailureType.UNKNOWN_OUTCOME,
+                    "videos.insert (short) initiation response missing Location header",
+                    {"status": short_init_call.status, "headers": getattr(short_init_call, "headers", {})},
+                )
 
             short_put_call = client.request(
                 "PUT",
@@ -435,7 +442,11 @@ class YouTubePrivatePublisher:
             if not cap_upload_url and hasattr(client, "_last_response") and client._last_response is not None:
                 cap_upload_url = client._last_response.headers.get("location")
             if not cap_upload_url:
-                cap_upload_url = "https://www.googleapis.com/upload/youtube/v3/captions?upload_id=session_captions"
+                raise PipelineFailure(
+                    FailureType.UNKNOWN_OUTCOME,
+                    "captions.insert initiation response missing Location header",
+                    {"status": cap_init_call.status, "headers": getattr(cap_init_call, "headers", {})},
+                )
 
             cap_put_call = client.request(
                 "PUT",
