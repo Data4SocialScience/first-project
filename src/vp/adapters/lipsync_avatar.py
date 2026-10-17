@@ -1,0 +1,282 @@
+"""Thin 16:9 real-footage lip-sync adapter; package owns HF execution/recovery."""
+
+from __future__ import annotations
+
+import json
+import math
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from vp.adapters.context import AdapterRunContext
+from vp.adapters.manifest import AdapterManifest, LicenceInfo, NetworkPolicy, ProviderIdentity
+from vp.contracts.base import ArtifactRef, Capability, MetricValue
+from vp.contracts.capabilities import AvatarRequest, AvatarResult
+from vp.failures import FailureType, PipelineFailure
+from vp.hashing import sha256_hex
+from vp.ledger.service import LedgerService
+from vp.providers.http import consume_run_approval, network_policy, run_approval
+from vp.providers.secrets import redact_text
+
+
+class LipsyncAvatarAdapter:
+    adapter_id = "lipsync_avatar"
+    version = "1.0.0"
+
+    def __init__(self, ctx: AdapterRunContext | None = None) -> None:
+        self.ctx = ctx
+
+    @classmethod
+    def manifest(cls) -> AdapterManifest:
+        return AdapterManifest(
+            adapter_id=cls.adapter_id,
+            version=cls.version,
+            capability=Capability.AVATAR,
+            supported_contract_versions=("1",),
+            retry={"max_attempts": 1},
+            timeout_s=5400,
+            languages=("ur", "en"),
+            aspect_ratios=("16:9",),
+            min_duration_s=0.04,
+            max_duration_s=45,
+            codecs=("h264",),
+            output_formats=("video/mp4",),
+            synthetic_output=True,
+            licences=LicenceInfo(
+                code="project", weights="UNKNOWN", commercial_use_status="not_cleared"
+            ),
+            network=NetworkPolicy(
+                allowed_hosts=(
+                    "huggingface.co",
+                    "cas-bridge.xethub.hf.co",
+                    "cas-server.xethub.hf.co",
+                    "transfer.xethub.hf.co",
+                ),
+                redirect_policy="https_only",
+                owner_media_leaves_machine=True,
+                data_retention="Private HF bucket retained for owner review; no automatic deletion claimed",
+            ),
+            provider=ProviderIdentity(
+                provider_id="huggingface_jobs",
+                model_id="ByteDance/LatentSync-1.6",
+                revision_resolution="pinned",
+            ),
+            cost_estimation={
+                "idempotency_supported": True,
+                "method": "package timeout bound; actual charge UNKNOWN",
+            },
+            limitations="One continuous 1080p scene; no photo animation. OCI digest UNKNOWN; mouth-to-speech alignment NOT_EVALUATED. HTTP guard cannot govern CLI subprocess traffic; package command/destination allowlists apply.",
+        )
+
+    def execute(self, request: Any) -> dict[str, Any]:
+        if self.ctx is None:
+            raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Adapter context required")
+        ctx = self.ctx
+        req = (
+            request if isinstance(request, AvatarRequest) else AvatarRequest.model_validate(request)
+        )
+        if req.aspect_ratio != "16:9" or not 0 < req.duration_s <= 45:
+            raise PipelineFailure(
+                FailureType.NOT_SUPPORTED, "Lip-sync requires one 16:9 scene of at most 45 seconds"
+            )
+        opts = req.params["lipsync"]
+        package_root = Path(opts["package_root"]).resolve()
+        request_path = Path(opts["request_path"]).resolve()
+        local = json.loads(request_path.read_text(encoding="utf-8"))
+        if len(local["scenes"]) != 1:
+            raise PipelineFailure(FailureType.NOT_SUPPORTED, "Exactly one scene per Job")
+        scene = local["scenes"][0]
+        if len(req.identity_refs) != 1 or req.identity_refs[0].sha256 != scene["source_sha256"]:
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED, "Source artifact does not match package request"
+            )
+        if (
+            req.narration_ref.sha256 != scene["audio_sha256"]
+            or sha256_hex(ctx.read_bytes(req.narration_ref.artifact_id)) != scene["audio_sha256"]
+        ):
+            raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Narration artifact hash mismatch")
+        backend_path = Path(opts["backend_config"]).resolve()
+        config = json.loads(backend_path.read_text(encoding="utf-8"))
+        if config["kind"] == "hf-jobs":
+            approval = run_approval(req.job_id, for_run=req.job_id)
+            if (
+                network_policy() != "allow_listed"
+                or not approval
+                or approval["provider"] != "huggingface_jobs"
+                or approval["currency"] != "USD"
+                or approval["max_budget_minor"] != 180
+                or approval.get("package_identity") != opts["identity"]
+                or approval.get("maximum_paid_jobs") != 1
+            ):
+                raise PipelineFailure(
+                    FailureType.POLICY_BLOCKED,
+                    "Explicit private HF run approval and allow_listed policy required",
+                )
+            consume_run_approval(req.job_id, by_run_id=req.job_id)
+            ledger = LedgerService.for_job(req.job_id)
+            if ledger is None:
+                raise PipelineFailure(
+                    FailureType.BUDGET_BLOCKED, "Pipeline ledger required for paid HF execution"
+                )
+            limits = local["limits"]
+            if limits["allowance_usd"] != 1.8 or limits["provider_minutes"] > 35:
+                raise PipelineFailure(
+                    FailureType.BUDGET_BLOCKED, "Unchanged $1.80 allowance and timeout required"
+                )
+            bound = math.ceil((limits["provider_minutes"] + 4) * limits["hourly_usd"] / 60 * 100)
+            entry = ledger.estimate(
+                tenant_id=req.tenant_id,
+                job_id=req.job_id,
+                provider_id="huggingface_jobs",
+                estimated_minor=bound,
+                currency="USD",
+                idempotency_key="lipsync:" + opts["identity"],
+            )
+            if entry.state == "ESTIMATED":
+                ledger.reserve(entry.id)
+                ledger.submit(entry.id)
+            ctx.store.session.commit()  # durable reservation/stage/input refs before external work
+        elif config["kind"] != "fake":
+            raise PipelineFailure(
+                FailureType.NOT_SUPPORTED,
+                "Only package hf-jobs or explicit offline fake backend supported",
+            )
+        record = Path(opts["bridge_record"]).resolve()
+        command = [
+            str(Path(opts["package_python"]).resolve()),
+            "-m",
+            "lipsync.pipeline_bridge",
+            "--request",
+            str(request_path),
+            "--backend",
+            str(backend_path),
+            "--store",
+            str(Path(opts["store_root"]).resolve()),
+            "--record",
+            str(record),
+            "--operation",
+            opts.get("operation", "render"),
+        ]
+        try:
+            proc = subprocess.run(command, cwd=package_root, capture_output=True, timeout=5400)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+            # Package watchdog/provider timeout remain active. Never submit a replacement.
+            raise PipelineFailure(
+                FailureType.UNKNOWN_OUTCOME,
+                "Local bridge interrupted; resume/cancel the recorded package identity, never resubmit",
+            ) from exc
+        finally:
+            if config["kind"] == "hf-jobs" and entry.state == "SUBMITTED":
+                assert ledger is not None
+                ledger.mark_unknown(
+                    entry.id,
+                    "Provider charge UNKNOWN; retain reservation, do not settle an estimate",
+                )
+                ctx.store.session.commit()
+        if not record.is_file():
+            raise PipelineFailure(
+                FailureType.FATAL,
+                redact_text(
+                    proc.stderr.decode(errors="replace") or proc.stdout.decode(errors="replace")
+                ),
+            )
+        data = json.loads(record.read_text(encoding="utf-8"))
+        if config["kind"] == "hf-jobs" and data["status"].get("simulated_backend"):
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED, "A real render cannot return a simulated output"
+            )
+        if data["identity"] != opts["identity"]:
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                "Package content identity differs from pipeline request",
+            )
+        if proc.returncode or data["status"]["state"] != "SUCCESS" or not data.get("output_path"):
+            error = data.get("exact_error_and_traceback") or json.dumps(data, ensure_ascii=False)
+            failure = (
+                FailureType.UNKNOWN_OUTCOME
+                if data["status"]["state"] == "TRANSPORT_STATE_UNKNOWN"
+                else FailureType.FATAL
+            )
+            raise PipelineFailure(
+                failure,
+                redact_text(error),
+                {"bridge_record": str(record), "identity": data["identity"]},
+            )
+        output = Path(data["output_path"])
+        video_bytes = output.read_bytes()
+        if sha256_hex(video_bytes) != data["output_sha256"]:
+            raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Package output hash mismatch")
+        params = {
+            "package_identity": data["identity"],
+            "local_delivery": str(output),
+            "image_digest": "UNKNOWN",
+            "processing": "cadence-aware package preparation; frozen inference settings",
+            "audio_conversion": "delivery PCM master to AAC at original sample rate/channels, not lossless remux",
+        }
+        parents = (
+            req.identity_refs[0].artifact_id,
+            req.narration_ref.artifact_id,
+            req.timing_map_ref.artifact_id,
+        )
+        video = ArtifactRef.model_validate(
+            ctx.write_artifact(
+                video_bytes,
+                media_type="video/mp4",
+                parent_ids=parents,
+                adapter_id=self.adapter_id,
+                adapter_version=self.version,
+                exact_params=params,
+            )
+        )
+        evidence = ArtifactRef.model_validate(
+            ctx.write_artifact(
+                record.read_bytes(),
+                media_type="application/json",
+                parent_ids=parents,
+                adapter_id=self.adapter_id,
+                adapter_version=self.version,
+                exact_params=params,
+            )
+        )
+        stream = next(s for s in data["probe"]["streams"] if s["codec_type"] == "video")
+        audio_stream = next(
+            (s for s in data["probe"]["streams"] if s["codec_type"] == "audio"), None
+        )
+        stream_offset = (
+            float(audio_stream["start_time"]) - float(stream["start_time"])
+            if audio_stream and "start_time" in audio_stream and "start_time" in stream
+            else None
+        )
+        result = AvatarResult(
+            request_id="req_" + data["identity"][:20],
+            adapter_id=self.adapter_id,
+            adapter_version=self.version,
+            artifacts=(video, evidence),
+            video=video,
+            returned_audio=req.narration_ref,
+            native_width=stream["width"],
+            native_height=stream["height"],
+            native_fps=25.0,
+            codec=stream["codec_name"],
+            audio_alignment_offset_s=None,
+            provider_request_id=data.get("job", {}).get("job_id"),
+            metrics=(
+                MetricValue(
+                    code="container_stream_start_offset_s",
+                    value=stream_offset,
+                    state="MEASURED" if stream_offset is not None else "UNAVAILABLE",
+                    detail={
+                        "definition": "audio start timestamp minus video start timestamp; NOT mouth-to-speech synchronization"
+                    },
+                ),
+                MetricValue(code="mouth_to_speech_alignment", state="NOT_EVALUATED"),
+                MetricValue(
+                    code="package_mechanical_validation",
+                    value=True,
+                    detail=data["mechanical_validation"],
+                ),
+            ),
+            licence_status="not_cleared",
+            watermark="unknown",
+        )
+        return result.model_dump(mode="json")
