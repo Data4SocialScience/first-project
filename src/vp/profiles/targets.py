@@ -91,6 +91,9 @@ class ResolvedTargets(BaseModel):
     object_store_cap_gb: float = Field(default=25.0, gt=0)
     min_free_disk_gb: float = Field(default=8.0, gt=0)
 
+    # Spoken duration estimation
+    urdu_chars_per_second: float = Field(default=12.0, gt=0)
+
     @field_validator("supported_languages", mode="after")
     @classmethod
     def _langs(cls, v: tuple[str, str]) -> tuple[str, str]:

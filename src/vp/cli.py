@@ -391,6 +391,31 @@ def approvals_show(
                 else:
                     lines.append("  (No script segments found)")
 
+                # Duration and text metrics (Urdu chars / config rate)
+                urdu_chars = bundle.get("urdu_char_count")
+                est_duration = bundle.get("estimated_spoken_duration_s")
+                declared_dur = bundle.get("declared_duration_s")
+                rate = bundle.get("chars_per_second_rate")
+
+                if urdu_chars is None and segments:
+                    urdu_chars = sum(len(seg.get("text", "")) for seg in segments)
+                    declared_dur = sum(
+                        float(seg.get("target_duration_s", 0.0))
+                        for seg in segments
+                        if seg.get("target_duration_s") is not None
+                    )
+                    rate = 12.0
+                    est_duration = round(urdu_chars / rate, 1)
+
+                lines.append("\n--- SCRIPT DURATION & SPOKEN METRICS ---")
+                if urdu_chars is not None:
+                    lines.append(f"Total Urdu Characters:     {urdu_chars}")
+                if est_duration is not None:
+                    rate_str = f" (@ {rate:.1f} chars/s)" if rate else ""
+                    lines.append(f"Estimated Spoken Duration: {est_duration:.1f}s{rate_str} [Informational]")
+                if declared_dur is not None:
+                    lines.append(f"Declared Script Duration:  {declared_dur:.1f}s")
+
                 # 2. Claim map: statement, status, source title and URL, publication date or 'unknown', retrieval date
                 lines.append("\n--- CLAIM MAP ---")
                 claim_map = bundle.get("claim_map", [])

@@ -373,6 +373,19 @@ class OfflinePipeline:
                 {"reviewed_sha256": review_res.script_sha256, "bundle_sha256": script_ref.sha256},
             )
 
+        # Spoken duration estimation from Urdu script characters
+        script_raw = self.store.get_bytes(script_ref.artifact_id)
+        script_data = json.loads(script_raw.decode("utf-8")) if script_raw else {}
+        script_segments = script_data.get("segments", [])
+        urdu_char_count = sum(len(s.get("text", "")) for s in script_segments if isinstance(s, dict))
+        declared_duration_s = sum(
+            float(s.get("target_duration_s", 0.0))
+            for s in script_segments
+            if isinstance(s, dict) and s.get("target_duration_s") is not None
+        )
+        rate = getattr(targets, "urdu_chars_per_second", 12.0)
+        estimated_spoken_duration_s = round(urdu_char_count / rate, 1) if rate > 0 else 0.0
+
         claim_map_entries = getattr(evidence_res, "claim_map", ())
         approval1_bundle = {
             "kind": "approval1",
@@ -383,6 +396,10 @@ class OfflinePipeline:
             "review_verdict": getattr(review_res, "verdict", "approve"),
             "review_reasons": list(getattr(review_res, "reasons", ()) or getattr(review_res, "issues", ())),
             "shots_ref": shots_ref.model_dump(mode="json"),
+            "urdu_char_count": urdu_char_count,
+            "estimated_spoken_duration_s": estimated_spoken_duration_s,
+            "declared_duration_s": declared_duration_s,
+            "chars_per_second_rate": rate,
             "claim_map": [
                 {
                     "claim_id": getattr(c, "claim_id", ""),

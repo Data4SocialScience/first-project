@@ -110,6 +110,14 @@ def _call_ollama_chat(
     idempotency_key: str,
     format: str | dict[str, Any] | None = None,
 ) -> tuple[str, Any]:
+    """Call Ollama Cloud /api/chat.
+
+    Request options analysis (Item 1):
+    - Sent today: model, messages (system, user), stream (False), and format ("json" when requested).
+    - Not sent today: 'options' (temperature, seed) and 'thinking' are not specified in the payload.
+      They default to server/model defaults (typically temperature ~0.8, no fixed seed).
+      Therefore, identical requests do NOT return identical replies across calls.
+    """
     url = f"{base_url}/api/chat"
     headers = {"Authorization": f"Bearer {key}"}
     body: dict[str, Any] = {
@@ -501,23 +509,82 @@ class OllamaCloudScript(OllamaCloudBase):
             )
 
         # Validate that the segment durations sum to target_duration_s within ±10%
+        allowed_margin = 0.10 * target_s
         has_missing = any(s.target_duration_s is None for s in segments)
         total_duration = sum(s.target_duration_s for s in segments if s.target_duration_s is not None)
         diff = abs(total_duration - target_s)
-        allowed_margin = 0.10 * target_s
 
         if has_missing or diff > allowed_margin:
-            raise PipelineFailure(
-                FailureType.INTEGRITY_FAILED,
-                f"Script segment durations sum to {total_duration:.1f}s, missing target {target_s:.1f}s "
-                f"by more than 10% (allowed range: {target_s - allowed_margin:.1f}s - {target_s + allowed_margin:.1f}s)",
-                {
-                    "provider": "ollama_cloud",
-                    "target_duration_s": target_s,
-                    "actual_duration_s": total_duration,
-                    "allowed_margin_s": allowed_margin,
-                },
+            # Send ONE repair request stating actual sum and target, asking model to lengthen or shorten text
+            first_text = text
+            first_call = call
+            first_duration = total_duration
+            action = "lengthen" if total_duration < target_s else "shorten"
+
+            repair_user = (
+                f"{user}\n\nDURATION REPAIR REQUIRED:\n"
+                f"The previous script segments summed to {total_duration:.1f} seconds, which misses the target of {target_s:.1f} seconds "
+                f"(allowed range: {target_s - allowed_margin:.1f}s - {target_s + allowed_margin:.1f}s).\n"
+                f"Please {action} the script text and adjust each segment's 'target_duration_s' so that the total duration across all segments sums to {target_s:.1f} seconds.\n"
+                f"You must output valid strict JSON matching format:\n"
+                f'{{"segments": [{{"segment_id": "seg_1", "text": "...", "target_duration_s": <seconds>}}]}}'
             )
+            text2, call2 = _call_ollama_chat(
+                client,
+                base_url,
+                key,
+                system,
+                repair_user,
+                model,
+                idempotency_key=f"ollama_script_dur_repair:{sha256_hex(repair_user.encode('utf-8'))[:24]}",
+                format="json",
+            )
+            segments2 = _try_parse(text2)
+            has_missing2 = any(s.target_duration_s is None for s in segments2) if segments2 else True
+            total_duration2 = sum(s.target_duration_s for s in segments2 if s.target_duration_s is not None) if segments2 else 0.0
+            diff2 = abs(total_duration2 - target_s) if segments2 else float("inf")
+
+            if segments2 and not has_missing2 and diff2 <= allowed_margin:
+                # Successfully repaired
+                segments = segments2
+                text = text2
+                call = call2
+            else:
+                # Repair failed: save BOTH raw replies as artifacts before raising typed error
+                art1 = ctx.write_artifact(
+                    first_text.encode("utf-8"),
+                    media_type="application/json; charset=utf-8",
+                    adapter_id=self.adapter_id,
+                    adapter_version=self.version,
+                    exact_params={"model_id": model, "attempt": 1, "provider_request_id": first_call.provider_request_id},
+                )
+                art2 = ctx.write_artifact(
+                    text2.encode("utf-8"),
+                    media_type="application/json; charset=utf-8",
+                    adapter_id=self.adapter_id,
+                    adapter_version=self.version,
+                    exact_params={"model_id": model, "attempt": 2, "provider_request_id": call2.provider_request_id},
+                )
+                art1_id = getattr(art1, "artifact_id", None) or (art1["artifact_id"] if isinstance(art1, dict) else str(art1))
+                art2_id = getattr(art2, "artifact_id", None) or (art2["artifact_id"] if isinstance(art2, dict) else str(art2))
+
+                actual2_str = f"{total_duration2:.1f}s" if segments2 else "invalid JSON"
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    f"Script segment durations sum to {actual2_str} after repair attempt (initial: {first_duration:.1f}s), "
+                    f"missing target {target_s:.1f}s by more than 10% (allowed range: {target_s - allowed_margin:.1f}s - {target_s + allowed_margin:.1f}s). "
+                    f"Raw replies saved as artifacts: attempt 1 = {art1_id}, attempt 2 = {art2_id}.",
+                    {
+                        "provider": "ollama_cloud",
+                        "model": model,
+                        "target_duration_s": target_s,
+                        "actual_duration_s": total_duration2 if segments2 else None,
+                        "initial_duration_s": first_duration,
+                        "allowed_margin_s": allowed_margin,
+                        "attempt1_artifact_id": art1_id,
+                        "attempt2_artifact_id": art2_id,
+                    },
+                )
 
         payload = {"segments": [s.model_dump(mode="json") for s in segments], "raw": text}
         art = ctx.write_artifact(
