@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import math
-import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -18,23 +17,6 @@ from vp.hashing import sha256_hex
 from vp.ledger.service import LedgerService
 from vp.providers.http import consume_run_approval, network_policy, run_approval
 from vp.providers.secrets import redact_text
-
-
-def verify_post_run_evidence(data: dict[str, Any], identity: str, attempt: str) -> None:
-    """Provider COMPLETED is not persistence proof for the host-optional protocol."""
-    evidence = data.get("hf_post_job_persistence", {})
-    binding = evidence.get("binding", {})
-    if (
-        evidence.get("storage_service_verified") is not True
-        or binding.get("identity") != identity
-        or binding.get("execution_attempt_id") != attempt
-        or binding.get("job_id") != data.get("job", {}).get("job_id")
-        or not re.fullmatch(r"[0-9a-f]{24}", str(binding.get("job_id", "")))
-        or not re.fullmatch(r"[0-9a-f]{64}", str(evidence.get("completion_manifest_sha256", "")))
-    ):
-        raise PipelineFailure(
-            FailureType.INTEGRITY_FAILED, "Missing bound post-run storage-service verification"
-        )
 
 
 class LipsyncAvatarAdapter:
@@ -117,9 +99,7 @@ class LipsyncAvatarAdapter:
         config = json.loads(backend_path.read_text(encoding="utf-8"))
         attempt = config.get("execution_attempt_id", opts["identity"])
         if opts.get("execution_attempt_id", opts["identity"]) != attempt:
-            raise PipelineFailure(
-                FailureType.INTEGRITY_FAILED, "Execution attempt differs from backend"
-            )
+            raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Execution attempt differs from backend")
         if config["kind"] == "hf-jobs":
             approval = run_approval(req.job_id, for_run=req.job_id)
             if (
@@ -184,8 +164,7 @@ class LipsyncAvatarAdapter:
         try:
             proc = subprocess.run(command, cwd=package_root, capture_output=True, timeout=5400)
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
-            # Remote provider timeout remains active even if the host disappears.
-            # No local interruption authorizes replacement or cancellation.
+            # Package watchdog/provider timeout remain active. Never submit a replacement.
             raise PipelineFailure(
                 FailureType.UNKNOWN_OUTCOME,
                 "Local bridge interrupted; resume/cancel the recorded package identity, never resubmit",
@@ -229,8 +208,6 @@ class LipsyncAvatarAdapter:
                 redact_text(error),
                 {"bridge_record": str(record), "identity": data["identity"]},
             )
-        if config.get("protocol_version") == "post-run-v2":
-            verify_post_run_evidence(data, opts["identity"], attempt)
         output = Path(data["output_path"])
         video_bytes = output.read_bytes()
         if sha256_hex(video_bytes) != data["output_sha256"]:

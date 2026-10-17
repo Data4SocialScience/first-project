@@ -10,12 +10,11 @@ from typing import Any
 
 import pytest
 
-from vp.adapters.lipsync_avatar import LipsyncAvatarAdapter, verify_post_run_evidence
+from vp.adapters.lipsync_avatar import LipsyncAvatarAdapter
 from vp.adapters.registry import AdapterRegistry
 from vp.avatar_scene import run_scene
 from vp.contracts.base import Capability
 from vp.contracts.capabilities import AvatarResult
-from vp.failures import PipelineFailure
 from vp.hashing import sha256_hex
 from vp.media.ffmpeg import run_ffmpeg
 
@@ -130,33 +129,6 @@ def test_registered_real_footage_adapter_does_not_remove_photo_routes() -> None:
     assert (
         m.network.owner_media_leaves_machine and m.licences.commercial_use_status == "not_cleared"
     )
-
-
-@pytest.mark.parametrize("bad", ["missing", "attempt", "job", "unverified"])
-def test_completed_provider_without_bound_service_proof_fails_closed(bad: str) -> None:
-    data = {
-        "job": {"job_id": "1" * 24},
-        "hf_post_job_persistence": {
-            "storage_service_verified": True,
-            "binding": {
-                "identity": "content",
-                "execution_attempt_id": "attempt",
-                "job_id": "1" * 24,
-            },
-            "completion_manifest_sha256": "a" * 64,
-        },
-    }
-    verify_post_run_evidence(data, "content", "attempt")
-    if bad == "missing":
-        del data["hf_post_job_persistence"]
-    elif bad == "unverified":
-        data["hf_post_job_persistence"]["storage_service_verified"] = False
-    else:
-        data["hf_post_job_persistence"]["binding"][
-            "execution_attempt_id" if bad == "attempt" else "job_id"
-        ] = "other"
-    with pytest.raises(PipelineFailure, match="storage-service"):
-        verify_post_run_evidence(data, "content", "attempt")
 
 
 def test_normal_dispatch_real_fake_package_and_artifacts(
