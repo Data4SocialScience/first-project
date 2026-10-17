@@ -106,3 +106,19 @@ Full report: `C:/Users/L14/Documents/Codex/avatar_screen/production_canary/runs/
 The normal `pipeline_result.json` contains the failure; there is no generated
 video artifact reference. The documented recovery command only reports this
 canceled Job now—it does not restart it. No B/C or publication was performed.
+
+## Explicit replacement — 2026-10-17
+
+The owner separately authorized one replacement, not a resubmission of the old
+identity. Content identity stays unchanged; `execution_attempt_id` binds the new
+approval, ledger idempotency key, bridge result and artifact lineage. The package
+isolates controls/remote paths/ACKs by that durable attempt and confirms the
+predecessor terminal before submission. Repeating this request or `--action
+resume` can only recover its existing Job. No automatic replacement is allowed.
+
+Repaired host control flow and exact invocation/recovery commands:
+`C:/Users/L14/Documents/Codex/avatar_screen/docs/lipsync/REPLACEMENT_CONTROL.md`.
+New spec/workdir: `pipeline-canary-A-replacement-20261017`, separate from the
+historical failed pipeline dispatch. No worker/image/dependency changes; no
+production-readiness or lip-alignment claim. Actual charges remain UNKNOWN
+unless provider evidence establishes them.
