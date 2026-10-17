@@ -854,4 +854,253 @@ def test_missing_location_header_fails_with_typed_error(monkeypatch, tmp_path: P
     assert "location" in exc_info.value.message.lower()
 
 
+def test_multi_chunk_upload_with_308_responses(monkeypatch, tmp_path: Path):
+    """Item 3: Upload in 256 KiB chunks with 308 Resume Incomplete responses, final chunk returns resource."""
+    monkeypatch.setenv("YOUTUBE_CLIENT_ID", "client_id_test")
+    monkeypatch.setenv("YOUTUBE_CLIENT_SECRET", "client_secret_test")
+    monkeypatch.setenv("YOUTUBE_REFRESH_TOKEN", "refresh_token_test")
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("VP_ALLOW_OWNER_MEDIA_EGRESS", "1")
+    monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(tmp_path / "approvals"))
+
+    chunk_size = 256 * 1024  # 256 KiB
+    total_size = 3 * chunk_size  # 768 KiB
+    video_data = b"X" * total_size
+
+    chunks_received = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url_str = str(request.url)
+        if "/token" in url_str:
+            return httpx.Response(200, json={"access_token": "token_test", "token_type": "Bearer"})
+        if "/upload/youtube/v3/videos" in url_str:
+            if request.method == "POST":
+                assert request.headers.get("x-upload-content-length") == str(total_size)
+                return httpx.Response(200, headers={"Location": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=session_multi"})
+            if request.method == "PUT":
+                content_range = request.headers.get("content-range", "")
+                chunks_received.append(content_range)
+                if content_range == f"bytes 0-{chunk_size - 1}/{total_size}":
+                    return httpx.Response(308, headers={"Range": f"bytes=0-{chunk_size - 1}"})
+                elif content_range == f"bytes {chunk_size}-{2 * chunk_size - 1}/{total_size}":
+                    return httpx.Response(308, headers={"Range": f"bytes=0-{2 * chunk_size - 1}"})
+                elif content_range == f"bytes {2 * chunk_size}-{total_size - 1}/{total_size}":
+                    return httpx.Response(200, json={"id": "yt_multi_chunk_id"})
+                else:
+                    return httpx.Response(400, json={"error": f"Unexpected Content-Range: {content_range}"})
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    artifacts = {"art_vid": video_data, "art_meta": b'{"title": "Test Title", "description": "Test Desc"}'}
+    ctx = _make_ctx(tmp_path, "run_multi_chunk", transport, artifacts)
+    publisher = YouTubePrivatePublisher(ctx=ctx)
+    publisher.chunk_size = chunk_size
+
+    req = PublishRequest(
+        tenant_id="tenant_test",
+        job_id="job_test_yt",
+        video_ref=ArtifactRef.model_validate({
+            "artifact_id": "art_vid",
+            "tenant_id": "tenant_test",
+            "object_key": "obj_vid",
+            "sha256": "sha_vid",
+            "media_type": "video/mp4",
+            "schema_version": "1",
+            "size_bytes": total_size,
+            "synthetic": False,
+        }),
+        metadata_ref=ArtifactRef.model_validate({
+            "artifact_id": "art_meta",
+            "tenant_id": "tenant_test",
+            "object_key": "obj_meta",
+            "sha256": "sha_meta",
+            "media_type": "application/json",
+            "schema_version": "1",
+            "size_bytes": 10,
+            "synthetic": False,
+        }),
+        visibility="private",
+        dry_run=False,
+    )
+
+    res = publisher.execute(req)
+    assert res["remote_video_id"] == "yt_multi_chunk_id"
+    assert len(chunks_received) == 3
+
+
+def test_dropped_connection_mid_file_resumes_from_server_offset(monkeypatch, tmp_path: Path):
+    """Item 3: Dropped connection mid-file resumes from the server's offset."""
+    monkeypatch.setenv("YOUTUBE_CLIENT_ID", "client_id_test")
+    monkeypatch.setenv("YOUTUBE_CLIENT_SECRET", "client_secret_test")
+    monkeypatch.setenv("YOUTUBE_REFRESH_TOKEN", "refresh_token_test")
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("VP_ALLOW_OWNER_MEDIA_EGRESS", "1")
+    monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(tmp_path / "approvals"))
+
+    chunk_size = 256 * 1024  # 256 KiB
+    total_size = 3 * chunk_size  # 768 KiB
+    video_data = b"Y" * total_size
+
+    drop_attempted = False
+    status_checked = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal drop_attempted, status_checked
+        url_str = str(request.url)
+        if "/token" in url_str:
+            return httpx.Response(200, json={"access_token": "token_test", "token_type": "Bearer"})
+        if "/upload/youtube/v3/videos" in url_str:
+            if request.method == "POST":
+                return httpx.Response(200, headers={"Location": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=session_resume"})
+            if request.method == "PUT":
+                content_range = request.headers.get("content-range", "")
+                # Status query: Content-Range: bytes */total_size
+                if content_range == f"bytes */{total_size}":
+                    status_checked = True
+                    return httpx.Response(308, headers={"Range": f"bytes=0-{chunk_size - 1}"})
+
+                if content_range == f"bytes 0-{chunk_size - 1}/{total_size}":
+                    return httpx.Response(308, headers={"Range": f"bytes=0-{chunk_size - 1}"})
+                elif content_range == f"bytes {chunk_size}-{2 * chunk_size - 1}/{total_size}":
+                    if not drop_attempted:
+                        drop_attempted = True
+                        return httpx.Response(500, json={"error": "simulated 500 network error"})
+                    return httpx.Response(308, headers={"Range": f"bytes=0-{2 * chunk_size - 1}"})
+                elif content_range == f"bytes {2 * chunk_size}-{total_size - 1}/{total_size}":
+                    return httpx.Response(200, json={"id": "yt_resumed_video_id"})
+                else:
+                    return httpx.Response(400, json={"error": f"Bad range: {content_range}"})
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    artifacts = {"art_vid": video_data, "art_meta": b'{"title": "Test Title", "description": "Test Desc"}'}
+    ctx = _make_ctx(tmp_path, "run_drop_resume", transport, artifacts)
+    publisher = YouTubePrivatePublisher(ctx=ctx)
+    publisher.chunk_size = chunk_size
+
+    req = PublishRequest(
+        tenant_id="tenant_test",
+        job_id="job_test_yt",
+        video_ref=ArtifactRef.model_validate({
+            "artifact_id": "art_vid",
+            "tenant_id": "tenant_test",
+            "object_key": "obj_vid",
+            "sha256": "sha_vid",
+            "media_type": "video/mp4",
+            "schema_version": "1",
+            "size_bytes": total_size,
+            "synthetic": False,
+        }),
+        metadata_ref=ArtifactRef.model_validate({
+            "artifact_id": "art_meta",
+            "tenant_id": "tenant_test",
+            "object_key": "obj_meta",
+            "sha256": "sha_meta",
+            "media_type": "application/json",
+            "schema_version": "1",
+            "size_bytes": 10,
+            "synthetic": False,
+        }),
+        visibility="private",
+        dry_run=False,
+    )
+
+    res = publisher.execute(req)
+    assert res["remote_video_id"] == "yt_resumed_video_id"
+    assert drop_attempted is True
+    assert status_checked is True
+
+
+def test_expired_session_starts_cleanly(monkeypatch, tmp_path: Path):
+    """Item 3: An expired session (404/410 on status query) starts cleanly with a new upload session."""
+    monkeypatch.setenv("YOUTUBE_CLIENT_ID", "client_id_test")
+    monkeypatch.setenv("YOUTUBE_CLIENT_SECRET", "client_secret_test")
+    monkeypatch.setenv("YOUTUBE_REFRESH_TOKEN", "refresh_token_test")
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("VP_ALLOW_OWNER_MEDIA_EGRESS", "1")
+    monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(tmp_path / "approvals"))
+
+    chunk_size = 256 * 1024
+    total_size = chunk_size
+    video_data = b"Z" * total_size
+
+    new_session_started = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal new_session_started
+        url_str = str(request.url)
+        if "/token" in url_str:
+            return httpx.Response(200, json={"access_token": "token_test", "token_type": "Bearer"})
+        if "/upload/youtube/v3/videos" in url_str:
+            if "upload_id=old_expired_session" in url_str:
+                return httpx.Response(404, json={"error": "Not Found / Expired"})
+            if request.method == "POST":
+                new_session_started = True
+                return httpx.Response(200, headers={"Location": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=new_fresh_session"})
+            if "upload_id=new_fresh_session" in url_str and request.method == "PUT":
+                return httpx.Response(200, json={"id": "yt_fresh_session_video_id"})
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    # Provide existing publish record with old expired session
+    existing_records = [{
+        "kind": "youtube_publish_record",
+        "job_id": "job_test_yt",
+        "uploaded_videos": {},
+        "upload_sessions": {"master": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=old_expired_session"},
+    }]
+    record_bytes = json.dumps(existing_records[0]).encode("utf-8")
+    artifacts = {
+        "art_vid": video_data,
+        "art_meta": b'{"title": "Test Title", "description": "Test Desc"}',
+        "art_prev_rec": record_bytes,
+    }
+    ctx = _make_ctx(tmp_path, "run_expired_sess", transport, artifacts, existing_records=existing_records)
+    publisher = YouTubePrivatePublisher(ctx=ctx)
+    publisher.chunk_size = chunk_size
+
+    req = PublishRequest(
+        tenant_id="tenant_test",
+        job_id="job_test_yt",
+        video_ref=ArtifactRef.model_validate({
+            "artifact_id": "art_vid",
+            "tenant_id": "tenant_test",
+            "object_key": "obj_vid",
+            "sha256": "sha_vid",
+            "media_type": "video/mp4",
+            "schema_version": "1",
+            "size_bytes": total_size,
+            "synthetic": False,
+        }),
+        metadata_ref=ArtifactRef.model_validate({
+            "artifact_id": "art_meta",
+            "tenant_id": "tenant_test",
+            "object_key": "obj_meta",
+            "sha256": "sha_meta",
+            "media_type": "application/json",
+            "schema_version": "1",
+            "size_bytes": 10,
+            "synthetic": False,
+        }),
+        publish_record_ref=ArtifactRef.model_validate({
+            "artifact_id": "art_prev_rec",
+            "tenant_id": "tenant_test",
+            "object_key": "obj_prev_rec",
+            "sha256": "sha_prev_rec",
+            "media_type": "application/json",
+            "schema_version": "1",
+            "size_bytes": len(record_bytes),
+            "synthetic": False,
+        }),
+        visibility="private",
+        dry_run=False,
+    )
+
+    res = publisher.execute(req)
+    assert res["remote_video_id"] == "yt_fresh_session_video_id"
+    assert new_session_started is True
+
+
+
+
 

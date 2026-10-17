@@ -682,7 +682,11 @@ class ProviderHTTPClient:
             try:
                 resp = client.request(method, url, content=body, headers=outbound_headers)
                 hops = 0
-                while resp.is_redirect:
+                while (
+                    resp.is_redirect
+                    and resp.headers.get("location")
+                    and not (resp.status_code == 308 and "range" in resp.headers)
+                ):
                     hops += 1
                     if hops > 3 or self.redirect_policy == "deny":
                         raise PipelineFailure(
