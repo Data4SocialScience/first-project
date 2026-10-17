@@ -140,6 +140,7 @@ class OfflinePipeline:
         self.store = ArtifactStore(session, objects)
         self.runner = StageRunner(registry, self.store)
         self.paths = paths
+        self._current_stage = "unknown"
 
     # -- public entry ---------------------------------------------------------
 
@@ -225,6 +226,55 @@ class OfflinePipeline:
 
         ledger = LedgerService(self.session, targets, job_id=job.id)
 
+        try:
+            return self._run_execution(
+                job=job,
+                report=report,
+                brief=brief,
+                owner_inserts=owner_inserts,
+                style=style,
+                profile_doc=profile_doc,
+                profile_hashes=profile_hashes,
+                tenant_id=tenant_id,
+                fmt=fmt,
+                targets=targets,
+                auto_approve=auto_approve,
+                approver=approver,
+                render_shorts=render_shorts,
+                t_all=t_all,
+            )
+        except Exception as exc:
+            failed_stage = getattr(self, "_current_stage", "unknown")
+            self._record_job_failure(
+                job.id,
+                stage=failed_stage,
+                exc=exc,
+                tenant_id=tenant_id,
+                brief=brief,
+                style=style,
+                stack_profile=profile_doc,
+                render_shorts=render_shorts,
+            )
+            raise
+
+    def _run_execution(
+        self,
+        *,
+        job: Job,
+        report: PipelineReport,
+        brief: dict[str, Any],
+        owner_inserts: list[dict[str, Any]],
+        style: StyleProfile,
+        profile_doc: StackProfileDocument,
+        profile_hashes: dict[str, str],
+        tenant_id: str,
+        fmt: str,
+        targets: Any,
+        auto_approve: bool,
+        approver: str,
+        render_shorts: bool,
+        t_all: float,
+    ) -> PipelineReport:
         def C(stage: str) -> StageContext:
             return self._ctx(tenant_id, job.id, stage, profile_hashes)
 
@@ -459,6 +509,7 @@ class OfflinePipeline:
                 "style_profile": style.model_dump(mode="json"),
                 "style_name": style.name,
                 "stack_profile_name": job.stack_profile or "baseline_external_disabled",
+                "stack_profile_data": profile_doc.model_dump(mode="json"),
                 "report_artifacts": report.artifacts,
                 "report_timings": report.timings,
                 "owner_inserts": owner_inserts,
@@ -941,7 +992,7 @@ class OfflinePipeline:
         if job is None:
             return PipelineReport(job_id=job_id, status="failed", errors=[f"Job {job_id} not found"])
 
-        if job.state not in ("waiting_approval", "waiting_approval_1", "waiting_approval_2"):
+        if job.state not in ("waiting_approval", "waiting_approval_1", "waiting_approval_2", "failed"):
             return PipelineReport(
                 job_id=job.id,
                 status=job.state,
@@ -954,14 +1005,15 @@ class OfflinePipeline:
             style_profile = StyleProfile.model_validate(data["style_profile"])
             stack_name = data.get("stack_profile_name", job.stack_profile or "baseline_external_disabled")
             profile_path = _config_dir() / "profiles" / f"{stack_name}.yaml"
-            stack_doc = (
-                load_stack_profile(profile_path)
-                if profile_path.exists()
-                else load_stack_profile(_config_dir() / "profiles" / "baseline_external_disabled.yaml")
-            )
+            if "stack_profile_data" in data:
+                stack_doc = StackProfileDocument.model_validate(data["stack_profile_data"])
+            elif profile_path.exists():
+                stack_doc = load_stack_profile(profile_path)
+            else:
+                stack_doc = load_stack_profile(_config_dir() / "profiles" / "baseline_external_disabled.yaml")
             return self.run(
                 brief=brief,
-                owner_inserts=[],
+                owner_inserts=data.get("owner_inserts", []),
                 style=style_profile,
                 auto_approve=auto_approve,
                 approver=approver,
@@ -971,11 +1023,12 @@ class OfflinePipeline:
             )
         stack_name = data.get("stack_profile_name", job.stack_profile or "baseline_external_disabled")
         profile_path = _config_dir() / "profiles" / f"{stack_name}.yaml"
-        stack_doc = (
-            load_stack_profile(profile_path)
-            if profile_path.exists()
-            else load_stack_profile(_config_dir() / "profiles" / "baseline_external_disabled.yaml")
-        )
+        if "stack_profile_data" in data:
+            stack_doc = StackProfileDocument.model_validate(data["stack_profile_data"])
+        elif profile_path.exists():
+            stack_doc = load_stack_profile(profile_path)
+        else:
+            stack_doc = load_stack_profile(_config_dir() / "profiles" / "baseline_external_disabled.yaml")
         self.current_stack_profile = stack_doc
         self.resolved_bindings = (
             validate_profile(
@@ -1030,58 +1083,75 @@ class OfflinePipeline:
             )
             report.approvals["approval1"] = apr1.id
 
-            rep_mid = self._run_step5_to_7(
-                job=job,
-                report=report,
-                tenant_id=tenant_id,
-                profile_hashes=profile_hashes,
-                script_ref=script_ref,
-                shots_ref=_as_ref(data["shots_ref"]),
-                language=language,
-                fmt=fmt,
-                style=style,
-                targets=targets,
-                brief=data.get("brief", {}),
-                owner_inserts=data.get("owner_inserts", []),
-                t1=data.get("t1", time.monotonic()),
-            )
-            timeline_ref = rep_mid["timeline_ref"]
-            tl_hash = rep_mid["tl_hash"]
-            total_duration = rep_mid["total_duration"]
-            assets = rep_mid["assets"]
-            stock_res = rep_mid["stock_res"]
-            synthetic_components = rep_mid["synthetic_components"]
-            word_timings = rep_mid["word_timings"]
+            job.state = "running"
+            self.session.flush()
 
-            rep8 = self._run_step8(
-                job=job,
-                report=report,
-                tenant_id=tenant_id,
-                timeline_ref=timeline_ref,
-                tl_hash=tl_hash,
-                fmt=fmt,
-                language=language,
-                style=style,
-                targets=targets,
-                total_duration=total_duration,
-                assets=assets,
-                owner_inserts=data.get("owner_inserts", []),
-                stock_res=stock_res,
-                brief=data.get("brief", {}),
-                synthetic_components=synthetic_components,
-                word_timings=word_timings,
-                profile_hashes=profile_hashes,
-                auto_approve=auto_approve,
-                approver=approver,
-                checkpoint_data=data,
-                scenes_matching_own_query_count=rep_mid.get("scenes_matching_own_query_count"),
-                total_stock_scenes_count=rep_mid.get("total_stock_scenes_count"),
-            )
-            if rep8.status == "waiting_approval":
-                return rep8
+            try:
+                rep_mid = self._run_step5_to_7(
+                    job=job,
+                    report=report,
+                    tenant_id=tenant_id,
+                    profile_hashes=profile_hashes,
+                    script_ref=script_ref,
+                    shots_ref=_as_ref(data["shots_ref"]),
+                    language=language,
+                    fmt=fmt,
+                    style=style,
+                    targets=targets,
+                    brief=data.get("brief", {}),
+                    owner_inserts=data.get("owner_inserts", []),
+                    t1=data.get("t1", time.monotonic()),
+                )
+                timeline_ref = rep_mid["timeline_ref"]
+                tl_hash = rep_mid["tl_hash"]
+                total_duration = rep_mid["total_duration"]
+                assets = rep_mid["assets"]
+                stock_res = rep_mid["stock_res"]
+                synthetic_components = rep_mid["synthetic_components"]
+                word_timings = rep_mid["word_timings"]
 
-            t4 = rep8.timings.get("proxy_start_t4", time.monotonic())
-            publishing_blocked = rep8.qc.get("policy", {}).get("publishing_blocked", False)
+                rep8 = self._run_step8(
+                    job=job,
+                    report=report,
+                    tenant_id=tenant_id,
+                    timeline_ref=timeline_ref,
+                    tl_hash=tl_hash,
+                    fmt=fmt,
+                    language=language,
+                    style=style,
+                    targets=targets,
+                    total_duration=total_duration,
+                    assets=assets,
+                    owner_inserts=data.get("owner_inserts", []),
+                    stock_res=stock_res,
+                    brief=data.get("brief", {}),
+                    synthetic_components=synthetic_components,
+                    word_timings=word_timings,
+                    profile_hashes=profile_hashes,
+                    auto_approve=auto_approve,
+                    approver=approver,
+                    checkpoint_data=data,
+                    scenes_matching_own_query_count=rep_mid.get("scenes_matching_own_query_count"),
+                    total_stock_scenes_count=rep_mid.get("total_stock_scenes_count"),
+                )
+                if rep8.status == "waiting_approval":
+                    return rep8
+
+                t4 = rep8.timings.get("proxy_start_t4", time.monotonic())
+                publishing_blocked = rep8.qc.get("policy", {}).get("publishing_blocked", False)
+            except Exception as exc:
+                failed_stage = getattr(self, "_current_stage", "unknown")
+                self._record_job_failure(
+                    job.id,
+                    stage=failed_stage,
+                    exc=exc,
+                    tenant_id=tenant_id,
+                    brief=data.get("brief"),
+                    style=style,
+                    stack_profile=stack_doc,
+                    render_shorts=render_shorts,
+                )
+                raise
         else:
             timeline_ref = _as_ref(data["timeline_ref"])
             tl_hash = data["tl_hash"]
@@ -1106,6 +1176,8 @@ class OfflinePipeline:
                 current_bundle_hash=canonical_hash(data["approval2_bundle"]),
             )
             report.approvals["approval2"] = apr2.id
+            job.state = "running"
+            self.session.flush()
             t4 = data.get("proxy_start_t4", time.monotonic())
             publishing_blocked = data.get("publishing_blocked", False)
             if publishing_blocked:
@@ -1123,25 +1195,87 @@ class OfflinePipeline:
                     {"qc": report.qc},
                 )
 
-        return self._run_step9_to_11(
-            job=job,
-            report=report,
-            tenant_id=tenant_id,
-            timeline_ref=timeline_ref,
-            fmt=fmt,
-            language=language,
-            style=style,
-            targets=targets,
-            total_duration=total_duration,
-            render_shorts=render_shorts,
-            publishing_blocked=publishing_blocked,
-            script_ref=script_ref,
-            synthetic_components=synthetic_components,
-            word_timings=word_timings,
-            profile_hashes=profile_hashes,
-            t_all=t_all,
-            t4=t4,
+        try:
+            return self._run_step9_to_11(
+                job=job,
+                report=report,
+                tenant_id=tenant_id,
+                timeline_ref=timeline_ref,
+                fmt=fmt,
+                language=language,
+                style=style,
+                targets=targets,
+                total_duration=total_duration,
+                render_shorts=render_shorts,
+                publishing_blocked=publishing_blocked,
+                script_ref=script_ref,
+                synthetic_components=synthetic_components,
+                word_timings=word_timings,
+                profile_hashes=profile_hashes,
+                t_all=t_all,
+                t4=t4,
+            )
+        except Exception as exc:
+            failed_stage = getattr(self, "_current_stage", "unknown")
+            self._record_job_failure(
+                job.id,
+                stage=failed_stage,
+                exc=exc,
+                tenant_id=tenant_id,
+                brief=data.get("brief"),
+                style=style,
+                stack_profile=stack_doc,
+                render_shorts=render_shorts,
+            )
+            raise
+
+    def _record_job_failure(
+        self,
+        job_id: str,
+        stage: str,
+        exc: Exception,
+        tenant_id: str = TENANT_ID,
+        brief: dict[str, Any] | None = None,
+        style: StyleProfile | None = None,
+        stack_profile: StackProfileDocument | None = None,
+        render_shorts: bool = True,
+    ) -> None:
+        job = self.session.get(Job, job_id)
+        if job is not None and job.state != "qc_rejected":
+            job.state = "failed"
+
+        fail_type = (
+            exc.failure_type.value
+            if isinstance(exc, PipelineFailure)
+            else "FATAL"
         )
+        err_msg = str(exc)
+
+        fail_data: dict[str, Any] = {
+            "tenant_id": tenant_id,
+            "failed_stage": stage,
+            "failure_type": fail_type,
+            "error": err_msg,
+            "status": "failed",
+            "render_shorts": render_shorts,
+        }
+        if brief is not None:
+            fail_data["brief"] = brief
+        if style is not None:
+            fail_data["style_profile"] = style.model_dump(mode="json")
+            fail_data["style_name"] = style.name
+        if stack_profile is not None:
+            fail_data["stack_profile_name"] = stack_profile.name
+            fail_data["stack_profile_data"] = stack_profile.model_dump(mode="json")
+
+        try:
+            ckpt = self._load_checkpoint(job_id)
+            ckpt.update(fail_data)
+            self._save_checkpoint(job_id, ckpt)
+        except Exception:
+            self._save_checkpoint(job_id, fail_data)
+
+        self.session.commit()
 
     def _save_checkpoint(self, job_id: str, data: dict[str, Any]) -> None:
         def _json_default(o: Any) -> Any:
@@ -1743,6 +1877,7 @@ class OfflinePipeline:
         result_type: Any,
         adapter_id: str | None = None,
     ) -> Any:
+        self._current_stage = stage_ctx.stage
         candidates, max_repairs = self._resolve_adapter_candidates(request, adapter_id)
         last_error = None
         for attempt_idx, chosen_adapter in enumerate(candidates):

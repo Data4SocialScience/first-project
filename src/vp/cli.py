@@ -735,6 +735,12 @@ def job_status_cmd(
                 "approval1": {"status": apr1.decision, "by": apr1.decided_by} if apr1 else None,
                 "approval2": {"status": apr2.decision, "by": apr2.decided_by} if apr2 else None,
             }
+            failed_run = next((r for r in reversed(runs) if r.status == "failed"), None)
+            if failed_run or job.state == "failed":
+                info["failed_stage"] = failed_run.stage if failed_run else "unknown"
+                err_dict = failed_run.error_json if (failed_run and failed_run.error_json) else {}
+                info["failure_type"] = err_dict.get("failure_type") or "FATAL"
+                info["error"] = err_dict.get("message") or (str(err_dict) if err_dict else "")
             typer.echo(json.dumps(info, indent=2))
     finally:
         engine.dispose()
