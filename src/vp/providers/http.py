@@ -45,6 +45,9 @@ from vp.providers.secrets import (
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 
+_STORED_CALL_RESULTS: dict[tuple[str, str], ProviderCall] = {}
+_SUBMITTED_CALLS: set[tuple[str, str]] = set()
+
 
 def network_policy() -> str:
     import os
@@ -585,7 +588,10 @@ class ProviderHTTPClient:
             raise PipelineFailure(FailureType.POLICY_BLOCKED, "request body exceeds size limit")
 
 
-        # Reserve before sending in ledger and enforce approval budget amount (§4.2, §5.11, F02)
+        # Reserve before sending in ledger and enforce approval budget amount (§4.2, §5.11, F02, Task 11 Item 2)
+        base_idem = idempotency_key or f"{self.run_id}:{new_id('call')}"
+        effective_idem = base_idem
+
         ledger = self._get_ledger()
         ledger_entry = None
         target_approval_id = getattr(self, "approval_id", None) or self.run_id
@@ -599,6 +605,68 @@ class ProviderHTTPClient:
         job_id = self.job_id or self.run_id
 
         if ledger and self.run_id:
+            from vp.db.models import LedgerEntry
+            from sqlalchemy import select
+
+            # Check for existing ledger entries for this idempotency key
+            existing_entries = (
+                ledger.session.execute(
+                    select(LedgerEntry)
+                    .where(
+                        LedgerEntry.tenant_id == self.tenant_id,
+                        (LedgerEntry.idempotency_key == base_idem)
+                        | (LedgerEntry.idempotency_key.like(f"{base_idem}:%")),
+                    )
+                    .order_by(LedgerEntry.created_at.desc(), LedgerEntry.id.desc())
+                )
+                .scalars()
+                .all()
+            )
+            latest_entry = existing_entries[0] if existing_entries else None
+            is_paid = (
+                estimated_minor > 0
+                or (latest_entry is not None and (latest_entry.estimated_minor > 0 or latest_entry.settled_minor > 0))
+            )
+
+            if latest_entry is not None:
+                if is_paid:
+                    state = latest_entry.state.upper()
+                    if state == "SETTLED":
+                        # previous attempt SETTLED: do not send. Reuse stored result if one exists; otherwise fail with typed error
+                        stored = _STORED_CALL_RESULTS.get((self.tenant_id, base_idem))
+                        if stored is not None:
+                            return stored
+                        raise PipelineFailure(
+                            FailureType.FATAL,
+                            f"Idempotency key {base_idem!r} has already SETTLED in ledger entry {latest_entry.id!r}, but no stored result is available to reuse.",
+                            {"idempotency_key": base_idem, "ledger_entry_id": latest_entry.id, "state": state},
+                        )
+                    elif state in ("RECONCILING", "UNKNOWN"):
+                        # previous attempt RECONCILING or UNKNOWN: do not send. Fail with UNKNOWN_OUTCOME until reconciled
+                        raise PipelineFailure(
+                            FailureType.UNKNOWN_OUTCOME,
+                            f"Previous attempt for idempotency key {base_idem!r} is in state {state}; refusing to resend until outcome is reconciled.",
+                            {"idempotency_key": base_idem, "ledger_entry_id": latest_entry.id, "state": state},
+                        )
+                    elif state == "SUBMITTED":
+                        if (self.tenant_id, base_idem) in _SUBMITTED_CALLS:
+                            # previous attempt SUBMITTED: do not send. Fail with UNKNOWN_OUTCOME until reconciled
+                            raise PipelineFailure(
+                                FailureType.UNKNOWN_OUTCOME,
+                                f"Previous attempt for idempotency key {base_idem!r} is in state SUBMITTED; refusing to resend until outcome is reconciled.",
+                                {"idempotency_key": base_idem, "ledger_entry_id": latest_entry.id, "state": state},
+                            )
+                    elif state in ("FAILED", "RELEASED"):
+                        # previous attempt FAILED or RELEASED: a new attempt is allowed, as a new ledger entry, counted against budget
+                        effective_idem = f"{base_idem[:65]}:retry_{len(existing_entries)}"
+                    else:
+                        effective_idem = base_idem
+                else:
+                    # Free calls (Ollama included usage) may be re-sent. Each sent request must still have its own ledger record
+                    effective_idem = f"{base_idem[:65]}:att_{len(existing_entries)}"
+            else:
+                effective_idem = base_idem
+
             committed = ledger.committed_for_job(self.tenant_id, job_id)
             if committed + estimated_minor > max_budget_minor:
                 raise PipelineFailure(
@@ -636,7 +704,6 @@ class ProviderHTTPClient:
                 pass
 
             effective_provider = provider_id or (httpx.URL(url).host or "provider")
-            effective_idem = idempotency_key or f"{self.run_id}:{new_id('call')}"
             currency = approval.get("currency", "USD") if approval else "USD"
             ledger_entry = ledger.estimate(
                 tenant_id=self.tenant_id,
@@ -666,6 +733,11 @@ class ProviderHTTPClient:
                         "max_budget_minor": max_budget_minor,
                     },
                 )
+
+        if base_idem:
+            _SUBMITTED_CALLS.add((self.tenant_id, base_idem))
+        if effective_idem:
+            _SUBMITTED_CALLS.add((self.tenant_id, effective_idem))
 
         outbound_headers = dict(headers or {})
         if idempotency_key:
@@ -754,7 +826,7 @@ class ProviderHTTPClient:
 
         self._record_spend(cost_minor)
 
-        return ProviderCall(
+        call_res = ProviderCall(
             url=redact_url(url),
             status=resp.status_code,
             provider_request_id=provider_req_id,
@@ -763,6 +835,11 @@ class ProviderHTTPClient:
             redacted_request_headers=safe_headers,
             headers=dict(resp.headers),
         )
+        if base_idem:
+            _STORED_CALL_RESULTS[(self.tenant_id, base_idem)] = call_res
+        if effective_idem:
+            _STORED_CALL_RESULTS[(self.tenant_id, effective_idem)] = call_res
+        return call_res
 
     def request_json(
         self, method: str, url: str, **kwargs: Any
