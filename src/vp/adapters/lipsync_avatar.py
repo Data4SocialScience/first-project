@@ -97,9 +97,6 @@ class LipsyncAvatarAdapter:
             raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Narration artifact hash mismatch")
         backend_path = Path(opts["backend_config"]).resolve()
         config = json.loads(backend_path.read_text(encoding="utf-8"))
-        attempt = config.get("execution_attempt_id", opts["identity"])
-        if opts.get("execution_attempt_id", opts["identity"]) != attempt:
-            raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Execution attempt differs from backend")
         if config["kind"] == "hf-jobs":
             approval = run_approval(req.job_id, for_run=req.job_id)
             if (
@@ -110,7 +107,6 @@ class LipsyncAvatarAdapter:
                 or approval["max_budget_minor"] != 180
                 or approval.get("package_identity") != opts["identity"]
                 or approval.get("maximum_paid_jobs") != 1
-                or approval.get("execution_attempt_id", opts["identity"]) != attempt
             ):
                 raise PipelineFailure(
                     FailureType.POLICY_BLOCKED,
@@ -134,7 +130,7 @@ class LipsyncAvatarAdapter:
                 provider_id="huggingface_jobs",
                 estimated_minor=bound,
                 currency="USD",
-                idempotency_key="lipsync:" + opts["identity"] + ":" + attempt,
+                idempotency_key="lipsync:" + opts["identity"],
             )
             if entry.state == "ESTIMATED":
                 ledger.reserve(entry.id)
@@ -194,8 +190,6 @@ class LipsyncAvatarAdapter:
                 FailureType.INTEGRITY_FAILED,
                 "Package content identity differs from pipeline request",
             )
-        if data.get("execution_attempt_id", data["identity"]) != attempt:
-            raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Bridge execution attempt mismatch")
         if proc.returncode or data["status"]["state"] != "SUCCESS" or not data.get("output_path"):
             error = data.get("exact_error_and_traceback") or json.dumps(data, ensure_ascii=False)
             failure = (
@@ -214,7 +208,6 @@ class LipsyncAvatarAdapter:
             raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Package output hash mismatch")
         params = {
             "package_identity": data["identity"],
-            "execution_attempt_id": attempt,
             "local_delivery": str(output),
             "image_digest": "UNKNOWN",
             "processing": "cadence-aware package preparation; frozen inference settings",

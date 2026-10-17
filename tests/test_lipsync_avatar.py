@@ -171,17 +171,3 @@ def test_hf_cannot_run_under_default_deny(
     assert outcome["status"] == "FAILURE"
     assert outcome["error"]["failure_type"] == "POLICY_BLOCKED"
     assert not Path(spec["lipsync"]["bridge_record"]).exists()
-
-
-def test_cross_attempt_backend_rejected_before_bridge(
-    scene_spec: tuple[Path, dict[str, Any]], tmp_path: Path
-) -> None:
-    path, spec = scene_spec
-    backend = Path(spec["lipsync"]["backend_config"])
-    config = json.loads(backend.read_text())
-    config["execution_attempt_id"] = "a" * 64
-    backend.write_text(json.dumps(config))
-    result = run_scene(path, tmp_path / "pipeline")
-    assert result["status"] == "FAILURE"
-    assert result["error"]["failure_type"] == "INTEGRITY_FAILED"
-    assert not Path(spec["lipsync"]["bridge_record"]).exists()

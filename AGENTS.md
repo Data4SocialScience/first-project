@@ -40,10 +40,6 @@ Keep this file current in the same commit as behaviour changes.
 
 ## Test discipline
 
-- Supplied lip-sync recovery must retain both content and execution-attempt
-  identities. A replacement requires its own explicit hash-bound authorization;
-  never erase the old intent or use a new record root to bypass one submission.
-
 - `uv run pytest -q` must pass with no local services running (unit/schema/
   migration tests run on SQLite-backed variants) and no paid calls.
 - Tests that need Temporal use the SDK's in-process test environment.

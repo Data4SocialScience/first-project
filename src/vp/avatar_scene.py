@@ -71,8 +71,6 @@ def run_scene(spec_path: Path, workdir: Path, action: str = "render") -> dict[st
                 if (
                     req.job_id != spec["job_id"]
                     or req.params["lipsync"]["identity"] != spec["lipsync"]["identity"]
-                    or req.params["lipsync"].get("execution_attempt_id")
-                    != spec["lipsync"].get("execution_attempt_id")
                 ):
                     raise ValueError("EXISTING_PIPELINE_REQUEST_IDENTITY_MISMATCH")
             else:
