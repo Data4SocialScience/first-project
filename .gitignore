@@ -65,6 +65,7 @@ node_modules/
 *.sqlite
 *.sqlite3
 *.db
+.vp_jobs.json
 /local_s3/
 /postgres_data/
 /seaweed_data/

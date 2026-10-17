@@ -6,10 +6,12 @@ configuration and database. Offline by default; no command makes a paid call.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import typer
 
@@ -36,6 +38,111 @@ app.add_typer(providers_app, name="providers")
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = ROOT / "config"
+JOBS_REGISTRY_FILENAME = ".vp_jobs.json"
+
+
+def _normalize_db_url(url: str) -> str:
+    if url.startswith("sqlite:///"):
+        path_str = url[10:]
+        abs_p = Path(path_str).resolve()
+        return f"sqlite:///{abs_p.as_posix()}"
+    return url
+
+
+def record_job_db(job_id: str, db_url: str, work_dir: Path | None = None) -> None:
+    """Record which database and working directory a job was created in (Item 4)."""
+    norm_url = _normalize_db_url(db_url)
+    entry = {
+        "db_url": norm_url,
+        "work_dir": str(work_dir.resolve().as_posix()) if work_dir else None,
+        "recorded_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    locations = [Path.cwd() / JOBS_REGISTRY_FILENAME]
+    if work_dir:
+        locations.append(work_dir / JOBS_REGISTRY_FILENAME)
+    locations.append(ROOT / JOBS_REGISTRY_FILENAME)
+
+    seen: set[Path] = set()
+    for loc in locations:
+        loc_res = loc.resolve()
+        if loc_res in seen:
+            continue
+        seen.add(loc_res)
+        try:
+            loc.parent.mkdir(parents=True, exist_ok=True)
+            data: dict[str, Any] = {}
+            if loc.exists():
+                try:
+                    data = json.loads(loc.read_text(encoding="utf-8"))
+                except Exception:
+                    data = {}
+            data[job_id] = entry
+            loc.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
+
+def get_recorded_job_info(job_id: str, work_dir: Path | None = None) -> dict[str, Any] | None:
+    """Find recorded database info for job_id across cwd, work_dir, and ROOT."""
+    locations = [Path.cwd() / JOBS_REGISTRY_FILENAME]
+    if work_dir:
+        locations.append(work_dir / JOBS_REGISTRY_FILENAME)
+    locations.append(ROOT / JOBS_REGISTRY_FILENAME)
+
+    seen: set[Path] = set()
+    for loc in locations:
+        loc_res = loc.resolve()
+        if loc_res in seen:
+            continue
+        seen.add(loc_res)
+        if loc.exists():
+            try:
+                data = json.loads(loc.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and job_id in data:
+                    return data[job_id]
+            except Exception:
+                pass
+    return None
+
+
+def _resolve_job_db_url(
+    job_id: str | None = None,
+    db_url: str | None = None,
+    work_dir: Path | None = None,
+) -> tuple[str, Path | None]:
+    """Resolve database URL and work_dir for a job command.
+
+    Order of precedence:
+    1. Explicit db_url CLI option.
+    2. Recorded database in .vp_jobs.json for job_id.
+    3. VP_DATABASE_URL environment variable.
+    4. Default database_url() (vp_dev.db).
+
+    Never falls back to stray demo.db for job commands.
+    """
+    if db_url:
+        return db_url, work_dir
+
+    if job_id:
+        rec = get_recorded_job_info(job_id, work_dir)
+        if rec and "db_url" in rec:
+            rec_work = Path(rec["work_dir"]) if rec.get("work_dir") else work_dir
+            return rec["db_url"], rec_work
+
+    if "VP_DATABASE_URL" in os.environ:
+        return os.environ["VP_DATABASE_URL"], work_dir
+
+    return database_url(), work_dir
+
+
+def _run_db_url(db_url: str | None = None) -> str:
+    """Resolve database URL for vp run. Never picks stray demo.db."""
+    if db_url:
+        return db_url
+    if "VP_DATABASE_URL" in os.environ:
+        return os.environ["VP_DATABASE_URL"]
+    return database_url()
 
 
 def _cli_db_url(db_url: str | None = None) -> str:
@@ -315,34 +422,30 @@ def approvals_show(
         typer.echo(f"Error: Unknown approval kind '{kind}'. Must be 'approval1' or 'approval2'.")
         raise typer.Exit(1)
 
-    if db_url or "VP_DATABASE_URL" in os.environ:
-        url = _cli_db_url(db_url)
-        if work_dir is not None:
-            work = work_dir
-        elif url.startswith("sqlite:///"):
-            work = Path(url.replace("sqlite:///", "")).parent
-        else:
-            work = ROOT / "artifacts" / "demo"
+    url, rec_work = _resolve_job_db_url(job_id, db_url, work_dir)
+    if work_dir is not None:
+        work = work_dir
+    elif rec_work is not None:
+        work = rec_work
+    elif url.startswith("sqlite:///"):
+        work = Path(url.replace("sqlite:///", "")).parent
     else:
-        if work_dir is not None:
-            work = work_dir
-        else:
-            work = ROOT / "artifacts" / "demo"
-        db_path = work / "demo.db"
-        url = f"sqlite:///{db_path.resolve()}"
+        work = Path(".")
 
     store_dir = work / "objects"
     store = FilesystemObjectStore(store_dir)
-    outputs_dir = work / "outputs"
-    outputs_dir.mkdir(parents=True, exist_ok=True)
 
     engine = make_engine(url)
     try:
         with session_scope(engine) as session:
             job = session.get(Job, job_id)
             if job is None:
-                typer.echo(f"Error: Job '{job_id}' not found in database.")
+                db_display = url.replace("sqlite:///", "") if url.startswith("sqlite:///") else url
+                typer.echo(f"job not found in {db_display}", err=True)
                 raise typer.Exit(1)
+
+            outputs_dir = work / "outputs"
+            outputs_dir.mkdir(parents=True, exist_ok=True)
 
             raw_ckpt = None
             try:
@@ -562,12 +665,19 @@ def approve_cmd(
 ) -> None:
     """Approve a pending gate (approval1 or approval2) for a job."""
     from vp.approvals import decide, latest
+    from vp.db.models import Job
     from vp.db.session import make_engine, session_scope
 
-    url = _cli_db_url(db_url)
+    url, _ = _resolve_job_db_url(job_id, db_url)
     engine = make_engine(url)
     try:
         with session_scope(engine) as session:
+            job = session.get(Job, job_id)
+            if job is None:
+                db_display = url.replace("sqlite:///", "") if url.startswith("sqlite:///") else url
+                typer.echo(f"job not found in {db_display}", err=True)
+                raise typer.Exit(1)
+
             apr = latest(session, job_id=job_id, kind=kind)
             if apr is None:
                 typer.echo(f"Error: No {kind} found for job {job_id}")
@@ -600,12 +710,19 @@ def reject_cmd(
 ) -> None:
     """Reject a pending gate (approval1 or approval2) for a job."""
     from vp.approvals import decide, latest
+    from vp.db.models import Job
     from vp.db.session import make_engine, session_scope
 
-    url = _cli_db_url(db_url)
+    url, _ = _resolve_job_db_url(job_id, db_url)
     engine = make_engine(url)
     try:
         with session_scope(engine) as session:
+            job = session.get(Job, job_id)
+            if job is None:
+                db_display = url.replace("sqlite:///", "") if url.startswith("sqlite:///") else url
+                typer.echo(f"job not found in {db_display}", err=True)
+                raise typer.Exit(1)
+
             apr = latest(session, job_id=job_id, kind=kind)
             if apr is None:
                 typer.echo(f"Error: No {kind} found for job {job_id}")
@@ -640,22 +757,31 @@ def resume_job(
     """Resume a paused job after human approval."""
     from vp.adapters.builtins import BUILTIN_ADAPTERS
     from vp.adapters.registry import AdapterRegistry
+    from vp.db.models import Job
     from vp.db.session import make_engine, session_scope
     from vp.pipeline import OfflinePipeline, PipelinePaths
     from vp.storage import FilesystemObjectStore
 
-    url = _cli_db_url(db_url)
+    url, rec_work = _resolve_job_db_url(job_id, db_url, work_dir)
     if work_dir is not None:
         work = work_dir
+    elif rec_work is not None:
+        work = rec_work
     elif url.startswith("sqlite:///"):
         db_file = Path(url.replace("sqlite:///", ""))
         work = db_file.parent
     else:
-        work = Path("artifacts") / "demo"
+        work = Path(".")
 
     engine = make_engine(url)
     try:
         with session_scope(engine) as session:
+            job = session.get(Job, job_id)
+            if job is None:
+                db_display = url.replace("sqlite:///", "") if url.startswith("sqlite:///") else url
+                typer.echo(f"job not found in {db_display}", err=True)
+                raise typer.Exit(1)
+
             registry = AdapterRegistry()
             registry.discover_entry_points()
             for _adapter_id, cls in BUILTIN_ADAPTERS.items():
@@ -682,8 +808,6 @@ def resume_job(
             report = pipeline.resume(job_id, auto_approve=auto_approve, approver=by)
             typer.echo(report.to_json())
             if report.status == "waiting_approval":
-                from vp.db.models import Job
-                job = session.get(Job, job_id)
                 gate = (
                     "approval1"
                     if (job and job.state in ("waiting_approval", "waiting_approval_1"))
@@ -713,13 +837,14 @@ def job_status_cmd(
     from vp.db.models import Job, StageRun
     from vp.db.session import make_engine, session_scope
 
-    url = _cli_db_url(db_url)
+    url, _ = _resolve_job_db_url(job_id, db_url)
     engine = make_engine(url)
     try:
         with session_scope(engine) as session:
             job = session.get(Job, job_id)
             if job is None:
-                typer.echo(f"Job not found: {job_id}")
+                db_display = url.replace("sqlite:///", "") if url.startswith("sqlite:///") else url
+                typer.echo(f"job not found in {db_display}", err=True)
                 raise typer.Exit(1)
 
             apr1 = latest(session, job_id=job_id, kind="approval1")
@@ -827,13 +952,13 @@ def run_job(
         typer.echo(f"Error: style profile {style_name!r} not found at {style_path}", err=True)
         raise typer.Exit(1)
 
-    url = _cli_db_url(db_url)
+    url = _run_db_url(db_url)
     if work_dir is not None:
         work = work_dir
     elif url.startswith("sqlite:///"):
         work = Path(url.replace("sqlite:///", "")).parent
     else:
-        work = ROOT / "artifacts" / "demo"
+        work = Path(".")
     work.mkdir(parents=True, exist_ok=True)
 
     # Migrations
@@ -885,6 +1010,7 @@ def run_job(
             )
             session.add(job)
             session.commit()
+            record_job_db(job_id, url, work_dir=work)
 
             store = FilesystemObjectStore(work / "objects")
             style_profile = load_style_profile(style_path)
