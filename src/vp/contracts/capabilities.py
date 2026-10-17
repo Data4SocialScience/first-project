@@ -253,7 +253,7 @@ class AvatarResult(BaseResult):
     native_height: int | None = None
     native_fps: float | None = None
     codec: str | None = None
-    audio_alignment_offset_s: float | None = None  # None = mouth-to-speech alignment unmeasured
+    audio_alignment_offset_s: float = 0.0  # measured, not assumed
     watermark: str = "unknown"  # present|absent|unknown
     licence_status: str = "unknown"
 

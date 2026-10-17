@@ -31,7 +31,6 @@ Keep this file current in the same commit as behaviour changes.
 | Type-check | `uv run mypy src` | m1 |
 | DB migrations upgrade / downgrade / status | `uv run alembic upgrade head` / `downgrade -1` / `history` | m1 |
 | CLI entry point | `uv run vp --help` | m1 |
-| One supplied lip-sync scene (explicit approval; no script/voice/publish stages) | `uv run vp avatar-scene --spec PRIVATE_SPEC.json --workdir artifacts/SCENE` (`--action resume` recovers the same HF Job) | lip-sync integration |
 | Start local services (Postgres, S3, Temporal) | `& "C:\Program Files\Git\bin\bash.exe" C:\Users\L14\tools\content-engine-stack\stack.sh start` | m2 (needed at runtime) |
 | Services status / stop | same with `status` / `stop` | — |
 | Offline end-to-end demo (fixtures, no network) | `uv run vp demo offline-e2e` | m2 |
