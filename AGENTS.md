@@ -43,6 +43,9 @@ Keep this file current in the same commit as behaviour changes.
 - Supplied lip-sync recovery must retain both content and execution-attempt
   identities. A replacement requires its own explicit hash-bound authorization;
   never erase the old intent or use a new record root to bypass one submission.
+  For `post-run-v2`, the remote worker does not wait for the host. Provider
+  COMPLETED must include bound, fresh storage-service verification before an
+  avatar artifact can be returned. Sleep/read failures never authorize a retry.
 
 - `uv run pytest -q` must pass with no local services running (unit/schema/
   migration tests run on SQLite-backed variants) and no paid calls.
