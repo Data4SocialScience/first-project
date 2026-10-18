@@ -598,7 +598,11 @@ class OllamaCloudScript(OllamaCloudBase):
                 for s in sources_list:
                     if not isinstance(s, dict):
                         continue
-                    sid = s.get("identifier") or s.get("source_id") or "src_unknown"
+                    sid = s.get("identifier") or s.get("source_id") or s.get("id")
+                    if not sid or sid == "src_unknown":
+                        source_key = s.get("url") or s.get("title") or str(len(valid_source_ids) + 1)
+                        sid = f"src_{sha256_hex(source_key.encode('utf-8'))[:8]}"
+                    s["identifier"] = sid
                     valid_source_ids.add(sid)
                     stitle = s.get("title") or "Untitled"
                     surl = s.get("url") or ""
@@ -1333,12 +1337,39 @@ class OllamaCloudEvidenceReview:
             )
 
         sources_summary = []
-        for s in raw_sources:
-            ident = s.get("identifier") or "src_unknown"
+        for idx, s in enumerate(raw_sources, start=1):
+            ident = s.get("identifier") or s.get("source_id") or s.get("id")
+            if not ident or ident == "src_unknown":
+                source_key = s.get("url") or s.get("title") or str(idx)
+                ident = f"src_{sha256_hex(source_key.encode('utf-8'))[:8]}"
+            s["identifier"] = ident
+
             title = s.get("title") or "Untitled"
             url = s.get("url") or "No URL"
             pub_date = s.get("publication_date") or s.get("retrieved_at", "")[:10] or "Unknown"
-            sources_summary.append(f"- [{ident}] '{title}' (URL: {url}, Publication Date: {pub_date})")
+
+            # Load full source text or article excerpt (§A3)
+            source_content = ""
+            if s.get("excerpt_ref"):
+                excerpt_ref_val = s["excerpt_ref"]
+                art_id = excerpt_ref_val.get("artifact_id") if isinstance(excerpt_ref_val, dict) else getattr(excerpt_ref_val, "artifact_id", None)
+                if art_id:
+                    try:
+                        source_content = ctx.read_bytes(art_id).decode("utf-8", errors="replace")
+                    except Exception:
+                        source_content = ""
+            if not source_content:
+                source_content = s.get("content") or s.get("excerpt") or s.get("text") or s.get("snippet") or ""
+
+            if source_content:
+                sources_summary.append(
+                    f"- [{ident}] '{title}'\n"
+                    f"  URL: {url}\n"
+                    f"  Publication Date: {pub_date}\n"
+                    f"  Source Excerpt:\n  \"\"\"\n  {source_content.strip()}\n  \"\"\""
+                )
+            else:
+                sources_summary.append(f"- [{ident}] '{title}' (URL: {url}, Publication Date: {pub_date})")
 
         claims_summary = "\n".join(
             f"- [{c['claim_id']}] {c['statement']}" for c in claims_to_check
@@ -1346,7 +1377,7 @@ class OllamaCloudEvidenceReview:
 
         system_prompt = (
             "You are an expert news evidence and claims reviewer. Evaluate each factual claim "
-            "against the provided verified web sources. Return ONLY a valid JSON array of objects, "
+            "against the provided verified web sources and their source excerpts. Return ONLY a valid JSON array of objects, "
             "where each object has the following keys:\n"
             "- claim_id: string matching the claim ID\n"
             "- statement: string of the claim statement\n"
@@ -1354,6 +1385,7 @@ class OllamaCloudEvidenceReview:
             "- source_ids: array of source identifiers matching the verified sources (e.g. ['src_1234'])\n"
             "- source: string name or URL of the primary source\n"
             "- publication_date: string date (YYYY-MM-DD) of the source publication\n"
+            "- quote: direct verbatim quotation from the source text that supports this claim (empty string if unsupported or opinion)\n"
             "- note: brief explanation of finding"
         )
         user_prompt = (
@@ -1478,6 +1510,7 @@ class OllamaCloudEvidenceReview:
                 pub_date = "unknown"
                 ret_date = None
 
+            quote = str(item.get("quote", "")).strip() or None
             entry = ClaimMapEntry(
                 claim_id=claim_id,
                 status=st,
@@ -1488,6 +1521,7 @@ class OllamaCloudEvidenceReview:
                 publication_date=pub_date,
                 retrieval_date=ret_date,
                 note=note,
+                quote=quote,
                 segment_id=orig_c.get("segment_id"),
                 sentence=orig_c.get("sentence"),
             )

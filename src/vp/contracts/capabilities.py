@@ -75,6 +75,7 @@ class ClaimMapEntry(BaseModel):
     publication_date: str | None = None
     retrieval_date: str | None = None
     note: str = ""
+    quote: str | None = None
     segment_id: str | None = None
     sentence: str | None = None
 
