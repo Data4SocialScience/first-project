@@ -53,6 +53,8 @@ class SourceRecord(BaseModel):
     content_sha256: str
     publication_date: str | None = None
     excerpt_ref: ArtifactRef | None = None  # permitted snapshot/excerpt
+    status: str = "verified"  # "verified" | "unverified" (§A4)
+    unresolved_risks: tuple[str, ...] = ()
 
 
 class ClaimStatus(_StrEnum):
@@ -86,6 +88,7 @@ class ClaimMapEntry(BaseModel):
 class ResearchResult(BaseResult):
     sources: tuple[SourceRecord, ...] = ()
     claim_map: tuple[ClaimMapEntry, ...] = ()
+    unresolved_risks: tuple[str, ...] = ()
 
 
 class EvidenceReviewRequest(BaseRequest):

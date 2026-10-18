@@ -434,11 +434,14 @@ class OllamaCloudResearch(OllamaCloudBase):
                 if isinstance(r, dict) and r.get("url"):
                     candidate_urls.append((r["url"], r.get("title") or "Web Search Result"))
 
+        unresolved_risks_all: list[str] = []
+
         # 2. Genuinely fetch each source via Ollama Cloud web_fetch endpoint
         for url, title in candidate_urls[:5]:
             if url in fetched_urls or not url.startswith("https://"):
                 continue
             fetched_urls.add(url)
+            fallback_sha = sha256_hex(url.encode("utf-8"))[:12]
             try:
                 fetch_call = client.request(
                     "POST",
@@ -455,11 +458,45 @@ class OllamaCloudResearch(OllamaCloudBase):
                         {"provider": "ollama_cloud", "status": 429, "url": url},
                     )
                 if fetch_call.status != 200:
+                    err_msg = f"Article fetch failed for {url}: HTTP {fetch_call.status}"
+                    unresolved_risks_all.append(err_msg)
+                    source_records.append(
+                        SourceRecord(
+                            url=url,
+                            identifier=f"src_{fallback_sha}",
+                            retrieved_at=now_iso,
+                            title=title,
+                            publisher="ollama_web_search",
+                            content_sha256="",
+                            publication_date=None,
+                            excerpt_ref=None,
+                            status="unverified",
+                            unresolved_risks=(err_msg,),
+                        )
+                    )
                     continue
+
                 fetch_data = fetch_call.json()
                 content = fetch_data.get("content") or fetch_data.get("text") or ""
-                if not content:
+                if not content or not content.strip():
+                    err_msg = f"Article fetch returned empty content for {url}"
+                    unresolved_risks_all.append(err_msg)
+                    source_records.append(
+                        SourceRecord(
+                            url=url,
+                            identifier=f"src_{fallback_sha}",
+                            retrieved_at=now_iso,
+                            title=fetch_data.get("title") or title,
+                            publisher="ollama_web_search",
+                            content_sha256="",
+                            publication_date=fetch_data.get("publication_date") or fetch_data.get("published_date") or fetch_data.get("date"),
+                            excerpt_ref=None,
+                            status="unverified",
+                            unresolved_risks=(err_msg,),
+                        )
+                    )
                     continue
+
                 content_bytes = content.encode("utf-8")
                 sha = sha256_hex(content_bytes)
 
@@ -479,9 +516,29 @@ class OllamaCloudResearch(OllamaCloudBase):
                     content_sha256=sha,
                     publication_date=fetch_data.get("publication_date") or fetch_data.get("published_date") or fetch_data.get("date"),
                     excerpt_ref=ArtifactRef.model_validate(art_dict),
+                    status="verified",
+                    unresolved_risks=(),
                 )
                 source_records.append(rec)
-            except Exception:
+            except PipelineFailure:
+                raise
+            except Exception as exc:
+                err_msg = f"Article fetch exception for {url}: {exc}"
+                unresolved_risks_all.append(err_msg)
+                source_records.append(
+                    SourceRecord(
+                        url=url,
+                        identifier=f"src_{fallback_sha}",
+                        retrieved_at=now_iso,
+                        title=title,
+                        publisher="ollama_web_search",
+                        content_sha256="",
+                        publication_date=None,
+                        excerpt_ref=None,
+                        status="unverified",
+                        unresolved_risks=(err_msg,),
+                    )
+                )
                 continue
 
         # 3. Query Ollama Cloud chat to synthesize findings citing the verified sources
@@ -518,6 +575,7 @@ class OllamaCloudResearch(OllamaCloudBase):
         payload = {
             "sources": [s.model_dump(mode="json") for s in source_records],
             "claim_map": [c.model_dump(mode="json") for c in claim_map],
+            "unresolved_risks": unresolved_risks_all,
             "raw": text,
             "provider_request_id": chat_call.provider_request_id,
             "model_id": model,
@@ -542,6 +600,7 @@ class OllamaCloudResearch(OllamaCloudBase):
             extra={
                 "sources": source_records,
                 "claim_map": claim_map,
+                "unresolved_risks": tuple(unresolved_risks_all),
                 "provider_request_id": chat_call.provider_request_id,
                 "cost": CostUsage(
                     amount_minor=0,
