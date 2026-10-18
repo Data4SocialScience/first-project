@@ -97,6 +97,109 @@ def validate_script_citations(script_data: dict[str, Any], valid_source_ids: set
         "uncited_sentences": uncited,
     }
 
+
+def split_sentence_into_clauses(sentence_text: str) -> list[str]:
+    """Splits a compound sentence into atomic clauses using Urdu and English coordinating conjunctions (§A2)."""
+    text = sentence_text.strip()
+    if not text:
+        return []
+
+    split_pattern = (
+        r"(?:,\s*(?:and|while|whereas|however|but)\s+)"
+        r"|(?:\s*،\s*(?:جبکہ|تاہم|لیکن|جس کے بعد|کیونکہ)\s+)"
+        r"|(?:\s+(?:اور|جبکہ|تاہم|لیکن)\s+)"
+        r"|(?:\s*;\s*)"
+    )
+
+    parts = re.split(split_pattern, text, flags=re.IGNORECASE)
+    clauses: list[str] = []
+    for part in parts:
+        cleaned = part.strip()
+        cleaned = re.sub(r"^(?:اور|جبکہ|تاہم|لیکن|and|while|whereas|however|but)\s+", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"[۔،?!.,;]+$", "", cleaned).strip()
+        if len(cleaned.split()) >= 3:
+            clauses.append(cleaned)
+
+    if not clauses and text:
+        cleaned_fallback = re.sub(r"[۔،?!.,;]+$", "", text).strip()
+        if cleaned_fallback:
+            clauses.append(cleaned_fallback)
+    elif len(clauses) == 1 and len(clauses[0].split()) < len(text.split()) // 2:
+        clauses = [re.sub(r"[۔،?!.,;]+$", "", text).strip()]
+
+    return clauses if clauses else [text]
+
+
+def extract_atomic_claims(script_data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Extract single, checkable claims from sentences, independently of narration segments (§A2).
+    Each claim keeps a reference to its sentence and segment.
+    Compound sentences produce several claims."""
+    claims: list[dict[str, Any]] = []
+    claim_counter = 1
+
+    segments = script_data.get("segments", [])
+    for seg_idx, seg in enumerate(segments):
+        if not isinstance(seg, dict):
+            continue
+        seg_id = seg.get("segment_id") or f"seg_{seg_idx+1}"
+        seg_sources = list(seg.get("source_ids") or [])
+        seg_opinion = bool(seg.get("is_opinion", False))
+
+        if "claims" in seg and isinstance(seg["claims"], list) and seg["claims"]:
+            for c in seg["claims"]:
+                if isinstance(c, dict):
+                    c_id = c.get("claim_id") or f"c{claim_counter}"
+                    c_stmt = c.get("statement") or c.get("note") or seg.get("text", "")
+                    c_sent = c.get("sentence") or seg.get("text", "")
+                    c_sids = list(c.get("source_ids") or seg_sources)
+                    c_op = bool(c.get("is_opinion", seg_opinion))
+                    claims.append({
+                        "claim_id": str(c_id),
+                        "segment_id": seg_id,
+                        "sentence_idx": int(c.get("sentence_idx", 0)),
+                        "sentence": c_sent,
+                        "statement": c_stmt,
+                        "is_opinion": c_op,
+                        "source_ids": c_sids,
+                    })
+                    claim_counter += 1
+            continue
+
+        sentences_list: list[dict[str, Any]] = []
+        if "sentences" in seg and isinstance(seg["sentences"], list) and seg["sentences"]:
+            for s_idx, s in enumerate(seg["sentences"]):
+                if not isinstance(s, dict):
+                    continue
+                s_txt = s.get("sentence") or s.get("text") or ""
+                s_sids = list(s.get("source_ids") or seg_sources)
+                s_op = bool(s.get("is_opinion", seg_opinion))
+                if s_txt.strip():
+                    sentences_list.append({"idx": s_idx, "text": s_txt.strip(), "source_ids": s_sids, "is_opinion": s_op})
+        else:
+            raw_text = seg.get("text", "")
+            raw_sentences = re.split(r"(?<=[۔!؟\.\?])\s+|\n+", raw_text)
+            for s_idx, s_txt in enumerate(raw_sentences):
+                s_clean = s_txt.strip()
+                if s_clean:
+                    sentences_list.append({"idx": s_idx, "text": s_clean, "source_ids": seg_sources, "is_opinion": seg_opinion})
+
+        for s_info in sentences_list:
+            full_sentence = s_info["text"]
+            clauses = split_sentence_into_clauses(full_sentence)
+            for clause in clauses:
+                claims.append({
+                    "claim_id": f"c{claim_counter}",
+                    "segment_id": seg_id,
+                    "sentence_idx": s_info["idx"],
+                    "sentence": full_sentence,
+                    "statement": clause,
+                    "is_opinion": s_info["is_opinion"],
+                    "source_ids": s_info["source_ids"],
+                })
+                claim_counter += 1
+
+    return claims
+
 from vp.adapters.builtins.text_adapters import LIC_MIT, _need_ctx, _result
 from vp.adapters.context import AdapterRunContext
 from vp.adapters.manifest import AdapterManifest, NetworkPolicy, ProviderIdentity
@@ -745,12 +848,12 @@ class OllamaCloudScript(OllamaCloudBase):
                     },
                 )
 
-        citation_check = validate_script_citations(
-            {"segments": [s.model_dump(mode="json") for s in segments]},
-            valid_source_ids,
-        )
+        temp_script_dict = {"segments": [s.model_dump(mode="json") for s in segments]}
+        citation_check = validate_script_citations(temp_script_dict, valid_source_ids)
+        atomic_claims_list = extract_atomic_claims(temp_script_dict)
         payload = {
             "segments": [s.model_dump(mode="json") for s in segments],
+            "claims": atomic_claims_list,
             "raw": text,
             "citation_check": citation_check,
             "valid_source_ids": sorted(list(valid_source_ids)),
@@ -1199,22 +1302,24 @@ class OllamaCloudEvidenceReview:
         sources_data = json.loads(ctx.read_bytes(request.sources_ref.artifact_id).decode("utf-8"))
         raw_sources = sources_data.get("sources", [])
 
-        # 2. Inspect claims from claims_ref
+        # 2. Inspect atomic claims from claims_ref (§A2)
         claims_data = json.loads(ctx.read_bytes(request.claims_ref.artifact_id).decode("utf-8"))
-        claims_to_check: list[dict[str, str]] = []
-        if "segments" in claims_data:
-            for i, seg in enumerate(claims_data["segments"], start=1):
-                txt = seg.get("text", "").strip()
-                if txt:
-                    claims_to_check.append({"claim_id": f"c{i}", "statement": txt})
+        claims_to_check: list[dict[str, Any]] = []
+        if "claims" in claims_data and isinstance(claims_data["claims"], list) and claims_data["claims"]:
+            claims_to_check = list(claims_data["claims"])
+        elif "segments" in claims_data:
+            claims_to_check = extract_atomic_claims(claims_data)
         elif "claim_map" in claims_data:
             for c in claims_data["claim_map"]:
                 claims_to_check.append({
                     "claim_id": str(c.get("claim_id", f"c{len(claims_to_check)+1}")),
                     "statement": str(c.get("statement") or c.get("note") or f"Claim {c.get('claim_id')}"),
+                    "segment_id": c.get("segment_id"),
+                    "sentence": c.get("sentence"),
+                    "source_ids": list(c.get("source_ids") or []),
                 })
         elif isinstance(claims_data.get("raw"), str):
-            claims_to_check.append({"claim_id": "c1", "statement": claims_data["raw"][:200]})
+            claims_to_check.append({"claim_id": "c1", "statement": claims_data["raw"][:200], "sentence": claims_data["raw"][:200]})
 
         if not claims_to_check:
             claims_to_check.append({"claim_id": "c1", "statement": "Factual topic coverage"})
@@ -1332,6 +1437,7 @@ class OllamaCloudEvidenceReview:
         # A source_id not in fetched sources makes claim unsupported.
         # Source title, URL, publication date must come from source record, never from model text.
         known_sources_by_id = {s.get("identifier"): s for s in raw_sources if s.get("identifier")}
+        orig_claims_by_id = {c["claim_id"]: c for c in claims_to_check}
 
         claim_map_entries: list[ClaimMapEntry] = []
         unresolved_risks: list[str] = []
@@ -1340,6 +1446,7 @@ class OllamaCloudEvidenceReview:
 
         for item in parsed_claims:
             claim_id = str(item.get("claim_id"))
+            orig_c = orig_claims_by_id.get(claim_id, {})
             st_raw = str(item.get("status", "unsupported")).lower()
             try:
                 st = ClaimStatus(st_raw)
@@ -1375,12 +1482,14 @@ class OllamaCloudEvidenceReview:
                 claim_id=claim_id,
                 status=st,
                 source_ids=src_ids,
-                statement=str(item.get("statement", "")),
+                statement=str(item.get("statement", "") or orig_c.get("statement", "")),
                 source=src_name,
                 source_url=src_url,
                 publication_date=pub_date,
                 retrieval_date=ret_date,
                 note=note,
+                segment_id=orig_c.get("segment_id"),
+                sentence=orig_c.get("sentence"),
             )
             claim_map_entries.append(entry)
 

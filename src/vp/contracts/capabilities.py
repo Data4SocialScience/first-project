@@ -75,6 +75,8 @@ class ClaimMapEntry(BaseModel):
     publication_date: str | None = None
     retrieval_date: str | None = None
     note: str = ""
+    segment_id: str | None = None
+    sentence: str | None = None
 
     def __getitem__(self, item: str) -> Any:
         return getattr(self, item)
