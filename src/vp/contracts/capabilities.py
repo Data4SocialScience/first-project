@@ -139,6 +139,9 @@ class ScriptSegment(BaseModel):
     text: str
     kind: str = "narration"  # narration|hook|cta|chapter
     target_duration_s: float | None = None
+    source_ids: tuple[str, ...] = ()
+    is_opinion: bool = False
+    sentences: tuple[dict[str, Any], ...] = ()
 
 
 class ScriptWritingResult(BaseResult):

@@ -26,8 +26,76 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import UTC, datetime
 from typing import Any
+
+MAX_PER_SOURCE_EXCERPT_CHARS: int = 2000
+MAX_TOTAL_RESEARCH_EXCERPT_CHARS: int = 8000
+
+
+def clean_narration_citations(text: str) -> tuple[str, list[str]]:
+    """Strip citation markers from narration text so ElevenLabs never speaks them.
+    Returns cleaned text and list of extracted source IDs."""
+    extracted: list[str] = []
+    for m in re.finditer(r"\[([a-zA-Z0-9_-]+)\]|\(([a-zA-Z0-9_-]+)\)", text):
+        val = m.group(1) or m.group(2)
+        if val and (val.startswith("src_") or val.startswith("source_")):
+            extracted.append(val)
+    cleaned = re.sub(r"\s*\[[a-zA-Z0-9_-]+\]|\s*\([a-zA-Z0-9_-]+\)", "", text)
+    cleaned = re.sub(r"\s+([۔،?!.,])", r"\1", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    return cleaned, extracted
+
+
+def validate_script_citations(script_data: dict[str, Any], valid_source_ids: set[str]) -> dict[str, Any]:
+    """Deterministically check citations in script data:
+    - every cited ID must exist in valid_source_ids;
+    - a factual sentence with no citation is flagged."""
+    invalid_ids: set[str] = set()
+    uncited: list[dict[str, Any]] = []
+
+    segments = script_data.get("segments", [])
+    for seg_idx, seg in enumerate(segments):
+        if not isinstance(seg, dict):
+            continue
+        seg_id = seg.get("segment_id") or f"seg_{seg_idx+1}"
+        seg_source_ids = list(seg.get("source_ids") or [])
+        seg_opinion = bool(seg.get("is_opinion", False))
+
+        sentences = seg.get("sentences")
+        if sentences and isinstance(sentences, list):
+            for s_idx, s in enumerate(sentences):
+                if not isinstance(s, dict):
+                    continue
+                s_text = s.get("sentence") or s.get("text") or ""
+                s_sources = list(s.get("source_ids") or [])
+                s_opinion = bool(s.get("is_opinion", seg_opinion))
+                for sid in s_sources:
+                    if sid not in valid_source_ids:
+                        invalid_ids.add(sid)
+                if not s_opinion and len(s_sources) == 0:
+                    uncited.append({
+                        "segment_id": seg_id,
+                        "sentence_idx": s_idx,
+                        "sentence": s_text,
+                    })
+        else:
+            for sid in seg_source_ids:
+                if sid not in valid_source_ids:
+                    invalid_ids.add(sid)
+            if not seg_opinion and len(seg_source_ids) == 0:
+                uncited.append({
+                    "segment_id": seg_id,
+                    "sentence_idx": 0,
+                    "sentence": seg.get("text", ""),
+                })
+
+    return {
+        "all_valid": len(invalid_ids) == 0 and len(uncited) == 0,
+        "invalid_source_ids": sorted(list(invalid_ids)),
+        "uncited_sentences": uncited,
+    }
 
 from vp.adapters.builtins.text_adapters import LIC_MIT, _need_ctx, _result
 from vp.adapters.context import AdapterRunContext
@@ -414,20 +482,83 @@ class OllamaCloudScript(OllamaCloudBase):
         else:
             target_s = float(target_s)
 
+        # Extract verified sources and bounded article excerpts if research_ref is present (§A1)
+        valid_source_ids: set[str] = set()
+        sources_context_str = ""
+        if hasattr(request, "research_ref") and request.research_ref:
+            try:
+                rdata = json.loads(ctx.read_bytes(request.research_ref.artifact_id).decode("utf-8"))
+                sources_list = rdata.get("sources", [])
+                source_blocks: list[str] = []
+                total_excerpt_chars = 0
+
+                for s in sources_list:
+                    if not isinstance(s, dict):
+                        continue
+                    sid = s.get("identifier") or s.get("source_id") or "src_unknown"
+                    valid_source_ids.add(sid)
+                    stitle = s.get("title") or "Untitled"
+                    surl = s.get("url") or ""
+                    spub = s.get("publication_date") or "unknown"
+
+                    excerpt_str = ""
+                    if s.get("excerpt_ref") and isinstance(s["excerpt_ref"], dict):
+                        aid = s["excerpt_ref"].get("artifact_id")
+                        if aid:
+                            try:
+                                excerpt_str = ctx.read_bytes(aid).decode("utf-8", errors="replace").strip()
+                            except Exception:
+                                pass
+                    elif s.get("content"):
+                        excerpt_str = str(s["content"]).strip()
+                    elif s.get("excerpt"):
+                        excerpt_str = str(s["excerpt"]).strip()
+
+                    # Bound per-source and total characters
+                    if len(excerpt_str) > MAX_PER_SOURCE_EXCERPT_CHARS:
+                        excerpt_str = excerpt_str[:MAX_PER_SOURCE_EXCERPT_CHARS]
+                    if total_excerpt_chars + len(excerpt_str) > MAX_TOTAL_RESEARCH_EXCERPT_CHARS:
+                        rem = max(0, MAX_TOTAL_RESEARCH_EXCERPT_CHARS - total_excerpt_chars)
+                        excerpt_str = excerpt_str[:rem]
+                    total_excerpt_chars += len(excerpt_str)
+
+                    source_blocks.append(
+                        f"- [{sid}] '{stitle}'\n"
+                        f"  URL: {surl}\n"
+                        f"  Publication Date: {spub}\n"
+                        f"  Article Excerpt:\n  \"\"\"\n  {excerpt_str}\n  \"\"\""
+                    )
+
+                if source_blocks:
+                    sources_context_str = (
+                        f"\n\nVerified Sources & Bounded Article Excerpts "
+                        f"(Per-source max {MAX_PER_SOURCE_EXCERPT_CHARS} chars, "
+                        f"Total max {MAX_TOTAL_RESEARCH_EXCERPT_CHARS} chars):\n"
+                        + "\n\n".join(source_blocks)
+                    )
+            except Exception:
+                pass
+
         system = (
             f"You are an expert scriptwriter for documentary video script writing. Write compelling, well-paced "
             f"voiceover segments in {lang}. "
+            f"CRITICAL GROUNDING RULES (§A1):\n"
+            f"1. State facts ONLY from the verified research sources provided below. Do not invent facts or write from memory.\n"
+            f"2. Opinion, interpretation, and analysis are allowed, but MUST be explicitly marked with 'is_opinion': true.\n"
+            f"3. Every factual sentence ('is_opinion': false) MUST specify 'source_ids': ['src_...'] citing the sources it relies on.\n"
+            f"4. Citation markers (e.g. [src_...]) MUST NEVER appear inside the narration text itself. The narration text is spoken directly by voice synthesis and must be 100% natural narration without markup.\n"
             f"You must output strict JSON with a list of segments. Each segment must specify 'segment_id', "
-            f"'text', and 'target_duration_s' (target duration in seconds). "
+            f"'text', 'target_duration_s', 'source_ids' (list of cited source IDs), 'is_opinion' (boolean), and optionally 'sentences'. "
             f"The sum of 'target_duration_s' across all segments must equal {target_s} seconds (within ±10%). "
             f"Example format:\n"
-            f'{{"segments": [{{"segment_id": "seg_1", "text": "...", "target_duration_s": 30.0}}]}}\n'
+            f'{{"segments": [{{"segment_id": "seg_1", "text": "...", "target_duration_s": 30.0, "source_ids": ["src_1"], "is_opinion": false}}]}}\n'
             f"Paraphrase sources; do not plagiarize."
         )
         user = (
             f"Topic: {topic}\n"
             f"Target total duration: {target_s} seconds\n"
             f"Language: {lang}\n"
+            f"{sources_context_str}\n"
             f"Provide segments with target_duration_s summing to {target_s} seconds. Strict JSON output."
         )
 
@@ -446,19 +577,47 @@ class OllamaCloudScript(OllamaCloudBase):
                     segs: list[ScriptSegment] = []
                     for idx, s in enumerate(parsed["segments"]):
                         if isinstance(s, dict):
-                            t = s.get("text", "")
+                            raw_t = s.get("text", "")
                             dur = s.get("target_duration_s")
                             dur_val = float(dur) if dur is not None else None
                             seg_id = s.get("segment_id") or f"seg_{idx+1}"
+                            s_ids = list(s.get("source_ids") or [])
+                            is_op = bool(s.get("is_opinion", False))
+                            sentences_raw = s.get("sentences") or []
                         else:
-                            t = str(s)
+                            raw_t = str(s)
                             dur_val = None
                             seg_id = f"seg_{idx+1}"
+                            s_ids = []
+                            is_op = False
+                            sentences_raw = []
+
+                        # Strip citation markers from narration text and collect extracted IDs
+                        cleaned_t, extracted_ids = clean_narration_citations(raw_t)
+                        all_seg_sids = sorted(list(set(s_ids + extracted_ids)))
+
+                        # Clean sentence texts as well
+                        cleaned_sentences: list[dict[str, Any]] = []
+                        if isinstance(sentences_raw, list):
+                            for s_item in sentences_raw:
+                                if isinstance(s_item, dict):
+                                    stext = s_item.get("sentence") or s_item.get("text") or ""
+                                    c_stext, ext_sids = clean_narration_citations(stext)
+                                    s_item_sids = sorted(list(set(list(s_item.get("source_ids") or []) + ext_sids)))
+                                    cleaned_sentences.append({
+                                        "sentence": c_stext,
+                                        "source_ids": s_item_sids,
+                                        "is_opinion": bool(s_item.get("is_opinion", is_op)),
+                                    })
+
                         segs.append(
                             ScriptSegment(
                                 segment_id=seg_id,
-                                text=t,
+                                text=cleaned_t,
                                 target_duration_s=dur_val,
+                                source_ids=tuple(all_seg_sids),
+                                is_opinion=is_op,
+                                sentences=tuple(cleaned_sentences),
                             )
                         )
                     if segs:
@@ -586,7 +745,16 @@ class OllamaCloudScript(OllamaCloudBase):
                     },
                 )
 
-        payload = {"segments": [s.model_dump(mode="json") for s in segments], "raw": text}
+        citation_check = validate_script_citations(
+            {"segments": [s.model_dump(mode="json") for s in segments]},
+            valid_source_ids,
+        )
+        payload = {
+            "segments": [s.model_dump(mode="json") for s in segments],
+            "raw": text,
+            "citation_check": citation_check,
+            "valid_source_ids": sorted(list(valid_source_ids)),
+        }
         art = ctx.write_artifact(
             json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8"),
             media_type="application/json; charset=utf-8",
