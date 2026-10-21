@@ -114,6 +114,7 @@ class PipelineReport:
     approvals: dict[str, str] = field(default_factory=dict)
     ledger_entries: int = 0
     cache_hits: int = 0
+    metrics: dict[str, Any] = field(default_factory=dict)
 
     def to_json(self) -> str:
         return json.dumps({k: v for k, v in self.__dict__.items()}, indent=2, ensure_ascii=False)
@@ -957,6 +958,45 @@ class OfflinePipeline:
         narration_duration = float(voice_res.measured_duration_s or 1.0)
         report.timings["script_voice_s"] = round(time.monotonic() - t1, 2)
         assets["narration"] = narration_ref.model_dump(mode="json")
+
+        # Item B2: Measure real narration length post-synthesis, record metrics, and gate before rendering
+        script_dict = json.loads(self.store.get_bytes(script_ref.artifact_id).decode("utf-8"))
+        narration_text = "".join(str(seg.get("text", "")) for seg in script_dict.get("segments", []))
+        script_char_count = len(narration_text.strip())
+        target_duration_s = float(
+            brief.get("target_duration_s")
+            or (targets.long_target_duration_s if fmt == "long_form" else targets.shorts_target_duration_s)
+        )
+        tol_pct = float(getattr(targets, "spoken_duration_tolerance_pct", 0.15))
+        min_dur = target_duration_s * (1.0 - tol_pct)
+        max_dur = target_duration_s * (1.0 + tol_pct)
+        configured_cps = float(getattr(targets, "urdu_chars_per_second", 12.0))
+        measured_cps = round(script_char_count / narration_duration, 2) if narration_duration > 0 else 0.0
+
+        report.timings["actual_audio_duration_s"] = round(narration_duration, 2)
+        report.metrics["actual_audio_duration_s"] = round(narration_duration, 2)
+        report.metrics["measured_urdu_chars_per_second"] = measured_cps
+        report.metrics["configured_urdu_chars_per_second"] = configured_cps
+        report.metrics["script_char_count"] = script_char_count
+
+        if narration_duration < min_dur or narration_duration > max_dur:
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                f"Synthesized narration duration {narration_duration:.1f}s is outside allowed tolerance range "
+                f"[{min_dur:.1f}s, {max_dur:.1f}s] (target: {target_duration_s:.1f}s, tolerance: ±{tol_pct * 100:.0f}%). "
+                f"Script character count: {script_char_count}. Measured rate: {measured_cps:.1f} chars/s "
+                f"(configured: {configured_cps:.1f} chars/s). Re-synthesizing or rewriting is not performed automatically.",
+                detail={
+                    "actual_audio_duration_s": round(narration_duration, 2),
+                    "target_duration_s": target_duration_s,
+                    "tolerance_pct": tol_pct,
+                    "min_duration_s": round(min_dur, 2),
+                    "max_duration_s": round(max_dur, 2),
+                    "script_char_count": script_char_count,
+                    "measured_chars_per_second": measured_cps,
+                    "configured_chars_per_second": configured_cps,
+                },
+            )
 
         # 6. parallel asset production (sequential offline) --------------------
         t2 = time.monotonic()
