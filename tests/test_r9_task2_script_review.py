@@ -227,10 +227,10 @@ def test_reject_reply_stops_run_before_gate_1_with_reasons_visible(tmp_path: Pat
             body = json.loads(req.content.decode("utf-8")) if req.content else {}
             messages = body.get("messages", [])
             content_str = " ".join(m.get("content", "") for m in messages).lower()
-            if "research" in content_str:
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": "Findings"}})
             if "scriptwriter" in content_str or "script writing" in content_str:
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"segments": [{"segment_id": "seg_1", "text": "تیل کی رپورٹ", "target_duration_s": 150.0}]})}})
+            if "research" in content_str:
+                return httpx.Response(200, json={"message": {"role": "assistant", "content": "Findings"}})
             if "editorial" in content_str or "review script" in content_str:
                 # REJECT VERDICT WITH EXPLICIT REASONS
                 return httpx.Response(
@@ -380,10 +380,10 @@ def test_reviewed_script_hash_matches_script_in_bundle(tmp_path: Path, monkeypat
             body = json.loads(req.content.decode("utf-8")) if req.content else {}
             messages = body.get("messages", [])
             content_str = " ".join(m.get("content", "") for m in messages).lower()
-            if "research" in content_str:
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": "Findings"}})
             if "scriptwriter" in content_str or "script writing" in content_str:
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"segments": [{"segment_id": "seg_1", "text": "تیل کی رپورٹ", "target_duration_s": 150.0}]})}})
+            if "research" in content_str:
+                return httpx.Response(200, json={"message": {"role": "assistant", "content": "Findings"}})
             if "editorial" in content_str or "review script" in content_str:
                 return httpx.Response(
                     200,

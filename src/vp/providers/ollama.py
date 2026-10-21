@@ -403,36 +403,41 @@ class OllamaCloudResearch(OllamaCloudBase):
         fetched_urls: set[str] = set()
 
         # 1. Genuinely find sources via Ollama Cloud web_search endpoint
-        search_query = topic
-        if is_time_sensitive:
-            search_query = f"{topic} latest news"
-
-        search_call = client.request(
-            "POST",
-            f"{base_url}/api/web_search",
-            json_body={"query": search_query, "max_results": 5},
-            headers={"Authorization": f"Bearer {key}"},
-            idempotency_key=f"ollama_search:{sha256_hex(search_query.encode('utf-8'))[:24]}",
-            estimated_minor=0,
-        )
-        if search_call.status == 429:
-            raise PipelineFailure(
-                FailureType.RATE_LIMITED,
-                "Ollama Cloud rate limit exceeded during web search",
-                {"provider": "ollama_cloud", "status": 429},
-            )
+        search_queries: list[str] = []
+        if getattr(request, "queries", None):
+            search_queries = list(request.queries)
+        elif is_time_sensitive:
+            search_queries = [f"{topic} latest news"]
+        else:
+            search_queries = [topic]
 
         candidate_urls: list[tuple[str, str]] = []  # (url, title)
-        if search_call.status == 200:
-            search_data = search_call.json()
-            raw_results = (
-                search_data.get("results", [])
-                if isinstance(search_data, dict)
-                else (search_data if isinstance(search_data, list) else [])
+        for sq in search_queries:
+            search_call = client.request(
+                "POST",
+                f"{base_url}/api/web_search",
+                json_body={"query": sq, "max_results": 5},
+                headers={"Authorization": f"Bearer {key}"},
+                idempotency_key=f"ollama_search:{sha256_hex(sq.encode('utf-8'))[:24]}",
+                estimated_minor=0,
             )
-            for r in raw_results:
-                if isinstance(r, dict) and r.get("url"):
-                    candidate_urls.append((r["url"], r.get("title") or "Web Search Result"))
+            if search_call.status == 429:
+                raise PipelineFailure(
+                    FailureType.RATE_LIMITED,
+                    "Ollama Cloud rate limit exceeded during web search",
+                    {"provider": "ollama_cloud", "status": 429},
+                )
+
+            if search_call.status == 200:
+                search_data = search_call.json()
+                raw_results = (
+                    search_data.get("results", [])
+                    if isinstance(search_data, dict)
+                    else (search_data if isinstance(search_data, list) else [])
+                )
+                for r in raw_results:
+                    if isinstance(r, dict) and r.get("url"):
+                        candidate_urls.append((r["url"], r.get("title") or "Web Search Result"))
 
         unresolved_risks_all: list[str] = []
 
@@ -1457,6 +1462,14 @@ class OllamaCloudEvidenceReview:
         if not model:
             model = "gemma4:31b"
 
+        repair_attempt = getattr(request, "repair_attempt", 0)
+        schema_version = "1.0"
+        src_keys = [f"{s.get('identifier', '')}:{s.get('content_sha256', '')}" for s in raw_sources]
+        src_keys_str = ";".join(sorted(src_keys))
+        claims_str = ";".join(str(c.get("statement", "")) for c in claims_to_check)
+        ev_key_str = f"{claims_str}|{src_keys_str}|attempt={repair_attempt}|v={schema_version}"
+        idempotency_key = f"ollama_ev:{sha256_hex(ev_key_str.encode('utf-8'))[:24]}"
+
         text, call = _call_ollama_chat(
             client,
             base_url,
@@ -1464,7 +1477,7 @@ class OllamaCloudEvidenceReview:
             system_prompt,
             user_prompt,
             model,
-            idempotency_key=f"ollama_ev:{sha256_hex((request.job_id + claims_summary).encode('utf-8'))[:24]}",
+            idempotency_key=idempotency_key,
         )
 
         def _parse_claims_json(raw_text: str) -> list[dict[str, Any]] | None:
@@ -1605,10 +1618,21 @@ class OllamaCloudEvidenceReview:
             media_type="application/json; charset=utf-8",
             adapter_id=self.adapter_id,
             adapter_version=self.version,
-            exact_params={"model_id": model, "provider_request_id": call.provider_request_id},
+            exact_params={
+                "model_id": model,
+                "provider_request_id": call.provider_request_id,
+                "evidence_key": ev_key_str,
+                "source_hashes": src_keys_str,
+                "repair_attempt": repair_attempt,
+                "schema_version": schema_version,
+            },
         )
 
-        if unsupported_count > 0 or conflicting_count > 0:
+        allow_repair = bool(
+            getattr(request, "allow_repair", False)
+            or (getattr(request, "params", {}) or {}).get("allow_repair", False)
+        )
+        if (unsupported_count > 0 or conflicting_count > 0) and not allow_repair:
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED,
                 f"Evidence review failed closed: factual claims unverified or conflicting "

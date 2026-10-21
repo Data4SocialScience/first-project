@@ -94,25 +94,20 @@ def test_r11_e2e_repaired_script_and_resumed_failed_stage(tmp_path: Path, monkey
             if "verified sources:" in all_text or "factual claims:" in all_text or "evidence" in all_text:
                 found_srcs = re.findall(r"\[(src_[a-f0-9]+)\]", all_text)
                 src_id = found_srcs[0] if found_srcs else "src_1"
+                found_claims = sorted(list(set(re.findall(r"\[(c\d+)\]", all_text))))
+                if not found_claims:
+                    found_claims = ["c1", "c2"]
                 claims = [
                     {
-                        "claim_id": "c1",
+                        "claim_id": cid,
                         "statement": "پاکستان شمسی توانائی کی صلاحیت میں اضافہ کر رہا ہے",
                         "status": "supported",
                         "source_ids": [src_id],
                         "source": "https://example.com/solar_pk",
                         "publication_date": "2026-01-01",
-                        "note": "Verified factual claim 1",
-                    },
-                    {
-                        "claim_id": "c2",
-                        "statement": "سولر پینلز بجلی کے بحران کا بہترین حل ہیں",
-                        "status": "supported",
-                        "source_ids": [src_id],
-                        "source": "https://example.com/solar_pk",
-                        "publication_date": "2026-01-01",
-                        "note": "Verified factual claim 2",
-                    },
+                        "note": f"Verified factual claim {cid}",
+                    }
+                    for cid in found_claims
                 ]
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(claims)}}, request=request)
 
@@ -146,10 +141,7 @@ def test_r11_e2e_repaired_script_and_resumed_failed_stage(tmp_path: Path, monkey
                 }
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(review_payload)}}, request=request)
 
-            elif "research" in all_text or "claim" in all_text:
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": "شمسی توانائی کے اہم حقائق"}}, request=request)
-
-            else:
+            elif "scriptwriter" in all_text or "script writing" in all_text or "target_duration_s" in all_text or "segments" in all_text:
                 # Script writing: First call misses (130s), second call repairs (150s)
                 script_call_count += 1
                 if script_call_count == 1:
@@ -170,6 +162,9 @@ def test_r11_e2e_repaired_script_and_resumed_failed_stage(tmp_path: Path, monkey
                         ]
                     }
                     return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload)}}, request=request)
+
+            elif "research" in all_text or "claim" in all_text:
+                return httpx.Response(200, json={"message": {"role": "assistant", "content": "شمسی توانائی کے اہم حقائق"}}, request=request)
 
         return httpx.Response(200, json={}, request=request)
 

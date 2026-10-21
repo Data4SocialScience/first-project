@@ -68,7 +68,7 @@ from vp.contracts.capabilities import (
 from vp.db.models import Job, TimelineVersionRow
 from vp.domain.timeline import Timeline
 from vp.failures import FailureType, PipelineFailure
-from vp.hashing import canonical_hash
+from vp.hashing import canonical_hash, sha256_hex
 from vp.ids import TENANT_ID, new_id
 from vp.ledger.service import LedgerService
 from vp.profiles.stack_profile import (
@@ -349,10 +349,168 @@ class OfflinePipeline:
                 job_id=job.id,
                 claims_ref=script_ref,
                 sources_ref=research_art,
+                allow_repair=True,
+                repair_attempt=0,
             ),
             result_type=EvidenceReviewResult,
         )
         evidence_art = evidence_res.artifacts[0]
+
+        # Check for unsupported claims: Item A4 repair round
+        claim_map_entries = list(getattr(evidence_res, "claim_map", ()))
+        unsupported = [
+            c for c in claim_map_entries
+            if (getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or "").lower() in ("unsupported", "conflicting")
+        ]
+        repaired_sentences: list[dict[str, str]] = []
+        supplemental_sources: list[dict[str, Any]] = []
+
+        if unsupported:
+            # 1. Run supplemental searches derived from the claim, including at least one neutral or disconfirming query
+            supp_queries: list[str] = []
+            for c in unsupported:
+                stmt = getattr(c, "statement", "") or ""
+                if stmt:
+                    supp_queries.append(stmt)
+                    # Disconfirming / neutral query (§A4.1)
+                    supp_queries.append(f"{stmt} controversy fact check refuted false debunked")
+
+            supp_res = self._run(
+                C("research"),
+                request=ResearchRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    topic=str(brief.get("topic", "topic")),
+                    format_policy=format_policy,
+                    queries=tuple(supp_queries),
+                    is_supplemental=True,
+                ),
+                result_type=ResearchResult,
+            )
+
+            # 2. Fetch and inspect results: combine supplemental sources with research sources
+            supp_sources = list(getattr(supp_res, "sources", ()))
+            if not supp_sources and getattr(supp_res, "artifacts", None):
+                supp_raw = self.store.get_bytes(supp_res.artifacts[0].artifact_id)
+                supp_data = json.loads(supp_raw.decode("utf-8")) if supp_raw else {}
+                supp_sources = list(supp_data.get("sources", []))
+            orig_research_bytes = self.store.get_bytes(research_art.artifact_id)
+            orig_research_data = json.loads(orig_research_bytes.decode("utf-8")) if orig_research_bytes else {}
+            existing_sources = list(orig_research_data.get("sources", []))
+
+            for s in supp_sources:
+                s_dict = s.model_dump(mode="json") if hasattr(s, "model_dump") else (s if isinstance(s, dict) else {})
+                if s_dict and s_dict.get("url"):
+                    if not any(isinstance(es, dict) and es.get("url") == s_dict.get("url") for es in existing_sources):
+                        existing_sources.append(s_dict)
+                        supplemental_sources.append(s_dict)
+
+            combined_research_data = dict(orig_research_data)
+            combined_research_data["sources"] = existing_sources
+            comb_row = self.store.put(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                data=json.dumps(combined_research_data, ensure_ascii=False, indent=2).encode("utf-8"),
+                media_type="application/json; charset=utf-8",
+                adapter_id="offline_pipeline",
+                adapter_version="1.0.0",
+                exact_params={"job_id": job.id, "supplemental": True},
+            )
+            research_art = ArtifactRef.model_validate(self.store.ref_dict(comb_row.artifact_id))
+
+            # 3. Re-review the claim against the new sources
+            evidence_res = self._run(
+                C("evidence"),
+                request=EvidenceReviewRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    claims_ref=script_ref,
+                    sources_ref=research_art,
+                    allow_repair=True,
+                    repair_attempt=0,
+                ),
+                result_type=EvidenceReviewResult,
+            )
+            evidence_art = evidence_res.artifacts[0]
+            claim_map_entries = list(getattr(evidence_res, "claim_map", ()))
+            still_unsupported = [
+                c for c in claim_map_entries
+                if (getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or "").lower() in ("unsupported", "conflicting")
+            ]
+
+            # 4. If it is still unsupported, rewrite, qualify or remove the sentence. Then re-extract and re-check the claims it affects.
+            if still_unsupported:
+                initial_script_raw = self.store.get_bytes(script_res.artifacts[0].artifact_id)
+                initial_script_data = json.loads(initial_script_raw.decode("utf-8")) if initial_script_raw else {}
+                initial_segs = initial_script_data.get("segments", [])
+
+                unsupported_stmts = [getattr(c, "statement", "") or getattr(c, "claim_id", "") for c in still_unsupported]
+                repair_msg = (
+                    f"The following factual claims remain unsupported after supplemental research: "
+                    f"{'; '.join(unsupported_stmts)}. "
+                    f"Please rewrite, qualify, or remove the sentences containing these claims so the script strictly aligns with verified facts."
+                )
+                script_res = self._run(
+                    C("script"),
+                    request=ScriptWritingRequest(
+                        tenant_id=tenant_id,
+                        job_id=job.id,
+                        brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
+                        research_ref=research_art,
+                        params={
+                            "repair_instruction": repair_msg,
+                            "repair_instructions": repair_msg,
+                            "unsupported_claims": [
+                                {"claim_id": getattr(c, "claim_id", ""), "statement": getattr(c, "statement", "")}
+                                for c in still_unsupported
+                            ],
+                        },
+                    ),
+                    result_type=ScriptWritingResult,
+                )
+                script_ref = _as_ref(self.store.ref_dict(script_res.artifacts[0].artifact_id))
+
+                repaired_script_raw = self.store.get_bytes(script_ref.artifact_id)
+                repaired_script_data = json.loads(repaired_script_raw.decode("utf-8")) if repaired_script_raw else {}
+                repaired_segs = repaired_script_data.get("segments", [])
+
+                initial_texts = [s.get("text", "") for s in initial_segs if s.get("text")]
+                repaired_texts = [s.get("text", "") for s in repaired_segs if s.get("text")]
+                for idx, init_t in enumerate(initial_texts):
+                    if idx < len(repaired_texts):
+                        if init_t != repaired_texts[idx]:
+                            repaired_sentences.append({"before": init_t, "after": repaired_texts[idx]})
+                    else:
+                        repaired_sentences.append({"before": init_t, "after": "(removed)"})
+
+                # Re-check the claims it affects with repair_attempt=1 (fails closed if still unsupported)
+                evidence_res = self._run(
+                    C("evidence"),
+                    request=EvidenceReviewRequest(
+                        tenant_id=tenant_id,
+                        job_id=job.id,
+                        claims_ref=script_ref,
+                        sources_ref=research_art,
+                        allow_repair=False,
+                        repair_attempt=1,
+                    ),
+                    result_type=EvidenceReviewResult,
+                )
+                evidence_art = evidence_res.artifacts[0]
+                claim_map_entries = list(getattr(evidence_res, "claim_map", ()))
+                final_unsupported = [
+                    c for c in claim_map_entries
+                    if (getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or "").lower() in ("unsupported", "conflicting")
+                ]
+                if final_unsupported:
+                    raise PipelineFailure(
+                        FailureType.POLICY_BLOCKED,
+                        f"Evidence review failed closed after repair round: {len(final_unsupported)} unsupported or conflicting claim(s) remain (§A4).",
+                        {
+                            "unsupported_claims": [getattr(c, "statement", "") for c in final_unsupported],
+                            "unsupported_count": len(final_unsupported),
+                        },
+                    )
 
         review_res = self._run(
             C("script_review"),
@@ -362,14 +520,15 @@ class OfflinePipeline:
             result_type=ScriptReviewResult,
         )
         if not review_res.approved:
-            reasons_str = "; ".join(review_res.reasons or review_res.issues)
+            reasons = list(getattr(review_res, "reasons", ()) or getattr(review_res, "issues", ()))
+            reasons_str = "; ".join(reasons)
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED,
                 f"Editorial script review rejected script before approval 1: {reasons_str}",
                 {
                     "stage": "script_review",
                     "verdict": getattr(review_res, "verdict", "reject"),
-                    "reasons": list(getattr(review_res, "reasons", ()) or getattr(review_res, "issues", ())),
+                    "reasons": reasons,
                     "script_sha256": getattr(review_res, "script_sha256", ""),
                 },
             )
@@ -437,12 +596,55 @@ class OfflinePipeline:
         estimated_spoken_duration_s = round(urdu_char_count / rate, 1) if rate > 0 else 0.0
 
         claim_map_entries = getattr(evidence_res, "claim_map", ())
+        research_raw = self.store.get_bytes(research_art.artifact_id)
+        research_data = json.loads(research_raw.decode("utf-8")) if research_raw else {}
+        sources: list[dict[str, Any]] = []
+        for s in research_data.get("sources", []):
+            if isinstance(s, dict):
+                sources.append(s)
+            elif isinstance(s, str):
+                sources.append({"title": s, "url": s})
+        for c in claim_map_entries:
+            s_url = getattr(c, "source_url", None)
+            s_name = getattr(c, "source", None) or getattr(c, "source_title", None)
+            if s_url and not any(isinstance(existing, dict) and existing.get("url") == s_url for existing in sources):
+                sources.append({"title": s_name or s_url, "url": s_url})
+
+        estimated_cost: dict[str, Any] = {
+            "estimated_usd": 0.0,
+            "currency": "USD",
+        }
+        try:
+            from vp.db.models import LedgerEntry
+            ledger_rows = self.session.query(LedgerEntry).filter_by(job_id=job.id).all()
+            if ledger_rows:
+                estimated_cost["estimated_usd"] = round(sum(float(r.actual_cost_usd or 0.0) for r in ledger_rows), 4)
+        except Exception:
+            pass
+
+        unsupported_claims_list = [
+            {
+                "claim_id": getattr(c, "claim_id", ""),
+                "statement": getattr(c, "statement", ""),
+                "note": getattr(c, "note", ""),
+            }
+            for c in claim_map_entries
+            if (getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or "").lower() == "unsupported"
+        ]
+        has_unsupported = len(unsupported_claims_list) > 0
+
+        evidence_raw = self.store.get_bytes(evidence_art.artifact_id)
+        evidence_sha256 = sha256_hex(evidence_raw) if evidence_raw else getattr(evidence_art, "sha256", evidence_art.artifact_id)
+
         approval1_bundle = {
             "kind": "approval1",
             "job_id": job.id,
             "profile_hashes": profile_hashes,
             "script_ref": script_ref.model_dump(mode="json"),
             "script_sha256": reviewed_script_sha,
+            "evidence_sha256": evidence_sha256,
+            "repaired_sentences": repaired_sentences,
+            "supplemental_sources": supplemental_sources,
             "review_verdict": getattr(review_res, "verdict", "approve"),
             "review_reasons": list(getattr(review_res, "reasons", ()) or getattr(review_res, "issues", ())),
             "shots_ref": shots_ref.model_dump(mode="json"),
@@ -450,6 +652,12 @@ class OfflinePipeline:
             "estimated_spoken_duration_s": estimated_spoken_duration_s,
             "declared_duration_s": declared_duration_s,
             "chars_per_second_rate": rate,
+            "sources": sources,
+            "research_findings": research_data.get("findings", research_data.get("summary", "")),
+            "estimated_cost": estimated_cost,
+            "has_unsupported_claims": has_unsupported,
+            "unsupported_claims": unsupported_claims_list,
+            "unsupported_claims_count": len(unsupported_claims_list),
             "claim_map": [
                 {
                     "claim_id": getattr(c, "claim_id", ""),

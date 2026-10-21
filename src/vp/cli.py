@@ -518,10 +518,64 @@ def approvals_show(
                     lines.append(f"Estimated Spoken Duration: {est_duration:.1f}s{rate_str} [Informational]")
                 if declared_dur is not None:
                     lines.append(f"Declared Script Duration:  {declared_dur:.1f}s")
+                rep_sentences = bundle.get("repaired_sentences", [])
+                if rep_sentences:
+                    lines.append("\n--- REPAIRED / REMOVED SENTENCES ---")
+                    for r in rep_sentences:
+                        lines.append(f"  Before: {r.get('before')}")
+                        lines.append(f"  After:  {r.get('after')}")
 
-                # 2. Claim map: statement, status, source title and URL, publication date or 'unknown', retrieval date
-                lines.append("\n--- CLAIM MAP ---")
+                # 2. Research & Sources
+                lines.append("\n--- RESEARCH & SOURCES ---")
+                sources = bundle.get("sources", [])
+                findings = bundle.get("research_findings", "")
+                if findings:
+                    lines.append(f"Research Findings: {findings}")
+                if sources:
+                    lines.append("Sources Used:")
+                    for s in sources:
+                        if isinstance(s, dict):
+                            title = s.get("title") or s.get("url") or "source"
+                            url = s.get("url", "")
+                            lines.append(f"  - {title}: {url}")
+                        else:
+                            lines.append(f"  - {s}")
+                else:
+                    lines.append("  (No sources recorded)")
+
+                supp_sources = bundle.get("supplemental_sources", [])
+                if supp_sources:
+                    lines.append("Supplemental Sources Used:")
+                    for s in supp_sources:
+                        if isinstance(s, dict):
+                            title = s.get("title") or s.get("url") or "source"
+                            url = s.get("url", "")
+                            lines.append(f"  - {title}: {url}")
+                        else:
+                            lines.append(f"  - {s}")
+
+                # 3. Claim map: statement, status, source title and URL, publication date or 'unknown', retrieval date
+                lines.append("\n--- CLAIM MAP & VERIFICATION ---")
                 claim_map = bundle.get("claim_map", [])
+                unsupported_claims = bundle.get("unsupported_claims", [])
+                if not unsupported_claims:
+                    unsupported_claims = [c for c in claim_map if str(c.get("status", "")).lower() == "unsupported"]
+
+                total_claims = len(claim_map)
+                supp_count = sum(1 for c in claim_map if str(c.get("status", "")).lower() == "supported")
+                unsupp_count = len(unsupported_claims)
+                op_count = total_claims - supp_count - unsupp_count
+                lines.append(f"Claim Summary: {total_claims} total | {supp_count} supported | {unsupp_count} unsupported | {op_count} opinion/other")
+
+                if unsupported_claims:
+                    lines.append("\n*** WARNING: UNSUPPORTED CLAIMS DETECTED ***")
+                    for uc in unsupported_claims:
+                        cid = uc.get("claim_id", "")
+                        stmt = uc.get("statement", "")
+                        note = uc.get("note", "Fails evidence verification")
+                        lines.append(f"  - [{cid}] {stmt}")
+                        lines.append(f"    Failure Reason: {note}")
+
                 if claim_map:
                     for idx, c in enumerate(claim_map, 1):
                         stmt = c.get("statement", "")
@@ -540,7 +594,7 @@ def approvals_show(
                 else:
                     lines.append("  (No claims in claim map)")
 
-                # 3. Shot plan with each scene's visual query
+                # 4. Shot plan with each scene's visual query
                 lines.append("\n--- SHOT PLAN ---")
                 shots_ref = bundle.get("shots_ref") or ckpt.get("shots_ref")
                 scenes: list[dict[str, Any]] = []
@@ -561,7 +615,7 @@ def approvals_show(
                 else:
                     lines.append("  (No scenes in shot plan)")
 
-                # 4. Editorial script review verdict, reasons, and hash
+                # 5. Editorial script review verdict, reasons, and hash
                 lines.append("\n--- EDITORIAL SCRIPT REVIEW ---")
                 verdict = bundle.get("review_verdict") or "unknown"
                 reasons = bundle.get("review_reasons") or []
@@ -575,6 +629,16 @@ def approvals_show(
                     lines.append("Review Reasons: (None)")
                 if s_hash:
                     lines.append(f"Reviewed Script SHA256: {s_hash}")
+                ev_hash = bundle.get("evidence_sha256")
+                if ev_hash:
+                    lines.append(f"Evidence Package SHA256: {ev_hash}")
+
+                # 6. Estimated cost
+                lines.append("\n--- ESTIMATED COST ---")
+                cost = bundle.get("estimated_cost", {})
+                usd = cost.get("estimated_usd", 0.0) if isinstance(cost, dict) else 0.0
+                curr = cost.get("currency", "USD") if isinstance(cost, dict) else "USD"
+                lines.append(f"Estimated Cost: ${usd:.4f} {curr}")
 
                 lines.append("\n" + "=" * 80)
 

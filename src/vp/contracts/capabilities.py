@@ -40,6 +40,8 @@ class ResearchRequest(BaseRequest):
     capability: Capability = Capability.RESEARCH
     topic: str
     format_policy: dict[str, Any] = Field(default_factory=dict)  # claim-bearing or not
+    queries: tuple[str, ...] = ()
+    is_supplemental: bool = False
 
 
 class SourceRecord(BaseModel):
@@ -95,6 +97,8 @@ class EvidenceReviewRequest(BaseRequest):
     capability: Capability = Capability.EVIDENCE_REVIEW
     claims_ref: ArtifactRef
     sources_ref: ArtifactRef
+    repair_attempt: int = 0
+    allow_repair: bool = False
 
 
 class EvidenceReviewResult(BaseResult):

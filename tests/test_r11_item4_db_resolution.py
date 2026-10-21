@@ -108,25 +108,20 @@ def test_stray_demo_db_does_not_divert_job_commands(tmp_path: Path, monkeypatch:
                 import re
                 found_srcs = re.findall(r"\[(src_[a-f0-9]+)\]", all_text)
                 src_id = found_srcs[0] if found_srcs else "src_1"
+                found_claims = sorted(list(set(re.findall(r"\[(c\d+)\]", all_text))))
+                if not found_claims:
+                    found_claims = ["c1", "c2"]
                 claims_payload = [
                     {
-                        "claim_id": "c1",
-                        "statement": "شمسی توانائی ایک بہترین ذریعہ ہے",
+                        "claim_id": cid,
+                        "statement": "شمسی توانائی ایک اہم اور مفید ذریعہ ہے",
                         "status": "supported",
                         "source_ids": [src_id],
                         "source": "https://example.com/solar",
                         "publication_date": "2026-01-01",
-                        "note": "Verified factual claim",
-                    },
-                    {
-                        "claim_id": "c2",
-                        "statement": "سولر پینلز کی قیمتوں میں کمی آئی ہے",
-                        "status": "supported",
-                        "source_ids": [src_id],
-                        "source": "https://example.com/solar",
-                        "publication_date": "2026-01-01",
-                        "note": "Verified factual claim 2",
-                    },
+                        "note": f"Verified factual claim {cid}",
+                    }
+                    for cid in found_claims
                 ]
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(claims_payload)}}, request=request)
             elif "shot" in all_text or "visual_source" in all_text:
@@ -155,9 +150,7 @@ def test_stray_demo_db_does_not_divert_job_commands(tmp_path: Path, monkeypatch:
                     "reasons": ["Script is factual and accurate"],
                 }
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(review_payload)}}, request=request)
-            elif "research" in all_text or "claim" in all_text:
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": "شمسی توانائی کے اہم حقائق"}}, request=request)
-            else:
+            elif "scriptwriter" in all_text or "target_duration_s" in all_text or "segments" in all_text:
                 # Script writing: return 2 segments summing to 150.0s
                 script_payload = {
                     "segments": [
@@ -174,6 +167,10 @@ def test_stray_demo_db_does_not_divert_job_commands(tmp_path: Path, monkeypatch:
                     ]
                 }
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(script_payload)}}, request=request)
+            elif "research" in all_text or "claim" in all_text:
+                return httpx.Response(200, json={"message": {"role": "assistant", "content": "شمسی توانائی کے اہم حقائق"}}, request=request)
+            else:
+                return httpx.Response(200, json={"message": {"role": "assistant", "content": "{}"}}, request=request)
         return httpx.Response(200, json={}, request=request)
 
     monkeypatch.setattr(httpx.Client, "send", mock_send)
