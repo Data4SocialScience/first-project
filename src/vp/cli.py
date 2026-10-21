@@ -576,6 +576,22 @@ def approvals_show(
                         lines.append(f"  - [{cid}] {stmt}")
                         lines.append(f"    Failure Reason: {note}")
 
+                is_time_sensitive = bool(bundle.get("time_sensitive", False))
+                undated_factual_claims = bundle.get("undated_factual_claims", [])
+                if not undated_factual_claims and is_time_sensitive:
+                    undated_factual_claims = [
+                        c for c in claim_map
+                        if str(c.get("status", "")).lower() != "opinion"
+                        and (not c.get("publication_date") or c.get("publication_date") == "unknown")
+                    ]
+
+                if is_time_sensitive and undated_factual_claims:
+                    lines.append("\n*** WARNING: TIME-SENSITIVE TOPIC HAS CLAIMS WITH NO DATED SOURCE ***")
+                    for uc in undated_factual_claims:
+                        cid = uc.get("claim_id", "")
+                        stmt = uc.get("statement", "")
+                        lines.append(f"  - [{cid}] {stmt} (Publication Date: unknown)")
+
                 if claim_map:
                     for idx, c in enumerate(claim_map, 1):
                         stmt = c.get("statement", "")

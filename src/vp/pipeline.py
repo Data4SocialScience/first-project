@@ -305,7 +305,11 @@ class OfflinePipeline:
         report.language = language
 
         # 2. research (format policy: pass time_sensitive and claim_bearing) ---
-        is_time_sensitive = bool(brief.get("time_sensitive", False))
+        is_time_sensitive = bool(
+            brief.get("time_sensitive", False)
+            or brief.get("is_time_sensitive", False)
+            or (brief.get("format_policy") or {}).get("time_sensitive", False)
+        )
         topic_category = str(brief.get("topic_category", ""))
         is_claim_bearing = is_time_sensitive or bool("news" in topic_category.lower())
         format_policy = {
@@ -633,6 +637,21 @@ class OfflinePipeline:
         ]
         has_unsupported = len(unsupported_claims_list) > 0
 
+        undated_factual_claims_list = [
+            {
+                "claim_id": getattr(c, "claim_id", ""),
+                "statement": getattr(c, "statement", ""),
+                "status": (
+                    c.status.value
+                    if hasattr(getattr(c, "status", None), "value")
+                    else str(getattr(c, "status", ""))
+                ),
+            }
+            for c in claim_map_entries
+            if (getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or "").lower() != "opinion"
+            and (not getattr(c, "publication_date", None) or getattr(c, "publication_date", None) == "unknown")
+        ]
+
         evidence_raw = self.store.get_bytes(evidence_art.artifact_id)
         evidence_sha256 = sha256_hex(evidence_raw) if evidence_raw else getattr(evidence_art, "sha256", evidence_art.artifact_id)
 
@@ -645,6 +664,9 @@ class OfflinePipeline:
             "evidence_sha256": evidence_sha256,
             "repaired_sentences": repaired_sentences,
             "supplemental_sources": supplemental_sources,
+            "time_sensitive": is_time_sensitive,
+            "undated_factual_claims": undated_factual_claims_list,
+            "has_undated_factual_claims": len(undated_factual_claims_list) > 0,
             "review_verdict": getattr(review_res, "verdict", "approve"),
             "review_reasons": list(getattr(review_res, "reasons", ()) or getattr(review_res, "issues", ())),
             "shots_ref": shots_ref.model_dump(mode="json"),

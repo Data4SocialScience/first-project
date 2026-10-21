@@ -1410,7 +1410,7 @@ class OllamaCloudEvidenceReview:
 
             title = s.get("title") or "Untitled"
             url = s.get("url") or "No URL"
-            pub_date = s.get("publication_date") or s.get("retrieved_at", "")[:10] or "Unknown"
+            pub_date = s.get("publication_date") or "unknown"
 
             # Load full source text or article excerpt (§A3)
             source_content = ""
