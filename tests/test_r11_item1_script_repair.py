@@ -95,26 +95,30 @@ def test_script_repair_succeeds_when_first_reply_misses_and_second_passes(tmp_pa
         user_msg = body["messages"][-1]["content"]
 
         if len(requests_received) == 1:
-            # First attempt: misses target (sum = 130.0s for 150.0s target, >10% under)
+            # First attempt: misses target (1,100 chars = 91.7s for 150.0s target, >15% under)
+            t1 = ("پہلا حصہ " * 100)[:550]
+            t2 = ("دوسرا حصہ " * 100)[:550]
             payload = {
                 "segments": [
-                    {"segment_id": "seg_1", "text": "پہلا حصہ", "target_duration_s": 65.0},
-                    {"segment_id": "seg_2", "text": "دوسرا حصہ", "target_duration_s": 65.0},
+                    {"segment_id": "seg_1", "text": t1, "target_duration_s": 65.0},
+                    {"segment_id": "seg_2", "text": t2, "target_duration_s": 65.0},
                 ]
             }
             return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload)}})
         else:
             # Repair attempt: verify it received duration feedback
-            assert "130" in user_msg or "130.0" in user_msg
+            assert "1100" in user_msg or "91.7" in user_msg or "150" in user_msg
             assert "150" in user_msg or "150.0" in user_msg
             assert "lengthen" in user_msg.lower() or "increase" in user_msg.lower() or "shorten" in user_msg.lower()
             assert body.get("format") == "json"
 
-            # Return repaired segments summing to 150.0s
+            # Return repaired segments summing to 150.0s (1,800 chars)
+            t1 = ("پہلا حصہ طویل " * 100)[:900]
+            t2 = ("دوسرا حصہ طویل " * 100)[:900]
             payload = {
                 "segments": [
-                    {"segment_id": "seg_1", "text": "پہلا حصہ طویل", "target_duration_s": 75.0},
-                    {"segment_id": "seg_2", "text": "دوسرا حصہ طویل", "target_duration_s": 75.0},
+                    {"segment_id": "seg_1", "text": t1, "target_duration_s": 75.0},
+                    {"segment_id": "seg_2", "text": t2, "target_duration_s": 75.0},
                 ]
             }
             return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload)}})

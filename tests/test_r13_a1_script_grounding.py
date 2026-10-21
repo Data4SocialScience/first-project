@@ -91,17 +91,18 @@ def test_script_stage_receives_bounded_article_excerpts_in_prompt(tmp_path: Path
     def handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content.decode("utf-8"))
         requests_received.append(body)
+        text_1800 = ("عالمی مارکیٹ میں تیل کی قیمتوں میں غیر معمولی اضافہ ریکارڈ کیا گیا ہے۔ " * 30)[:1800]
         reply = {
             "segments": [
                 {
                     "segment_id": "seg_1",
-                    "text": "عالمی مارکیٹ میں تیل کی قیمتوں میں غیر معمولی اضافہ ریکارڈ کیا گیا ہے۔",
+                    "text": text_1800,
                     "target_duration_s": 150.0,
                     "source_ids": ["src_oil_1"],
                     "is_opinion": False,
                     "sentences": [
                         {
-                            "sentence": "عالمی مارکیٹ میں تیل کی قیمتوں میں غیر معمولی اضافہ ریکارڈ کیا گیا ہے۔",
+                            "sentence": text_1800,
                             "source_ids": ["src_oil_1"],
                             "is_opinion": False,
                         }
@@ -181,11 +182,13 @@ def test_citations_stripped_from_narration_text_and_stored_in_metadata(tmp_path:
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
 
     def handler(request: httpx.Request) -> httpx.Response:
+        base_text = "خام تیل کی قیمتیں اسی ڈالر سے تجاوز کر گئیں [src_oil_1]۔ ماہرین کا کہنا ہے یہ رجحان جاری رہے گا (src_oil_2)۔ "
+        full_text = (base_text + ("مزید معلومات اور تفصیلات کے مطابق مارکیٹ مستحکم ہو رہی ہے۔ " * 40))[:1800]
         reply = {
             "segments": [
                 {
                     "segment_id": "seg_1",
-                    "text": "خام تیل کی قیمتیں اسی ڈالر سے تجاوز کر گئیں [src_oil_1]۔ ماہرین کا کہنا ہے یہ رجحان جاری رہے گا (src_oil_2)۔",
+                    "text": full_text,
                     "target_duration_s": 150.0,
                     "source_ids": ["src_oil_1"],
                     "is_opinion": False,

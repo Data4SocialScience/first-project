@@ -838,26 +838,62 @@ class OllamaCloudScript(OllamaCloudBase):
                 {"provider": "ollama_cloud", "model": model, "raw_snippet": text[:200]},
             )
 
-        # Validate that the segment durations sum to target_duration_s within ±10%
-        allowed_margin = 0.10 * target_s
-        has_missing = any(s.target_duration_s is None for s in segments)
-        total_duration = sum(s.target_duration_s for s in segments if s.target_duration_s is not None)
-        diff = abs(total_duration - target_s)
+        # Estimate spoken duration from Urdu narration text (§B1)
+        # The model's declared durations become information only.
+        rate = getattr(request, "urdu_chars_per_second", None)
+        tol_pct = getattr(request, "spoken_duration_tolerance_pct", None)
+        if hasattr(request, "params") and isinstance(request.params, dict):
+            if rate is None:
+                rate = request.params.get("urdu_chars_per_second")
+            if tol_pct is None:
+                tol_pct = request.params.get("spoken_duration_tolerance_pct")
+        if rate is None or tol_pct is None:
+            try:
+                from vp.profiles.targets import load_targets_document
+                cfg_path = Path(__file__).resolve().parents[3] / "config" / "targets.yaml"
+                if cfg_path.exists():
+                    tdoc = load_targets_document(cfg_path)
+                    if rate is None:
+                        rate = float(tdoc.defaults.get("urdu_chars_per_second", 12.0))
+                    if tol_pct is None:
+                        tol_pct = float(tdoc.defaults.get("spoken_duration_tolerance_pct", 0.15))
+            except Exception:
+                pass
+        if rate is None or float(rate) <= 0:
+            rate = 12.0
+        else:
+            rate = float(rate)
+        if tol_pct is None or float(tol_pct) <= 0:
+            tol_pct = 0.15
+        else:
+            tol_pct = float(tol_pct)
 
-        if has_missing or diff > allowed_margin:
-            # Send ONE repair request stating actual sum and target, asking model to lengthen or shorten text
+        char_count = sum(len(s.text) for s in segments)
+        est_duration = round(char_count / rate, 1) if rate > 0 else 0.0
+        allowed_margin_s = tol_pct * target_s
+        min_allowed_s = target_s * (1.0 - tol_pct)
+        max_allowed_s = target_s * (1.0 + tol_pct)
+        min_chars = int(round(min_allowed_s * rate))
+        max_chars = int(round(max_allowed_s * rate))
+        needed_chars = int(round(target_s * rate))
+
+        if est_duration < min_allowed_s or est_duration > max_allowed_s:
+            # Send ONE repair request stating current length and length needed (§B1)
             first_text = text
             first_call = call
-            first_duration = total_duration
-            action = "lengthen" if total_duration < target_s else "shorten"
+            first_duration = est_duration
+            first_chars = char_count
+            action = "lengthen" if est_duration < target_s else "shorten"
 
             repair_user = (
-                f"{user}\n\nDURATION REPAIR REQUIRED:\n"
-                f"The previous script segments summed to {total_duration:.1f} seconds, which misses the target of {target_s:.1f} seconds "
-                f"(allowed range: {target_s - allowed_margin:.1f}s - {target_s + allowed_margin:.1f}s).\n"
-                f"Please {action} the script text and adjust each segment's 'target_duration_s' so that the total duration across all segments sums to {target_s:.1f} seconds.\n"
+                f"{user}\n\nSCRIPT LENGTH REPAIR REQUIRED (§B1):\n"
+                f"The previous script has {first_chars} characters, which gives an estimated spoken duration of {first_duration:.1f} seconds "
+                f"at {rate:.1f} characters/second. This misses the target duration of {target_s:.1f} seconds "
+                f"(allowed range: {min_allowed_s:.1f}s - {max_allowed_s:.1f}s, or approximately {min_chars} - {max_chars} characters).\n"
+                f"Please {action} the script text so that it contains approximately {needed_chars} characters "
+                f"({target_s:.1f} seconds of natural spoken narration in {lang}).\n"
                 f"You must output valid strict JSON matching format:\n"
-                f'{{"segments": [{{"segment_id": "seg_1", "text": "...", "target_duration_s": <seconds>}}]}}'
+                f'{{"segments": [{{"segment_id": "seg_1", "text": "...", "target_duration_s": <seconds>, "source_ids": ["src_..."], "is_opinion": false}}]}}'
             )
             text2, call2 = _call_ollama_chat(
                 client,
@@ -866,15 +902,14 @@ class OllamaCloudScript(OllamaCloudBase):
                 system,
                 repair_user,
                 model,
-                idempotency_key=f"ollama_script_dur_repair:{sha256_hex(repair_user.encode('utf-8'))[:24]}",
+                idempotency_key=f"ollama_script_len_repair:{sha256_hex(repair_user.encode('utf-8'))[:24]}",
                 format="json",
             )
             segments2 = _try_parse(text2)
-            has_missing2 = any(s.target_duration_s is None for s in segments2) if segments2 else True
-            total_duration2 = sum(s.target_duration_s for s in segments2 if s.target_duration_s is not None) if segments2 else 0.0
-            diff2 = abs(total_duration2 - target_s) if segments2 else float("inf")
+            char_count2 = sum(len(s.text) for s in segments2) if segments2 else 0
+            est_duration2 = round(char_count2 / rate, 1) if (segments2 and rate > 0) else 0.0
 
-            if segments2 and not has_missing2 and diff2 <= allowed_margin:
+            if segments2 and (min_allowed_s <= est_duration2 <= max_allowed_s):
                 # Successfully repaired
                 segments = segments2
                 text = text2
@@ -898,19 +933,24 @@ class OllamaCloudScript(OllamaCloudBase):
                 art1_id = getattr(art1, "artifact_id", None) or (art1["artifact_id"] if isinstance(art1, dict) else str(art1))
                 art2_id = getattr(art2, "artifact_id", None) or (art2["artifact_id"] if isinstance(art2, dict) else str(art2))
 
-                actual2_str = f"{total_duration2:.1f}s" if segments2 else "invalid JSON"
+                actual2_str = f"{est_duration2:.1f}s ({char_count2} characters)" if segments2 else "invalid JSON"
                 raise PipelineFailure(
                     FailureType.INTEGRITY_FAILED,
-                    f"Script segment durations sum to {actual2_str} after repair attempt (initial: {first_duration:.1f}s), "
-                    f"missing target {target_s:.1f}s by more than 10% (allowed range: {target_s - allowed_margin:.1f}s - {target_s + allowed_margin:.1f}s). "
+                    f"Script spoken duration is {actual2_str} after repair attempt (initial: {first_duration:.1f}s, {first_chars} characters), "
+                    f"missing target {target_s:.1f}s by more than {int(tol_pct * 100)}% "
+                    f"(allowed range: {min_allowed_s:.1f}s - {max_allowed_s:.1f}s, {min_chars} - {max_chars} characters). "
                     f"Raw replies saved as artifacts: attempt 1 = {art1_id}, attempt 2 = {art2_id}.",
                     {
                         "provider": "ollama_cloud",
                         "model": model,
                         "target_duration_s": target_s,
-                        "actual_duration_s": total_duration2 if segments2 else None,
+                        "actual_duration_s": est_duration2 if segments2 else None,
+                        "actual_chars": char_count2 if segments2 else 0,
                         "initial_duration_s": first_duration,
-                        "allowed_margin_s": allowed_margin,
+                        "initial_chars": first_chars,
+                        "urdu_chars_per_second": rate,
+                        "spoken_duration_tolerance_pct": tol_pct,
+                        "allowed_range_s": [min_allowed_s, max_allowed_s],
                         "attempt1_artifact_id": art1_id,
                         "attempt2_artifact_id": art2_id,
                     },

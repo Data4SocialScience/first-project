@@ -1,0 +1,324 @@
+"""Tests for Task 13 Item B1: Check script length from narration text before paid step.
+
+Requirements:
+- Estimate spoken duration from the narration text, using configured Urdu characters-per-second rate.
+- Spoken duration must be within ±15% of the target; tolerance in configuration.
+- If outside tolerance, run ONE repair turn stating the current length and length needed,
+  then fail with a typed error (INTEGRITY_FAILED).
+- The model's declared durations become information only.
+- Test: The real 1,151-character script is rejected for a 150-second target.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from vp.contracts.base import ArtifactRef
+from vp.contracts.capabilities import ScriptWritingRequest
+from vp.failures import FailureType, PipelineFailure
+from vp.profiles.targets import ResolvedTargets, load_targets_document, resolve_targets
+from vp.providers.ollama import OllamaCloudScript
+
+
+# Exact 1,151-character Urdu script from the real run job_ee8175271776
+RAW_1151_URDU_TEXT = (
+    "مشرق وسطی میں بڑھتی ہوئی کشیدگی اور تنازعات کی وجہ سے بین الاقوامی منڈی میں خام تیل کی قیمتوں میں زبردست اضافہ ریکارڈ کیا گیا ہے۔ "
+    "توانائی کے ماہرین کا کہنا ہے کہ آبنائے ہرمز کے راستے تیل بردار جہازوں کی نقل و حمل شدید خطرات کا شکار ہو چکی ہے، جس سے ترسیل میں رکاوٹیں پیدا ہو رہی ہیں۔ "
+    "برینٹ خام تیل کی قیمت پچاسی ڈالر فی بیرل سے اوپر چلی گئی ہے جبکہ ڈبلیو ٹی آئی خام تیل کی قیمتوں میں بھی چار فیصد تک کا نمایاں اضافہ دیکھنے میں آیا ہے۔ "
+    "اوپیک پلس کے رکن ممالک نے پیداوار میں اضافے کے حوالے سے فی الحال کسی ہنگامی اجلاس کا اعلان نہیں کیا جس سے مارکیٹ میں بے یقینی کی فضا قائم ہے۔ "
+    "اس صورتحال نے عالمی معیشت، بالخصوص ترقی پذیر ممالک کی کرنسیوں اور درآمدی اخراجات پر برا اثر ڈالا ہے اور افراط زر میں مزید اضافے کا خدشہ پیدا ہو گیا ہے۔ "
+    "ایشیا اور یورپ کی بڑی ریفائنریز نے تیل کے متبادل ذرائع اور ذخائر کی تلاش شروع کر دی ہے تا کہ ممکنہ بحران سے نمٹا جا سکے۔ "
+    "مالیاتی تجزیہ کاروں کا کہنا ہے کہ اگر کشیدگی جلد ختم نہ ہوئی تو تیل کی قیمتیں سو ڈالر فی بیرل کا ہندسہ عبور کر سکتی ہیں جس کے منفی اثرات سامنے آئیں گے۔ "
+    "عالمی توانائی مارکیٹ کے لیے آنے والے چند ہفتے انتہائی نازک اور اہم ہوں گے جن پر دنیا کی نظریں لگی ہوئی ہیں اور سرمایہ کار محتاط ہیں۔ اضافی الفاظ برائے معائنہ"
+)[:1151]
+
+# Valid 1,800-character script (~150 seconds at 12 chars/s)
+VALID_1800_URDU_TEXT = (RAW_1151_URDU_TEXT * 2)[:1800]
+
+
+def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport, monkeypatch: pytest.MonkeyPatch | None = None):
+    appr_dir = tmp_path / "approvals"
+    appr_dir.mkdir(parents=True, exist_ok=True)
+    if monkeypatch:
+        monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
+    (appr_dir / f"{run_id}.json").write_text(
+        json.dumps({
+            "provider": "ollama_cloud",
+            "max_budget_minor": 1000,
+            "currency": "USD",
+            "purpose": "Test script length verification",
+            "approved_by": "owner",
+        }),
+        encoding="utf-8",
+    )
+
+    class FakeStageCtx:
+        def __init__(self):
+            self.run_id = run_id
+            self.job_id = "job_test_script_b1"
+            self.tenant_id = "tenant_default"
+
+    class FakeCtx:
+        def __init__(self):
+            self.extra = {"http_transport": transport, "run_id": run_id}
+            self.job_id = "job_test_script_b1"
+            self.tenant_id = "tenant_default"
+            self.stage_ctx = FakeStageCtx()
+            self.artifacts: dict[str, bytes] = {}
+
+        def read_bytes(self, aid: str) -> bytes:
+            return self.artifacts.get(aid, b"{}")
+
+        def write_artifact(self, data: bytes, media_type=None, parent_ids=(), adapter_id=None, adapter_version=None, exact_params=None):
+            aid = f"art_{len(self.artifacts)+1}"
+            self.artifacts[aid] = data
+            return ArtifactRef(
+                artifact_id=aid,
+                tenant_id=self.tenant_id,
+                object_key=f"tenant_default/{aid}.json",
+                sha256="fake_sha",
+                media_type=media_type or "application/json",
+                schema_version="1",
+                size_bytes=len(data),
+                synthetic=True,
+            )
+
+    return FakeCtx()
+
+
+def test_spoken_duration_tolerance_in_targets_configuration() -> None:
+    """Target configuration defines spoken_duration_tolerance_pct defaults to 0.15 (±15%)."""
+    cfg_path = Path(__file__).resolve().parents[1] / "config" / "targets.yaml"
+    doc = load_targets_document(cfg_path)
+    assert doc.defaults.get("spoken_duration_tolerance_pct") == 0.15
+    assert doc.defaults.get("urdu_chars_per_second") == 12.0
+
+    resolved = resolve_targets(doc, fmt="long_form")
+    assert resolved.spoken_duration_tolerance_pct == 0.15
+    assert resolved.urdu_chars_per_second == 12.0
+
+
+def test_real_1151_character_script_rejected_for_150s_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real 1,151-character script is rejected for a 150-second target after 1 repair turn."""
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
+
+    assert len(RAW_1151_URDU_TEXT) == 1151
+
+    requests_received: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        requests_received.append(body)
+        user_msg = body["messages"][-1]["content"]
+
+        if len(requests_received) == 1:
+            # First reply: returns 1,151-character script but declares 150.0s duration (like real run)
+            payload = {
+                "segments": [
+                    {
+                        "segment_id": "seg_1",
+                        "text": RAW_1151_URDU_TEXT[:600],
+                        "target_duration_s": 75.0,  # Model claims 75s
+                        "source_ids": ["src_1"],
+                        "is_opinion": False,
+                    },
+                    {
+                        "segment_id": "seg_2",
+                        "text": RAW_1151_URDU_TEXT[600:],
+                        "target_duration_s": 75.0,  # Model claims 75s (total declared 150s)
+                        "source_ids": ["src_1"],
+                        "is_opinion": False,
+                    },
+                ]
+            }
+            return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}})
+        else:
+            # Second reply (after repair turn): verify feedback was provided
+            assert "1151" in user_msg or "95.9" in user_msg or "96" in user_msg
+            assert "150" in user_msg
+            assert "lengthen" in user_msg.lower() or "longer" in user_msg.lower() or "increase" in user_msg.lower()
+
+            # Model still returns 1,151 characters on repair attempt (fails repair)
+            payload = {
+                "segments": [
+                    {
+                        "segment_id": "seg_1",
+                        "text": RAW_1151_URDU_TEXT,
+                        "target_duration_s": 150.0,
+                        "source_ids": ["src_1"],
+                        "is_opinion": False,
+                    }
+                ]
+            }
+            return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}})
+
+    ctx = _make_ctx(tmp_path, "run_b1_reject_1151", httpx.MockTransport(handler), monkeypatch=monkeypatch)
+    brief_art = ctx.write_artifact(
+        json.dumps({"topic": "Oil Market 2026", "language": "ur", "target_duration_s": 150.0}).encode("utf-8"),
+        media_type="application/json",
+    )
+    research_art = ctx.write_artifact(
+        json.dumps({
+            "sources": [
+                {
+                    "identifier": "src_1",
+                    "title": "Middle East Oil",
+                    "url": "https://example.com/oil",
+                    "content": RAW_1151_URDU_TEXT,
+                }
+            ]
+        }).encode("utf-8"),
+        media_type="application/json",
+    )
+
+    adapter = OllamaCloudScript(ctx)
+    req = ScriptWritingRequest(
+        tenant_id="tenant_test",
+        job_id="job_test",
+        brief_ref=brief_art,
+        research_ref=research_art,
+    )
+
+    with pytest.raises(PipelineFailure) as exc_info:
+        adapter.execute(req)
+
+    # Must fail with typed error
+    assert exc_info.value.failure_type == FailureType.INTEGRITY_FAILED
+    assert len(requests_received) == 2
+    err_msg = str(exc_info.value)
+    details = exc_info.value.detail or {}
+
+    # Must save both raw replies as artifacts and reference them
+    art1_id = details.get("attempt1_artifact_id")
+    art2_id = details.get("attempt2_artifact_id")
+    assert art1_id is not None and art1_id in err_msg
+    assert art2_id is not None and art2_id in err_msg
+    assert "1151" in err_msg or "95.9" in err_msg or "96" in err_msg
+
+
+def test_short_script_succeeds_when_repaired_to_valid_character_length(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A first reply that is too short succeeds when the second reply lengthens narration text to ~1,800 chars."""
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
+
+    requests_received: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        requests_received.append(body)
+
+        if len(requests_received) == 1:
+            # Attempt 1: 1,151 chars (too short for 150s at 12 chars/s)
+            payload = {
+                "segments": [
+                    {"segment_id": "seg_1", "text": RAW_1151_URDU_TEXT, "target_duration_s": 150.0, "source_ids": ["src_1"], "is_opinion": False}
+                ]
+            }
+            return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}})
+        else:
+            # Attempt 2: 1,800 chars (150s at 12 chars/s, within ±15% of 150s)
+            payload = {
+                "segments": [
+                    {"segment_id": "seg_1", "text": VALID_1800_URDU_TEXT[:900], "target_duration_s": 75.0, "source_ids": ["src_1"], "is_opinion": False},
+                    {"segment_id": "seg_2", "text": VALID_1800_URDU_TEXT[900:], "target_duration_s": 75.0, "source_ids": ["src_1"], "is_opinion": False},
+                ]
+            }
+            return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}})
+
+    ctx = _make_ctx(tmp_path, "run_b1_repair_pass", httpx.MockTransport(handler), monkeypatch=monkeypatch)
+    brief_art = ctx.write_artifact(
+        json.dumps({"topic": "Oil Market 2026", "language": "ur", "target_duration_s": 150.0}).encode("utf-8"),
+        media_type="application/json",
+    )
+    research_art = ctx.write_artifact(
+        json.dumps({
+            "sources": [
+                {
+                    "identifier": "src_1",
+                    "title": "Middle East Oil",
+                    "url": "https://example.com/oil",
+                    "content": VALID_1800_URDU_TEXT,
+                }
+            ]
+        }).encode("utf-8"),
+        media_type="application/json",
+    )
+
+    adapter = OllamaCloudScript(ctx)
+    req = ScriptWritingRequest(
+        tenant_id="tenant_test",
+        job_id="job_test",
+        brief_ref=brief_art,
+        research_ref=research_art,
+    )
+
+    res = adapter.execute(req)
+    assert len(requests_received) == 2
+    segs = res["segments"]
+    total_chars = sum(len(s.text) for s in segs)
+    assert total_chars == 1800
+
+
+def test_declared_duration_is_information_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The model's declared durations become information only; text length within ±15% passes without repair."""
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
+
+    requests_received: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        requests_received.append(body)
+
+        # 1,800 characters (150s of spoken text), but declared duration is missing or wildly different (e.g. 50s)
+        payload = {
+            "segments": [
+                {
+                    "segment_id": "seg_1",
+                    "text": VALID_1800_URDU_TEXT,
+                    "target_duration_s": 50.0,  # Model declared only 50s; under old logic this would fail
+                    "source_ids": ["src_1"],
+                    "is_opinion": False,
+                }
+            ]
+        }
+        return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}})
+
+    ctx = _make_ctx(tmp_path, "run_b1_info_only", httpx.MockTransport(handler), monkeypatch=monkeypatch)
+    brief_art = ctx.write_artifact(
+        json.dumps({"topic": "Oil Market 2026", "language": "ur", "target_duration_s": 150.0}).encode("utf-8"),
+        media_type="application/json",
+    )
+    research_art = ctx.write_artifact(
+        json.dumps({
+            "sources": [
+                {
+                    "identifier": "src_1",
+                    "title": "Middle East Oil",
+                    "url": "https://example.com/oil",
+                    "content": VALID_1800_URDU_TEXT,
+                }
+            ]
+        }).encode("utf-8"),
+        media_type="application/json",
+    )
+
+    adapter = OllamaCloudScript(ctx)
+    req = ScriptWritingRequest(
+        tenant_id="tenant_test",
+        job_id="job_test",
+        brief_ref=brief_art,
+        research_ref=research_art,
+    )
+
+    res = adapter.execute(req)
+    # Must pass on the FIRST attempt with NO repair turn triggered
+    assert len(requests_received) == 1
+    segs = res["segments"]
+    assert segs[0].target_duration_s == 50.0  # preserved as information

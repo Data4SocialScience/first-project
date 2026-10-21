@@ -515,9 +515,9 @@ def approvals_show(
                     lines.append(f"Total Urdu Characters:     {urdu_chars}")
                 if est_duration is not None:
                     rate_str = f" (@ {rate:.1f} chars/s)" if rate else ""
-                    lines.append(f"Estimated Spoken Duration: {est_duration:.1f}s{rate_str} [Informational]")
+                    lines.append(f"Estimated Spoken Duration: {est_duration:.1f}s{rate_str}")
                 if declared_dur is not None:
-                    lines.append(f"Declared Script Duration:  {declared_dur:.1f}s")
+                    lines.append(f"Declared Script Duration:  {declared_dur:.1f}s [Informational]")
                 rep_sentences = bundle.get("repaired_sentences", [])
                 if rep_sentences:
                     lines.append("\n--- REPAIRED / REMOVED SENTENCES ---")

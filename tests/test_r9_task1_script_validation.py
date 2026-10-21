@@ -195,7 +195,11 @@ def test_150s_and_480s_briefs_produce_valid_duration_budgets(tmp_path: Path, mon
             num_segs = 5 if target_dur == 150 else 16
             seg_len = round(target_dur / num_segs, 2)
             segs = [
-                {"segment_id": f"seg_{i+1}", "text": f"اردو اسکرپٹ حصہ {i+1}", "target_duration_s": seg_len}
+                {
+                    "segment_id": f"seg_{i+1}",
+                    "text": (f"اردو اسکرپٹ حصہ {i+1} " * 100)[: int(round(seg_len * 12))],
+                    "target_duration_s": seg_len,
+                }
                 for i in range(num_segs)
             ]
             # Fix rounding so sum matches target_dur
@@ -253,8 +257,8 @@ def test_retry_recovers_if_second_attempt_is_valid_json(tmp_path: Path, monkeypa
         # Second attempt returns valid JSON
         valid_script = {
             "segments": [
-                {"segment_id": "seg_1", "text": "پہلا حصہ", "target_duration_s": 75.0},
-                {"segment_id": "seg_2", "text": "دوسرا حصہ", "target_duration_s": 75.0},
+                {"segment_id": "seg_1", "text": ("پہلا حصہ " * 100)[:900], "target_duration_s": 75.0},
+                {"segment_id": "seg_2", "text": ("دوسرا حصہ " * 100)[:900], "target_duration_s": 75.0},
             ]
         }
         return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(valid_script)}})
