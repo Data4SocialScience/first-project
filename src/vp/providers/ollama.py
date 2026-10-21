@@ -1325,6 +1325,33 @@ class OllamaCloudMetadata(OllamaCloudBase):
         )
 
 
+def compute_evidence_request_key(
+    claims: list[dict[str, Any]],
+    sources: list[dict[str, Any]],
+    repair_attempt: int = 0,
+    schema_version: str = "1.0",
+) -> tuple[str, str]:
+    """Computes (evidence_key, idempotency_key) reflecting all inputs (A6):
+    - the claim text
+    - the source IDs and source-content hashes
+    - the repair attempt number
+    - a prompt or schema version
+    """
+    src_keys: list[str] = []
+    for idx, s in enumerate(sources, start=1):
+        ident = s.get("identifier") or s.get("source_id") or s.get("id") or f"src_{idx}"
+        c_sha = s.get("content_sha256") or ""
+        content = s.get("content") or s.get("excerpt") or s.get("text") or s.get("snippet") or ""
+        if content:
+            c_sha = sha256_hex(content.encode("utf-8"))
+        src_keys.append(f"{ident}:{c_sha}")
+    src_keys_str = ";".join(sorted(src_keys))
+    claims_str = ";".join(str(c.get("statement") or c.get("text") or c.get("claim_id") or "") for c in claims)
+    ev_key_str = f"{claims_str}|{src_keys_str}|attempt={repair_attempt}|v={schema_version}"
+    idempotency_key = f"ollama_ev:{sha256_hex(ev_key_str.encode('utf-8'))[:24]}"
+    return ev_key_str, idempotency_key
+
+
 class OllamaCloudEvidenceReview:
     adapter_id = "ollama_cloud_evidence_review"
     version = "1.0.0"
@@ -1426,6 +1453,9 @@ class OllamaCloudEvidenceReview:
                 source_content = s.get("content") or s.get("excerpt") or s.get("text") or s.get("snippet") or ""
 
             if source_content:
+                s["content_sha256"] = sha256_hex(source_content.encode("utf-8"))
+
+            if source_content:
                 sources_summary.append(
                     f"- [{ident}] '{title}'\n"
                     f"  URL: {url}\n"
@@ -1464,11 +1494,12 @@ class OllamaCloudEvidenceReview:
 
         repair_attempt = getattr(request, "repair_attempt", 0)
         schema_version = "1.0"
-        src_keys = [f"{s.get('identifier', '')}:{s.get('content_sha256', '')}" for s in raw_sources]
-        src_keys_str = ";".join(sorted(src_keys))
-        claims_str = ";".join(str(c.get("statement", "")) for c in claims_to_check)
-        ev_key_str = f"{claims_str}|{src_keys_str}|attempt={repair_attempt}|v={schema_version}"
-        idempotency_key = f"ollama_ev:{sha256_hex(ev_key_str.encode('utf-8'))[:24]}"
+        ev_key_str, idempotency_key = compute_evidence_request_key(
+            claims_to_check,
+            raw_sources,
+            repair_attempt=repair_attempt,
+            schema_version=schema_version,
+        )
 
         text, call = _call_ollama_chat(
             client,
@@ -1622,7 +1653,7 @@ class OllamaCloudEvidenceReview:
                 "model_id": model,
                 "provider_request_id": call.provider_request_id,
                 "evidence_key": ev_key_str,
-                "source_hashes": src_keys_str,
+                "idempotency_key": idempotency_key,
                 "repair_attempt": repair_attempt,
                 "schema_version": schema_version,
             },
@@ -1654,9 +1685,15 @@ class OllamaCloudEvidenceReview:
             extra={
                 "claim_map": tuple(claim_map_entries),
                 "unresolved_risks": tuple(unresolved_risks),
+                "evidence_key": ev_key_str,
+                "idempotency_key": idempotency_key,
+                "repair_attempt": repair_attempt,
+                "schema_version": schema_version,
                 "extra": {
                     "claim_map": tuple(claim_map_entries),
                     "unresolved_risks": tuple(unresolved_risks),
+                    "evidence_key": ev_key_str,
+                    "idempotency_key": idempotency_key,
                 },
                 "provider_request_id": call.provider_request_id,
                 "cost": CostUsage(
