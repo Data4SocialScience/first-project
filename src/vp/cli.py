@@ -525,6 +525,12 @@ def approvals_show(
                         lines.append(f"  Before: {r.get('before')}")
                         lines.append(f"  After:  {r.get('after')}")
 
+                flagged_latin = bundle.get("flagged_latin_words", [])
+                if flagged_latin:
+                    lines.append("\n*** FLAGGED LATIN SCRIPT WORDS IN URDU NARRATION ***")
+                    for w in flagged_latin:
+                        lines.append(f"  - {w}")
+
                 # 2. Research & Sources
                 lines.append("\n--- RESEARCH & SOURCES ---")
                 sources = bundle.get("sources", [])

@@ -10,6 +10,7 @@ their anchors. No network, no paid calls, no owner media required.
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -600,6 +601,22 @@ class OfflinePipeline:
         rate = getattr(targets, "urdu_chars_per_second", 12.0)
         estimated_spoken_duration_s = round(urdu_char_count / rate, 1) if rate > 0 else 0.0
 
+        # Check for Latin words in Urdu narration (§B3)
+        allowlist_set = set(getattr(targets, "latin_script_allowlist", ()))
+        allowlist_norm = {w.lower() for w in allowlist_set} | {w.upper() for w in allowlist_set}
+        flagged_latin_words: list[str] = []
+        if language == "ur":
+            script_flagged = script_data.get("flagged_latin_words")
+            if script_flagged is not None and isinstance(script_flagged, list):
+                flagged_latin_words = list(script_flagged)
+            else:
+                for s in script_segments:
+                    txt = s.get("text", "") if isinstance(s, dict) else ""
+                    for w in re.findall(r"\b[A-Za-z]+(?:\.[A-Za-z]+)*\b", txt):
+                        if w not in allowlist_set and w.lower() not in allowlist_norm and w.upper() not in allowlist_norm:
+                            if w not in flagged_latin_words:
+                                flagged_latin_words.append(w)
+
         claim_map_entries = getattr(evidence_res, "claim_map", ())
         research_raw = self.store.get_bytes(research_art.artifact_id)
         research_data = json.loads(research_raw.decode("utf-8")) if research_raw else {}
@@ -668,6 +685,8 @@ class OfflinePipeline:
             "time_sensitive": is_time_sensitive,
             "undated_factual_claims": undated_factual_claims_list,
             "has_undated_factual_claims": len(undated_factual_claims_list) > 0,
+            "flagged_latin_words": flagged_latin_words,
+            "has_flagged_latin_words": len(flagged_latin_words) > 0,
             "review_verdict": getattr(review_res, "verdict", "approve"),
             "review_reasons": list(getattr(review_res, "reasons", ()) or getattr(review_res, "issues", ())),
             "shots_ref": shots_ref.model_dump(mode="json"),

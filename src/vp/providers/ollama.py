@@ -956,6 +956,68 @@ class OllamaCloudScript(OllamaCloudBase):
                     },
                 )
 
+        # Latin script words detection and allowlist (§B3)
+        allowlist = getattr(request, "latin_script_allowlist", None) or getattr(request, "allowlist", None)
+        if hasattr(request, "params") and isinstance(request.params, dict):
+            if allowlist is None:
+                allowlist = request.params.get("latin_script_allowlist") or request.params.get("allowlist")
+        if allowlist is None:
+            try:
+                from vp.profiles.targets import load_targets_document
+                cfg_path = Path(__file__).resolve().parents[3] / "config" / "targets.yaml"
+                if cfg_path.exists():
+                    tdoc = load_targets_document(cfg_path)
+                    allowlist = tdoc.defaults.get("latin_script_allowlist")
+            except Exception:
+                pass
+        if allowlist is None:
+            allowlist = ("OPEC", "WTI", "IMF", "UN", "NATO", "AI", "US", "USD", "GDP")
+        allowlist_set = {str(w).strip() for w in allowlist}
+        allowlist_norm = {w.lower() for w in allowlist_set} | {w.upper() for w in allowlist_set}
+
+        def _get_flagged_latin(segs: list[ScriptSegment]) -> list[str]:
+            flagged: list[str] = []
+            for s in segs:
+                words = re.findall(r"\b[A-Za-z]+(?:\.[A-Za-z]+)*\b", s.text)
+                for w in words:
+                    if w not in allowlist_set and w.lower() not in allowlist_norm and w.upper() not in allowlist_norm:
+                        if w not in flagged:
+                            flagged.append(w)
+            return flagged
+
+        flagged_latin = _get_flagged_latin(segments) if lang == "ur" else []
+
+        if flagged_latin and lang == "ur":
+            # Flagged words get ONE repair turn asking for Urdu wording (§B3)
+            latin_words_str = ", ".join(f"'{w}'" for w in flagged_latin)
+            repair_user = (
+                f"{user}\n\nLATIN SCRIPT WORDS DETECTED IN URDU NARRATION (§B3):\n"
+                f"The narration contains the following Latin-script word(s) not in the allowlist: {latin_words_str}.\n"
+                f"In Urdu narration, foreign terms and names must be written in Urdu script "
+                f"(using Urdu transliteration or Urdu translation), except for allowed terms.\n"
+                f"Please rewrite the script segments so that these words are expressed in proper Urdu wording.\n"
+                f"You must output valid strict JSON matching format:\n"
+                f'{{"segments": [{{"segment_id": "seg_1", "text": "...", "target_duration_s": <seconds>, "source_ids": ["src_..."], "is_opinion": false}}]}}'
+            )
+            text_lat, call_lat = _call_ollama_chat(
+                client,
+                base_url,
+                key,
+                system,
+                repair_user,
+                model,
+                idempotency_key=f"ollama_script_latin_repair:{sha256_hex(repair_user.encode('utf-8'))[:24]}",
+                format="json",
+            )
+            segments_lat = _try_parse(text_lat)
+            if segments_lat:
+                segments = segments_lat
+                text = text_lat
+                call = call_lat
+
+            # Anything still flagged after the repair turn is recorded
+            flagged_latin = _get_flagged_latin(segments)
+
         temp_script_dict = {"segments": [s.model_dump(mode="json") for s in segments]}
         citation_check = validate_script_citations(temp_script_dict, valid_source_ids)
         atomic_claims_list = extract_atomic_claims(temp_script_dict)
@@ -965,6 +1027,7 @@ class OllamaCloudScript(OllamaCloudBase):
             "raw": text,
             "citation_check": citation_check,
             "valid_source_ids": sorted(list(valid_source_ids)),
+            "flagged_latin_words": flagged_latin,
         }
         art = ctx.write_artifact(
             json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8"),
@@ -982,6 +1045,7 @@ class OllamaCloudScript(OllamaCloudBase):
             extra={
                 "segments": segments,
                 "provider_request_id": call.provider_request_id,
+                "flagged_latin_words": flagged_latin,
                 "cost": CostUsage(
                     amount_minor=0,
                     currency="USD",
