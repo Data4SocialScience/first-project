@@ -725,11 +725,24 @@ class OllamaCloudScript(OllamaCloudBase):
             f'{{"segments": [{{"segment_id": "seg_1", "text": "...", "target_duration_s": 30.0, "source_ids": ["src_1"], "is_opinion": false}}]}}\n'
             f"Paraphrase sources; do not plagiarize."
         )
+        repair_inst = (getattr(request, "params", {}) or {}).get("repair_instruction")
+        unsupported_claims = (getattr(request, "params", {}) or {}).get("unsupported_claims")
+        repair_context_str = ""
+        if repair_inst:
+            repair_context_str = f"\n\nSCRIPT REPAIR INSTRUCTION (§A4):\n{repair_inst}\n"
+            if unsupported_claims and isinstance(unsupported_claims, list):
+                repair_context_str += "The following factual claims were unsupported and must be removed or corrected:\n"
+                for uc in unsupported_claims:
+                    cid = uc.get("claim_id") or ""
+                    stmt = uc.get("statement") or ""
+                    repair_context_str += f"- [{cid}] {stmt}\n"
+
         user = (
             f"Topic: {topic}\n"
             f"Target total duration: {target_s} seconds\n"
             f"Language: {lang}\n"
-            f"{sources_context_str}\n"
+            f"{sources_context_str}"
+            f"{repair_context_str}\n"
             f"Provide segments with target_duration_s summing to {target_s} seconds. Strict JSON output."
         )
 
@@ -1045,7 +1058,7 @@ class OllamaCloudScript(OllamaCloudBase):
             extra={
                 "segments": segments,
                 "provider_request_id": call.provider_request_id,
-                "flagged_latin_words": flagged_latin,
+                "flagged_latin_words": tuple(flagged_latin),
                 "cost": CostUsage(
                     amount_minor=0,
                     currency="USD",

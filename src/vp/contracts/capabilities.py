@@ -104,6 +104,10 @@ class EvidenceReviewRequest(BaseRequest):
 class EvidenceReviewResult(BaseResult):
     claim_map: tuple[ClaimMapEntry, ...] = ()
     unresolved_risks: tuple[str, ...] = ()
+    evidence_key: str = ""
+    idempotency_key: str = ""
+    repair_attempt: int = 0
+    schema_version: str = "1.0"
     extra: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -157,6 +161,7 @@ class ScriptSegment(BaseModel):
 class ScriptWritingResult(BaseResult):
     segments: tuple[ScriptSegment, ...] = ()
     script_ref: ArtifactRef | None = None
+    flagged_latin_words: tuple[str, ...] = ()
 
 
 class ScriptReviewRequest(BaseRequest):
