@@ -1270,13 +1270,39 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             except Exception:
                 pass
 
+        topic = brief_data.get("topic", "")
+        language = brief_data.get("language", "ur")
         topic_category = brief_data.get("topic_category", "")
         rep_rules = brief_data.get("representation_rules") or {}
         extra_instructions = ""
         if topic_category:
             extra_instructions += f" Topic category is {topic_category}."
         if rep_rules:
-            extra_instructions += f" Specific representation rules: {json.dumps(rep_rules)}."
+            extra_instructions += f" Specific representation rules: {json.dumps(rep_rules, ensure_ascii=False)}."
+
+        # Read script segments (§1)
+        script_data: dict[str, Any] = {}
+        if hasattr(request, "script_ref") and request.script_ref:
+            try:
+                script_bytes = ctx.read_bytes(request.script_ref.artifact_id)
+                script_data = json.loads(script_bytes.decode("utf-8"))
+            except Exception:
+                pass
+
+        segments = script_data.get("segments") or []
+        expected_segment_ids: list[str] = [
+            str(s.get("segment_id") or f"seg_{idx+1}")
+            for idx, s in enumerate(segments)
+            if isinstance(s, dict)
+        ]
+
+        segments_lines: list[str] = []
+        for idx, s in enumerate(segments):
+            if isinstance(s, dict):
+                sid = str(s.get("segment_id") or f"seg_{idx+1}")
+                stext = str(s.get("text", "")).strip()
+                segments_lines.append(f"- [{sid}] {stext}")
+        segments_text = "\n".join(segments_lines) if segments_lines else "(No script segments provided)"
 
         # Conflict topics rule (§4, NF05, Task 5):
         # "For conflict topics, the shot plan must not request AI-generated footage depicting
@@ -1308,15 +1334,71 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             "Follow representation rules: NEVER request AI-generated footage of combat or real victims. "
             f"{stock_directive} "
             f"{extra_instructions} "
-            "Return ONLY a JSON object with 'scenes': array of scene objects, where each object has:\n"
-            "- scene_id: string (e.g. 'scene_1')\n"
-            "- script_segment_ids: array of segment IDs\n"
-            "- visual_source: 'stock'\n"
-            f"- visual_query: {query_hint}\n"
-            "- reason: explanation\n"
-            "- continuity_group: 'main'"
+            "Return ONLY a JSON object matching this schema:\n"
+            "{\n"
+            '  "scenes": [\n'
+            '    {\n'
+            '      "scene_id": "scene_1",\n'
+            '      "script_segment_ids": ["seg_1"],\n'
+            '      "visual_source": "stock",\n'
+            f'      "visual_query": "{query_hint}",\n'
+            '      "reason": "explanation for visual choice",\n'
+            '      "continuity_group": "main"\n'
+            '    }\n'
+            '  ]\n'
+            "}\n"
+            "Rules:\n"
+            "- Plan one scene per segment or per group of segments.\n"
+            "- visual_source MUST be 'stock'.\n"
+            "- visual_query MUST be a concise English search query describing real representational imagery.\n"
+            "- Every script segment must be covered by at least one scene's script_segment_ids."
         )
-        user = f"Plan scenes for job {request.job_id}"
+
+        user_parts = []
+        if topic:
+            user_parts.append(f"Topic: {topic}")
+        if language:
+            user_parts.append(f"Language: {language}")
+        if topic_category:
+            user_parts.append(f"Topic Category: {topic_category}")
+        if rep_rules:
+            user_parts.append(f"Representation Rules: {json.dumps(rep_rules, ensure_ascii=False)}")
+        user_parts.append(f"\nScript Segments:\n{segments_text}")
+        user_parts.append("\nPlan scenes covering every script segment above. Return ONLY strict JSON.")
+        user = "\n".join(user_parts)
+
+        def _try_parse_scenes(raw_text: str) -> list[SceneShot] | None:
+            try:
+                cleaned = raw_text.strip()
+                if cleaned.startswith("```json"):
+                    cleaned = cleaned[7:]
+                if cleaned.startswith("```"):
+                    cleaned = cleaned[3:]
+                if cleaned.endswith("```"):
+                    cleaned = cleaned[:-3]
+                parsed = json.loads(cleaned.strip())
+                if isinstance(parsed, dict) and "scenes" in parsed and isinstance(parsed["scenes"], list):
+                    parsed_scenes: list[SceneShot] = []
+                    for sc in parsed["scenes"]:
+                        if not isinstance(sc, dict):
+                            continue
+                        parsed_scenes.append(
+                            SceneShot(
+                                scene_id=str(sc.get("scene_id", f"scene_{len(parsed_scenes)+1}")),
+                                script_segment_ids=tuple(str(x) for x in sc.get("script_segment_ids", ())),
+                                visual_source=str(sc.get("visual_source", "stock")),
+                                visual_query=str(sc.get("visual_query") or sc.get("query", "")),
+                                reason=str(sc.get("reason", "representational footage")),
+                                continuity_group=str(sc.get("continuity_group", "main")),
+                            )
+                        )
+                    if parsed_scenes:
+                        return parsed_scenes
+            except Exception:
+                pass
+            return None
+
+        idemp_key = f"ollama_shots:{sha256_hex((request.job_id + user).encode('utf-8'))[:24]}"
         text, call = _call_ollama_chat(
             client,
             base_url,
@@ -1324,33 +1406,33 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             system,
             user,
             model,
-            idempotency_key=f"ollama_shots:{sha256_hex(request.job_id.encode('utf-8'))[:24]}",
+            idempotency_key=idemp_key,
+            format="json",
         )
 
-        scenes: list[SceneShot] = []
-        try:
-            cleaned = text.strip()
-            if cleaned.startswith("```json"):
-                cleaned = cleaned[7:]
-            if cleaned.startswith("```"):
-                cleaned = cleaned[3:]
-            if cleaned.endswith("```"):
-                cleaned = cleaned[:-3]
-            parsed = json.loads(cleaned.strip())
-            if isinstance(parsed, dict) and "scenes" in parsed and isinstance(parsed["scenes"], list):
-                for sc in parsed["scenes"]:
-                    scenes.append(
-                        SceneShot(
-                            scene_id=str(sc.get("scene_id", f"scene_{len(scenes)+1}")),
-                            script_segment_ids=tuple(sc.get("script_segment_ids", ())),
-                            visual_source=str(sc.get("visual_source", "stock")),
-                            visual_query=str(sc.get("visual_query") or sc.get("query", "")),
-                            reason=str(sc.get("reason", "representational footage")),
-                            continuity_group=str(sc.get("continuity_group", "main")),
-                        )
-                    )
-        except Exception:
-            pass
+        scenes = _try_parse_scenes(text)
+        if scenes is None:
+            # Retry once on parse failure (§1)
+            retry_user = (
+                f"{user}\n\nIMPORTANT FORMAT REMINDER: The previous output was not valid JSON. "
+                f"You must output valid JSON only, matching format: "
+                f'{{"scenes": [{{"scene_id": "scene_1", "script_segment_ids": ["seg_1"], "visual_source": "stock", "visual_query": "...", "reason": "...", "continuity_group": "main"}}]}}'
+            )
+            retry_idemp = f"ollama_shots_r:{sha256_hex((request.job_id + retry_user).encode('utf-8'))[:24]}"
+            retry_text, retry_call = _call_ollama_chat(
+                client,
+                base_url,
+                key,
+                system,
+                retry_user,
+                model,
+                idempotency_key=retry_idemp,
+                format="json",
+            )
+            scenes = _try_parse_scenes(retry_text)
+            if scenes is not None:
+                text = retry_text
+                call = retry_call
 
         if not scenes:
             raise PipelineFailure(
@@ -1358,6 +1440,26 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                 "Shot planner response could not be parsed into scenes",
                 {"raw": text, "provider": "ollama_cloud"},
             )
+
+        # Every segment must be covered by at least one scene (§1)
+        if expected_segment_ids:
+            covered_segment_ids: set[str] = set()
+            for sc in scenes:
+                for sid in sc.script_segment_ids:
+                    covered_segment_ids.add(str(sid))
+            uncovered = set(expected_segment_ids) - covered_segment_ids
+            if uncovered:
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    f"Shot plan left {len(uncovered)} script segment(s) uncovered: {sorted(uncovered)}",
+                    {
+                        "provider": "ollama_cloud",
+                        "expected_segments": sorted(expected_segment_ids),
+                        "covered_segments": sorted(covered_segment_ids),
+                        "uncovered_segments": sorted(uncovered),
+                    },
+                )
+
         payload = {"scenes": [s.model_dump(mode="json") for s in scenes], "raw": text}
         art = ctx.write_artifact(
             json.dumps(payload, indent=2).encode("utf-8"),
