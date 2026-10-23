@@ -142,26 +142,42 @@ def test_r11_e2e_repaired_script_and_resumed_failed_stage(tmp_path: Path, monkey
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(review_payload)}}, request=request)
 
             elif "scriptwriter" in all_text or "script writing" in all_text or "target_duration_s" in all_text or "segments" in all_text:
-                # Script writing: First call misses (130s), second call repairs (150s)
+                # Script writing: First call misses (short duration), second call repairs (~150s)
                 script_call_count += 1
                 if script_call_count == 1:
-                    # Short first reply (130s misses 150s target by >10%)
+                    # Short first reply (misses 150s target by >15%)
                     payload = {
                         "segments": [
-                            {"segment_id": "seg_1", "text": "پاکستان میں شمسی توانائی تیزی سے مقبول ہو رہی ہے۔", "target_duration_s": 65.0},
-                            {"segment_id": "seg_2", "text": "یہ سستی اور ماحول دوست بجلی فراہم کرتی ہے۔", "target_duration_s": 65.0},
+                            {"segment_id": "seg_1", "text": "پاکستان میں شمسی توانائی تیزی سے مقبول ہو رہی ہے۔", "target_duration_s": 65.0, "source_ids": ["src_1"], "is_opinion": False},
+                            {"segment_id": "seg_2", "text": "یہ سستی اور ماحول دوست بجلی فراہم کرتی ہے۔", "target_duration_s": 65.0, "source_ids": ["src_1"], "is_opinion": False},
                         ]
                     }
-                    return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload)}}, request=request)
+                    return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}}, request=request)
                 else:
-                    # Repaired reply (150s matches target exactly)
+                    # Repaired reply (1692 chars, ~141.0s, within 15% tolerance of 150.0s)
+                    t1 = (
+                        "پاکستان میں شمسی توانائی کے استعمال میں حالیہ برسوں کے دوران غیر معمولی تیزی دیکھنے میں آئی ہے جس نے ملکی توانائی کے منظر نامے کو یکسر تبدیل کر دیا ہے۔ "
+                        "بجلی کے بڑھتے ہوئے نرخوں اور لوڈ شیڈنگ کے مسائل سے نمٹنے کے لیے گھریلو اور تجارتی صارفین بڑی تعداد میں سولر پینلز کی تنصیب کو ترجیح دے رہے ہیں۔ "
+                        "نیٹ میٹرنگ کی سہولت نے عام شہریوں کو نہ صرف اپنی ضروریات کے مطابق بجلی پیدا کرنے کے قابل بنایا ہے بلکہ اضافی بجلی قومی گرڈ کو فراہم کرنے کا موقع بھی دیا ہے۔ "
+                        "صنعتی شعبے میں بھی پیداواری لاگت کو کم رکھنے کے لیے چھتوں پر شمسی پلانٹس لگانے کا رجحان تیزی سے فروغ پا رہا ہے جس سے کارخانوں کا انحصار روایتی ایندھن پر کم ہو گیا ہے۔ "
+                        "توانائی کے ماہرین کا ماننا ہے کہ شمسی توانائی کا وسیع پیمانے پر فروغ ملکی معیشت پر درآمدی تیل کے بوجھ کو نمایاں حد تک کم کرنے میں کلیدی کردار ادا کر سکتا ہے۔ "
+                        "دیہی علاقوں میں زرعی ٹیوب ویلوں کو شمسی توانائی پر منتقل کرنے سے کسانوں کے اخراجات میں نمایاں کمی واقع ہوئی ہے۔"
+                    )
+                    t2 = (
+                        "حکومتی سطح پر بھی متبادل اور قابل تجدید توانائی کے قومی اہداف کو حاصل کرنے کے لیے ٹھوس پالیسی اقدامات اور قانونی اصلاحات کا سلسلہ جاری ہے۔ "
+                        "ملک کے مختلف حصوں بالخصوص جنوبی پنجاب اور سندھ کے صحرائی علاقوں میں بڑے پیمانے پر سولر پارکس کے منصوبوں پر تیزی سے کام جاری ہے۔ "
+                        "بین الاقوامی مالیاتی اداروں اور نجی سرمایہ کاروں نے پاکستان میں ماحول دوست توانائی کے منصوبوں میں گہری دلچسپی کا اظہار کیا ہے۔ "
+                        "جدید سولر انورٹرز اور لیتھیم بیٹریوں کی فراہمی سے صارفین کے لیے توانائی کا ذخیرہ کرنا اور رات کے اوقات میں استعمال کرنا اب مزید آسان ہو چکا ہے۔ "
+                        "ماحولیاتی آلودگی میں کمی اور پائیدار ترقی کے عالمی اہداف کی تکمیل کے لیے شمسی توانائی پاکستان کے لیے ایک روشن اور محفوظ مستقبل کی ضمانت فراہم کرتی ہے۔ "
+                        "ماہرین نے زور دیا ہے کہ طویل مدتی توانائی منصوبوں میں مقامی سطح پر سولر پینلز کی تیاری کو بھی لازمی فروغ دیا جائے۔"
+                    )
                     payload = {
                         "segments": [
-                            {"segment_id": "seg_1", "text": "پاکستان میں شمسی توانائی کا استعمال تیزی سے بڑھ رہا ہے جس سے بجلی کے بحران پر قابو پانے میں مدد مل رہی ہے۔", "target_duration_s": 75.0},
-                            {"segment_id": "seg_2", "text": "حکومتی اور نجی شعبے میں سولر منصوبوں سے سستی اور ماحول دوست توانائی کا حصول آسان اور ممکن ہو چکا ہے۔", "target_duration_s": 75.0},
+                            {"segment_id": "seg_1", "text": t1, "target_duration_s": 75.0, "source_ids": ["src_1"], "is_opinion": False},
+                            {"segment_id": "seg_2", "text": t2, "target_duration_s": 75.0, "source_ids": ["src_1"], "is_opinion": False},
                         ]
                     }
-                    return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload)}}, request=request)
+                    return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}}, request=request)
 
             elif "research" in all_text or "claim" in all_text:
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": "شمسی توانائی کے اہم حقائق"}}, request=request)

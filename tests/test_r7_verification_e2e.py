@@ -180,16 +180,20 @@ def test_news_middle_east_oil_urdu_e2e_verification(tmp_path: Path, monkeypatch)
             all_content = f"{sys_msg} {user_msg}".lower()
 
             if "scriptwriter" in all_content or "script writing" in all_content or "write script" in all_content:
-                # 4 distinct Urdu narration segments
+                # 4 distinct realistic Urdu narration segments (~141s at 12 chars/s), 1 atomic claim per segment
+                seg1 = "مشرق وسطی کے خطے میں بڑھتی ہوئی کشیدگی کے باعث عالمی منڈی میں خام تیل کی بلا تعطل فراہمی کے حوالے سے شدید خدشات پیدا ہو چکے ہیں جن کے پیش نظر خلیجی ممالک سے پٹرولیم مصنوعات کی برآمدات کو محفوظ بنانے کی خاطر تمام پیداواری مراکز میں ہنگامی اقدامات کے تحت تیل نکالنے کی مجموعی رفتار کا ازسرنو معائنہ جاری رکھتے ہوئے خطے کی بڑی پائپ لائنوں کے حفاظتی پروٹوکولز کو انتہائی سخت کر دیا گیا ہے تاکہ منڈی کے اندر ایندھن کی قلت کے خطرات کا تدارک ہو سکے۔"
+                seg2 = "عالمی منڈی میں برینٹ خام تیل کی فی بیرل قیمتیں اسی ڈالر کی نفسیاتی حد سے تجاوز کرتے ہوئے ایشیا نیز یورپ کے صنعتی مراکز میں فیول کی درآمدی لاگت پر بھاری دباؤ ڈالنے کا سبب بن چکی ہیں جس سے توانائی کے بڑے تجزیہ کاروں کے مطابق غیر یقینی معاشی حالات کے پیش نظر قلیل مدتی تجارتی سودوں کے نرخوں میں مسلسل اضافہ متوقع ہے جس کے نتیجے میں ترقی پذیر ممالک کے تجارتی کھاتوں پر شدید مالی بوجھ عائد ہونے کے واضح امکانات سامنے آ رہے ہیں۔"
+                seg3 = "آبنائے ہرمز کے اہم ترین بحری راستے سے گزرنے والے تمام تجارتی کارگو جہازوں نیز آئل ٹینکرز کے لیے حفاظتی انشورنس پریمیم میں نمایاں اضافہ ریکارڈ کیے جانے کے نتیجے میں نقل و حمل کی بین الاقوامی کمپنیوں نے متبادل پائپ لائنوں سے ایندھن بھیجنے کے امکانی راستوں کا سنجیدگی سے جائزہ لینا شروع کر دیا ہے جس کے اثرات سمندری کرایوں کے علاوہ زمینی سپلائی چین کی مجموعی لاگت پر بھی براہ راست مرتب ہوتے ہوئے دکھائی دے رہے ہیں۔"
+                seg4 = "توانائی کی بڑھتی ہوئی قیمتیں عالمی سطح پر افراط زر کے دباؤ کو تیز تر کرتے ہوئے عام شہریوں کی قوت خرید کو بری طرح متاثر کرنے کا باعث بنیں گی جس سے مینوفیکچرنگ کے تمام شعبوں سمیت نقل و حمل کے اخراجات میں اضافے کے باعث عالمی مالیاتی اداروں نے مانیٹری پالیسی کے معاشی اہداف کو برقرار رکھنے کے لیے تمام شراکت داروں کے درمیان باہمی تعاون بڑھانے پر بھرپور زور دیتے ہوئے محتاط معاشی حکمت عملی اختیار کرنے کی ہدایت کی ہے۔"
                 script = {
                     "segments": [
-                        {"segment_id": "seg_1", "text": "مشرق وسطی میں کشیدگی کی وجہ سے خام تیل کی فراہمی متاثر ہو رہی ہے۔", "target_duration_s": 37.5},
-                        {"segment_id": "seg_2", "text": "عالمی منڈی میں برینٹ خام تیل کی قیمتیں اسی ڈالر فی بیرل سے تجاوز کر گئی ہیں۔", "target_duration_s": 37.5},
-                        {"segment_id": "seg_3", "text": "آبنائے ہرمز کے راستے جہاز رانی کے اخراجات میں اضافہ ہوا ہے۔", "target_duration_s": 37.5},
-                        {"segment_id": "seg_4", "text": "توانائی کی بڑھتی قیمتیں عالمی معیشت پر دباؤ ڈالیں گی۔", "target_duration_s": 37.5},
+                        {"segment_id": "seg_1", "text": seg1, "target_duration_s": 37.5, "source_ids": ["src_1"], "is_opinion": False},
+                        {"segment_id": "seg_2", "text": seg2, "target_duration_s": 37.5, "source_ids": ["src_1"], "is_opinion": False},
+                        {"segment_id": "seg_3", "text": seg3, "target_duration_s": 37.5, "source_ids": ["src_1"], "is_opinion": False},
+                        {"segment_id": "seg_4", "text": seg4, "target_duration_s": 37.5, "source_ids": ["src_1"], "is_opinion": False},
                     ]
                 }
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(script)}})
+                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(script, ensure_ascii=False)}})
 
             if "research" in all_content or "format_policy" in all_content:
                 return httpx.Response(
@@ -554,14 +558,57 @@ def test_negative_zero_pixabay_hits_fails_closed_before_paid_call(tmp_path: Path
             all_content = f"{sys_msg} {user_msg}".lower()
 
             if "scriptwriter" in all_content or "script writing" in all_content or "write script" in all_content:
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"segments": [{"segment_id": "seg_1", "text": "تیل کی قیمتیں", "target_duration_s": 150.0}]})}})
+                seg1 = (
+                    "مشرق وسطی کے خطے میں بڑھتی ہوئی جغرافیائی اور سیاسی کشیدگی کے باعث عالمی منڈی میں خام تیل کی بلا تعطل فراہمی کے حوالے سے شدید خدشات جنم لے رہے ہیں۔ "
+                    "خلیجی ممالک سے پٹرولیم مصنوعات کی برآمدات عالمی صنعتی سرگرمیوں کو جاری رکھنے کے لیے ریڑھ کی ہڈی کی حیثیت رکھتی ہیں اور سپلائی چین کا اہم ترین ستون سمجھی جاتی ہیں۔ "
+                    "خطے کے بڑے پیداواری مراکز میں ہنگامی صورتحال کے پیش نظر تیل نکالنے کی مجموعی رفتار اور ترسیلی نظام کے حفاظتی انتظامات کا مسلسل ازسرنو جائزہ لیا جا رہا ہے۔"
+                )
+                seg2 = (
+                    "عالمی منڈی میں برینٹ خام تیل کی فی بیرل قیمتیں اسی ڈالر کی نفسیاتی حد کو عبور کرتے ہوئے بین الاقوامی خریداروں کے لیے پریشانی کا نیا سبب بن چکی ہیں۔ "
+                    "ایشیا اور یورپ کی بڑی اقتصادی منڈیوں میں فیول کی درآمدی لاگت میں اچانک اضافے سے درآمدی بلوں پر بھاری معاشی بوجھ پڑنے کا اندیشہ ظاہر کیا گیا ہے۔ "
+                    "توانائی کے معروف تجزیہ کاروں کا کہنا ہے کہ مارکیٹ میں غیر یقینی کیفیت کے نتیجے میں قلیل مدتی سودوں کے نرخوں میں مسلسل اتار چڑھاؤ بدستور جاری رہے گا۔"
+                )
+                seg3 = (
+                    "آبنائے ہرمز کے اہم ترین بحری راستے سے گزرنے والے تجارتی کارگو جہازوں اور آئل ٹینکرز کے لیے حفاظتی اخراجات اور انشورنس پریمیم میں نمایاں اضافہ ریکارڈ کیا گیا ہے۔ "
+                    "بحری نقل و حمل کے اداروں نے ممکنہ حادثات اور خطرات سے بچنے کے لیے جہازوں کے روٹس کی کڑی نگرانی اور سیکیورٹی پروٹوکولز کو مزید سخت کر دیا ہے۔ "
+                    "سمندری کرایوں اور تجارتی راستوں کے غیر یقینی حالات نے متبادل پائپ لائنوں اور محفوظ تر زمینی راستوں سے ایندھن بھیجنے کے امکانات کو ناگزیر بنا دیا ہے۔"
+                )
+                seg4 = (
+                    "توانائی کی قیمتوں میں غیر معمولی اور مسلسل اضافہ عالمی سطح پر افراط زر کے دباؤ کو مزید بڑھا کر عام صارفین کی قوت خرید کو بری طرح متاثر کرے گا۔ "
+                    "صنعتی پیداوار، نقل و حمل کے شعبے اور خوراک کی ترسیل کے اخراجات بڑھنے سے ترقی پذیر ممالک میں مہنگائی کا ایک نیا اور خطرناک طوفان آنے کا امکان ہے۔ "
+                    "عالمی مالیاتی اداروں نے تمام بڑے اسٹیک ہولڈرز کو مشورہ دیا ہے کہ وہ مارکیٹ کو مستحکم رکھنے کے لیے متوازن معاشی پالیسیوں اور باہمی تعاون کو فروغ دیں۔"
+                )
+                script = {
+                    "segments": [
+                        {"segment_id": "seg_1", "text": seg1, "target_duration_s": 37.5, "source_ids": ["src_1"], "is_opinion": False},
+                        {"segment_id": "seg_2", "text": seg2, "target_duration_s": 37.5, "source_ids": ["src_1"], "is_opinion": False},
+                        {"segment_id": "seg_3", "text": seg3, "target_duration_s": 37.5, "source_ids": ["src_1"], "is_opinion": False},
+                        {"segment_id": "seg_4", "text": seg4, "target_duration_s": 37.5, "source_ids": ["src_1"], "is_opinion": False},
+                    ]
+                }
+                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(script, ensure_ascii=False)}})
             if "research" in all_content or "format_policy" in all_content:
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": "Findings."}})
             if "evidence review" in all_content or "factual claims" in all_content:
                 import re
+                matches = re.findall(r"-\s*\[(c\d+)\]\s*(.*)", user_msg)
                 src_ids = re.findall(r"\[(src_[a-f0-9]+)\]", user_msg)
                 src = src_ids[0] if src_ids else "src_neg"
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps([{"claim_id": "c1", "statement": "تیل کی قیمتیں", "status": "supported", "source_ids": [src]}])}})
+                claims_res = []
+                for cid, stmt in matches:
+                    claims_res.append({
+                        "claim_id": cid,
+                        "statement": stmt.strip(),
+                        "status": "supported",
+                        "source_ids": [src],
+                        "source": "https://reuters.example.com/oil-neg",
+                        "publication_date": "2026-10-10",
+                        "quote": "Crude oil report factual details",
+                        "note": "Verified factual claim",
+                    })
+                if not claims_res:
+                    claims_res = [{"claim_id": "c1", "statement": "تیل کی قیمتیں", "status": "supported", "source_ids": [src], "source": "https://reuters.example.com/oil-neg", "publication_date": "2026-10-10", "quote": "Crude oil report factual details", "note": "Verified"}]
+                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(claims_res, ensure_ascii=False)}})
             if "script review" in all_content or "editorial" in all_content:
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"verdict": "approve", "reasons": ["Editorial review passed"]})}})
             if "visual director" in all_content:

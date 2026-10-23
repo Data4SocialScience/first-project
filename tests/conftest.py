@@ -134,6 +134,17 @@ def clean_ledger_registry():
     LedgerService.clear_registry()
 
 
+@pytest.fixture(autouse=True, scope="session")
+def clean_jobs_registry():
+    yield
+    jobs_file = ROOT / ".vp_jobs.json"
+    if jobs_file.exists():
+        try:
+            jobs_file.unlink()
+        except OSError:
+            pass
+
+
 @pytest.fixture()
 def sqlite_url(tmp_path: Path) -> str:
     return f"sqlite:///{(tmp_path / 'test.db').as_posix()}"

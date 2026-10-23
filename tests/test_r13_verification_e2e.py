@@ -87,41 +87,52 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
         "evidence_attempt2": 0,
     }
 
-    # Urdu filler text to ensure script reaches target duration (150s * 12 chars/s = 1800 chars)
-    urdu_padding = (
-        "عالمی توانائی کی منڈی میں خام تیل کے سودے اور قیمتوں میں اتار چڑھاؤ معاشی پالیسیوں پر گہرے اثرات مرتب کرتے ہیں۔ "
-        "اوپیک اور اس کے اتحادی ممالک پیداواری حجم کو متوازن رکھنے کے لیے مسلسل بین الاقوامی مشاورت کر رہے ہیں۔ "
-        "مستقبل قریب میں پٹرولیم مصنوعات کی طلب اور رسد کے تناسب سے مارکیٹ کے رجحانات کا حتمی تعین کیا جائے گا۔ "
-    ) * 8
+    # Distinct, realistic Urdu sentences for the script drafts (no repeated filler)
+    s1_draft = [
+        "عالمی منڈی میں برینٹ خام تیل کی قیمت پچاسی ڈالر فی بیرل ہو گئی ہے۔",
+        "اوپیک کے مطابق اگلے ماہ تیل کی پیداوار مکمل طور پر بند ہو جائے گی۔",
+        "Brent خام تیل کی تجارت میں تیزی دیکھی جا رہی ہے۔",
+        "سرمایہ کار تیل کی مستقبل کی منڈیوں میں محتاط رویہ اپنا رہے ہیں۔",
+        "توانائی کی بین الاقوامی منڈی میں حالیہ دنوں کے دوران تیل کے نرخوں میں مسلسل اتار چڑھاؤ دیکھا گیا ہے۔",
+        "اوپیک پلس کے رکن ممالک نے تیل کی عالمی منڈی میں استحکام اور توازن پیدا کرنے کے لیے پیداواری کوٹے کے مؤثر نفاذ پر زور دیا ہے۔",
+        "ماہرین معیشت کے مطابق مشرق وسطیٰ میں سکیورٹی خدشات اور جہاز رانی کے راستوں میں کشیدگی تیل کی رسد کے لیے خطرہ بن سکتی ہے۔",
+        "عالمی سپلائی چین میں پیدا ہونے والے تعطل نے یورپ اور ایشیا کے صنعتی مراکز میں ایندھن کے ذخائر کو محدود کر دیا ہے۔",
+        "توانائی کے تجزیہ کاروں کا کہنا ہے کہ پٹرولیم مارکیٹ میں غیریقینی صورتحال کے خاتمے کے لیے طویل المدتی معاشی منصوبہ بندی اشد ضروری ہے۔",
+    ]
 
-    # The 1,151 character text from real run (too short for 150s at 12 chars/s)
-    short_1151_text = (
-        "عالمی منڈی میں برینٹ خام تیل کی قیمت پچاسی ڈالر فی بیرل ہو گئی ہے۔ "
-        "اوپیک کے مطابق اگلے ماہ تیل کی پیداوار مکمل طور پر بند ہو جائے گی۔ "
-        "Brent خام تیل کی تجارت میں تیزی دیکھی جا رہی ہے۔ "
-        + ("موسمی اثرات اور پیداواری رکاوٹوں کے باعث سپلائی چین متاثر ہے۔ " * 12)
-    )[:1151]
+    s1_repaired = [
+        "عالمی منڈی میں برینٹ خام تیل کی قیمت پچاسی ڈالر فی بیرل ہو گئی ہے۔",
+        "معاشی ماہرین کے مطابق صنعتی بحالی کے پیش نظر عالمی سطح پر تیل کی طلب میں معتدل اضافہ ہو رہا ہے۔",
+        "Brent خام تیل کی تجارت میں تیزی دیکھی جا رہی ہے۔",
+        "سرمایہ کار تیل کی مستقبل کی منڈیوں میں محتاط رویہ اپنا رہے ہیں۔",
+        "توانائی کی بین الاقوامی منڈی میں حالیہ دنوں کے دوران تیل کے نرخوں میں مسلسل اتار چڑھاؤ دیکھا گیا ہے۔",
+        "اوپیک پلس کے رکن ممالک نے تیل کی عالمی منڈی میں استحکام اور توازن پیدا کرنے کے لیے پیداواری کوٹے کے مؤثر نفاذ پر زور دیا ہے۔",
+        "ماہرین معیشت کے مطابق مشرق وسطیٰ میں سکیورٹی خدشات اور جہاز رانی کے راستوں میں کشیدگی تیل کی رسد کے لیے خطرہ بن سکتی ہے۔",
+        "عالمی سپلائی چین میں پیدا ہونے والے تعطل نے یورپ اور ایشیا کے صنعتی مراکز میں ایندھن کے ذخائر کو محدود کر دیا ہے۔",
+        "توانائی کے تجزیہ کاروں کا کہنا ہے کہ پٹرولیم مارکیٹ میں غیریقینی صورتحال کے خاتمے کے لیے طویل المدتی معاشی منصوبہ بندی اشد ضروری ہے۔",
+    ]
 
-    # Full draft 1 (after duration repair): ~1,800 chars
-    # Contains:
-    # 1. Fact supported ONLY by article text: "عالمی منڈی میں برینٹ خام تیل کی قیمت پچاسی ڈالر فی بیرل ہو گئی ہے۔"
-    # 2. Unsupported claim requiring repair: "اوپیک کے مطابق اگلے ماہ تیل کی پیداوار مکمل طور پر بند ہو جائے گی۔"
-    # 3. Latin word not in allowlist: "Brent"
-    draft_1800_text_part1 = (
-        "عالمی منڈی میں برینٹ خام تیل کی قیمت پچاسی ڈالر فی بیرل ہو گئی ہے۔ "
-        "اوپیک کے مطابق اگلے ماہ تیل کی پیداوار مکمل طور پر بند ہو جائے گی۔ "
-        "Brent خام تیل کی تجارت میں تیزی دیکھی جا رہی ہے۔ "
-    )
-    draft_1800_text = (draft_1800_text_part1 + urdu_padding)[:1800]
+    s2_full = [
+        "ایشیائی مارکیٹوں میں بڑے پیمانے پر صنعتی سرگرمیوں کے آغاز نے ریفائنریوں کو اپنی صلاحیتوں میں خاطر خواہ اضافے پر مجبور کیا ہے۔",
+        "سرمایہ کاروں کی نگاہیں مرکزی بینکوں کی مالیاتی پالیسیوں اور شرح سود میں ممکنہ تبدیلیوں کے رجحانات پر لگی ہوئی ہیں۔",
+        "ماہرین کا ماننا ہے کہ اگر پٹرولیم مصنوعات کی مانگ میں غیر متوقع اضافہ ہوا تو منڈی میں خام تیل کی قیمتوں میں مزید اضافہ ممکن ہے۔",
+        "دوسری جانب ماحول دوست توانائی کے شعبے میں ہونے والی پیش رفت روایتی ایندھن کی طویل المدتی کھپت پر براہ راست اثرانداز ہو رہی ہے۔",
+        "تیل پیدا کرنے والی بڑی بین الاقوامی کمپنیوں نے نئی تلاش اور ڈرلنگ کے منصوبوں میں سرمایہ کاری کو بڑھانے کا اشارہ دیا ہے۔",
+        "موجودہ حالات کے پیش نظر تمام ممالک اپنے اسٹریٹجک ذخائر کو مستحکم رکھنے کے لیے متبادل تجارتی راستے تلاش کرنے میں مصروف ہیں۔",
+        "عالمی معیشت کے استحکام کا انحصار تیل کی منڈیوں میں قیمتوں کے پائیدار توازن اور رسد کے تسلسل کو یقینی بنانے پر ہے۔",
+        "آنے والے مہینوں میں بین الاقوامی مارکیٹ کے حالات اس بات کا تعین کریں گے کہ توانائی کا یہ بحران کس سمت رخ اختیار کرتا ہے۔",
+    ]
 
-    # Repaired draft (after claim repair round):
-    # Sentence 2 replaced with supported fact: "عالمی سطح پر تیل کی طلب میں معتدل اضافہ ہو رہا ہے۔"
-    repaired_1800_text_part1 = (
-        "عالمی منڈی میں برینٹ خام تیل کی قیمت پچاسی ڈالر فی بیرل ہو گئی ہے۔ "
-        "عالمی سطح پر تیل کی طلب میں معتدل اضافہ ہو رہا ہے۔ "
-        "Brent خام تیل کی تجارت میں تیزی دیکھی جا رہی ہے۔ "
-    )
-    repaired_1800_text = (repaired_1800_text_part1 + urdu_padding)[:1800]
+    # First script draft: 1,042 characters (~86.8s @ 12 chars/s), too short for 150s (allowed range 127.5s - 172.5s)
+    short_1042_text = " ".join(s1_draft[:7] + s2_full[:2])
+
+    # Full draft 1 (after duration repair): ~1,775 characters (~147.9s @ 12 chars/s)
+    # Segments break cleanly at sentence ends (۔)
+    seg1_draft_text = " ".join(s1_draft)
+    seg2_full_text = " ".join(s2_full)
+
+    # Repaired draft (after claim repair round): ~1,804 characters (~150.3s @ 12 chars/s)
+    seg1_repaired_text = " ".join(s1_repaired)
 
     def mock_send(self, request: httpx.Request, **kwargs) -> httpx.Response:
         url_str = str(request.url)
@@ -150,7 +161,9 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
                 "title": "Global Oil Markets Report 2026",
                 "content": (
                     "تفصیلی جائزہ: عالمی منڈی میں برینٹ خام تیل کی قیمت پچاسی ڈالر فی بیرل ہو گئی ہے۔ "
-                    "معاشی ماہرین کے مطابق صنعتی بحالی کے پیش نظر عالمی سطح پر تیل کی طلب میں معتدل اضافہ ہو رہا ہے۔"
+                    "معاشی ماہرین کے مطابق صنعتی بحالی کے پیش نظر عالمی سطح پر تیل کی طلب میں معتدل اضافہ ہو رہا ہے۔ "
+                    "اوپیک پلس اتحاد نے پیداواری کوٹے میں استحکام برقرار رکھنے کا عندیہ دیا ہے۔ "
+                    "عالمی معیشت میں توانائی کی مستحکم فراہمی کے لیے نئے تجارتی معاہدے طے پا رہے ہیں۔"
                 ),
                 "publication_date": "2026-03-15",
                 "url": fetch_url,
@@ -164,23 +177,22 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
             # A. Script Writing stage
             if "scriptwriter" in all_text_lower or "script writing" in all_text_lower:
                 call_counts["script"] += 1
-                print(f"\n[DEBUG SCRIPT CALL {call_counts['script']}] in_repair={'script repair instruction' in all_text_lower}, text_snippet={all_text[-200:]}")
 
                 if "script length repair" in all_text_lower or "lengthen" in all_text_lower:
-                    # Spoken duration repair turn fired!
+                    # Spoken duration repair turn fired! (§B1)
                     call_counts["script_duration_repair"] += 1
                     payload = {
                         "segments": [
                             {
                                 "segment_id": "seg_1",
-                                "text": draft_1800_text[:900],
+                                "text": seg1_draft_text,
                                 "target_duration_s": 75.0,
                                 "source_ids": ["src_1"],
                                 "is_opinion": False,
                             },
                             {
                                 "segment_id": "seg_2",
-                                "text": draft_1800_text[900:],
+                                "text": seg2_full_text,
                                 "target_duration_s": 75.0,
                                 "source_ids": ["src_1"],
                                 "is_opinion": False,
@@ -190,21 +202,21 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
                     return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}}, request=request)
 
                 elif "latin script words detected" in all_text_lower:
-                    # Latin script repair turn fired!
+                    # Latin script repair turn fired! (§B3)
                     call_counts["script_latin_repair"] += 1
-                    current_text = repaired_1800_text if call_counts["script_claim_repair"] > 0 else draft_1800_text
+                    current_seg1 = seg1_repaired_text if call_counts["script_claim_repair"] > 0 else seg1_draft_text
                     payload = {
                         "segments": [
                             {
                                 "segment_id": "seg_1",
-                                "text": current_text[:900],
+                                "text": current_seg1,
                                 "target_duration_s": 75.0,
                                 "source_ids": ["src_1"],
                                 "is_opinion": False,
                             },
                             {
                                 "segment_id": "seg_2",
-                                "text": current_text[900:],
+                                "text": seg2_full_text,
                                 "target_duration_s": 75.0,
                                 "source_ids": ["src_1"],
                                 "is_opinion": False,
@@ -220,14 +232,14 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
                         "segments": [
                             {
                                 "segment_id": "seg_1",
-                                "text": repaired_1800_text[:900],
+                                "text": seg1_repaired_text,
                                 "target_duration_s": 75.0,
                                 "source_ids": ["src_1"],
                                 "is_opinion": False,
                             },
                             {
                                 "segment_id": "seg_2",
-                                "text": repaired_1800_text[900:],
+                                "text": seg2_full_text,
                                 "target_duration_s": 75.0,
                                 "source_ids": ["src_1"],
                                 "is_opinion": False,
@@ -237,12 +249,12 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
                     return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}}, request=request)
 
                 else:
-                    # First script draft: return short 1,151-character script
+                    # First script draft: return short 1,042-character script
                     payload = {
                         "segments": [
                             {
                                 "segment_id": "seg_1",
-                                "text": short_1151_text,
+                                "text": short_1042_text,
                                 "target_duration_s": 150.0,
                                 "source_ids": ["src_1"],
                                 "is_opinion": False,
@@ -255,9 +267,7 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
             elif "evidence" in all_text_lower or "verified sources" in all_text_lower or "factual claims" in all_text_lower:
                 found_srcs = re.findall(r"\[(src_[a-f0-9]+)\]", all_text)
                 src_id = found_srcs[0] if found_srcs else "src_1"
-                found_cids = sorted(list(set(re.findall(r"-\s*\[(c\d+)\]", all_text))), key=lambda x: int(x[1:]))
-                if not found_cids:
-                    found_cids = sorted(list(set(re.findall(r"\[(c\d+)\]", all_text))), key=lambda x: int(x[1:]))
+                claim_matches = re.findall(r"-\s*\[(c\d+)\]\s*(.*)", all_text)
 
                 is_attempt_1 = (call_counts["script_claim_repair"] == 0)
                 if is_attempt_1:
@@ -266,23 +276,24 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
                     call_counts["evidence_attempt2"] += 1
 
                 claims = []
-                for cid in found_cids:
+                for cid, statement_text in claim_matches:
+                    stmt = statement_text.strip()
                     if cid == "c1":
                         claims.append({
                             "claim_id": "c1",
-                            "statement": "عالمی منڈی میں برینٹ خام تیل کی قیمت پچاسی ڈالر فی بیرل ہو گئی ہے",
+                            "statement": stmt,
                             "status": "supported",
                             "source_ids": [src_id],
                             "source": "https://example.com/brent_crude_oil",
                             "publication_date": "2026-03-15",
-                            "quote": "عالمی منڈی میں برینٹ خام تیل کی قیمت پچاسی ڈالر فی بیرل ہو گئی ہے",
+                            "quote": "تفصیلی جائزہ: عالمی منڈی میں برینٹ خام تیل کی قیمت پچاسی ڈالر فی بیرل ہو گئی ہے۔",
                             "note": "Supported only by article text from web_fetch",
                         })
                     elif cid == "c2":
                         if is_attempt_1:
                             claims.append({
                                 "claim_id": "c2",
-                                "statement": "اوپیک کے مطابق اگلے ماہ تیل کی پیداوار مکمل طور پر بند ہو جائے گی",
+                                "statement": stmt,
                                 "status": "unsupported",
                                 "source_ids": [],
                                 "source": "",
@@ -293,24 +304,24 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
                         else:
                             claims.append({
                                 "claim_id": "c2",
-                                "statement": "عالمی سطح پر تیل کی طلب میں معتدل اضافہ ہو رہا ہے",
+                                "statement": stmt,
                                 "status": "supported",
                                 "source_ids": [src_id],
                                 "source": "https://example.com/brent_crude_oil",
                                 "publication_date": "2026-03-15",
-                                "quote": "عالمی سطح پر تیل کی طلب میں معتدل اضافہ ہو رہا ہے",
+                                "quote": "معاشی ماہرین کے مطابق صنعتی بحالی کے پیش نظر عالمی سطح پر تیل کی طلب میں معتدل اضافہ ہو رہا ہے۔",
                                 "note": "Supported by article text from web_fetch",
                             })
                     else:
                         claims.append({
                             "claim_id": cid,
-                            "statement": f"مارکیٹ جائزہ برائے {cid}",
-                            "status": "opinion" if int(cid[1:]) % 2 == 1 else "supported",
+                            "statement": stmt,
+                            "status": "supported",
                             "source_ids": [src_id],
                             "source": "https://example.com/brent_crude_oil",
                             "publication_date": "2026-03-15",
                             "quote": "تفصیلی جائزہ: عالمی منڈی میں برینٹ خام تیل کی قیمت پچاسی ڈالر فی بیرل ہو گئی ہے۔",
-                            "note": "Verified market assessment",
+                            "note": "Verified market assessment from global oil report",
                         })
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(claims, ensure_ascii=False)}}, request=request)
 

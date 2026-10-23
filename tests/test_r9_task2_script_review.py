@@ -228,7 +228,33 @@ def test_reject_reply_stops_run_before_gate_1_with_reasons_visible(tmp_path: Pat
             messages = body.get("messages", [])
             content_str = " ".join(m.get("content", "") for m in messages).lower()
             if "scriptwriter" in content_str or "script writing" in content_str:
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"segments": [{"segment_id": "seg_1", "text": "تیل کی رپورٹ", "target_duration_s": 150.0}]})}})
+                seg1 = (
+                    "عالمی توانائی کی منڈی میں خام تیل کی قیمتوں میں مسلسل اتار چڑھاؤ دیکھا جا رہا ہے۔ "
+                    "اوپیک اور اس کے اتحادی ممالک نے عالمی طلب اور رسد میں توازن برقرار رکھنے کے لیے پیداواری کوٹے پر نظر ثانی کی ہے۔ "
+                    "مشرق وسطی میں جغرافیائی اور سیاسی کشیدگی کے باعث سمندری راستوں سے تیل کی ترسیل میں رکاوٹیں پیدا ہو رہی ہیں۔ "
+                    "بین الاقوامی تجارتی اداروں کا کہنا ہے کہ پٹرولیم مصنوعات کی فراہمی میں کمی کے خطرات منڈی پر اثر انداز ہو رہے ہیں۔ "
+                    "بڑے صنعتی ممالک اپنی معاشی سرگرمیوں کو برقرار رکھنے کے لیے توانائی کے متبادل ذرائع پر بھی غور کر رہے ہیں۔ "
+                    "توانائی کے ماہرین کے مطابق مارکیٹ کے غیر یقینی حالات سرمایہ کاروں کے اعتماد کو بری طرح متاثر کر رہے ہیں۔ "
+                    "ایشیائی مارکیٹوں میں خام تیل کے تجارتی حجم اور سپلائی چین میں غیر معمولی رکاوٹوں کا باریک بینی سے جائزہ لیا جا رہا ہے۔ "
+                    "عالمی اقتصادی فورم کے مندوبین نے زور دیا ہے کہ توانائی کے شعبے میں طویل مدتی استحکام کے لیے تعاون کو فروغ دیا جائے۔"
+                )
+                seg2 = (
+                    "ریفائنریوں کی سطح پر خام تیل کی پراسیسنگ اور ذخائر کی موجودہ صورتحال کا تفصیلی مشاہدہ جاری ہے۔ "
+                    "حالیہ مالیاتی رپورٹوں میں یہ بات سامنے آئی ہے کہ صارفین کے لیے ایندھن کی قیمتیں براہ راست افراط زر سے جڑی ہیں۔ "
+                    "مرکزی بینکوں کی شرح سود کی پالیسیاں بھی خام تیل کے سودوں اور سرمایہ کاری کے حجم پر گہرے اثرات مرتب کرتی ہیں۔ "
+                    "ترقی پذیر معیشتوں کے لیے مہنگا تیل ادائیگیوں کے توازن اور بیرونی قرضوں کے بوجھ میں اضافے کا سبب بنتا ہے۔ "
+                    "مستقبل کے تجارتی معاہدوں میں ماحول دوست توانائی اور روایتی ایندھن کے درمیان منصفانہ تقسیم کی کوششیں جاری ہیں۔ "
+                    "عالمی سطح پر معاشی استحکام کے لیے توانائی کی منصفانہ قیمتوں کا تعین ناگزیر سمجھا جا رہا ہے۔ "
+                    "بین الاقوامی مالیاتی اداروں نے خبردار کیا ہے کہ غیر متوازن پالیسیاں عالمی ترسیل کو مزید پیچیدہ بنا سکتی ہیں۔ "
+                    "توانائی کی محفوظ منتقلی اور پائیدار معاشی ترقی کے اہداف کے حصول کے لیے تمام شراکت داروں کا اتفاق رائے ضروری ہے۔"
+                )
+                payload = {
+                    "segments": [
+                        {"segment_id": "seg_1", "text": seg1, "target_duration_s": 75.0, "source_ids": ["src_1"], "is_opinion": False},
+                        {"segment_id": "seg_2", "text": seg2, "target_duration_s": 75.0, "source_ids": ["src_1"], "is_opinion": False},
+                    ]
+                }
+                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}})
             if "research" in content_str:
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": "Findings"}})
             if "editorial" in content_str or "review script" in content_str:
@@ -245,11 +271,27 @@ def test_reject_reply_stops_run_before_gate_1_with_reasons_visible(tmp_path: Pat
                         }
                     },
                 )
-            if "evidence review" in content_str or "factual claims" in content_str:
+            if "evidence review" in content_str or "factual claims" in content_str or "verified sources" in content_str:
                 import re
-                src_ids = re.findall(r"\[(src_[a-f0-9]+)\]", content_str)
-                src = src_ids[0] if src_ids else "src_default"
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps([{"claim_id": "c1", "statement": "تیل کی رپورٹ", "status": "supported", "source_ids": [src]}])}})
+                raw_content = " ".join(m.get("content", "") for m in messages)
+                matches = re.findall(r"-\s*\[(c\d+)\]\s*(.*)", raw_content)
+                src_ids = re.findall(r"\[(src_[a-f0-9]+)\]", raw_content)
+                src = src_ids[0] if src_ids else "src_1"
+                claims_res = []
+                for cid, stmt in matches:
+                    claims_res.append({
+                        "claim_id": cid,
+                        "statement": stmt.strip(),
+                        "status": "supported",
+                        "source_ids": [src],
+                        "source": "https://example.com/oil",
+                        "publication_date": "2026-10-10",
+                        "quote": "Crude oil details",
+                        "note": "Verified factual claim",
+                    })
+                if not claims_res:
+                    claims_res = [{"claim_id": "c1", "statement": "تیل کی رپورٹ", "status": "supported", "source_ids": [src], "source": "https://example.com/oil", "publication_date": "2026-10-10", "quote": "Crude oil details", "note": "Verified"}]
+                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(claims_res, ensure_ascii=False)}})
             return httpx.Response(200, json={"message": {"role": "assistant", "content": "{}"}})
         return httpx.Response(200, json={})
 
@@ -381,7 +423,33 @@ def test_reviewed_script_hash_matches_script_in_bundle(tmp_path: Path, monkeypat
             messages = body.get("messages", [])
             content_str = " ".join(m.get("content", "") for m in messages).lower()
             if "scriptwriter" in content_str or "script writing" in content_str:
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"segments": [{"segment_id": "seg_1", "text": "تیل کی رپورٹ", "target_duration_s": 150.0}]})}})
+                seg1 = (
+                    "عالمی توانائی کی منڈی میں خام تیل کی قیمتوں میں مسلسل اتار چڑھاؤ دیکھا جا رہا ہے۔ "
+                    "اوپیک اور اس کے اتحادی ممالک نے عالمی طلب اور رسد میں توازن برقرار رکھنے کے لیے پیداواری کوٹے پر نظر ثانی کی ہے۔ "
+                    "مشرق وسطی میں جغرافیائی اور سیاسی کشیدگی کے باعث سمندری راستوں سے تیل کی ترسیل میں رکاوٹیں پیدا ہو رہی ہیں۔ "
+                    "بین الاقوامی تجارتی اداروں کا کہنا ہے کہ پٹرولیم مصنوعات کی فراہمی میں کمی کے خطرات منڈی پر اثر انداز ہو رہے ہیں۔ "
+                    "بڑے صنعتی ممالک اپنی معاشی سرگرمیوں کو برقرار رکھنے کے لیے توانائی کے متبادل ذرائع پر بھی غور کر رہے ہیں۔ "
+                    "توانائی کے ماہرین کے مطابق مارکیٹ کے غیر یقینی حالات سرمایہ کاروں کے اعتماد کو بری طرح متاثر کر رہے ہیں۔ "
+                    "ایشیائی مارکیٹوں میں خام تیل کے تجارتی حجم اور سپلائی چین میں غیر معمولی رکاوٹوں کا باریک بینی سے جائزہ لیا جا رہا ہے۔ "
+                    "عالمی اقتصادی فورم کے مندوبین نے زور دیا ہے کہ توانائی کے شعبے میں طویل مدتی استحکام کے لیے تعاون کو فروغ دیا جائے۔"
+                )
+                seg2 = (
+                    "ریفائنریوں کی سطح پر خام تیل کی پراسیسنگ اور ذخائر کی موجودہ صورتحال کا تفصیلی مشاہدہ جاری ہے۔ "
+                    "حالیہ مالیاتی رپورٹوں میں یہ بات سامنے آئی ہے کہ صارفین کے لیے ایندھن کی قیمتیں براہ راست افراط زر سے جڑی ہیں۔ "
+                    "مرکزی بینکوں کی شرح سود کی پالیسیاں بھی خام تیل کے سودوں اور سرمایہ کاری کے حجم پر گہرے اثرات مرتب کرتی ہیں۔ "
+                    "ترقی پذیر معیشتوں کے لیے مہنگا تیل ادائیگیوں کے توازن اور بیرونی قرضوں کے بوجھ میں اضافے کا سبب بنتا ہے۔ "
+                    "مستقبل کے تجارتی معاہدوں میں ماحول دوست توانائی اور روایتی ایندھن کے درمیان منصفانہ تقسیم کی کوششیں جاری ہیں۔ "
+                    "عالمی سطح پر معاشی استحکام کے لیے توانائی کی منصفانہ قیمتوں کا تعین ناگزیر سمجھا جا رہا ہے۔ "
+                    "بین الاقوامی مالیاتی اداروں نے خبردار کیا ہے کہ غیر متوازن پالیسیاں عالمی ترسیل کو مزید پیچیدہ بنا سکتی ہیں۔ "
+                    "توانائی کی محفوظ منتقلی اور پائیدار معاشی ترقی کے اہداف کے حصول کے لیے تمام شراکت داروں کا اتفاق رائے ضروری ہے۔"
+                )
+                payload = {
+                    "segments": [
+                        {"segment_id": "seg_1", "text": seg1, "target_duration_s": 75.0, "source_ids": ["src_1"], "is_opinion": False},
+                        {"segment_id": "seg_2", "text": seg2, "target_duration_s": 75.0, "source_ids": ["src_1"], "is_opinion": False},
+                    ]
+                }
+                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}})
             if "research" in content_str:
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": "Findings"}})
             if "editorial" in content_str or "review script" in content_str:
@@ -397,13 +465,29 @@ def test_reviewed_script_hash_matches_script_in_bundle(tmp_path: Path, monkeypat
                         }
                     },
                 )
-            if "evidence review" in content_str or "factual claims" in content_str:
+            if "evidence review" in content_str or "factual claims" in content_str or "verified sources" in content_str:
                 import re
-                src_ids = re.findall(r"\[(src_[a-f0-9]+)\]", content_str)
-                src = src_ids[0] if src_ids else "src_default"
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps([{"claim_id": "c1", "statement": "تیل کی رپورٹ", "status": "supported", "source_ids": [src]}])}})
+                raw_content = " ".join(m.get("content", "") for m in messages)
+                matches = re.findall(r"-\s*\[(c\d+)\]\s*(.*)", raw_content)
+                src_ids = re.findall(r"\[(src_[a-f0-9]+)\]", raw_content)
+                src = src_ids[0] if src_ids else "src_1"
+                claims_res = []
+                for cid, stmt in matches:
+                    claims_res.append({
+                        "claim_id": cid,
+                        "statement": stmt.strip(),
+                        "status": "supported",
+                        "source_ids": [src],
+                        "source": "https://example.com/oil",
+                        "publication_date": "2026-10-10",
+                        "quote": "Crude oil details",
+                        "note": "Verified factual claim",
+                    })
+                if not claims_res:
+                    claims_res = [{"claim_id": "c1", "statement": "تیل کی رپورٹ", "status": "supported", "source_ids": [src], "source": "https://example.com/oil", "publication_date": "2026-10-10", "quote": "Crude oil details", "note": "Verified"}]
+                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(claims_res, ensure_ascii=False)}})
             if "visual director" in content_str or "plan scenes" in content_str:
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"scenes": [{"scene_id": "scene_1", "script_segment_ids": ["seg_1"], "visual_source": "stock", "visual_query": "oil refinery sunset", "reason": "refinery"}]})}})
+                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"scenes": [{"scene_id": "scene_1", "script_segment_ids": ["seg_1"], "visual_source": "stock", "visual_query": "oil refinery sunset", "reason": "refinery"}, {"scene_id": "scene_2", "script_segment_ids": ["seg_2"], "visual_source": "stock", "visual_query": "oil trading market", "reason": "trading"}]})}})
             return httpx.Response(200, json={"message": {"role": "assistant", "content": "{}"}})
         return httpx.Response(200, json={})
 
