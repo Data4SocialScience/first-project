@@ -733,6 +733,9 @@ class OfflinePipeline:
         evidence_raw = self.store.get_bytes(evidence_art.artifact_id)
         evidence_sha256 = sha256_hex(evidence_raw) if evidence_raw else getattr(evidence_art, "sha256", evidence_art.artifact_id)
 
+        rubric_scores = getattr(review_res, "rubric_scores", {})
+        if not isinstance(rubric_scores, dict):
+            rubric_scores = {}
         approval1_bundle = {
             "kind": "approval1",
             "job_id": job.id,
@@ -752,7 +755,7 @@ class OfflinePipeline:
             "flagged_latin_words": flagged_latin_words,
             "has_flagged_latin_words": len(flagged_latin_words) > 0,
             "review_verdict": getattr(review_res, "verdict", "approve"),
-            "rubric_scores": getattr(review_res, "rubric_scores", {}),
+            "rubric_scores": rubric_scores,
             "review_reasons": list(getattr(review_res, "reasons", ()) or getattr(review_res, "issues", ())),
             "shots_ref": shots_ref.model_dump(mode="json"),
             "urdu_char_count": urdu_char_count,
