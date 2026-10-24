@@ -269,6 +269,9 @@ def build_render_plan(
         out = f"vc{i}"
         video_filters.append(f"[{prev}][{label}]overlay={pos}:enable='{enable}'[{out}]")
         prev = out
+    if timeline.color.look == "task15_mild":
+        video_filters.append(f"[{prev}]eq=contrast=1.03:saturation=1.04:brightness=0.01[vgraded]")
+        prev = "vgraded"
     video_filters.append(f"[{prev}]tpad=stop_mode=clone:stop=-1[vpad]")
     vpre = "vpad"
 

@@ -21,6 +21,7 @@ from vp.domain.timeline import (
     AudioClip,
     CaptionClip,
     CaptionWord,
+    ColorMetadata,
     CropFit,
     InsertTreatment,
     PinnedInsert,
@@ -37,6 +38,30 @@ from vp.domain.timeline import (
     timeline_hash,
 )
 from vp.failures import FailureType, PipelineFailure
+
+
+def pause_aligned_cut_times(
+    words: list[dict[str, Any]], *, total_s: float, shot_count: int,
+    min_shot_s: float, max_shot_s: float,
+) -> list[float]:
+    """Choose legal shot boundaries near speech pauses, preserving full coverage."""
+    if not min_shot_s * shot_count <= total_s <= max_shot_s * shot_count:
+        raise ValueError("shot count cannot cover duration inside pacing bounds")
+    pauses = []
+    for index, word in enumerate(words[:-1]):
+        gap = float(words[index + 1]["start_s"]) - float(word["end_s"])
+        if gap >= 0.12 or str(word.get("word", "")).endswith(("۔", ".", "!", "?", "؟")):
+            pauses.append((float(word["end_s"]), gap))
+    cuts = [0.0]
+    for index in range(1, shot_count):
+        remaining = shot_count - index
+        low = max(cuts[-1] + min_shot_s, total_s - remaining * max_shot_s)
+        high = min(cuts[-1] + max_shot_s, total_s - remaining * min_shot_s)
+        ideal = min(high, max(low, total_s * index / shot_count))
+        options = [(t, gap) for t, gap in pauses if low <= t <= high]
+        chosen = min(options, key=lambda item: abs(item[0] - ideal) - min(item[1], .5) * .1)[0] if options else ideal
+        cuts.append(round(chosen, 3))
+    return [*cuts, round(total_s, 3)]
 
 
 class FakeEditPlanner:
@@ -74,11 +99,16 @@ class FakeEditPlanner:
             else float(params.get("total_duration_s", 20.0))
         ))
         max_s = float(pacing.get("max_shot_s", 6.0))
-        overlap_d = 0.5
+        task15_edit = bool(params.get("require_scene_match", False))
+        overlap_d = 0.3 if task15_edit else 0.5
         available_stock = params.get("available_stock_clips")
         allow_stock_reuse = bool(params.get("allow_stock_reuse", False))
         if available_stock is not None and scenes_in:
-            required = max(len(scenes_in), math.ceil((total_duration - overlap_d) / (max_s - overlap_d)))
+            required = max(
+                len(scenes_in),
+                math.ceil(total_duration / (max_s - overlap_d)) if task15_edit
+                else math.ceil((total_duration - overlap_d) / (max_s - overlap_d)),
+            )
             minimum = math.ceil(required / 2) if allow_stock_reuse else required
             if len(available_stock) < minimum:
                 raise PipelineFailure(
@@ -93,6 +123,13 @@ class FakeEditPlanner:
                 for part in range(base + (index < remainder))
             ]
         n_scenes = max(1, len(scenes_in))
+        cut_times = (
+            pause_aligned_cut_times(
+                word_timings, total_s=total_duration, shot_count=n_scenes,
+                min_shot_s=max(3.0, float(pacing.get("min_shot_s", 1.0))),
+                max_shot_s=max_s - overlap_d,
+            ) if task15_edit else []
+        )
         total_words = max(1, len(word_timings))
         words_per_scene = max(1, -(-total_words // max(1, len(scenes_in))))
         min_s = float(pacing.get("min_shot_s", 1.0))
@@ -107,7 +144,14 @@ class FakeEditPlanner:
             start = span[0]["start_s"] if span else 0.0
             end = span[-1]["end_s"] if span else float(i + 1)
             span_dur = end - start
-            if n_scenes > 3:
+            if task15_edit:
+                next_section = i + 1 < n_scenes and (
+                    str(scene["scene_id"]).split("_part_")[0]
+                    != str(scenes_in[i + 1]["scene_id"]).split("_part_")[0]
+                )
+                dur = cut_times[i + 1] - cut_times[i] + (overlap_d if next_section else 0.0)
+                cur_start = cut_times[i]
+            elif n_scenes > 3:
                 if i == n_scenes - 1:
                     dur = round(max(min_s, total_duration - cur_start), 3)
                 else:
@@ -127,6 +171,10 @@ class FakeEditPlanner:
                     "continuity_group": scene.get("continuity_group", "cg_main"),
                     "target_duration_s": round(dur, 3),
                     "timeline_start_s": round(cur_start, 3),
+                    "section_start": task15_edit and i > 0 and (
+                        str(scene["scene_id"]).split("_part_")[0]
+                        != str(scenes_in[i - 1]["scene_id"]).split("_part_")[0]
+                    ),
                     "source_policy": {
                         "primary": source,
                         "fallbacks": ["stock", "generated_image"],
@@ -135,12 +183,14 @@ class FakeEditPlanner:
                     "emphasis_points": [],
                 }
             )
-            cur_start += dur - overlap_d
+            if not task15_edit:
+                cur_start += dur - overlap_d
 
         plan = {
             "scenes": scenes,
             "require_unique_stock": available_stock is not None and not allow_stock_reuse,
             "require_scene_match": bool(params.get("require_scene_match", False)),
+            "section_crossfade_s": overlap_d if task15_edit else None,
             "owner_inserts": owner_inserts,
             "captions": params.get("captions", {"mode": "sidecar", "language": "en"}),
             "audio": params.get(
@@ -291,7 +341,7 @@ class EditPlanCompiler:
         dxf = [
             t for t in style_transitions if t in ("cross_dissolve", "dip_to_color", "slide", "zoom")
         ]
-        overlap_d = min(0.5, max(0.2, float(p.get("transition_duration_s", 0.5))))
+        overlap_d = min(0.5, max(0.2, float(plan.get("section_crossfade_s") or p.get("transition_duration_s", 0.5))))
 
         prev_clip_id: str | None = None
         prev_end = 0.0
@@ -359,7 +409,13 @@ class EditPlanCompiler:
             dur = float(scene["target_duration_s"])
             start = float(scene.get("timeline_start_s", 0.0))
             kind = "cut"
-            if idx > 0 and dxf:
+            if idx > 0 and plan.get("require_scene_match") and scene.get("section_start"):
+                kind = "cross_dissolve"
+                start = prev_end - overlap_d
+                alt = not alt
+            elif idx > 0 and plan.get("require_scene_match"):
+                start = prev_end
+            elif idx > 0 and dxf:
                 kind = dxf[(idx - 1) % len(dxf)]
                 start = prev_end - overlap_d  # overlap for xfade
                 alt = not alt
@@ -575,6 +631,7 @@ class EditPlanCompiler:
             width=width,
             height=height,
             aspect_ratio="16:9" if width >= height else "9:16",
+            color=ColorMetadata(look=str(p.get("color_look") or "neutral")),
             tracks=tracks,
             video_clips=tuple(video_clips),
             audio_clips=tuple(audio_clips),

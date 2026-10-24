@@ -1373,6 +1373,7 @@ class OfflinePipeline:
                     "captions_burned": fmt == "shorts" or style.captions.style == "word_highlight",
                     "font_size_px": style.captions.font_size_px,
                     "font_asset": style.captions.font,
+                    "color_look": style.color_look,
                 },
             ),
             result_type=TimelineBuildingResult,

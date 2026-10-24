@@ -1,0 +1,29 @@
+schema_version: "1"
+name: task15_news
+description: Spoken-news edit with pause-aligned hard cuts and section crossfades.
+pacing:
+  min_shot_s: 3.0
+  max_shot_s: 4.0
+  broll_cadence_s: 4.0
+  punch_in_max_zoom: 1.0
+captions:
+  style: word_highlight
+  font: bundled/NotoNastaliqUrdu-VF.ttf
+  font_size_px: 58
+  position: lower_third
+  max_chars_per_line: 32
+  safe_area_margin_pct: 0.08
+shorts_captions:
+  style: word_highlight
+  font: bundled/NotoNastaliqUrdu-VF.ttf
+  font_size_px: 96
+  position: center
+  max_chars_per_line: 24
+  safe_area_margin_pct: 0.08
+transitions: [cut, cross_dissolve]
+zoom_policy: none
+music:
+  bed: neutral
+  ducking_db: -12.0
+  sfx_on_transitions: false
+color_look: task15_mild
