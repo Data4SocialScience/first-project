@@ -8,7 +8,9 @@ Verification in final pixels is an M3 golden-test concern (brief §5.14).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from vp.domain.timeline import Timeline
 
@@ -25,7 +27,56 @@ def _font_name(font_asset: str | None) -> str:
     """Libass matches by family name; the file comes from fontsdir."""
     if font_asset and "NotoNastaliq" in font_asset:
         return "Noto Nastaliq Urdu"
+    if font_asset and "NotoNaskhArabic" in font_asset:
+        return "Noto Naskh Arabic"
+    if font_asset and "Gulzar" in font_asset:
+        return "Gulzar"
     return "Arial"
+
+
+def _value(word: Any, field: str) -> Any:
+    return word[field] if isinstance(word, dict) else getattr(word, field)
+
+
+def group_caption_words(words: Sequence[Any]) -> list[list[Any]]:
+    """Build 3-6-word spoken phrases, favouring audible pauses."""
+    groups: list[list[Any]] = []
+    current: list[Any] = []
+    for index, word in enumerate(words):
+        current.append(word)
+        remaining = len(words) - index - 1
+        pause = (
+            float(_value(words[index + 1], "start_s")) - float(_value(word, "end_s"))
+            if remaining
+            else 0.0
+        )
+        if (
+            len(current) >= 3
+            and (pause >= 0.24 or len(current) >= 6 or remaining == 3)
+            and (remaining == 0 or remaining >= 3)
+        ):
+            groups.append(current)
+            current = []
+    if current:
+        groups.append(current)
+    return groups
+
+
+def build_srt(words: Sequence[Any]) -> str:
+    def stamp(seconds: float) -> str:
+        ms = round(seconds * 1000)
+        hours, rem = divmod(ms, 3600000)
+        minutes, rem = divmod(rem, 60000)
+        secs, millis = divmod(rem, 1000)
+        return f"{hours:02d}:{minutes:02d}:{secs:02d},{millis:03d}"
+
+    cues = []
+    for index, phrase in enumerate(group_caption_words(words), 1):
+        start = float(_value(phrase[0], "start_s"))
+        end = float(_value(phrase[-1], "end_s"))
+        text = " ".join(str(_value(word, "word")) for word in phrase)
+        cues.append(f"{index}\n{stamp(start)} --> {stamp(end)}\n{text}\n")
+    return "\n".join(cues) + ("\n" if cues else "")
 
 
 def build_ass(timeline: Timeline, font_dir: Path, font_asset: str | None, font_size_px: int) -> str:
@@ -53,7 +104,7 @@ Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,
     # PrimaryColour = highlighted word (yellow), SecondaryColour = sung text.
     style_line = (
         f"Style: Cap,{_font_name(font_asset)},{font_size_px},&H0000FFFF,&H00FFFFFF,&H00000000,&H80000000,"
-        f"0,0,0,0,100,100,0,0,1,2,1,{align},60,60,{margin_v},1"
+        f"0,0,0,0,100,100,0,0,3,0,0,{align},60,60,{margin_v},-1"
     )
     styles.append(style_line)
 
@@ -73,8 +124,9 @@ Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,
         # Karaoke line: \k centisecond durations; Secondary→Primary fill per word.
         # Valid ASS: {\k<duration>}Word {\k<duration>}Word2 ...
         parts = []
-        for w2 in words:
-            dur_cs = max(1, round((w2.end_s - w2.start_s) * 100))
+        for index, w2 in enumerate(words):
+            next_start = words[index + 1].start_s if index + 1 < len(words) else w2.end_s
+            dur_cs = max(1, round((next_start - w2.start_s) * 100))
             parts.append(f"{{\\k{dur_cs}}}{w2.word}")
         line = " ".join(parts)
         start = min(clip.timeline_start_s, words[0].start_s)

@@ -536,12 +536,12 @@ class EditPlanCompiler:
         caption_clips: list[CaptionClip] = []
         word_timings = p.get("word_timings", [])
         if p.get("captions_burned") and word_timings:
-            step = 3
-            for i in range(0, len(word_timings), step):
-                chunk = word_timings[i : i + step]
+            from vp.media.captions import group_caption_words
+
+            for i, chunk in enumerate(group_caption_words(word_timings)):
                 caption_clips.append(
                     CaptionClip(
-                        clip_id=f"cap_{i // step}",
+                        clip_id=f"cap_{i}",
                         track_id="C1",
                         language=language,
                         direction="rtl" if language == "ur" else "ltr",
@@ -551,6 +551,7 @@ class EditPlanCompiler:
                             for w in chunk
                         ),
                         animation="word_highlight",
+                        font_asset_id=p.get("font_asset"),
                         font_size_px=int(p.get("font_size_px", 54)),
                         timeline_start_s=chunk[0]["start_s"],
                         timeline_end_s=chunk[-1]["end_s"],

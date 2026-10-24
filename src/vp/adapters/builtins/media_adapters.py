@@ -8,7 +8,6 @@ analysis = ffprobe on the stored artifact. Everything is `synthetic`.
 
 from __future__ import annotations
 
-import io
 import json
 import tempfile
 from pathlib import Path
@@ -565,19 +564,10 @@ class SrtCaptions:
         ctx = _need_ctx(self.ctx)
         timings = json.loads(ctx.read_bytes(request.word_timings_ref.artifact_id).decode("utf-8"))
         words = timings.get("word_timings", [])
-        srt = io.StringIO()
+        from vp.media.captions import build_srt
 
-        def ts(t: float) -> str:
-            ms = round(t * 1000)
-            h, rem = divmod(ms, 3600000)
-            m, rem = divmod(rem, 60000)
-            s, ms2 = divmod(rem, 1000)
-            return f"{h:02d}:{m:02d}:{s:02d},{ms2:03d}"
-
-        for i, w in enumerate(words, start=1):
-            srt.write(f"{i}\n{ts(w['start_s'])} --> {ts(w['end_s'])}\n{w['word']}\n\n")
         art = ctx.write_artifact(
-            srt.getvalue().encode("utf-8"),
+            build_srt(words).encode("utf-8"),
             media_type="application/x-subrip",
             parent_ids=(request.word_timings_ref.artifact_id,),
             adapter_id=self.adapter_id,

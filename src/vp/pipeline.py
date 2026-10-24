@@ -1348,6 +1348,7 @@ class OfflinePipeline:
                     "word_timings": word_timings,
                     "captions_burned": fmt == "shorts" or style.captions.style == "word_highlight",
                     "font_size_px": style.captions.font_size_px,
+                    "font_asset": style.captions.font,
                 },
             ),
             result_type=TimelineBuildingResult,
@@ -2170,13 +2171,13 @@ class OfflinePipeline:
         if not tl_obj.caption_clips and word_timings:
             from vp.domain.timeline import CaptionClip, CaptionWord, Track, TrackKind
 
-            step = 3
+            from vp.media.captions import group_caption_words
+
             clips = []
-            for i in range(0, len(word_timings), step):
-                chunk = word_timings[i : i + step]
+            for i, chunk in enumerate(group_caption_words(word_timings)):
                 clips.append(
                     CaptionClip(
-                        clip_id=f"cap_{i // step}",
+                        clip_id=f"cap_{i}",
                         track_id="C1",
                         language=language,
                         direction="rtl" if language == "ur" else "ltr",
@@ -2186,6 +2187,7 @@ class OfflinePipeline:
                             for w in chunk
                         ),
                         animation="word_highlight",
+                        font_asset_id=style.captions.font,
                         font_size_px=style.captions.font_size_px,
                         timeline_start_s=chunk[0]["start_s"],
                         timeline_end_s=chunk[-1]["end_s"],
@@ -2202,7 +2204,7 @@ class OfflinePipeline:
         from vp.media.captions import build_ass
 
         ass_str = build_ass(
-            tl_for_ass, font_dir, "bundled/NotoNastaliqUrdu-VF.ttf", style.captions.font_size_px
+            tl_for_ass, font_dir, style.captions.font, style.captions.font_size_px
         )
         ass_path = out_dir / f"{job.id}_captions.ass"
         ass_path.write_text(ass_str, encoding="utf-8")

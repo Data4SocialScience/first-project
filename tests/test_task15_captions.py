@@ -1,0 +1,42 @@
+from pathlib import Path
+
+from vp.domain.timeline import CaptionClip, CaptionWord, Timeline, Track, TrackKind
+from vp.media.captions import build_ass, build_srt, group_caption_words
+
+
+def test_urdu_phrases_keep_rtl_order_and_real_word_starts() -> None:
+    words = [
+        CaptionWord(word="مشرق", start_s=0.2, end_s=0.44),
+        CaptionWord(word="وسطی", start_s=0.52, end_s=0.84),
+        CaptionWord(word="میں", start_s=0.89, end_s=1.10),
+        CaptionWord(word="تیل", start_s=1.50, end_s=1.80),
+        CaptionWord(word="کی", start_s=1.85, end_s=2.05),
+        CaptionWord(word="قیمت", start_s=2.10, end_s=2.45),
+    ]
+    phrases = group_caption_words(words)
+    assert [len(group) for group in phrases] == [3, 3]
+    assert build_srt(words).count(" --> ") == 2
+    clip = CaptionClip(
+        clip_id="cap_1",
+        track_id="C1",
+        language="ur",
+        direction="rtl",
+        text=" ".join(w.word for w in phrases[0]),
+        words=tuple(phrases[0]),
+        timeline_start_s=0.2,
+        timeline_end_s=1.10,
+    )
+    timeline = Timeline(
+        timeline_id="tl_1",
+        job_id="job_1",
+        tenant_id="tenant_default",
+        width=1920,
+        height=1080,
+        duration_s=3.0,
+        tracks=(Track(track_id="C1", kind=TrackKind.CAPTION),),
+        caption_clips=(clip,),
+    )
+    ass = build_ass(timeline, Path("config/fonts"), "bundled/Gulzar-Regular.ttf", 54)
+    assert "Gulzar,54" in ass
+    assert ass.split("Style: Cap,")[1].splitlines()[0].endswith(",-1")
+    assert r"{\k32}مشرق {\k37}وسطی {\k21}میں" in ass
