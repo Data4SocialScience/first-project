@@ -10,6 +10,7 @@ their anchors. No network, no paid calls, no owner media required.
 from __future__ import annotations
 
 import json
+import math
 import re
 import time
 from dataclasses import dataclass, field
@@ -72,6 +73,7 @@ from vp.failures import FailureType, PipelineFailure
 from vp.hashing import canonical_hash, sha256_hex
 from vp.ids import TENANT_ID, new_id
 from vp.ledger.service import LedgerService
+from vp.observability import bind_correlation_id, get_logger
 from vp.profiles.stack_profile import (
     StackProfileDocument,
     load_stack_profile,
@@ -85,7 +87,6 @@ from vp.profiles.targets import (
     resolve_targets,
     targets_hash,
 )
-from vp.observability import bind_correlation_id, get_logger
 from vp.stages import StageContext, StageRunner
 from vp.storage import ArtifactStore, ObjectStore
 
@@ -971,6 +972,22 @@ class OfflinePipeline:
                 {"scenes": shots.get("scenes", [])},
             )
 
+        real_pixabay = getattr(self, "resolved_bindings", {}).get("stock_broll", {}).get("adapter") == "pixabay_stock"
+        paced_stock = False
+        stock_shots_needed = 0
+        stock_limit = min(12, max(4, len(shots.get("scenes", []))))
+        if real_pixabay:
+            expected_s = float(brief.get("target_duration_s") or (
+                targets.long_target_duration_s if fmt == "long_form" else targets.shorts_target_duration_s
+            ))
+            max_shot_s = float(style.pacing.max_shot_s)
+            if max_shot_s <= 0.5:
+                raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Pacing max_shot_s must exceed transition duration")
+            stock_shots_needed = math.ceil((expected_s - 0.5) / (max_shot_s - 0.5))
+            if stock_shots_needed <= 30:
+                paced_stock = True
+                stock_limit = min(30, stock_shots_needed + 4)
+
         stock_res = self._run(
             C("stock"),
             request=StockSearchRequest(
@@ -978,7 +995,7 @@ class OfflinePipeline:
                 job_id=job.id,
                 queries=tuple(stock_queries),
                 aspect_ratio="16:9" if fmt == "long_form" else "9:16",
-                max_candidates=min(12, max(4, len(shots.get("scenes", [])))),
+                max_candidates=stock_limit,
                 representation_rules=brief.get("representation_rules"),
             ),
             result_type=StockSearchResult,
@@ -989,6 +1006,11 @@ class OfflinePipeline:
                 FailureType.INTEGRITY_FAILED,
                 f"Zero usable stock clips returned for visual queries: {stock_queries}",
                 {"queries": stock_queries},
+            )
+        if paced_stock and len(stock_res.artifacts) < stock_shots_needed:
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                f"Only {len(stock_res.artifacts)} moving stock clips for {stock_shots_needed} paced shots; stopping before paid voice",
             )
 
         stock_refs = [_as_ref(self.store.ref_dict(art.artifact_id)) for art in stock_res.artifacts]
@@ -1238,6 +1260,12 @@ class OfflinePipeline:
 
         # 7. edit plan + Approval 1 bundle --------------------------------------
         t3 = time.monotonic()
+        target_duration = float(
+            brief.get("target_duration_s")
+            or (targets.long_target_duration_s if fmt == "long_form" else targets.shorts_target_duration_s)
+        )
+        last_caption_end = max((float(w["end_s"]) for w in word_timings), default=0.0)
+        total_duration = effective_timeline_duration(target_duration, narration_duration, last_caption_end)
         plan_res = self._run(
             C("edit_planning"),
             request=EditPlanningRequest(
@@ -1248,6 +1276,11 @@ class OfflinePipeline:
                 style_profile_hash=profile_hashes["style_profile"],
                 params={
                     "word_timings": word_timings,
+                    "total_duration_s": total_duration,
+                    **({"available_stock_clips": [
+                        {"artifact_id": r.artifact_id, "duration_s": media_meta[r.artifact_id]["duration_s"]}
+                        for r in stock_refs
+                    ]} if paced_stock else {}),
                     "pacing": {
                         "min_shot_s": style.pacing.min_shot_s,
                         "max_shot_s": style.pacing.max_shot_s,
@@ -1272,10 +1305,6 @@ class OfflinePipeline:
         )
         edit_plan_ref = _as_ref(self.store.ref_dict(plan_res.artifacts[0].artifact_id))
 
-        if "target_duration_s" in brief:
-            total_duration = float(brief["target_duration_s"])
-        else:
-            total_duration = float(targets.long_target_duration_s if fmt == "long_form" else targets.shorts_target_duration_s)
         timeline_res = self._run(
             C("timeline_building"),
             request=TimelineBuildingRequest(
@@ -2443,3 +2472,8 @@ def _qc_summary(qc_res: QCResult) -> dict[str, Any]:
             {"check": c.check, "passed": c.passed, "message": c.message} for c in qc_res.checks
         ],
     }
+
+
+def effective_timeline_duration(target_s: float, narration_s: float, last_caption_end_s: float) -> float:
+    """Keep every spoken caption inside the video without relaxing duration QC."""
+    return max(target_s, narration_s, last_caption_end_s)

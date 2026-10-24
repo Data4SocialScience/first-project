@@ -151,6 +151,7 @@ class MockCanaryTransport(httpx.BaseTransport):
 
 
 def test_canary_leakage_audit_across_all_providers(monkeypatch, tmp_path: Path, caplog) -> None:
+    monkeypatch.setattr("vp.providers.pixabay.stock_video_has_motion", lambda data: True)
     """Execute all providers with distinctive canary keys and audit every log, artifact, and DB row."""
     caplog.set_level(logging.DEBUG)
 

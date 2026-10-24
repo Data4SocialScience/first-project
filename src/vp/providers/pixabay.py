@@ -19,9 +19,13 @@ Rules & constraints:
 from __future__ import annotations
 
 import json
+import math
 import os
+import re
+import tempfile
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from urllib.parse import quote_plus, urlencode, urlsplit, urlunsplit
 
@@ -31,6 +35,7 @@ from vp.adapters.manifest import AdapterManifest, NetworkPolicy, ProviderIdentit
 from vp.contracts.base import Capability, CostUsage
 from vp.contracts.capabilities import StockCandidate
 from vp.failures import FailureType, PipelineFailure
+from vp.media.ffmpeg import FFmpegError, ffprobe, run_ffmpeg
 from vp.providers.config import get_provider_config
 from vp.providers.http import ProviderHTTPClient
 from vp.providers.secrets import redact_url, resolve_secret
@@ -64,6 +69,25 @@ def _append_download_param(video_url: str) -> str:
     sep = "&" if parts.query else ""
     new_query = f"{parts.query}{sep}download=1" if parts.query else "download=1"
     return urlunsplit((parts.scheme, parts.netloc, parts.path, new_query, parts.fragment))
+
+
+def stock_video_has_motion(data: bytes) -> bool:
+    """Reject unusable or frozen footage in the four seconds a paced shot needs."""
+    with tempfile.TemporaryDirectory(prefix="vp_stock_probe_") as directory:
+        path = Path(directory) / "candidate.mp4"
+        path.write_bytes(data)
+        try:
+            probe = ffprobe(path)
+            if not probe.has_video or probe.duration_s < 4.0:
+                return False
+            scan = run_ffmpeg(
+                ["-loglevel", "info", "-i", str(path), "-t", "4", "-vf", "freezedetect=n=-60dB:d=1", "-f", "null", "-"],
+                timeout_s=60,
+                full_stderr=True,
+            )
+            return re.search(r"freeze_start:\s*[\d.]", scan) is None
+        except FFmpegError:
+            return False
 
 
 class PixabayStock:
@@ -125,9 +149,11 @@ class PixabayStock:
         arts = []
         candidates: list[StockCandidate] = []
         queries = getattr(request, "queries", ["market"])
-        max_candidates = min(12, getattr(request, "max_candidates", 5))
+        max_candidates = min(30, getattr(request, "max_candidates", 5))
+        per_query_limit = max(1, math.ceil(max_candidates / max(1, len(queries))))
 
         for query in queries[:max_candidates]:
+            query_added = 0
             # 1. Check 24-hour cache
             cached_entry = _SEARCH_CACHE.get(query)
             if cached_entry and (now_mono - cached_entry[0]) < _CACHE_TTL_S:
@@ -135,7 +161,7 @@ class PixabayStock:
             else:
                 _check_rate_limit()
                 # Pixabay takes key strictly as URL query parameter
-                search_url = f"{base_url}/videos/?key={key}&q={quote_plus(query)}&per_page=5&safesearch=true"
+                search_url = f"{base_url}/videos/?key={key}&q={quote_plus(query)}&per_page=8&safesearch=true"
                 body, call = client.request_json(
                     "GET",
                     search_url,
@@ -146,7 +172,7 @@ class PixabayStock:
                 _SEARCH_CACHE[query] = (now_mono, items)
 
             for item in items:
-                if len(candidates) >= max_candidates:
+                if len(candidates) >= max_candidates or query_added >= per_query_limit:
                     break
                 item_id = str(item.get("id", "0"))
                 if any(str(getattr(c, "provider_clip_id", "")) == item_id for c in candidates):
@@ -179,6 +205,8 @@ class PixabayStock:
                     )
                 if dl_call.status != 200 or not dl_call.body:
                     continue
+                if not stock_video_has_motion(dl_call.body):
+                    continue
 
                 art = ctx.write_artifact(
                     dl_call.body,
@@ -203,6 +231,7 @@ class PixabayStock:
                         provider_clip_id=item_id,
                     )
                 )
+                query_added += 1
 
         return _result(
             request,

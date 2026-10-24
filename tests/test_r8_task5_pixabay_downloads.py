@@ -22,6 +22,7 @@ from vp.providers.pixabay import PixabayStock
 
 
 def test_pixabay_duplicate_clip_across_queries_downloaded_once(monkeypatch) -> None:
+    monkeypatch.setattr("vp.providers.pixabay.stock_video_has_motion", lambda data: True)
     """When two different queries return the same Pixabay clip (same item ID),
 
     it must be downloaded only once.

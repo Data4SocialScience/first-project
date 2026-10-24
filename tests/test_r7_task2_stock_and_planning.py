@@ -122,6 +122,7 @@ def test_shot_planner_fails_typed_error_when_unparseable(tmp_path: Path, monkeyp
 
 
 def test_pixabay_prefers_medium_rendition(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("vp.providers.pixabay.stock_video_has_motion", lambda data: True)
     """Pixabay provider must download medium rendition (1920x1080) rather than large (often 4K)."""
     monkeypatch.setenv("PIXABAY_API_KEY", "test_pixabay_key")
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")

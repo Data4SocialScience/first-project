@@ -45,7 +45,7 @@ The primary production profile configured for the owner's first video is `ollama
 - **Stock B-Roll:**
   - Provider: Pixabay (`https://pixabay.com/api/videos/`).
   - Auth: URL query parameter `?key=...`. Automatic URL query scrubbing ensures the key is stripped before URLs are logged or stored.
-  - Rate Limits & Caching: Capped at 100 requests/minute with a 24-hour local query cache. `download=1` appended to media download URLs. Pixabay Content License and source page URL preserved in clip licence records.
+  - Rate Limits & Caching: Capped at 100 requests/minute with a 24-hour local query cache. `download=1` appended to media download URLs. Pixabay Content License and source page URL preserved in clip licence records. For paced production jobs needing at most 30 distinct shots, the selected-candidate ceiling scales with duration (up to 30); downloaded clips with a frozen first four seconds are rejected before narration is purchased. Longer jobs retain the existing stock path and unchanged QC until a longer-coverage strategy is implemented.
 
 ---
 

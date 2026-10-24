@@ -9,6 +9,7 @@ blocks for human review instead of being resolved silently.
 from __future__ import annotations
 
 import json
+import math
 from typing import Any, Literal
 
 from vp.adapters.builtins.text_adapters import LIC_MIT, _need_ctx, _result
@@ -35,6 +36,7 @@ from vp.domain.timeline import (
     VideoClip,
     timeline_hash,
 )
+from vp.failures import FailureType, PipelineFailure
 
 
 class FakeEditPlanner:
@@ -66,18 +68,31 @@ class FakeEditPlanner:
         owner_inserts = params.get("owner_inserts", [])
 
         scenes_in = shots.get("scenes", [])
-        total_words = max(1, len(word_timings))
-        n_scenes = max(1, len(scenes_in))
-        total_duration = (
+        total_duration = float(params.get("total_duration_s") or (
             (word_timings[-1]["end_s"] + 1.0)
             if word_timings
             else float(params.get("total_duration_s", 20.0))
-        )
+        ))
+        max_s = float(pacing.get("max_shot_s", 6.0))
+        overlap_d = 0.5
+        available_stock = params.get("available_stock_clips")
+        if available_stock is not None and scenes_in:
+            required = max(len(scenes_in), math.ceil((total_duration - overlap_d) / (max_s - overlap_d)))
+            if len(available_stock) < required:
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    f"Only {len(available_stock)} usable stock clips for {required} paced shots",
+                )
+            base, remainder = divmod(required, len(scenes_in))
+            scenes_in = [
+                {**scene, "scene_id": scene["scene_id"] if part == 0 else f"{scene['scene_id']}_part_{part + 1}"}
+                for index, scene in enumerate(scenes_in)
+                for part in range(base + (index < remainder))
+            ]
+        n_scenes = max(1, len(scenes_in))
         total_words = max(1, len(word_timings))
         words_per_scene = max(1, -(-total_words // max(1, len(scenes_in))))
         min_s = float(pacing.get("min_shot_s", 1.0))
-        max_s = float(pacing.get("max_shot_s", 6.0))
-        overlap_d = 0.5
         raw_duration = total_duration + (n_scenes - 1) * overlap_d
         base_dur = round(raw_duration / n_scenes, 3)
 
@@ -121,6 +136,7 @@ class FakeEditPlanner:
 
         plan = {
             "scenes": scenes,
+            "require_unique_stock": available_stock is not None,
             "owner_inserts": owner_inserts,
             "captions": params.get("captions", {"mode": "sidecar", "language": "en"}),
             "audio": params.get(
@@ -303,7 +319,15 @@ class EditPlanCompiler:
                 total_stock_scenes += 1
                 scene_query = str(scene.get("visual_query") or scene.get("query") or "").strip().lower()
                 matching_clips = query_to_clips.get(scene_query, [])
-                if matching_clips:
+                if plan.get("require_unique_stock"):
+                    available_matches = [c for c in matching_clips if c["artifact_id"] not in clip_reuse_counts]
+                    available_any = [c for c in stock_clips if c["artifact_id"] not in clip_reuse_counts]
+                    if not available_any:
+                        raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Not enough distinct stock clips to cover the timeline")
+                    ref = (available_matches or available_any)[0]
+                    if available_matches:
+                        matched_scenes_count += 1
+                elif matching_clips:
                     matched_scenes_count += 1
                     q_idx = query_rotation_idx.get(scene_query, 0)
                     pick_idx = q_idx % len(matching_clips)
@@ -385,9 +409,10 @@ class EditPlanCompiler:
         # renderer layers V2 over V1, so a full-frame insert covers the base
         # scene for its window (a cutaway) while never being covered itself.
         conflicts: list[str] = []
-        segment_index = {
-            seg: i for i, scene in enumerate(scenes) for seg in scene["script_segment_ids"]
-        }
+        segment_index: dict[str, int] = {}
+        for i, scene in enumerate(scenes):
+            for seg in scene["script_segment_ids"]:
+                segment_index.setdefault(seg, i)
         by_scene: dict[str, list[dict[str, Any]]] = {}
         for insert in plan.get("owner_inserts", []):
             resolved = _find_insert_anchor_scene(

@@ -210,6 +210,7 @@ def test_elevenlabs_auth_uses_xi_api_key_header(tmp_path, monkeypatch):
 
 
 def test_pixabay_auth_uses_query_string_only(tmp_path, monkeypatch):
+    monkeypatch.setattr("vp.providers.pixabay.stock_video_has_motion", lambda data: True)
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(tmp_path / "approvals"))
     fake_px_key = "fake_pixabay_secret_333"
