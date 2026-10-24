@@ -530,11 +530,14 @@ class MetadataRequest(BaseRequest):
     script_ref: ArtifactRef
     timeline_ref: ArtifactRef
     language: Lang
+    topic: str = ""
+    brief_ref: ArtifactRef | None = None
 
 
 class MetadataResult(BaseResult):
     title: str = ""
     description: str = ""
+    tags: tuple[str, ...] = ()
     chapters: tuple[dict[str, Any], ...] = ()
     thumbnail_ref: ArtifactRef | None = None
 

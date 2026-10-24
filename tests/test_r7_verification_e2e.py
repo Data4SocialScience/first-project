@@ -612,7 +612,7 @@ def test_negative_zero_pixabay_hits_fails_closed_before_paid_call(tmp_path: Path
             if "script review" in all_content or "editorial" in all_content:
                 return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"verdict": "approve", "reasons": ["Editorial review passed"]})}})
             if "visual director" in all_content:
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"scenes": [{"scene_id": "scene_1", "script_segment_ids": ["seg_1"], "visual_source": "stock", "visual_query": "container cargo ship port", "reason": "shipping"}]})}})
+                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"scenes": [{"scene_id": "scene_1", "script_segment_ids": ["seg_1", "seg_2", "seg_3", "seg_4"], "visual_source": "stock", "visual_query": "container cargo ship port", "reason": "shipping"}]})}})
             return httpx.Response(200, json={"message": {"role": "assistant", "content": "{}"}})
 
         # Pixabay returns ZERO hits for all queries

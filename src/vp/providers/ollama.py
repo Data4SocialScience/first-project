@@ -1496,8 +1496,84 @@ class OllamaCloudMetadata(OllamaCloudBase):
         client, base_url, key = _get_ollama_client(ctx)
         model = getattr(request, "model_id", None) or self.default_model
 
-        system = "You are a YouTube metadata optimizer. Output catchy, informative title and description in Urdu."
-        user = f"Generate title and description for job {request.job_id}"
+        # Extract script text (§2)
+        script_text = ""
+        if hasattr(request, "script_ref") and request.script_ref:
+            try:
+                script_bytes = ctx.read_bytes(request.script_ref.artifact_id)
+                script_data = json.loads(script_bytes.decode("utf-8"))
+                segs = script_data.get("segments") or []
+                script_text = " ".join(
+                    str(s.get("text", "")).strip()
+                    for s in segs
+                    if isinstance(s, dict) and s.get("text")
+                )
+            except Exception:
+                pass
+
+        # Extract topic & language (§2)
+        topic = getattr(request, "topic", "")
+        if not topic and hasattr(request, "brief_ref") and request.brief_ref:
+            try:
+                brief_bytes = ctx.read_bytes(request.brief_ref.artifact_id)
+                brief_data = json.loads(brief_bytes.decode("utf-8"))
+                topic = brief_data.get("topic", "")
+            except Exception:
+                pass
+
+        lang_val = getattr(request, "language", None)
+        lang_str = (
+            lang_val.value
+            if hasattr(lang_val, "value")
+            else str(lang_val or "ur")
+        )
+
+        system = (
+            "You are a professional YouTube video metadata optimizer. "
+            "Generate a catchy, informative, and search-optimized title, description, and tags in the video's specified language. "
+            "Return ONLY a JSON object matching this schema:\n"
+            "{\n"
+            '  "title": "<video title in target language>",\n'
+            '  "description": "<video description in target language>",\n'
+            '  "tags": ["<tag 1>", "<tag 2>", "<tag 3>"]\n'
+            "}\n"
+            "Rules:\n"
+            f"- title, description, and tags MUST be written in the specified video language ({lang_str}).\n"
+            "- tags must be a list of relevant search keywords."
+        )
+
+        user_parts = []
+        if topic:
+            user_parts.append(f"Topic: {topic}")
+        user_parts.append(f"Language: {lang_str}")
+        user_parts.append(f"\nApproved Script Text:\n{script_text or '(No script text provided)'}")
+        user_parts.append(f"\nGenerate optimized title, description, and tags in {lang_str}. Return ONLY strict JSON.")
+        user = "\n".join(user_parts)
+
+        def _try_parse_meta(raw_text: str) -> dict[str, Any] | None:
+            try:
+                cleaned = raw_text.strip()
+                if cleaned.startswith("```json"):
+                    cleaned = cleaned[7:]
+                if cleaned.startswith("```"):
+                    cleaned = cleaned[3:]
+                if cleaned.endswith("```"):
+                    cleaned = cleaned[:-3]
+                parsed = json.loads(cleaned.strip())
+                if isinstance(parsed, dict) and "title" in parsed and "description" in parsed:
+                    t = str(parsed.get("title", "")).strip()
+                    d = str(parsed.get("description", "")).strip()
+                    raw_tags = parsed.get("tags") or []
+                    if isinstance(raw_tags, str):
+                        raw_tags = [x.strip() for x in raw_tags.split(",") if x.strip()]
+                    tags_list = [str(x).strip() for x in raw_tags if str(x).strip()]
+                    if t and d:
+                        return {"title": t, "description": d, "tags": tags_list}
+            except Exception:
+                pass
+            return None
+
+        idemp_key = f"ollama_meta:{sha256_hex((request.job_id + user).encode('utf-8'))[:24]}"
         text, call = _call_ollama_chat(
             client,
             base_url,
@@ -1505,15 +1581,50 @@ class OllamaCloudMetadata(OllamaCloudBase):
             system,
             user,
             model,
-            idempotency_key=f"ollama_meta:{sha256_hex(request.job_id.encode('utf-8'))[:24]}",
+            idempotency_key=idemp_key,
+            format="json",
         )
 
-        title = "مشرق وسطی میں جنگ اور تیل کی قیمتیں"
-        description = "مشرق وسطی کی کشیدگی اور عالمی معیشت پر تیل کی قیمتوں کے اثرات کا تفصیلی تجزیہ۔"
+        meta = _try_parse_meta(text)
+        if meta is None:
+            # Retry once on parse failure (§2)
+            retry_user = (
+                f"{user}\n\nIMPORTANT FORMAT REMINDER: The previous output was not valid JSON. "
+                f"You must output valid JSON only, matching format: "
+                f'{{"title": "...", "description": "...", "tags": ["tag1", "tag2"]}}'
+            )
+            retry_idemp = f"ollama_meta_r:{sha256_hex((request.job_id + retry_user).encode('utf-8'))[:24]}"
+            retry_text, retry_call = _call_ollama_chat(
+                client,
+                base_url,
+                key,
+                system,
+                retry_user,
+                model,
+                idempotency_key=retry_idemp,
+                format="json",
+            )
+            meta = _try_parse_meta(retry_text)
+            if meta is not None:
+                text = retry_text
+                call = retry_call
+
+        if meta is None:
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                "Metadata response could not be parsed into title, description, and tags",
+                {"raw": text, "provider": "ollama_cloud"},
+            )
+
+        title = meta["title"]
+        description = meta["description"]
+        tags = meta["tags"]
+        intro_chapter_name = "تعارف" if lang_str == "ur" else "Introduction"
         payload = {
             "title": title,
             "description": description,
-            "chapters": [{"title": "تعارف", "timestamp_s": 0.0}],
+            "tags": tags,
+            "chapters": [{"title": intro_chapter_name, "timestamp_s": 0.0}],
             "raw": text,
         }
         art = ctx.write_artifact(
@@ -1532,6 +1643,7 @@ class OllamaCloudMetadata(OllamaCloudBase):
             extra={
                 "title": title,
                 "description": description,
+                "tags": tuple(tags),
                 "chapters": payload["chapters"],
                 "provider_request_id": call.provider_request_id,
                 "cost": CostUsage(

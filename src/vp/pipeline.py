@@ -849,6 +849,8 @@ class OfflinePipeline:
             profile_hashes=profile_hashes,
             t_all=t_all,
             t4=rep8.timings.get("proxy_start_t4", time.monotonic()),
+            brief=brief,
+            brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
         )
 
 
@@ -1503,6 +1505,7 @@ class OfflinePipeline:
                 profile_hashes=profile_hashes,
                 t_all=t_all,
                 t4=t4,
+                brief=data.get("brief"),
             )
         except Exception as exc:
             failed_stage = getattr(self, "_current_stage", "unknown")
@@ -1875,6 +1878,8 @@ class OfflinePipeline:
         profile_hashes: dict[str, str],
         t_all: float,
         t4: float,
+        brief: dict[str, Any] | None = None,
+        brief_ref: ArtifactRef | None = None,
     ) -> PipelineReport:
         def c_ctx(stage: str) -> StageContext:
             return self._ctx(tenant_id, job.id, stage, profile_hashes)
@@ -1972,6 +1977,8 @@ class OfflinePipeline:
 
         # 10. metadata + dry-run publishing ---------------------------------------
         if not publishing_blocked:
+            b_data = brief or {}
+            topic_str = str(b_data.get("topic") or getattr(job, "title", "") or "")
             meta_res = self._run(
                 c_ctx("metadata"),
                 request=MetadataRequest(
@@ -1980,6 +1987,8 @@ class OfflinePipeline:
                     script_ref=script_ref,
                     timeline_ref=timeline_ref,
                     language=Lang(language),
+                    topic=topic_str,
+                    brief_ref=brief_ref,
                 ),
                 result_type=MetadataResult,
             )
