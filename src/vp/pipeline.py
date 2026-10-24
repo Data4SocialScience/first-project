@@ -190,7 +190,12 @@ class OfflinePipeline:
         )
         targets_doc = _targets_document()
         fmt = brief.get("format", "long_form")
-        targets = resolve_targets(targets_doc, fmt=fmt, tenant_id=tenant_id)
+        targets = resolve_targets(
+            targets_doc,
+            fmt=fmt,
+            tenant_id=tenant_id,
+            job_overrides=brief.get("target_overrides"),
+        )
 
         profile_hashes = {
             "targets": targets_hash(targets),
@@ -350,6 +355,10 @@ class OfflinePipeline:
                 brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
                 research_ref=research_art,
                 strict_checks=strict_checks,
+                params={
+                    "urdu_chars_per_second": targets.urdu_chars_per_second,
+                    "spoken_duration_tolerance_pct": targets.spoken_duration_tolerance_pct,
+                },
             ),
             result_type=ScriptWritingResult,
         )
@@ -476,6 +485,8 @@ class OfflinePipeline:
                         research_ref=research_art,
                         strict_checks=strict_checks,
                         params={
+                            "urdu_chars_per_second": targets.urdu_chars_per_second,
+                            "spoken_duration_tolerance_pct": targets.spoken_duration_tolerance_pct,
                             "repair_instruction": repair_msg,
                             "repair_instructions": repair_msg,
                             "unsupported_claims": [
@@ -1392,6 +1403,7 @@ class OfflinePipeline:
             _targets_document(),
             fmt=fmt,
             tenant_id=tenant_id,
+            job_overrides=(data.get("brief") or {}).get("target_overrides"),
         )
         ledger = LedgerService(self.session, targets, job_id=job.id)
         profile_hashes = data["profile_hashes"]

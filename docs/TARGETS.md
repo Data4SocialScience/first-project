@@ -14,6 +14,16 @@ Targets resolve in this order:
 3. **Format Overrides** (`per_format.shorts` or `per_format.long_form`)
 4. **Job Overrides** (specified at job creation in the intake payload)
 
+For a CLI job, add `target_overrides` to the YAML brief. For example, a rate
+measured from the intended narration voice can be set for that job:
+
+```yaml
+target_overrides:
+  urdu_chars_per_second: 16.0
+```
+
+The resolved rate is passed to script generation and used again after narration.
+
 The resolved target configuration is frozen, hashed, and stored alongside the job record and its artifacts.
 
 ---

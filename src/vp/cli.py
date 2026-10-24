@@ -1061,6 +1061,10 @@ def run_job(
     profile_name = str(data.get("profile", "ollama_cloud_elevenlabs_pixabay")).strip()
     render_short = bool(data.get("render_short", True))
     time_sensitive = bool(data.get("time_sensitive", False))
+    target_overrides = data.get("target_overrides") or {}
+    if not isinstance(target_overrides, dict):
+        typer.echo("Error: 'target_overrides' must be a YAML mapping", err=True)
+        raise typer.Exit(1)
 
     topic_category = data.get("topic_category")
     representation_rules = data.get("representation_rules")
@@ -1165,6 +1169,8 @@ def run_job(
                 "stack_profile": profile_name,
                 "time_sensitive": time_sensitive,
             }
+            if target_overrides:
+                brief_payload["target_overrides"] = target_overrides
             if topic_category is not None:
                 brief_payload["topic_category"] = topic_category
             if representation_rules is not None:
