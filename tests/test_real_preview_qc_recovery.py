@@ -140,7 +140,88 @@ def test_pixabay_skips_frozen_candidate_and_keeps_moving_clip(tmp_path: Path, mo
     assert candidates[0].provider_clip_id == "2"
 
 
-def test_edit_plan_covers_long_narration_with_short_stock_shots(tmp_path: Path) -> None:
+def test_pixabay_curated_ids_skip_unrelated_video_before_download(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from vp.contracts.capabilities import StockSearchRequest
+    from vp.providers.pixabay import _SEARCH_CACHE, PixabayStock
+
+    moving = _make_video(tmp_path / "moving.mp4", seconds=20, frozen=False)
+    monkeypatch.setenv("PIXABAY_API_KEY", "test_key")
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    approval_dir = tmp_path / "approvals"
+    approval_dir.mkdir()
+    (approval_dir / "job_curated.json").write_text(
+        json.dumps(
+            {
+                "provider": "pixabay",
+                "max_budget_minor": 100,
+                "currency": "USD",
+                "purpose": "test",
+                "approved_by": "owner",
+            }
+        )
+    )
+    monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approval_dir))
+    downloads: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "q=" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "hits": [
+                        {
+                            "id": 17,
+                            "duration": 10,
+                            "videos": {"medium": {"url": "https://cdn.pixabay.com/unrelated.mp4"}},
+                        },
+                        {
+                            "id": 42,
+                            "duration": 20,
+                            "videos": {"medium": {"url": "https://cdn.pixabay.com/market.mp4"}},
+                        },
+                    ]
+                },
+            )
+        downloads.append(url)
+        return httpx.Response(200, content=moving)
+
+    _SEARCH_CACHE.clear()
+    store = ArtifactStore(_Session(), FilesystemObjectStore(tmp_path / "objects"))
+    sctx = StageContext(
+        tenant_id="tenant_test",
+        job_id="job_curated",
+        stage="stock",
+        store=store,
+        profile_hashes={},
+        run_id="job_curated",
+    )
+    ctx = AdapterRunContext(
+        stage_ctx=sctx,
+        stage_run_id="run_curated",
+        extra={"run_id": "job_curated", "http_transport": httpx.MockTransport(handler)},
+    )
+    result = PixabayStock(ctx).execute(
+        StockSearchRequest(
+            tenant_id="tenant_test",
+            job_id="job_curated",
+            queries=("oil market",),
+            aspect_ratio="16:9",
+            max_candidates=2,
+            representation_rules={"allowed_pixabay_ids": ["42"]},
+        )
+    )
+    assert len(result["artifacts"]) == 1
+    assert len(downloads) == 1
+    assert "market.mp4" in downloads[0]
+
+
+@pytest.mark.parametrize("stock_count,allow_reuse", [(25, False), (15, True)])
+def test_edit_plan_covers_long_narration_with_short_stock_shots(
+    tmp_path: Path, stock_count: int, allow_reuse: bool
+) -> None:
     store = ArtifactStore(_Session(), FilesystemObjectStore(tmp_path / "objects"))
     sctx = StageContext(
         tenant_id="tenant_test",
@@ -187,8 +268,9 @@ def test_edit_plan_covers_long_narration_with_short_stock_shots(tmp_path: Path) 
                 "pacing": {"min_shot_s": 1.0, "max_shot_s": 4.0},
                 "available_stock_clips": [
                     {"artifact_id": f"clip_{i}", "duration_s": 10.0 if i % 2 else 20.0}
-                    for i in range(25)
+                    for i in range(stock_count)
                 ],
+                "allow_stock_reuse": allow_reuse,
             },
         )
     )
@@ -205,7 +287,7 @@ def test_edit_plan_covers_long_narration_with_short_stock_shots(tmp_path: Path) 
     # shots; neither the tail gap nor the close-reuse QC failure may recur.
     stock_refs = []
     media_meta = {}
-    for index in range(25):
+    for index in range(stock_count):
         art = ctx.write_artifact(
             f"stock clip {index}".encode(),
             media_type="video/mp4",
@@ -248,7 +330,15 @@ def test_edit_plan_covers_long_narration_with_short_stock_shots(tmp_path: Path) 
     )
     timeline = json.loads(ctx.read_bytes(timeline_result["artifacts"][0]["artifact_id"]))
     clips = timeline["video_clips"]
-    assert len({c["artifact"]["artifact_id"] for c in clips}) == len(clips)
+    unique_assets = {c["artifact"]["artifact_id"] for c in clips}
+    if allow_reuse:
+        assert len(unique_assets) <= stock_count < len(clips)
+        assert all(
+            clips[i]["artifact"]["artifact_id"] != clips[i - 1]["artifact"]["artifact_id"]
+            for i in range(1, len(clips))
+        )
+    else:
+        assert len(unique_assets) == len(clips)
     assert max(c["source_out_s"] - c["source_in_s"] for c in clips) <= 4.0
     assert max(
         c["timeline_start_s"] + c["source_out_s"] - c["source_in_s"] for c in clips

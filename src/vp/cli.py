@@ -1069,6 +1069,28 @@ def run_job(
     topic_category = data.get("topic_category")
     representation_rules = data.get("representation_rules")
     synthetic_disclosure = data.get("synthetic_disclosure")
+    stock_curation = data.get("stock_curation")
+    if stock_curation is not None:
+        if not isinstance(stock_curation, dict):
+            typer.echo("Error: 'stock_curation' must be a YAML mapping", err=True)
+            raise typer.Exit(1)
+        allowed_ids = stock_curation.get("allowed_pixabay_ids")
+        if (
+            not isinstance(allowed_ids, list)
+            or not allowed_ids
+            or len(allowed_ids) > 30
+            or any(not str(item).isdigit() for item in allowed_ids)
+            or len({str(item) for item in allowed_ids}) != len(allowed_ids)
+        ):
+            typer.echo("Error: stock_curation requires 1-30 unique numeric Pixabay IDs", err=True)
+            raise typer.Exit(1)
+        if not isinstance(stock_curation.get("allow_reuse", False), bool):
+            typer.echo("Error: stock_curation.allow_reuse must be boolean", err=True)
+            raise typer.Exit(1)
+        stock_curation = {
+            "allowed_pixabay_ids": [str(item) for item in allowed_ids],
+            "allow_reuse": stock_curation.get("allow_reuse", False),
+        }
 
     profile_path = ROOT / "config" / "profiles" / f"{profile_name}.yaml"
     if not profile_path.exists():
@@ -1191,6 +1213,7 @@ def run_job(
                 "topic_category": topic_category,
                 "representation_rules": representation_rules,
                 "brief": brief_payload,
+                **({"stock_curation": stock_curation} if stock_curation else {}),
                 "style_profile": style_profile.model_dump(mode="json"),
                 "status": "waiting_approval",
             }

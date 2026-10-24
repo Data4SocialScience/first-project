@@ -163,6 +163,7 @@ class OfflinePipeline:
         render_shorts: bool = True,
         stack_profile: StackProfileDocument | str | Path | None = None,
         existing_job_id: str | None = None,
+        stock_curation: dict[str, Any] | None = None,
     ) -> PipelineReport:
         t_all = time.monotonic()
         fmt = brief.get("format", "long_form")
@@ -254,6 +255,7 @@ class OfflinePipeline:
                 approver=approver,
                 render_shorts=render_shorts,
                 t_all=t_all,
+                stock_curation=stock_curation,
             )
         except Exception as exc:
             failed_stage = getattr(self, "_current_stage", "unknown")
@@ -286,6 +288,7 @@ class OfflinePipeline:
         approver: str,
         render_shorts: bool,
         t_all: float,
+        stock_curation: dict[str, Any] | None,
     ) -> PipelineReport:
         def C(stage: str) -> StageContext:
             return self._ctx(tenant_id, job.id, stage, profile_hashes)
@@ -819,6 +822,7 @@ class OfflinePipeline:
                 "report_timings": report.timings,
                 "owner_inserts": owner_inserts,
                 "brief": brief,
+                **({"stock_curation": stock_curation} if stock_curation else {}),
                 "approval1_bundle": approval1_bundle,
                 "t_all": t_all,
                 "t1": t1,
@@ -849,6 +853,7 @@ class OfflinePipeline:
             brief=brief,
             owner_inserts=owner_inserts,
             t1=t1,
+            stock_curation=stock_curation,
         )
 
         timeline_ref = rep_mid["timeline_ref"]
@@ -925,6 +930,7 @@ class OfflinePipeline:
         brief: dict,
         owner_inserts: list,
         t1: float,
+        stock_curation: dict | None = None,
     ):
         def C(stage: str) -> StageContext:
             return self._ctx(tenant_id, job.id, stage, profile_hashes)
@@ -973,6 +979,15 @@ class OfflinePipeline:
             )
 
         real_pixabay = getattr(self, "resolved_bindings", {}).get("stock_broll", {}).get("adapter") == "pixabay_stock"
+        curation = stock_curation or {}
+        curated_ids = curation.get("allowed_pixabay_ids") or []
+        curated_reuse = bool(real_pixabay and curated_ids and curation.get("allow_reuse", False))
+        stock_rules = brief.get("representation_rules")
+        if curated_ids:
+            stock_rules = {
+                **(stock_rules if isinstance(stock_rules, dict) else {}),
+                "allowed_pixabay_ids": curated_ids,
+            }
         paced_stock = False
         stock_shots_needed = 0
         stock_limit = min(12, max(4, len(shots.get("scenes", []))))
@@ -996,7 +1011,7 @@ class OfflinePipeline:
                 queries=tuple(stock_queries),
                 aspect_ratio="16:9" if fmt == "long_form" else "9:16",
                 max_candidates=stock_limit,
-                representation_rules=brief.get("representation_rules"),
+                representation_rules=stock_rules,
             ),
             result_type=StockSearchResult,
         )
@@ -1007,10 +1022,12 @@ class OfflinePipeline:
                 f"Zero usable stock clips returned for visual queries: {stock_queries}",
                 {"queries": stock_queries},
             )
-        if paced_stock and len(stock_res.artifacts) < stock_shots_needed:
+        minimum_stock = math.ceil(stock_shots_needed / 2) if curated_reuse else stock_shots_needed
+        if paced_stock and len(stock_res.artifacts) < minimum_stock:
             raise PipelineFailure(
                 FailureType.INTEGRITY_FAILED,
-                f"Only {len(stock_res.artifacts)} moving stock clips for {stock_shots_needed} paced shots; stopping before paid voice",
+                f"Only {len(stock_res.artifacts)} moving stock clips for {stock_shots_needed} paced shots"
+                f" (minimum {minimum_stock}); stopping before paid voice",
             )
 
         stock_refs = [_as_ref(self.store.ref_dict(art.artifact_id)) for art in stock_res.artifacts]
@@ -1281,6 +1298,7 @@ class OfflinePipeline:
                         {"artifact_id": r.artifact_id, "duration_s": media_meta[r.artifact_id]["duration_s"]}
                         for r in stock_refs
                     ]} if paced_stock else {}),
+                    "allow_stock_reuse": curated_reuse,
                     "pacing": {
                         "min_shot_s": style.pacing.min_shot_s,
                         "max_shot_s": style.pacing.max_shot_s,
@@ -1406,6 +1424,7 @@ class OfflinePipeline:
                 render_shorts=data.get("render_shorts", True),
                 stack_profile=stack_doc,
                 existing_job_id=job.id,
+                stock_curation=data.get("stock_curation"),
             )
         stack_name = data.get("stack_profile_name", job.stack_profile or "baseline_external_disabled")
         profile_path = _config_dir() / "profiles" / f"{stack_name}.yaml"
@@ -1488,6 +1507,7 @@ class OfflinePipeline:
                     brief=data.get("brief", {}),
                     owner_inserts=data.get("owner_inserts", []),
                     t1=data.get("t1", time.monotonic()),
+                    stock_curation=data.get("stock_curation"),
                 )
                 timeline_ref = rep_mid["timeline_ref"]
                 tl_hash = rep_mid["tl_hash"]

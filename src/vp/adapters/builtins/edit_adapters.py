@@ -76,12 +76,15 @@ class FakeEditPlanner:
         max_s = float(pacing.get("max_shot_s", 6.0))
         overlap_d = 0.5
         available_stock = params.get("available_stock_clips")
+        allow_stock_reuse = bool(params.get("allow_stock_reuse", False))
         if available_stock is not None and scenes_in:
             required = max(len(scenes_in), math.ceil((total_duration - overlap_d) / (max_s - overlap_d)))
-            if len(available_stock) < required:
+            minimum = math.ceil(required / 2) if allow_stock_reuse else required
+            if len(available_stock) < minimum:
                 raise PipelineFailure(
                     FailureType.INTEGRITY_FAILED,
-                    f"Only {len(available_stock)} usable stock clips for {required} paced shots",
+                    f"Only {len(available_stock)} usable stock clips for {required} paced shots"
+                    f" (minimum {minimum} with curated reuse)",
                 )
             base, remainder = divmod(required, len(scenes_in))
             scenes_in = [
@@ -136,7 +139,7 @@ class FakeEditPlanner:
 
         plan = {
             "scenes": scenes,
-            "require_unique_stock": available_stock is not None,
+            "require_unique_stock": available_stock is not None and not allow_stock_reuse,
             "owner_inserts": owner_inserts,
             "captions": params.get("captions", {"mode": "sidecar", "language": "en"}),
             "audio": params.get(

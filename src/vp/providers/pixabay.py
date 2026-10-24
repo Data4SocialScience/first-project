@@ -151,6 +151,12 @@ class PixabayStock:
         queries = getattr(request, "queries", ["market"])
         max_candidates = min(30, getattr(request, "max_candidates", 5))
         per_query_limit = max(1, math.ceil(max_candidates / max(1, len(queries))))
+        rules = getattr(request, "representation_rules", None)
+        allowed_ids = (
+            {str(value) for value in rules.get("allowed_pixabay_ids", [])}
+            if isinstance(rules, dict) and rules.get("allowed_pixabay_ids")
+            else None
+        )
 
         for query in queries[:max_candidates]:
             query_added = 0
@@ -175,6 +181,8 @@ class PixabayStock:
                 if len(candidates) >= max_candidates or query_added >= per_query_limit:
                     break
                 item_id = str(item.get("id", "0"))
+                if allowed_ids is not None and item_id not in allowed_ids:
+                    continue
                 if any(str(getattr(c, "provider_clip_id", "")) == item_id for c in candidates):
                     continue
                 page_url = item.get("pageURL") or f"https://pixabay.com/videos/id-{item_id}/"
