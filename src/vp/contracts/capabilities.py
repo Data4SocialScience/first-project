@@ -54,6 +54,7 @@ class SourceRecord(BaseModel):
     publisher: str
     content_sha256: str
     publication_date: str | None = None
+    inferred_publication_date: str | None = None  # URL path only; never a confirmed date
     excerpt_ref: ArtifactRef | None = None  # permitted snapshot/excerpt
     status: str = "verified"  # "verified" | "unverified" (§A4)
     unresolved_risks: tuple[str, ...] = ()
@@ -132,6 +133,7 @@ class NormalizedBrief(BaseModel):
     representation_rules: Any = None
     synthetic_disclosure: bool | None = None
     strict_checks: bool = True
+    audience_region: str | None = None
 
 
 class BriefNormalizationResult(BaseResult):
@@ -181,6 +183,7 @@ class ScriptReviewResult(BaseResult):
     verdict: str = "approve"
     reasons: tuple[str, ...] = ()
     script_sha256: str = ""
+    rubric_scores: dict[str, float] = Field(default_factory=dict)
 
 
 # --- planning ----------------------------------------------------------------

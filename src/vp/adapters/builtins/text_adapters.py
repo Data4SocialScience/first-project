@@ -187,6 +187,8 @@ class FakeBrief:
             brief["synthetic_disclosure"] = raw["synthetic_disclosure"]
         if "time_sensitive" in raw:
             brief["time_sensitive"] = raw["time_sensitive"]
+        if "audience_region" in raw:
+            brief["audience_region"] = raw["audience_region"]
         if "strict_checks" in raw:
             brief["strict_checks"] = bool(raw["strict_checks"])
         art = ctx.write_artifact(

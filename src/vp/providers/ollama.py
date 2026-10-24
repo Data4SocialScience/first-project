@@ -28,7 +28,9 @@ import json
 import os
 import re
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from vp.observability import get_logger
 
@@ -36,6 +38,30 @@ _logger = get_logger("vp.providers.ollama")
 
 MAX_PER_SOURCE_EXCERPT_CHARS: int = 2000
 MAX_TOTAL_RESEARCH_EXCERPT_CHARS: int = 8000
+SCRIPT_PROMPT_VERSION = "urdu_outline_v1"
+
+
+def research_queries(topic: str, language: str, audience_region: str, time_sensitive: bool) -> list[str]:
+    latest = f"{topic} latest news" if time_sensitive else f"{topic} recent developments"
+    local = f"{topic} impact on {audience_region}" if audience_region else f"{topic} local impact"
+    vernacular = f"{topic} تازہ خبریں" if language == "ur" else f"{topic} latest analysis"
+    return [latest, f"{topic} background explained", local, vernacular]
+
+
+def url_inferred_date(url: str) -> str | None:
+    path = urlsplit(url).path
+    match = re.search(r"/(20\d{2})[/-](\d{1,2})[/-](\d{1,2})(?:/|$)", path)
+    if not match:
+        return None
+    try:
+        return datetime(int(match[1]), int(match[2]), int(match[3])).date().isoformat()
+    except ValueError:
+        return None
+
+
+def canonical_article_url(url: str) -> str:
+    parts = urlsplit(url)
+    return urlunsplit((parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"), "", ""))
 
 
 def clean_narration_citations(text: str) -> tuple[str, list[str]]:
@@ -111,7 +137,7 @@ def split_sentence_into_clauses(sentence_text: str) -> list[str]:
     split_pattern = (
         r"(?:,\s*(?:and|while|whereas|however|but)\s+)"
         r"|(?:\s*،\s*(?:جبکہ|تاہم|لیکن|جس کے بعد|کیونکہ)\s+)"
-        r"|(?:\s+(?:اور|جبکہ|تاہم|لیکن)\s+)"
+        r"|(?:\s+(?:جبکہ|تاہم|لیکن)\s+)"
         r"|(?:\s*;\s*)"
     )
 
@@ -397,6 +423,9 @@ class OllamaCloudResearch(OllamaCloudBase):
         ctx = _need_ctx(self.ctx)
         client, base_url, key = _get_ollama_client(ctx)
         topic = getattr(request, "topic", "research topic")
+        format_policy = getattr(request, "format_policy", {}) or {}
+        audience_region = str(format_policy.get("audience_region") or "")
+        language = str(format_policy.get("language") or "en")
         model = getattr(request, "model_id", None) or self.default_model
         now_iso = datetime.now(UTC).isoformat()
         is_time_sensitive = getattr(request, "time_sensitive", False) or bool(
@@ -405,11 +434,14 @@ class OllamaCloudResearch(OllamaCloudBase):
 
         source_records: list[SourceRecord] = []
         fetched_urls: set[str] = set()
+        seen_copy_keys: set[str] = set()
 
         # 1. Genuinely find sources via Ollama Cloud web_search endpoint
         search_queries: list[str] = []
         if getattr(request, "queries", None):
             search_queries = list(request.queries)
+        elif audience_region:
+            search_queries = research_queries(topic, language, audience_region, is_time_sensitive)
         elif is_time_sensitive:
             search_queries = [f"{topic} latest news"]
         else:
@@ -446,10 +478,11 @@ class OllamaCloudResearch(OllamaCloudBase):
         unresolved_risks_all: list[str] = []
 
         # 2. Genuinely fetch each source via Ollama Cloud web_fetch endpoint
-        for url, title in candidate_urls[:5]:
-            if url in fetched_urls or not url.startswith("https://"):
+        for url, title in candidate_urls[:12]:
+            canonical_url = canonical_article_url(url)
+            if canonical_url in fetched_urls or not url.startswith("https://"):
                 continue
-            fetched_urls.add(url)
+            fetched_urls.add(canonical_url)
             fallback_sha = sha256_hex(url.encode("utf-8"))[:12]
             try:
                 fetch_call = client.request(
@@ -478,6 +511,7 @@ class OllamaCloudResearch(OllamaCloudBase):
                             publisher="ollama_web_search",
                             content_sha256="",
                             publication_date=None,
+                            inferred_publication_date=url_inferred_date(url),
                             excerpt_ref=None,
                             status="unverified",
                             unresolved_risks=(err_msg,),
@@ -498,7 +532,8 @@ class OllamaCloudResearch(OllamaCloudBase):
                             title=fetch_data.get("title") or title,
                             publisher="ollama_web_search",
                             content_sha256="",
-                            publication_date=fetch_data.get("publication_date") or fetch_data.get("published_date") or fetch_data.get("date"),
+                            publication_date=fetch_data.get("publication_date") or fetch_data.get("published_date"),
+                            inferred_publication_date=url_inferred_date(url),
                             excerpt_ref=None,
                             status="unverified",
                             unresolved_risks=(err_msg,),
@@ -508,6 +543,10 @@ class OllamaCloudResearch(OllamaCloudBase):
 
                 content_bytes = content.encode("utf-8")
                 sha = sha256_hex(content_bytes)
+                copy_key = sha256_hex(re.sub(r"\s+", " ", content).strip().lower()[:1500].encode("utf-8"))
+                if copy_key in seen_copy_keys:
+                    continue
+                seen_copy_keys.add(copy_key)
 
                 art_dict = ctx.write_artifact(
                     content_bytes,
@@ -523,7 +562,8 @@ class OllamaCloudResearch(OllamaCloudBase):
                     title=fetch_data.get("title") or title,
                     publisher="ollama_web_fetch",
                     content_sha256=sha,
-                    publication_date=fetch_data.get("publication_date") or fetch_data.get("published_date") or fetch_data.get("date"),
+                    publication_date=fetch_data.get("publication_date") or fetch_data.get("published_date"),
+                    inferred_publication_date=url_inferred_date(url),
                     excerpt_ref=ArtifactRef.model_validate(art_dict),
                     status="verified",
                     unresolved_risks=(),
@@ -543,6 +583,7 @@ class OllamaCloudResearch(OllamaCloudBase):
                         publisher="ollama_web_search",
                         content_sha256="",
                         publication_date=None,
+                        inferred_publication_date=url_inferred_date(url),
                         excerpt_ref=None,
                         status="unverified",
                         unresolved_risks=(err_msg,),
@@ -634,6 +675,7 @@ class OllamaCloudScript(OllamaCloudBase):
 
         topic = getattr(request, "topic", None)
         strict_checks = getattr(request, "strict_checks", True)
+        audience_region = ""
         if hasattr(request, "brief_ref") and request.brief_ref:
             try:
                 bdata = json.loads(ctx.read_bytes(request.brief_ref.artifact_id).decode("utf-8"))
@@ -645,6 +687,7 @@ class OllamaCloudScript(OllamaCloudBase):
                     target_s = float(bdata["target_duration_s"])
                 if "strict_checks" in bdata:
                     strict_checks = bool(bdata["strict_checks"])
+                audience_region = str(bdata.get("audience_region") or "")
             except Exception:
                 pass
         if hasattr(request, "params") and isinstance(request.params, dict) and "strict_checks" in request.params:
@@ -719,6 +762,51 @@ class OllamaCloudScript(OllamaCloudBase):
             except Exception:
                 pass
 
+        params = getattr(request, "params", {}) or {}
+        guide = str(params.get("style_guide") or "")
+        prompt_version = str(params.get("script_prompt_version") or SCRIPT_PROMPT_VERSION)
+        rate_hint = float(params.get("urdu_chars_per_second") or 12.0)
+        tolerance_hint = float(params.get("spoken_duration_tolerance_pct") or 0.15)
+        target_chars = round(target_s * rate_hint)
+        min_chars_hint = round(target_chars * (1 - tolerance_hint))
+        max_chars_hint = round(target_chars * (1 + tolerance_hint))
+        outline: dict[str, Any] | None = None
+        if audience_region and sources_context_str:
+            section_weights = {"hook": .08, "context": .15, "each_key_point": .18, "audience_impact": .14, "close": .09}
+            section_chars = {name: round(target_chars * weight) for name, weight in section_weights.items()}
+            outline_system = (
+                "Build a source-grounded news-video outline. Return strict JSON with hook, context, "
+                "key_points (exactly 3), audience_impact, close. Each key point must have source_ids "
+                "drawn from the supplied verified sources. A factual hook needs source_ids; a question may be uncited. "
+                "Do not add facts that the excerpts do not support."
+            )
+            outline_user = (
+                f"Topic: {topic}\nAudience region: {audience_region}\n"
+                f"Target Urdu narration: {min_chars_hint}-{max_chars_hint} characters overall; "
+                f"section targets: {json.dumps(section_chars)}.\n"
+                f"{sources_context_str}\nReturn the JSON outline only."
+            )
+            outline_text, _ = _call_ollama_chat(
+                client, base_url, key, outline_system, outline_user, model,
+                idempotency_key=f"ollama_outline:{sha256_hex((prompt_version + outline_user).encode('utf-8'))[:24]}",
+                format="json",
+            )
+            try:
+                outline = json.loads(outline_text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip())
+            except (ValueError, TypeError):
+                outline = None
+            points = outline.get("key_points") if isinstance(outline, dict) else None
+            if not isinstance(points, list) or len(points) != 3 or any(
+                not isinstance(point, dict)
+                or not set(point.get("source_ids") or ()).intersection(valid_source_ids)
+                for point in points
+            ):
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    "Source-grounded outline missing three cited key points",
+                    {"provider": "ollama_cloud", "model": model},
+                )
+
         system = (
             f"You are an expert scriptwriter for documentary video script writing. Write compelling, well-paced "
             f"voiceover segments in {lang}. "
@@ -732,7 +820,8 @@ class OllamaCloudScript(OllamaCloudBase):
             f"The sum of 'target_duration_s' across all segments must equal {target_s} seconds (within ±10%). "
             f"Example format:\n"
             f'{{"segments": [{{"segment_id": "seg_1", "text": "...", "target_duration_s": 30.0, "source_ids": ["src_1"], "is_opinion": false}}]}}\n'
-            f"Paraphrase sources; do not plagiarize."
+            f"Paraphrase sources; do not plagiarize.\n"
+            f"Style guide (prompt {prompt_version}):\n{guide}"
         )
         repair_inst = (getattr(request, "params", {}) or {}).get("repair_instruction")
         unsupported_claims = (getattr(request, "params", {}) or {}).get("unsupported_claims")
@@ -750,6 +839,10 @@ class OllamaCloudScript(OllamaCloudBase):
             f"Topic: {topic}\n"
             f"Target total duration: {target_s} seconds\n"
             f"Language: {lang}\n"
+            f"Measured-rate character range: {min_chars_hint}-{max_chars_hint} overall "
+            f"({target_chars} target at {rate_hint:.1f} characters/second).\n"
+            f"Audience region: {audience_region or 'not specified'}\n"
+            f"Source-grounded outline: {json.dumps(outline, ensure_ascii=False) if outline else 'not supplied'}\n"
             f"{sources_context_str}"
             f"{repair_context_str}\n"
             f"Provide segments with target_duration_s summing to {target_s} seconds. Strict JSON output."
@@ -1065,6 +1158,7 @@ class OllamaCloudScript(OllamaCloudBase):
             "valid_source_ids": sorted(list(valid_source_ids)),
             "flagged_latin_words": flagged_latin,
             "warnings": script_warnings,
+            "outline": outline,
         }
         art = ctx.write_artifact(
             json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8"),
@@ -1116,8 +1210,10 @@ class OllamaCloudScriptReview(OllamaCloudBase):
 
         # 1. Extract full script text
         script_text = ""
+        require_rubric = False
         try:
             s_data = json.loads(script_bytes.decode("utf-8"))
+            require_rubric = bool(isinstance(s_data, dict) and s_data.get("outline"))
             if isinstance(s_data, dict) and "segments" in s_data:
                 segs = s_data["segments"]
                 script_text = "\n".join(
@@ -1165,14 +1261,17 @@ class OllamaCloudScriptReview(OllamaCloudBase):
             "You are an editorial review expert for documentary video production. "
             "Review the full script against the claim map, editorial accuracy, and pacing.\n"
             "You must output strict JSON with a structured verdict ('approve' or 'reject') and reasons:\n"
-            '{"verdict": "approve"|"reject", "reasons": ["reason 1", "reason 2"]}'
+            '{"verdict": "approve"|"reject", "reasons": ["reason 1"], "scores": '
+            '{"hook": 0-10, "clarity": 0-10, "spoken_naturalness": 0-10, '
+            '"neutrality": 0-10, "structure": 0-10}}'
         )
         user = (
             f"Review Script for Job: {request.job_id}\n\n"
             f"=== FULL SCRIPT TEXT ===\n{script_text}\n\n"
             f"=== CLAIM MAP ===\n{claim_map_text}\n\n"
             f"Evaluate the script against the claim map and editorial guidelines. "
-            f'Output strict JSON: {{"verdict": "approve"|"reject", "reasons": [...]}}.'
+            "Score hook, clarity, spoken naturalness, neutrality and structure from 0 to 10. "
+            f'Output strict JSON: {{"verdict": "approve"|"reject", "reasons": [...], "scores": {{...}}}}.'
         )
 
         text, call = _call_ollama_chat(
@@ -1240,6 +1339,18 @@ class OllamaCloudScriptReview(OllamaCloudBase):
             reasons_list = [str(reasons_raw)]
 
         is_approved = (verdict_norm == "approve")
+        required_scores = ("hook", "clarity", "spoken_naturalness", "neutrality", "structure")
+        raw_scores = parsed.get("scores") or {}
+        try:
+            rubric_scores = {name: float(raw_scores[name]) for name in required_scores}
+        except (KeyError, TypeError, ValueError):
+            rubric_scores = {}
+        if require_rubric and (len(rubric_scores) != 5 or any(not 0 <= value <= 10 for value in rubric_scores.values())):
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                "Editorial review omitted valid 0-10 rubric scores",
+                {"provider": "ollama_cloud", "model": model},
+            )
 
         payload = {
             "verdict": verdict_norm,
@@ -1247,6 +1358,7 @@ class OllamaCloudScriptReview(OllamaCloudBase):
             "reasons": reasons_list,
             "script_sha256": script_sha256,
             "raw": text,
+            "rubric_scores": rubric_scores,
         }
         art = ctx.write_artifact(
             json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8"),
@@ -1265,6 +1377,7 @@ class OllamaCloudScriptReview(OllamaCloudBase):
                 "approved": is_approved,
                 "verdict": verdict_norm,
                 "reasons": tuple(reasons_list),
+                "rubric_scores": rubric_scores,
                 "issues": tuple(reasons_list) if not is_approved else (),
                 "script_sha256": script_sha256,
                 "provider_request_id": call.provider_request_id,

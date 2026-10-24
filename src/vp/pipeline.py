@@ -97,6 +97,19 @@ def _as_ref(data: dict[str, Any]) -> ArtifactRef:
     return ArtifactRef.model_validate(data)
 
 
+def pair_repaired_segments(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Pair revisions by durable segment ID, not incidental list position."""
+    revised = {str(seg.get("segment_id")): str(seg.get("text", "")) for seg in after}
+    changes = []
+    for seg in before:
+        segment_id = str(seg.get("segment_id"))
+        original = str(seg.get("text", ""))
+        updated = revised.get(segment_id, "(removed)")
+        if original != updated:
+            changes.append({"before": original, "after": updated})
+    return changes
+
+
 @dataclass
 class PipelinePaths:
     work_dir: Path
@@ -332,6 +345,8 @@ class OfflinePipeline:
             "time_sensitive": is_time_sensitive,
             "topic_category": topic_category,
             "representation_rules": brief.get("representation_rules"),
+            "audience_region": brief.get("audience_region", ""),
+            "language": language,
         }
         research_res = self._run(
             C("research"),
@@ -349,6 +364,14 @@ class OfflinePipeline:
         # 3. script + evidence review + script review --------------------------
         t1 = time.monotonic()
         strict_checks = bool(brief.get("strict_checks", True))
+        style_guide_path = _config_dir() / "style_guides" / "urdu_news.md"
+        style_guide = style_guide_path.read_text(encoding="utf-8") if language == "ur" and style_guide_path.exists() else ""
+        script_params = {
+            "urdu_chars_per_second": targets.urdu_chars_per_second,
+            "spoken_duration_tolerance_pct": targets.spoken_duration_tolerance_pct,
+            "style_guide": style_guide,
+            "script_prompt_version": "urdu_outline_v1",
+        }
         pipeline_relaxed_warnings: list[str] = []
 
         script_res = self._run(
@@ -359,10 +382,7 @@ class OfflinePipeline:
                 brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
                 research_ref=research_art,
                 strict_checks=strict_checks,
-                params={
-                    "urdu_chars_per_second": targets.urdu_chars_per_second,
-                    "spoken_duration_tolerance_pct": targets.spoken_duration_tolerance_pct,
-                },
+                params=script_params,
             ),
             result_type=ScriptWritingResult,
         )
@@ -489,8 +509,7 @@ class OfflinePipeline:
                         research_ref=research_art,
                         strict_checks=strict_checks,
                         params={
-                            "urdu_chars_per_second": targets.urdu_chars_per_second,
-                            "spoken_duration_tolerance_pct": targets.spoken_duration_tolerance_pct,
+                            **script_params,
                             "repair_instruction": repair_msg,
                             "repair_instructions": repair_msg,
                             "unsupported_claims": [
@@ -510,14 +529,7 @@ class OfflinePipeline:
                 repaired_script_data = json.loads(repaired_script_raw.decode("utf-8")) if repaired_script_raw else {}
                 repaired_segs = repaired_script_data.get("segments", [])
 
-                initial_texts = [s.get("text", "") for s in initial_segs if s.get("text")]
-                repaired_texts = [s.get("text", "") for s in repaired_segs if s.get("text")]
-                for idx, init_t in enumerate(initial_texts):
-                    if idx < len(repaired_texts):
-                        if init_t != repaired_texts[idx]:
-                            repaired_sentences.append({"before": init_t, "after": repaired_texts[idx]})
-                    else:
-                        repaired_sentences.append({"before": init_t, "after": "(removed)"})
+                repaired_sentences = pair_repaired_segments(initial_segs, repaired_segs)
 
                 # Re-check the claims it affects with repair_attempt=1 (fails closed if still unsupported)
                 evidence_res = self._run(
@@ -740,6 +752,7 @@ class OfflinePipeline:
             "flagged_latin_words": flagged_latin_words,
             "has_flagged_latin_words": len(flagged_latin_words) > 0,
             "review_verdict": getattr(review_res, "verdict", "approve"),
+            "rubric_scores": getattr(review_res, "rubric_scores", {}),
             "review_reasons": list(getattr(review_res, "reasons", ()) or getattr(review_res, "issues", ())),
             "shots_ref": shots_ref.model_dump(mode="json"),
             "urdu_char_count": urdu_char_count,

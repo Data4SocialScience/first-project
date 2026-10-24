@@ -556,7 +556,10 @@ def approvals_show(
                         if isinstance(s, dict):
                             title = s.get("title") or s.get("url") or "source"
                             url = s.get("url", "")
-                            lines.append(f"  - {title}: {url}")
+                            published = s.get("publication_date")
+                            inferred = s.get("inferred_publication_date")
+                            date_label = published or (f"{inferred} (inferred from URL; unconfirmed)" if inferred else "unknown")
+                            lines.append(f"  - {title}: {url} | Publication Date: {date_label}")
                         else:
                             lines.append(f"  - {s}")
                 else:
@@ -654,8 +657,11 @@ def approvals_show(
                 lines.append("\n--- EDITORIAL SCRIPT REVIEW ---")
                 verdict = bundle.get("review_verdict") or "unknown"
                 reasons = bundle.get("review_reasons") or []
+                scores = bundle.get("rubric_scores") or {}
                 s_hash = bundle.get("script_sha256") or (bundle.get("script_ref", {}).get("sha256") if isinstance(bundle.get("script_ref"), dict) else "")
                 lines.append(f"Review Verdict: {verdict}")
+                if scores:
+                    lines.append("Rubric Scores (0-10): " + ", ".join(f"{key}={value}" for key, value in scores.items()))
                 if reasons:
                     lines.append("Review Reasons:")
                     for r in reasons:
@@ -1061,6 +1067,11 @@ def run_job(
     profile_name = str(data.get("profile", "ollama_cloud_elevenlabs_pixabay")).strip()
     render_short = bool(data.get("render_short", True))
     time_sensitive = bool(data.get("time_sensitive", False))
+    strict_checks = data.get("strict_checks", True)
+    if not isinstance(strict_checks, bool):
+        typer.echo("Error: 'strict_checks' must be boolean", err=True)
+        raise typer.Exit(1)
+    audience_region = str(data.get("audience_region") or "").strip()
     target_overrides = data.get("target_overrides") or {}
     if not isinstance(target_overrides, dict):
         typer.echo("Error: 'target_overrides' must be a YAML mapping", err=True)
@@ -1190,7 +1201,10 @@ def run_job(
                 "style_profile": style_name,
                 "stack_profile": profile_name,
                 "time_sensitive": time_sensitive,
+                "strict_checks": strict_checks,
             }
+            if audience_region:
+                brief_payload["audience_region"] = audience_region
             if target_overrides:
                 brief_payload["target_overrides"] = target_overrides
             if topic_category is not None:
