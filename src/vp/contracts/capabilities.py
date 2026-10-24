@@ -131,6 +131,7 @@ class NormalizedBrief(BaseModel):
     topic_category: str | None = None
     representation_rules: Any = None
     synthetic_disclosure: bool | None = None
+    strict_checks: bool = True
 
 
 class BriefNormalizationResult(BaseResult):
@@ -142,6 +143,7 @@ class ScriptWritingRequest(BaseRequest):
     capability: Capability = Capability.SCRIPT_WRITING
     brief_ref: ArtifactRef
     research_ref: ArtifactRef | None = None  # per format policy
+    strict_checks: bool = True
 
 
 class ScriptSegment(BaseModel):
@@ -162,12 +164,14 @@ class ScriptWritingResult(BaseResult):
     segments: tuple[ScriptSegment, ...] = ()
     script_ref: ArtifactRef | None = None
     flagged_latin_words: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
 
 
 class ScriptReviewRequest(BaseRequest):
     capability: Capability = Capability.SCRIPT_REVIEW
     script_ref: ArtifactRef
     evidence_ref: ArtifactRef | None = None
+    strict_checks: bool = True
 
 
 class ScriptReviewResult(BaseResult):
@@ -552,6 +556,7 @@ class PublishRequest(BaseRequest):
     visibility: str = "private"  # dry-run default; private-first (§5.15)
     dry_run: bool = True  # CI can never perform a real upload
     contains_synthetic_media: bool = False
+    strict_checks: bool = True
 
 
 class PublishResult(BaseResult):

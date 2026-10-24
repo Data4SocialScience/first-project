@@ -468,6 +468,19 @@ def approvals_show(
 
                 lines.append("=" * 80)
                 lines.append(f"APPROVAL 1 REVIEW: {job_id}")
+                is_relaxed = (
+                    not bundle.get("strict_checks", True)
+                    or bundle.get("test_mode")
+                    or not ckpt.get("strict_checks", True)
+                    or not (ckpt.get("brief") or {}).get("strict_checks", True)
+                )
+                if is_relaxed:
+                    lines.append("*** TEST MODE: checks relaxed ***")
+                    relaxed_warnings = bundle.get("warnings") or ckpt.get("warnings") or []
+                    if relaxed_warnings:
+                        lines.append("Warnings:")
+                        for rw in relaxed_warnings:
+                            lines.append(f"  - {rw}")
                 lines.append("=" * 80)
 
                 # 1. Full Urdu script, segment by segment
@@ -922,6 +935,7 @@ def job_status_cmd(
     from vp.approvals import latest
     from vp.db.models import Job, StageRun
     from vp.db.session import make_engine, session_scope
+    from vp.storage import FilesystemObjectStore
 
     url, _ = _resolve_job_db_url(job_id, db_url)
     engine = make_engine(url)
@@ -932,6 +946,32 @@ def job_status_cmd(
                 db_display = url.replace("sqlite:///", "") if url.startswith("sqlite:///") else url
                 typer.echo(f"job not found in {db_display}", err=True)
                 raise typer.Exit(1)
+
+            if url.startswith("sqlite:////"):
+                work = Path(url.replace("sqlite:////", "/")).parent
+            elif url.startswith("sqlite:///"):
+                work = Path(url.replace("sqlite:///", "")).parent
+            else:
+                work = Path(".")
+            store = FilesystemObjectStore(work / "objects")
+            is_test_mode = False
+            relaxed_warnings = []
+            try:
+                raw_ckpt = store.get(f"checkpoints/{job_id}.json")
+                if raw_ckpt:
+                    ckpt = json.loads(raw_ckpt.decode("utf-8"))
+                    bundle = ckpt.get("approval1_bundle") or {}
+                    brief = ckpt.get("brief") or {}
+                    if (
+                        not bundle.get("strict_checks", True)
+                        or bundle.get("test_mode")
+                        or not ckpt.get("strict_checks", True)
+                        or not brief.get("strict_checks", True)
+                    ):
+                        is_test_mode = True
+                        relaxed_warnings = bundle.get("warnings") or ckpt.get("warnings") or []
+            except Exception:
+                pass
 
             apr1 = latest(session, job_id=job_id, kind="approval1")
             apr2 = latest(session, job_id=job_id, kind="approval2")
@@ -946,12 +986,19 @@ def job_status_cmd(
                 "approval1": {"status": apr1.decision, "by": apr1.decided_by} if apr1 else None,
                 "approval2": {"status": apr2.decision, "by": apr2.decided_by} if apr2 else None,
             }
+            if is_test_mode:
+                info["test_mode"] = True
+                info["test_mode_notice"] = "TEST MODE: checks relaxed"
+                if relaxed_warnings:
+                    info["warnings"] = relaxed_warnings
             failed_run = next((r for r in reversed(runs) if r.status == "failed"), None)
             if failed_run or job.state == "failed":
                 info["failed_stage"] = failed_run.stage if failed_run else "unknown"
                 err_dict = failed_run.error_json if (failed_run and failed_run.error_json) else {}
                 info["failure_type"] = err_dict.get("failure_type") or "FATAL"
                 info["error"] = err_dict.get("message") or (str(err_dict) if err_dict else "")
+            if is_test_mode:
+                typer.echo("*** TEST MODE: checks relaxed ***")
             typer.echo(json.dumps(info, indent=2))
     finally:
         engine.dispose()

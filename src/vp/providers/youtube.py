@@ -296,6 +296,14 @@ class YouTubePrivatePublisher:
         if not isinstance(request, PublishRequest):
             request = PublishRequest.model_validate(request)
 
+        # Refuse any job that ran in test mode (strict_checks: false) (§5)
+        if not getattr(request, "strict_checks", True):
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                "youtube_private uploader refuses jobs that ran in test mode (strict_checks: false).",
+                {"provider": "youtube", "strict_checks": False},
+            )
+
         # 1. Visibility Guard: privacyStatus is strictly 'private' (§5.15)
         if request.visibility != "private":
             raise PipelineFailure(

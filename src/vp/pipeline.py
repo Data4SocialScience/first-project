@@ -85,8 +85,11 @@ from vp.profiles.targets import (
     resolve_targets,
     targets_hash,
 )
+from vp.observability import bind_correlation_id, get_logger
 from vp.stages import StageContext, StageRunner
 from vp.storage import ArtifactStore, ObjectStore
+
+_logger = get_logger("vp.pipeline")
 
 
 def _as_ref(data: dict[str, Any]) -> ArtifactRef:
@@ -116,6 +119,7 @@ class PipelineReport:
     ledger_entries: int = 0
     cache_hits: int = 0
     metrics: dict[str, Any] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
 
     def to_json(self) -> str:
         return json.dumps({k: v for k, v in self.__dict__.items()}, indent=2, ensure_ascii=False)
@@ -335,6 +339,9 @@ class OfflinePipeline:
 
         # 3. script + evidence review + script review --------------------------
         t1 = time.monotonic()
+        strict_checks = bool(brief.get("strict_checks", True))
+        pipeline_relaxed_warnings: list[str] = []
+
         script_res = self._run(
             C("script"),
             request=ScriptWritingRequest(
@@ -342,9 +349,13 @@ class OfflinePipeline:
                 job_id=job.id,
                 brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
                 research_ref=research_art,
+                strict_checks=strict_checks,
             ),
             result_type=ScriptWritingResult,
         )
+        for w in getattr(script_res, "warnings", ()) or ():
+            if w not in pipeline_relaxed_warnings:
+                pipeline_relaxed_warnings.append(w)
         script_ref = _as_ref(self.store.ref_dict(script_res.artifacts[0].artifact_id))
 
         # Evidence review runs on the script's factual claims against fetched sources
@@ -463,6 +474,7 @@ class OfflinePipeline:
                         job_id=job.id,
                         brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
                         research_ref=research_art,
+                        strict_checks=strict_checks,
                         params={
                             "repair_instruction": repair_msg,
                             "repair_instructions": repair_msg,
@@ -474,6 +486,9 @@ class OfflinePipeline:
                     ),
                     result_type=ScriptWritingResult,
                 )
+                for w in getattr(script_res, "warnings", ()) or ():
+                    if w not in pipeline_relaxed_warnings:
+                        pipeline_relaxed_warnings.append(w)
                 script_ref = _as_ref(self.store.ref_dict(script_res.artifacts[0].artifact_id))
 
                 repaired_script_raw = self.store.get_bytes(script_ref.artifact_id)
@@ -509,35 +524,53 @@ class OfflinePipeline:
                     if (getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or "").lower() in ("unsupported", "conflicting")
                 ]
                 if final_unsupported:
-                    raise PipelineFailure(
-                        FailureType.POLICY_BLOCKED,
-                        f"Evidence review failed closed after repair round: {len(final_unsupported)} unsupported or conflicting claim(s) remain (§A4).",
-                        {
-                            "unsupported_claims": [getattr(c, "statement", "") for c in final_unsupported],
-                            "unsupported_count": len(final_unsupported),
-                        },
+                    claims_list = [getattr(c, "statement", "") or getattr(c, "claim_id", "") for c in final_unsupported]
+                    claims_str = "; ".join(claims_list)
+                    ev_warn = (
+                        f"Evidence review check: {len(final_unsupported)} unsupported or conflicting claim(s) remain (§A4): {claims_str}"
                     )
+                    if strict_checks:
+                        raise PipelineFailure(
+                            FailureType.POLICY_BLOCKED,
+                            f"Evidence review failed closed after repair round: {len(final_unsupported)} unsupported or conflicting claim(s) remain (§A4).",
+                            {
+                                "unsupported_claims": claims_list,
+                                "unsupported_count": len(final_unsupported),
+                            },
+                        )
+                    else:
+                        _logger.warning("pipeline.strict_checks_relaxed", check="evidence_review", warning=ev_warn)
+                        pipeline_relaxed_warnings.append(ev_warn)
 
         review_res = self._run(
             C("script_review"),
             request=ScriptReviewRequest(
-                tenant_id=tenant_id, job_id=job.id, script_ref=script_ref, evidence_ref=evidence_art
+                tenant_id=tenant_id,
+                job_id=job.id,
+                script_ref=script_ref,
+                evidence_ref=evidence_art,
+                strict_checks=strict_checks,
             ),
             result_type=ScriptReviewResult,
         )
         if not review_res.approved:
             reasons = list(getattr(review_res, "reasons", ()) or getattr(review_res, "issues", ()))
-            reasons_str = "; ".join(reasons)
-            raise PipelineFailure(
-                FailureType.POLICY_BLOCKED,
-                f"Editorial script review rejected script before approval 1: {reasons_str}",
-                {
-                    "stage": "script_review",
-                    "verdict": getattr(review_res, "verdict", "reject"),
-                    "reasons": reasons,
-                    "script_sha256": getattr(review_res, "script_sha256", ""),
-                },
-            )
+            if not strict_checks and all("unsupported" in r.lower() or "conflicting" in r.lower() for r in reasons):
+                _logger.warning("pipeline.strict_checks_relaxed", check="script_review", reasons=reasons)
+                for r in reasons:
+                    pipeline_relaxed_warnings.append(f"Editorial script review check: {r}")
+            else:
+                reasons_str = "; ".join(reasons)
+                raise PipelineFailure(
+                    FailureType.POLICY_BLOCKED,
+                    f"Editorial script review rejected script before approval 1: {reasons_str}",
+                    {
+                        "stage": "script_review",
+                        "verdict": getattr(review_res, "verdict", "reject"),
+                        "reasons": reasons,
+                        "script_sha256": getattr(review_res, "script_sha256", ""),
+                    },
+                )
 
         # 4. shot plan ----------------------------------------------------------
         shots_res = self._run(
@@ -676,6 +709,10 @@ class OfflinePipeline:
         approval1_bundle = {
             "kind": "approval1",
             "job_id": job.id,
+            "strict_checks": strict_checks,
+            "test_mode": not strict_checks,
+            "test_mode_notice": "TEST MODE: checks relaxed" if not strict_checks else "",
+            "warnings": list(pipeline_relaxed_warnings),
             "profile_hashes": profile_hashes,
             "script_ref": script_ref.model_dump(mode="json"),
             "script_sha256": reviewed_script_sha,
@@ -722,6 +759,9 @@ class OfflinePipeline:
             ],
             "unresolved_risks": list(getattr(evidence_res, "unresolved_risks", ())),
         }
+        for w in pipeline_relaxed_warnings:
+            if w not in report.warnings:
+                report.warnings.append(w)
         apr1 = create_approval(
             self.session,
             tenant_id=tenant_id,
@@ -751,6 +791,9 @@ class OfflinePipeline:
                 "tenant_id": tenant_id,
                 "topic": str(brief.get("topic", "topic")),
                 "language": language,
+                "strict_checks": strict_checks,
+                "test_mode": not strict_checks,
+                "warnings": list(pipeline_relaxed_warnings),
                 "fmt": fmt,
                 "render_shorts": render_shorts,
                 "profile_hashes": profile_hashes,
@@ -1001,23 +1044,35 @@ class OfflinePipeline:
         report.metrics["script_char_count"] = script_char_count
 
         if narration_duration < min_dur or narration_duration > max_dur:
-            raise PipelineFailure(
-                FailureType.INTEGRITY_FAILED,
-                f"Synthesized narration duration {narration_duration:.1f}s is outside allowed tolerance range "
-                f"[{min_dur:.1f}s, {max_dur:.1f}s] (target: {target_duration_s:.1f}s, tolerance: ±{tol_pct * 100:.0f}%). "
-                f"Script character count: {script_char_count}. Measured rate: {measured_cps:.1f} chars/s "
-                f"(configured: {configured_cps:.1f} chars/s). Re-synthesizing or rewriting is not performed automatically.",
-                detail={
-                    "actual_audio_duration_s": round(narration_duration, 2),
-                    "target_duration_s": target_duration_s,
-                    "tolerance_pct": tol_pct,
-                    "min_duration_s": round(min_dur, 2),
-                    "max_duration_s": round(max_dur, 2),
-                    "script_char_count": script_char_count,
-                    "measured_chars_per_second": measured_cps,
-                    "configured_chars_per_second": configured_cps,
-                },
+            strict_checks = bool(brief.get("strict_checks", True))
+            b2_warn = (
+                f"Post-narration length check (B2): synthesized narration duration {narration_duration:.1f}s "
+                f"is outside allowed tolerance range [{min_dur:.1f}s, {max_dur:.1f}s] "
+                f"(target: {target_duration_s:.1f}s, tolerance: ±{tol_pct * 100:.0f}%). "
+                f"Script character count: {script_char_count}. "
+                f"Measured rate: {measured_cps:.1f} chars/s (configured: {configured_cps:.1f} chars/s)."
             )
+            if strict_checks:
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    f"Synthesized narration duration {narration_duration:.1f}s is outside allowed tolerance range "
+                    f"[{min_dur:.1f}s, {max_dur:.1f}s] (target: {target_duration_s:.1f}s, tolerance: ±{tol_pct * 100:.0f}%). "
+                    f"Script character count: {script_char_count}. Measured rate: {measured_cps:.1f} chars/s "
+                    f"(configured: {configured_cps:.1f} chars/s). Re-synthesizing or rewriting is not performed automatically.",
+                    detail={
+                        "actual_audio_duration_s": round(narration_duration, 2),
+                        "target_duration_s": target_duration_s,
+                        "tolerance_pct": tol_pct,
+                        "min_duration_s": round(min_dur, 2),
+                        "max_duration_s": round(max_dur, 2),
+                        "script_char_count": script_char_count,
+                        "measured_chars_per_second": measured_cps,
+                        "configured_chars_per_second": configured_cps,
+                    },
+                )
+            else:
+                _logger.warning("pipeline.strict_checks_relaxed", check="B2", warning=b2_warn)
+                report.warnings.append(b2_warn)
 
         # 6. parallel asset production (sequential offline) --------------------
         t2 = time.monotonic()
@@ -2018,6 +2073,7 @@ class OfflinePipeline:
                     visibility="private",
                     dry_run=is_dry,
                     contains_synthetic_media=bool(synthetic_components),
+                    strict_checks=bool(b_data.get("strict_checks", True)),
                 ),
                 result_type=PublishResult,
             )

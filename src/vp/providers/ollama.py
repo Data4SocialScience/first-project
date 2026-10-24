@@ -30,6 +30,10 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+from vp.observability import get_logger
+
+_logger = get_logger("vp.providers.ollama")
+
 MAX_PER_SOURCE_EXCERPT_CHARS: int = 2000
 MAX_TOTAL_RESEARCH_EXCERPT_CHARS: int = 8000
 
@@ -629,6 +633,7 @@ class OllamaCloudScript(OllamaCloudBase):
         target_s = getattr(request, "target_duration_s", None)
 
         topic = getattr(request, "topic", None)
+        strict_checks = getattr(request, "strict_checks", True)
         if hasattr(request, "brief_ref") and request.brief_ref:
             try:
                 bdata = json.loads(ctx.read_bytes(request.brief_ref.artifact_id).decode("utf-8"))
@@ -638,8 +643,12 @@ class OllamaCloudScript(OllamaCloudBase):
                     lang = bdata.get("language", "ur")
                 if target_s is None and bdata.get("target_duration_s") is not None:
                     target_s = float(bdata["target_duration_s"])
+                if "strict_checks" in bdata:
+                    strict_checks = bool(bdata["strict_checks"])
             except Exception:
                 pass
+        if hasattr(request, "params") and isinstance(request.params, dict) and "strict_checks" in request.params:
+            strict_checks = bool(request.params["strict_checks"])
         if not topic:
             topic = "video script"
         if not lang:
@@ -890,6 +899,7 @@ class OllamaCloudScript(OllamaCloudBase):
         max_chars = int(round(max_allowed_s * rate))
         needed_chars = int(round(target_s * rate))
 
+        script_warnings: list[str] = []
         if est_duration < min_allowed_s or est_duration > max_allowed_s:
             # Send ONE repair request stating current length and length needed (§B1)
             first_text = text
@@ -947,27 +957,40 @@ class OllamaCloudScript(OllamaCloudBase):
                 art2_id = getattr(art2, "artifact_id", None) or (art2["artifact_id"] if isinstance(art2, dict) else str(art2))
 
                 actual2_str = f"{est_duration2:.1f}s ({char_count2} characters)" if segments2 else "invalid JSON"
-                raise PipelineFailure(
-                    FailureType.INTEGRITY_FAILED,
-                    f"Script spoken duration is {actual2_str} after repair attempt (initial: {first_duration:.1f}s, {first_chars} characters), "
-                    f"missing target {target_s:.1f}s by more than {int(tol_pct * 100)}% "
-                    f"(allowed range: {min_allowed_s:.1f}s - {max_allowed_s:.1f}s, {min_chars} - {max_chars} characters). "
-                    f"Raw replies saved as artifacts: attempt 1 = {art1_id}, attempt 2 = {art2_id}.",
-                    {
-                        "provider": "ollama_cloud",
-                        "model": model,
-                        "target_duration_s": target_s,
-                        "actual_duration_s": est_duration2 if segments2 else None,
-                        "actual_chars": char_count2 if segments2 else 0,
-                        "initial_duration_s": first_duration,
-                        "initial_chars": first_chars,
-                        "urdu_chars_per_second": rate,
-                        "spoken_duration_tolerance_pct": tol_pct,
-                        "allowed_range_s": [min_allowed_s, max_allowed_s],
-                        "attempt1_artifact_id": art1_id,
-                        "attempt2_artifact_id": art2_id,
-                    },
+                b1_warn = (
+                    f"Script length check (B1): estimated duration {est_duration2 if segments2 else first_duration:.1f}s "
+                    f"({char_count2 if segments2 else first_chars} characters) misses target {target_s:.1f}s "
+                    f"(allowed: {min_allowed_s:.1f}s - {max_allowed_s:.1f}s, {min_chars} - {max_chars} characters)"
                 )
+                if strict_checks:
+                    raise PipelineFailure(
+                        FailureType.INTEGRITY_FAILED,
+                        f"Script spoken duration is {actual2_str} after repair attempt (initial: {first_duration:.1f}s, {first_chars} characters), "
+                        f"missing target {target_s:.1f}s by more than {int(tol_pct * 100)}% "
+                        f"(allowed range: {min_allowed_s:.1f}s - {max_allowed_s:.1f}s, {min_chars} - {max_chars} characters). "
+                        f"Raw replies saved as artifacts: attempt 1 = {art1_id}, attempt 2 = {art2_id}.",
+                        {
+                            "provider": "ollama_cloud",
+                            "model": model,
+                            "target_duration_s": target_s,
+                            "actual_duration_s": est_duration2 if segments2 else None,
+                            "actual_chars": char_count2 if segments2 else 0,
+                            "initial_duration_s": first_duration,
+                            "initial_chars": first_chars,
+                            "urdu_chars_per_second": rate,
+                            "spoken_duration_tolerance_pct": tol_pct,
+                            "allowed_range_s": [min_allowed_s, max_allowed_s],
+                            "attempt1_artifact_id": art1_id,
+                            "attempt2_artifact_id": art2_id,
+                        },
+                    )
+                else:
+                    _logger.warning("pipeline.strict_checks_relaxed", check="B1", warning=b1_warn)
+                    script_warnings.append(b1_warn)
+                    if segments2:
+                        segments = segments2
+                        text = text2
+                        call = call2
 
         # Latin script words detection and allowlist (§B3)
         allowlist = getattr(request, "latin_script_allowlist", None) or getattr(request, "allowlist", None)
@@ -1041,6 +1064,7 @@ class OllamaCloudScript(OllamaCloudBase):
             "citation_check": citation_check,
             "valid_source_ids": sorted(list(valid_source_ids)),
             "flagged_latin_words": flagged_latin,
+            "warnings": script_warnings,
         }
         art = ctx.write_artifact(
             json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8"),
@@ -1057,6 +1081,7 @@ class OllamaCloudScript(OllamaCloudBase):
             artifacts=[art],
             extra={
                 "segments": segments,
+                "warnings": tuple(script_warnings),
                 "provider_request_id": call.provider_request_id,
                 "flagged_latin_words": tuple(flagged_latin),
                 "cost": CostUsage(

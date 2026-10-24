@@ -177,6 +177,7 @@ class FakeBrief:
             "target_duration_s": int(raw.get("target_duration_s", 20)),
             "style_profile": raw.get("style_profile", "fast_explainer"),
             "owner_inserts": list(raw.get("owner_inserts", [])),
+            "strict_checks": raw.get("strict_checks", True),
         }
         if "topic_category" in raw:
             brief["topic_category"] = raw["topic_category"]
@@ -186,6 +187,8 @@ class FakeBrief:
             brief["synthetic_disclosure"] = raw["synthetic_disclosure"]
         if "time_sensitive" in raw:
             brief["time_sensitive"] = raw["time_sensitive"]
+        if "strict_checks" in raw:
+            brief["strict_checks"] = bool(raw["strict_checks"])
         art = ctx.write_artifact(
             json.dumps(brief, indent=2).encode("utf-8"),
             media_type="application/json",
@@ -333,7 +336,8 @@ class FakeScriptReview:
                         issues.append(
                             f"script language mismatch: Urdu script segment {seg.get('segment_id')} contains Latin characters"
                         )
-        if request.evidence_ref is not None:
+        strict_checks = getattr(request, "strict_checks", True)
+        if request.evidence_ref is not None and strict_checks:
             ev = json.loads(ctx.read_bytes(request.evidence_ref.artifact_id).decode("utf-8"))
             for entry in ev.get("claim_map", []):
                 if entry.get("status") in ("unsupported", "conflicting"):
