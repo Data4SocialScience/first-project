@@ -104,7 +104,7 @@ Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,
     # PrimaryColour = highlighted word (yellow), SecondaryColour = sung text.
     style_line = (
         f"Style: Cap,{_font_name(font_asset)},{font_size_px},&H0000FFFF,&H00FFFFFF,&H00000000,&H80000000,"
-        f"0,0,0,0,100,100,0,0,3,0,0,{align},60,60,{margin_v},-1"
+        f"0,0,0,0,100,100,0,0,1,3,0,{align},60,60,{margin_v},-1"
     )
     styles.append(style_line)
 

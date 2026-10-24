@@ -2,6 +2,7 @@ from pathlib import Path
 
 from vp.domain.timeline import CaptionClip, CaptionWord, Timeline, Track, TrackKind
 from vp.media.captions import build_ass, build_srt, group_caption_words
+from vp.profiles.style_profile import load_style_profile
 
 
 def test_urdu_phrases_keep_rtl_order_and_real_word_starts() -> None:
@@ -40,3 +41,7 @@ def test_urdu_phrases_keep_rtl_order_and_real_word_starts() -> None:
     assert "Gulzar,54" in ass
     assert ass.split("Style: Cap,")[1].splitlines()[0].endswith(",-1")
     assert r"{\k32}مشرق {\k37}وسطی {\k21}میں" in ass
+    assert ",1,3,0,2," in ass
+    profile = load_style_profile(Path("config/style_profiles/task15_news.yaml"))
+    assert profile.captions.font_size_px >= 150
+    assert profile.shorts_captions.font_size_px >= 200

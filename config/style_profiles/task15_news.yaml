@@ -9,14 +9,14 @@ pacing:
 captions:
   style: word_highlight
   font: bundled/NotoNastaliqUrdu-VF.ttf
-  font_size_px: 58
+  font_size_px: 160
   position: lower_third
   max_chars_per_line: 32
   safe_area_margin_pct: 0.08
 shorts_captions:
   style: word_highlight
   font: bundled/NotoNastaliqUrdu-VF.ttf
-  font_size_px: 96
+  font_size_px: 220
   position: center
   max_chars_per_line: 24
   safe_area_margin_pct: 0.08
