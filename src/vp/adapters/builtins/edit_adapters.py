@@ -140,6 +140,7 @@ class FakeEditPlanner:
         plan = {
             "scenes": scenes,
             "require_unique_stock": available_stock is not None and not allow_stock_reuse,
+            "require_scene_match": bool(params.get("require_scene_match", False)),
             "owner_inserts": owner_inserts,
             "captions": params.get("captions", {"mode": "sidecar", "language": "en"}),
             "audio": params.get(
@@ -322,6 +323,11 @@ class EditPlanCompiler:
                 total_stock_scenes += 1
                 scene_query = str(scene.get("visual_query") or scene.get("query") or "").strip().lower()
                 matching_clips = query_to_clips.get(scene_query, [])
+                if plan.get("require_scene_match"):
+                    base_scene_id = str(scene["scene_id"]).split("_part_")[0]
+                    matching_clips = [c for c in matching_clips if c.get("scene_id") == base_scene_id]
+                    if not matching_clips:
+                        raise PipelineFailure(FailureType.INTEGRITY_FAILED, f"No subject-matched stock for {base_scene_id}")
                 if plan.get("require_unique_stock"):
                     available_matches = [c for c in matching_clips if c["artifact_id"] not in clip_reuse_counts]
                     available_any = [c for c in stock_clips if c["artifact_id"] not in clip_reuse_counts]

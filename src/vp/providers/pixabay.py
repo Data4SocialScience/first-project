@@ -19,6 +19,7 @@ Rules & constraints:
 from __future__ import annotations
 
 import json
+import base64
 import math
 import os
 import re
@@ -39,6 +40,7 @@ from vp.media.ffmpeg import FFmpegError, ffprobe, run_ffmpeg
 from vp.providers.config import get_provider_config
 from vp.providers.http import ProviderHTTPClient
 from vp.providers.secrets import redact_url, resolve_secret
+from vp.hashing import sha256_hex
 
 # In-memory 24-hour search cache: query_string -> (timestamp, results)
 _SEARCH_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
@@ -47,6 +49,30 @@ _CACHE_TTL_S: float = 24 * 3600.0
 # Rate limiter: tracks timestamps of requests in the last 60 seconds
 _REQUEST_TIMESTAMPS: list[float] = []
 _MAX_REQUESTS_PER_MINUTE: int = 100
+
+
+def rank_pixabay_hits(
+    hits: list[dict[str, Any]], main_subject: str, *, shot_length_s: float,
+    previous_uploader: str = "",
+) -> list[tuple[dict[str, Any], float]]:
+    """Subject matching is mandatory; quality and popularity cannot rescue a mismatch."""
+    tokens = {token for token in re.findall(r"[a-z]+", main_subject.lower()) if token not in {"at", "the", "in", "on", "of"}}
+    ranked: list[tuple[dict[str, Any], float]] = []
+    for hit in hits:
+        tags = {token for token in re.findall(r"[a-z]+", str(hit.get("tags", "")).lower())}
+        score = len(tokens & tags) / len(tokens) if tokens else 0.0
+        if score >= 0.6:
+            ranked.append((hit, score))
+    ranked.sort(
+        key=lambda pair: (
+            pair[1],
+            int(max((video.get("width") or 0) for video in (pair[0].get("videos") or {}).values()) >= 1920) if pair[0].get("videos") else 0,
+            int(float(pair[0].get("duration") or 0) >= shot_length_s),
+            int(str(pair[0].get("user") or "") != previous_uploader),
+        ),
+        reverse=True,
+    )
+    return ranked
 
 
 def _check_rate_limit() -> None:
@@ -158,6 +184,10 @@ class PixabayStock:
             else None
         )
 
+        scenes = getattr(request, "scenes", ()) or ()
+        if scenes:
+            return self._execute_ranked_scenes(request, ctx, client, base_url, key, now_mono, now_iso, scenes)
+
         for query in queries[:max_candidates]:
             query_added = 0
             # 1. Check 24-hour cache
@@ -256,4 +286,149 @@ class PixabayStock:
                     evidence="Pixabay free stock API usage ($0)",
                 ),
             },
+        )
+
+    def _execute_ranked_scenes(
+        self, request: Any, ctx: AdapterRunContext, client: ProviderHTTPClient,
+        base_url: str, key: str, now_mono: float, now_iso: str,
+        scenes: tuple[dict[str, Any], ...],
+    ) -> dict[str, Any]:
+        arts = []
+        candidates: list[StockCandidate] = []
+        previous_uploader = ""
+        vision_available: bool | None = None
+        ollama_cfg = get_provider_config("ollama_cloud")
+        vision_client = ProviderHTTPClient(
+            allowed_hosts=ollama_cfg.allowed_hosts, redirect_policy="same_host",
+            run_id=ctx.extra.get("run_id") or ctx.job_id,
+            transport=ctx.extra.get("http_transport"),
+        )
+
+        def search(query: str) -> list[dict[str, Any]]:
+            cache_key = f"40:{query}"
+            cached = _SEARCH_CACHE.get(cache_key)
+            if cached and now_mono - cached[0] < _CACHE_TTL_S:
+                return cached[1]
+            _check_rate_limit()
+            url = f"{base_url}/videos/?key={key}&q={quote_plus(query)}&per_page=40&safesearch=true"
+            body, _ = client.request_json("GET", url, estimated_minor=0, provider_id="pixabay")
+            hits = body.get("hits", []) if isinstance(body, dict) else []
+            _SEARCH_CACHE[cache_key] = (now_mono, hits)
+            return hits
+
+        def picture_scores(items: list[tuple[dict[str, Any], float]], subject: str) -> dict[str, float] | None:
+            nonlocal vision_available
+            if vision_available is False:
+                return None
+            thumbnails: list[tuple[str, str]] = []
+            for hit, _ in items[:3]:
+                videos = hit.get("videos") or {}
+                preview = videos.get("medium") or videos.get("large") or videos.get("small") or {}
+                thumbnail_url = preview.get("thumbnail")
+                if not thumbnail_url:
+                    continue
+                _check_rate_limit()
+                response = client.request("GET", thumbnail_url, estimated_minor=0, provider_id="pixabay")
+                if response.status == 200 and response.body:
+                    thumbnails.append((str(hit.get("id")), base64.b64encode(response.body).decode("ascii")))
+            if not thumbnails:
+                return None
+            ids = [clip_id for clip_id, _ in thumbnails]
+            response = vision_client.request(
+                "POST", f"{ollama_cfg.base_url.rstrip('/')}/api/chat",
+                json_body={
+                    "model": "gemma4:31b", "stream": False, "format": "json",
+                    "messages": [{"role": "user", "content": (
+                        f"For each image in order {ids}, score how clearly it shows {subject} "
+                        "from 0 to 10. Return JSON: {\"scores\":[{\"id\":\"...\",\"score\":0}]."
+                    ), "images": [image for _, image in thumbnails]}],
+                },
+                headers={"Authorization": f"Bearer {resolve_secret(ollama_cfg.secret_env or 'OLLAMA_API_KEY')}"},
+                idempotency_key=f"ollama_stock_vision:{sha256_hex((subject + ','.join(ids)).encode())[:24]}",
+                estimated_minor=0, provider_id="ollama_cloud",
+            )
+            if response.status in (400, 404, 415, 422):
+                vision_available = False
+                return None
+            if response.status == 429:
+                raise PipelineFailure(FailureType.RATE_LIMITED, "Ollama vision rate limited")
+            if response.status != 200:
+                raise PipelineFailure(FailureType.RETRYABLE, f"Ollama vision returned HTTP {response.status}")
+            try:
+                content = response.json().get("message", {}).get("content", "")
+                parsed = json.loads(content)
+                scores = {str(entry["id"]): float(entry["score"]) for entry in parsed["scores"]}
+                vision_available = True
+                return scores
+            except (ValueError, KeyError, TypeError):
+                vision_available = False
+                return None
+
+        max_per_scene = max(2, min(3, int(getattr(request, "max_candidates", 30)) // len(scenes)))
+        for scene in scenes:
+            scene_id = str(scene.get("scene_id") or "")
+            subject = str(scene.get("main_subject") or "").strip()
+            queries = [str(query).strip() for query in scene.get("visual_queries", ()) if str(query).strip()]
+            if not scene_id or not subject or len(queries) < 2:
+                raise PipelineFailure(FailureType.INTEGRITY_FAILED, f"Scene {scene_id} lacks concrete stock queries")
+            primary_query = str(scene.get("visual_query") or queries[0])
+            selected = 0
+            for query_group in (queries[:-1], queries[-1:]):
+                hits: list[dict[str, Any]] = []
+                seen_ids: set[str] = set()
+                for query in query_group:
+                    for hit in search(query):
+                        clip_id = str(hit.get("id") or "")
+                        if clip_id and clip_id not in seen_ids and all(c.provider_clip_id != clip_id for c in candidates):
+                            hits.append(hit)
+                            seen_ids.add(clip_id)
+                ranked = rank_pixabay_hits(hits, subject, shot_length_s=4.0, previous_uploader=previous_uploader)
+                top = ranked[:3]
+                visual = picture_scores(top, subject) if top else None
+                for hit, relevance in top:
+                    if selected >= max_per_scene:
+                        break
+                    clip_id = str(hit["id"])
+                    visual_score = visual.get(clip_id) if visual is not None else None
+                    if visual is not None and (visual_score is None or visual_score < 6.0):
+                        continue
+                    videos = hit.get("videos") or {}
+                    best = videos.get("medium") or videos.get("large") or videos.get("small") or {}
+                    if not best.get("url"):
+                        continue
+                    _check_rate_limit()
+                    download = client.request("GET", _append_download_param(best["url"]), estimated_minor=0, provider_id="pixabay")
+                    if download.status != 200 or not download.body or not stock_video_has_motion(download.body):
+                        continue
+                    art = ctx.write_artifact(
+                        download.body, media_type="video/mp4", adapter_id=self.adapter_id,
+                        adapter_version=self.version,
+                        exact_params={"provider_clip_id": clip_id, "scene_id": scene_id, "query": query_group[0]},
+                    )
+                    arts.append(art)
+                    candidates.append(StockCandidate(
+                        clip=art, clip_ref=art, preview_ref=art, provider="pixabay",
+                        licence_type="Pixabay Content License", attribution_required=False,
+                        retrieval_date=now_iso, duration_s=float(hit.get("duration") or 10),
+                        source_page_url=hit.get("pageURL") or f"https://pixabay.com/videos/id-{clip_id}/",
+                        query=primary_query, provider_clip_id=clip_id, scene_id=scene_id,
+                        relevance_score=relevance, visual_score=visual_score,
+                        tags=str(hit.get("tags") or ""), uploader=str(hit.get("user") or ""),
+                    ))
+                    previous_uploader = str(hit.get("user") or "")
+                    selected += 1
+                if selected:
+                    break
+            if not selected:
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    f"No relevant moving stock for scene {scene_id} ({subject}) after fallback query; stopping before narration",
+                    {"scene_id": scene_id, "main_subject": subject, "queries": queries},
+                )
+        return _result(
+            request, ctx, adapter_id=self.adapter_id, version=self.version, artifacts=arts,
+            extra={"candidates": candidates, "cost": CostUsage(
+                amount_minor=0, currency="USD", billing_unit="call",
+                evidence="Pixabay free stock API usage ($0)",
+            )},
         )

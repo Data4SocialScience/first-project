@@ -1,0 +1,15 @@
+from vp.providers.pixabay import rank_pixabay_hits
+
+
+def test_rank_requires_main_subject_before_quality_and_diversity() -> None:
+    hits = [
+        {"id": 1, "tags": "city, cars, road", "duration": 20, "user": "a", "views": 999999,
+         "videos": {"medium": {"width": 1920, "url": "https://cdn.pixabay.com/a.mp4"}}},
+        {"id": 2, "tags": "oil tanker, ship, sea", "duration": 12, "user": "a", "views": 50,
+         "videos": {"medium": {"width": 1280, "url": "https://cdn.pixabay.com/b.mp4"}}},
+        {"id": 3, "tags": "oil tanker, vessel, sea", "duration": 16, "user": "b", "views": 1,
+         "videos": {"medium": {"width": 1920, "url": "https://cdn.pixabay.com/c.mp4"}}},
+    ]
+    ranked = rank_pixabay_hits(hits, "oil tanker", shot_length_s=4, previous_uploader="a")
+    assert [item["id"] for item, _ in ranked] == [3, 2]
+    assert all(score >= 0.6 for _, score in ranked)

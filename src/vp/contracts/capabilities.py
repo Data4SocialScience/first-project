@@ -202,6 +202,8 @@ class SceneShot(BaseModel):
     script_segment_ids: tuple[str, ...] = ()
     visual_source: str  # avatar|stock|generated_video|generated_image|owner_media|graphics
     visual_query: str = ""  # short English visual query for stock search
+    main_subject: str = ""
+    visual_queries: tuple[str, ...] = ()
     reason: str = ""  # why this source was chosen (§5.7)
     continuity_group: str = ""
 
@@ -292,6 +294,7 @@ class StockSearchRequest(BaseRequest):
     aspect_ratio: str
     max_candidates: int = Field(default=10, ge=1, le=100)
     representation_rules: Any = None
+    scenes: tuple[dict[str, Any], ...] = ()
 
 
 class StockCandidate(BaseModel):
@@ -308,6 +311,11 @@ class StockCandidate(BaseModel):
     source_page_url: str | None = None
     query: str | None = None
     provider_clip_id: str | None = None
+    scene_id: str | None = None
+    relevance_score: float | None = None
+    visual_score: float | None = None
+    tags: str | None = None
+    uploader: str | None = None
 
     def __getitem__(self, item: str) -> Any:
         val = getattr(self, item)

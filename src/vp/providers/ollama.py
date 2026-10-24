@@ -1409,6 +1409,7 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                 pass
 
         topic = brief_data.get("topic", "")
+        require_subject_queries = bool(brief_data.get("audience_region"))
         language = brief_data.get("language", "ur")
         topic_category = brief_data.get("topic_category", "")
         rep_rules = brief_data.get("representation_rules") or {}
@@ -1480,6 +1481,8 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             '      "script_segment_ids": ["seg_1"],\n'
             '      "visual_source": "stock",\n'
             f'      "visual_query": "{query_hint}",\n'
+            '      "main_subject": "oil tanker",\n'
+            '      "visual_queries": ["oil tanker at sea", "crude tanker ship", "oil tanker port"],\n'
             '      "reason": "explanation for visual choice",\n'
             '      "continuity_group": "main"\n'
             '    }\n'
@@ -1489,6 +1492,7 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             "- Plan one scene per segment or per group of segments.\n"
             "- visual_source MUST be 'stock'.\n"
             "- visual_query MUST be a concise English search query describing real representational imagery.\n"
+            "- Give each scene 2-3 concrete English visual_queries naming the same visible main_subject.\n"
             "- Every script segment must be covered by at least one scene's script_segment_ids."
         )
 
@@ -1520,12 +1524,18 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                     for sc in parsed["scenes"]:
                         if not isinstance(sc, dict):
                             continue
+                        queries = tuple(str(q).strip() for q in (sc.get("visual_queries") or ()) if str(q).strip())
+                        subject = str(sc.get("main_subject") or "").strip()
+                        if require_subject_queries and (not subject or not 2 <= len(queries) <= 3):
+                            return None
                         parsed_scenes.append(
                             SceneShot(
                                 scene_id=str(sc.get("scene_id", f"scene_{len(parsed_scenes)+1}")),
                                 script_segment_ids=tuple(str(x) for x in sc.get("script_segment_ids", ())),
                                 visual_source=str(sc.get("visual_source", "stock")),
-                                visual_query=str(sc.get("visual_query") or sc.get("query", "")),
+                                visual_query=queries[0] if require_subject_queries else str(sc.get("visual_query") or sc.get("query", "")),
+                                main_subject=subject,
+                                visual_queries=queries,
                                 reason=str(sc.get("reason", "representational footage")),
                                 continuity_group=str(sc.get("continuity_group", "main")),
                             )
@@ -1554,7 +1564,7 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             retry_user = (
                 f"{user}\n\nIMPORTANT FORMAT REMINDER: The previous output was not valid JSON. "
                 f"You must output valid JSON only, matching format: "
-                f'{{"scenes": [{{"scene_id": "scene_1", "script_segment_ids": ["seg_1"], "visual_source": "stock", "visual_query": "...", "reason": "...", "continuity_group": "main"}}]}}'
+                f'{{"scenes": [{{"scene_id": "scene_1", "script_segment_ids": ["seg_1"], "visual_source": "stock", "visual_query": "oil tanker at sea", "main_subject": "oil tanker", "visual_queries": ["oil tanker at sea", "crude tanker ship"], "reason": "...", "continuity_group": "main"}}]}}'
             )
             retry_idemp = f"ollama_shots_r:{sha256_hex((request.job_id + retry_user).encode('utf-8'))[:24]}"
             retry_text, retry_call = _call_ollama_chat(

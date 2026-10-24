@@ -995,6 +995,11 @@ class OfflinePipeline:
         curation = stock_curation or {}
         curated_ids = curation.get("allowed_pixabay_ids") or []
         curated_reuse = bool(real_pixabay and curated_ids and curation.get("allow_reuse", False))
+        ranked_scenes = tuple(
+            scene for scene in shots.get("scenes", [])
+            if scene.get("main_subject") and scene.get("visual_queries")
+        )
+        ranked_reuse = bool(real_pixabay and not curated_ids and len(ranked_scenes) == len(shots.get("scenes", [])))
         stock_rules = brief.get("representation_rules")
         if curated_ids:
             stock_rules = {
@@ -1025,6 +1030,7 @@ class OfflinePipeline:
                 aspect_ratio="16:9" if fmt == "long_form" else "9:16",
                 max_candidates=stock_limit,
                 representation_rules=stock_rules,
+                scenes=ranked_scenes if ranked_reuse else (),
             ),
             result_type=StockSearchResult,
         )
@@ -1035,7 +1041,7 @@ class OfflinePipeline:
                 f"Zero usable stock clips returned for visual queries: {stock_queries}",
                 {"queries": stock_queries},
             )
-        minimum_stock = math.ceil(stock_shots_needed / 2) if curated_reuse else stock_shots_needed
+        minimum_stock = math.ceil(stock_shots_needed / 2) if (curated_reuse or ranked_reuse) else stock_shots_needed
         if paced_stock and len(stock_res.artifacts) < minimum_stock:
             raise PipelineFailure(
                 FailureType.INTEGRITY_FAILED,
@@ -1045,6 +1051,7 @@ class OfflinePipeline:
 
         stock_refs = [_as_ref(self.store.ref_dict(art.artifact_id)) for art in stock_res.artifacts]
         stock_cands = list(getattr(stock_res, "candidates", ()))
+        report.metrics["stock_selection"] = [candidate.model_dump(mode="json") for candidate in stock_cands]
         stock_clip_dicts = []
         for i, r in enumerate(stock_refs):
             d = r.model_dump(mode="json")
@@ -1052,6 +1059,9 @@ class OfflinePipeline:
                 cand_q = getattr(stock_cands[i], "query", None)
                 if cand_q:
                     d["query"] = cand_q
+                cand_scene = getattr(stock_cands[i], "scene_id", None)
+                if cand_scene:
+                    d["scene_id"] = cand_scene
             stock_clip_dicts.append(d)
 
         assets: dict[str, Any] = {
@@ -1311,7 +1321,8 @@ class OfflinePipeline:
                         {"artifact_id": r.artifact_id, "duration_s": media_meta[r.artifact_id]["duration_s"]}
                         for r in stock_refs
                     ]} if paced_stock else {}),
-                    "allow_stock_reuse": curated_reuse,
+                    "allow_stock_reuse": curated_reuse or ranked_reuse,
+                    "require_scene_match": ranked_reuse,
                     "pacing": {
                         "min_shot_s": style.pacing.min_shot_s,
                         "max_shot_s": style.pacing.max_shot_s,
