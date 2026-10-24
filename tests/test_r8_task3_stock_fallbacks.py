@@ -181,7 +181,7 @@ def test_ollama_shot_planner_prompt_topic_neutral_and_rules() -> None:
 
     captured_prompt = {}
 
-    def fake_call_ollama(client, base_url, key, system, user, model, idempotency_key=None):
+    def fake_call_ollama(client, base_url, key, system, user, model, idempotency_key=None, **kwargs):
         captured_prompt["system"] = system
         return json.dumps({"scenes": []}), type("Call", (), {"provider_request_id": "pr_1"})()
 
