@@ -1,4 +1,4 @@
-from vp.providers.pixabay import rank_pixabay_hits, scene_stock_query_groups
+from vp.providers.pixabay import rank_pixabay_hits, scene_stock_query_groups, select_stock_video
 
 
 def test_rank_requires_main_subject_before_quality_and_diversity() -> None:
@@ -18,3 +18,5 @@ def test_rank_requires_main_subject_before_quality_and_diversity() -> None:
     )
     accident = {**hits[2], 'id':4, 'tags':'oil tanker, accident, crash, wreckage'}
     assert not rank_pixabay_hits([accident], 'oil tanker', shot_length_s=4)
+    assert select_stock_video({'large':{'width':3840,'size':90_000_000,'url':'large'},
+                               'medium':{'width':1920,'size':20_000_000,'url':'medium'}})['url'] == 'medium'

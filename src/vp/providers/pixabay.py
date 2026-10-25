@@ -38,7 +38,7 @@ from vp.contracts.capabilities import StockCandidate
 from vp.failures import FailureType, PipelineFailure
 from vp.media.ffmpeg import FFmpegError, ffprobe, run_ffmpeg
 from vp.providers.config import get_provider_config
-from vp.providers.http import ProviderHTTPClient
+from vp.providers.http import MAX_RESPONSE_BYTES, ProviderHTTPClient
 from vp.providers.secrets import redact_url, resolve_secret
 from vp.hashing import sha256_hex
 
@@ -54,6 +54,12 @@ _MAX_REQUESTS_PER_MINUTE: int = 100
 def scene_stock_query_groups(main_subject: str, queries: list[str]) -> tuple[list[str], list[str]]:
     """Keep planned searches, then try the exact subject phrase once."""
     return queries[:-1], [f'"{main_subject}"']
+
+
+def select_stock_video(videos: dict[str, Any]) -> dict[str, Any]:
+    variants = [video for video in videos.values()
+                if video.get('url') and int(video.get('size') or 0) <= MAX_RESPONSE_BYTES]
+    return max(variants, key=lambda video: int(video.get('width') or 0), default={})
 
 
 def rank_pixabay_hits(
@@ -400,7 +406,7 @@ class PixabayStock:
                     if visual is not None and (visual_score is None or visual_score < 6.0):
                         continue
                     videos = hit.get("videos") or {}
-                    best = videos.get("large") or videos.get("medium") or videos.get("small") or {}
+                    best = select_stock_video(videos)
                     if not best.get("url"):
                         continue
                     _check_rate_limit()
