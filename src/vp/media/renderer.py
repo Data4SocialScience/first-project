@@ -254,17 +254,11 @@ def build_render_plan(
         video_filters.append(f"[{prev_label}]setpts=PTS-STARTPTS+{start:.6f}/TB[vg{gid}]")
         elements.append((f"vg{gid}", "full_frame", "0:0", start, start + acc))
 
-    # Overlay cascade: first full-frame element is the base.
-    base_idx = next((i for i, e in enumerate(elements) if e[1] == "full_frame"), None)
-    if base_idx is None:
-        video_filters.append(f"color=c=gray:s={W}x{H}:r={fps:g}:d={timeline.duration_s:.6f}[vbase0]")
-        prev = "vbase0"
-    else:
-        video_filters.append(f"[{elements[base_idx][0]}]null[vbase0]")
-        prev = "vbase0"
+    # A full-duration clock is required: a short first shot otherwise stops
+    # driving framesync, holding frames through later independent hard cuts.
+    video_filters.append(f"color=c=black:s={W}x{H}:r={fps:g}:d={timeline.duration_s:.6f}[vbase0]")
+    prev = "vbase0"
     for i, (label, _placement, pos, start, end) in enumerate(elements):
-        if base_idx is not None and i == base_idx:
-            continue
         enable = f"between(t,{start - 1e-6:.6f},{end:.6f})"
         out = f"vc{i}"
         video_filters.append(f"[{prev}][{label}]overlay={pos}:enable='{enable}'[{out}]")
