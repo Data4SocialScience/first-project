@@ -97,6 +97,15 @@ def _as_ref(data: dict[str, Any]) -> ArtifactRef:
     return ArtifactRef.model_validate(data)
 
 
+def _release_fixture_entry(ledger: LedgerService, entry: Any) -> Any:
+    if entry.provider_id not in ('fixture_voice', 'fixture_stock', 'fixture_gen') or entry.estimated_minor != 0:
+        raise ValueError('Only zero-cost fixture entries may be reused here')
+    if entry.state == 'RELEASED':
+        return entry
+    ledger.reserve(entry.id)
+    return ledger.release(entry.id)
+
+
 def pair_repaired_segments(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> list[dict[str, str]]:
     """Pair revisions by durable segment ID, not incidental list position."""
     revised = {str(seg.get("segment_id")): str(seg.get("text", "")) for seg in after}
@@ -1296,8 +1305,7 @@ class OfflinePipeline:
                 currency=targets.currency,
                 idempotency_key=f"{job.id}:{provider}",
             )
-            ledger.reserve(entry.id)
-            released = ledger.release(entry.id)
+            released = _release_fixture_entry(ledger, entry)
             released.evidence = "offline fixture — no provider involved, no charge"
             report.ledger_entries += 1
 

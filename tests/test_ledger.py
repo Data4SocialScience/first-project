@@ -57,6 +57,12 @@ def test_idempotency_key_dedupes_estimate(ledger: LedgerService, job_id: str) ->
     e1 = _estimate(ledger, job_id, key=key)
     e2 = _estimate(ledger, job_id, key=key)
     assert e1.id == e2.id  # same logical paid operation
+    from vp.pipeline import _release_fixture_entry
+    fixture = _estimate(ledger, job_id, amount=0, provider='fixture_stock', key='fixture-retry')
+    _release_fixture_entry(ledger, fixture)
+    _release_fixture_entry(ledger, fixture)
+    assert fixture.state == LedgerState.RELEASED.value
+    assert fixture.settled_minor == 0
 
 
 def test_illegal_transitions_rejected(ledger: LedgerService, job_id: str) -> None:
