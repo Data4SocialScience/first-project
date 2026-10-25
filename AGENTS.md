@@ -43,6 +43,8 @@ Keep this file current in the same commit as behaviour changes.
   migration tests run on SQLite-backed variants) and no paid calls.
 - Tests that need Temporal use the SDK's in-process test environment.
 - Real integration tests are marked `real_integration` and deselected by default.
+- Task 15 uses short concrete stock subjects, strict tag relevance, and one exact
+  subject-phrase fallback before narration; do not replace these with curated IDs.
 
 ## Local services
 

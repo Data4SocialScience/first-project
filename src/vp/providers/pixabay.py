@@ -51,6 +51,11 @@ _REQUEST_TIMESTAMPS: list[float] = []
 _MAX_REQUESTS_PER_MINUTE: int = 100
 
 
+def scene_stock_query_groups(main_subject: str, queries: list[str]) -> tuple[list[str], list[str]]:
+    """Keep planned searches, then try the exact subject phrase once."""
+    return queries[:-1], [f'"{main_subject}"']
+
+
 def rank_pixabay_hits(
     hits: list[dict[str, Any]], main_subject: str, *, shot_length_s: float,
     previous_uploader: str = "",
@@ -373,7 +378,7 @@ class PixabayStock:
                 raise PipelineFailure(FailureType.INTEGRITY_FAILED, f"Scene {scene_id} lacks concrete stock queries")
             primary_query = str(scene.get("visual_query") or queries[0])
             selected = 0
-            for query_group in (queries[:-1], queries[-1:]):
+            for query_group in scene_stock_query_groups(subject, queries):
                 hits: list[dict[str, Any]] = []
                 seen_ids: set[str] = set()
                 for query in query_group:

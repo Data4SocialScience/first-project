@@ -1,4 +1,4 @@
-from vp.providers.pixabay import rank_pixabay_hits
+from vp.providers.pixabay import rank_pixabay_hits, scene_stock_query_groups
 
 
 def test_rank_requires_main_subject_before_quality_and_diversity() -> None:
@@ -13,3 +13,6 @@ def test_rank_requires_main_subject_before_quality_and_diversity() -> None:
     ranked = rank_pixabay_hits(hits, "oil tanker", shot_length_s=4, previous_uploader="a")
     assert [item["id"] for item, _ in ranked] == [3, 2]
     assert all(score >= 0.6 for _, score in ranked)
+    assert scene_stock_query_groups('cargo ship', ['cargo ship', 'cargo ship port', 'ship ocean']) == (
+        ['cargo ship', 'cargo ship port'], ['"cargo ship"']
+    )

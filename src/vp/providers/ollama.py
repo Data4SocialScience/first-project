@@ -1396,6 +1396,7 @@ class OllamaCloudScriptReview(OllamaCloudBase):
 
 class OllamaCloudShotPlanner(OllamaCloudBase):
     adapter_id = "ollama_cloud_shot_planner"
+    version = "0.1.1"
     capability = Capability.SHOT_PLANNING
 
     def execute(self, request: Any) -> dict[str, Any]:
@@ -1496,6 +1497,12 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             "- visual_source MUST be 'stock'.\n"
             "- visual_query MUST be a concise English search query describing real representational imagery.\n"
             "- Give each scene 2-3 concrete English visual_queries naming the same visible main_subject.\n"
+            "- main_subject must name a common visible object in 1-3 words, not an abstract concept, "
+            "price, political situation or geographical region. Use generic representative imagery, "
+            "not location-specific streets, landmarks or identifiable people.\n"
+            "- The first visual_queries entry must equal main_subject exactly; the second may add "
+            "one visual modifier. Keep queries at most four words. Avoid filler like 'close up', "
+            "'concept', 'increase', 'distant', or full sentence descriptions.\n"
             "- Every script segment must be covered by at least one scene's script_segment_ids."
         )
 
