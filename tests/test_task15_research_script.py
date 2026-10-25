@@ -11,6 +11,8 @@ def test_urdu_research_and_repair_keep_source_and_segment_identity() -> None:
     assert split_sentence_into_clauses("تیل کی قیمت بڑھی اور مارکیٹ میں ہلچل آئی۔") == [  # noqa: RUF001
         "تیل کی قیمت بڑھی اور مارکیٹ میں ہلچل آئی"
     ]
+    phrase = "اس اضافے کی بڑی وجہ ایران اور امریکہ کے درمیان بڑھتی ہوئی کشیدگی ہے"
+    assert split_sentence_into_clauses(phrase) == [phrase]
     before = [
         {"segment_id": "seg_1", "text": "پہلی خبر"},
         {"segment_id": "seg_2", "text": "دوسری خبر"},

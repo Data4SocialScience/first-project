@@ -24,8 +24,7 @@ from vp.providers.ollama import (
 
 
 def test_extract_atomic_claims_splits_compound_sentences() -> None:
-    """A compound sentence with conjunctions (اور / and / جبکہ) produces multiple atomic claims,
-    each retaining a reference to its sentence and segment."""
+    """Preserve Urdu 'and' sentences whole: splitting lists can produce fragments."""
     script_data = {
         "segments": [
             {
@@ -38,18 +37,13 @@ def test_extract_atomic_claims_splits_compound_sentences() -> None:
     }
 
     claims = extract_atomic_claims(script_data)
-    assert len(claims) >= 2, f"Expected at least 2 atomic claims from compound sentence, got {len(claims)}"
-
-    c1, c2 = claims[0], claims[1]
+    assert len(claims) == 1
+    c1 = claims[0]
     assert c1["segment_id"] == "seg_1"
-    assert c2["segment_id"] == "seg_1"
     assert c1["sentence"] == script_data["segments"][0]["text"]
-    assert c2["sentence"] == script_data["segments"][0]["text"]
-    assert c1["claim_id"] != c2["claim_id"]
     assert "خام تیل" in c1["statement"]
-    assert "برآمدات" in c2["statement"]
+    assert "برآمدات" in c1["statement"]
     assert "src_oil_1" in c1["source_ids"]
-    assert "src_oil_1" in c2["source_ids"]
 
 
 def test_extract_atomic_claims_english_compound_sentence() -> None:

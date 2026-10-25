@@ -140,9 +140,6 @@ def split_sentence_into_clauses(sentence_text: str) -> list[str]:
         r"|(?:\s+(?:جبکہ|تاہم|لیکن)\s+)"
         r"|(?:\s*;\s*)"
     )
-    and_sides = re.split(r"\s+اور\s+", text)
-    if len(and_sides) == 2 and all(len(side.split()) >= 5 for side in and_sides):
-        split_pattern += r"|(?:\s+اور\s+)"
 
     parts = re.split(split_pattern, text, flags=re.IGNORECASE)
     clauses: list[str] = []
