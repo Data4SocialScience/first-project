@@ -1499,7 +1499,9 @@ class OfflinePipeline:
             qc=dict(data.get("report_qc", {})),
         )
 
-        if job.state in ("waiting_approval", "waiting_approval_1"):
+        if job.state in ("waiting_approval", "waiting_approval_1") or (
+            job.state == "failed" and not data.get("timeline_ref")
+        ):
             apr1 = latest(self.session, job_id=job.id, kind="approval1")
             if not apr1 or apr1.decision != "approved":
                 report.status = "waiting_approval"

@@ -226,6 +226,22 @@ def test_failed_job_recorded_and_resumed_to_approval1(tmp_path: Path, monkeypatc
     status_resumed = json.loads(res_status.stdout)
     assert status_resumed["state"] == "waiting_approval_1"
 
+    # A stock failure has no timeline yet; resume must still validate approval 1.
+    from vp.approvals import decide, latest
+    with session_scope(engine) as session:
+        pipeline = OfflinePipeline(session, registry, store, PipelinePaths(work_dir=work))
+        session.get(Job, job_id).state = "failed"
+        pending = pipeline.resume(job_id)
+        assert pending.status == "waiting_approval"
+        assert "approval1" in pending.approvals
+        apr = latest(session, job_id=job_id, kind="approval1")
+        decide(session, approval_id=apr.id, decision="approved", decided_by="test")
+        def retry_stock(**kwargs: Any) -> None:
+            raise RuntimeError("stock retry reached")
+        monkeypatch.setattr(pipeline, "_run_step5_to_7", retry_stock)
+        with pytest.raises(RuntimeError, match="stock retry reached"):
+            pipeline.resume(job_id)
+
 
 def test_cli_resume_failed_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """vp resume via CLI resumes a failed job and reaches approval gate."""
