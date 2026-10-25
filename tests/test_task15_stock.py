@@ -1,4 +1,4 @@
-from vp.providers.pixabay import rank_pixabay_hits, scene_stock_query_groups, select_stock_video
+from vp.providers.pixabay import rank_pixabay_hits, scene_stock_query_groups, select_stock_video, parse_stock_picture_scores
 
 
 def test_rank_requires_main_subject_before_quality_and_diversity(monkeypatch) -> None:
@@ -18,6 +18,8 @@ def test_rank_requires_main_subject_before_quality_and_diversity(monkeypatch) ->
     )
     accident = {**hits[2], 'id':4, 'tags':'oil tanker, accident, crash, wreckage'}
     assert not rank_pixabay_hits([accident], 'oil tanker', shot_length_s=4)
+    assert not rank_pixabay_hits([{**hits[2], 'tags':'refinery, abandoned, ruins'}], 'refinery', shot_length_s=4)
+    assert parse_stock_picture_scores('```json\n{"scores":[{"id":"3","score":9}]}\n```', ['3']) == {'3':9.0}
     assert select_stock_video({'large':{'width':3840,'size':90_000_000,'url':'large'},
                                'medium':{'width':1920,'size':20_000_000,'url':'medium'}})['url'] == 'medium'
     from types import SimpleNamespace

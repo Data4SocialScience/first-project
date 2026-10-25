@@ -855,6 +855,7 @@ def resume_job(
         False, "--auto-approve/--wait-approvals", help="Auto approve downstream gates"
     ),
     by: str = typer.Option("owner", "--by", help="Approver identity for downstream auto-approvals"),
+    retry_edit: bool = typer.Option(False, "--retry-edit", help="Revise an unapproved preview, retaining script and cached narration"),
     work_dir: Path | None = typer.Option(  # noqa: B008
         None, "--work-dir", help="Directory where artifacts and objects live"
     ),
@@ -910,7 +911,7 @@ def resume_job(
                 store,
                 PipelinePaths(work_dir=work, font_dir=ROOT / "config" / "fonts"),
             )
-            report = pipeline.resume(job_id, auto_approve=auto_approve, approver=by)
+            report = pipeline.resume(job_id, auto_approve=auto_approve, approver=by, retry_edit=retry_edit)
             typer.echo(report.to_json())
             if report.status == "waiting_approval":
                 gate = (

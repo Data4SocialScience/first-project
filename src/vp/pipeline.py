@@ -1439,6 +1439,7 @@ class OfflinePipeline:
         *,
         auto_approve: bool = False,
         approver: str = "owner",
+        retry_edit: bool = False,
     ) -> PipelineReport:
         """Resume execution of a job paused at an approval gate."""
         job = self.session.get(Job, job_id)
@@ -1453,6 +1454,22 @@ class OfflinePipeline:
             )
 
         data = self._load_checkpoint(job_id)
+        if retry_edit:
+            old_review = latest(self.session, job_id=job.id, kind="approval2")
+            if not old_review or old_review.decision not in ("pending", "rejected"):
+                return PipelineReport(job_id=job.id, status=job.state,
+                                      errors=["Edit retry requires a pending or rejected preview review."])
+            require_approved(self.session, job_id=job.id, kind="approval1",
+                             current_bundle_hash=canonical_hash(data["approval1_bundle"]))
+            self.store.objects.put(f"checkpoints/{job_id}.before_edit_retry_{new_id('rev')}.json",
+                                   json.dumps(data).encode('utf-8'), 'application/json')
+            old_review.decision = "superseded"
+            old_review.notes += " | Superseded by explicit operator edit retry; prior preview retained."
+            for key in ("timeline_ref", "tl_hash", "approval2_bundle", "proxy_ref", "report_qc"):
+                data.pop(key, None)
+            self._save_checkpoint(job_id, data)
+            job.state = "failed"
+            self.session.flush()
         if job.state == "qc_rejected" and (
             data.get("timeline_ref") or latest(self.session, job_id=job.id, kind="approval2")
         ):

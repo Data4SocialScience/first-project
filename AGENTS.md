@@ -45,6 +45,9 @@ Keep this file current in the same commit as behaviour changes.
 - Real integration tests are marked `real_integration` and deselected by default.
 - Task 15 uses short concrete stock subjects, strict tag relevance, and one exact
   subject-phrase fallback before narration; do not replace these with curated IDs.
+- To replace a pending/rejected preview, `uv run vp resume <job> --retry-edit`
+  preserves a checkpoint snapshot, supersedes that preview review, revalidates
+  approval 1 and reruns edit/QC; approval 2 must be granted again for the new hash.
 
 ## Local services
 

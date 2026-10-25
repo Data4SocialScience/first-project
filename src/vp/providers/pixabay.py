@@ -62,6 +62,14 @@ def select_stock_video(videos: dict[str, Any]) -> dict[str, Any]:
     return max(variants, key=lambda video: int(video.get('width') or 0), default={})
 
 
+def parse_stock_picture_scores(content: str, ids: list[str]) -> dict[str, float]:
+    cleaned = re.sub(r'^```(?:json)?\s*|\s*```$', '', content.strip(), flags=re.IGNORECASE)
+    scores = {str(item['id']): float(item['score']) for item in json.loads(cleaned)['scores']}
+    if any(clip_id not in scores or not 0 <= scores[clip_id] <= 10 for clip_id in ids):
+        raise ValueError('Missing or invalid image score')
+    return scores
+
+
 def rank_pixabay_hits(
     hits: list[dict[str, Any]], main_subject: str, *, shot_length_s: float,
     previous_uploader: str = "",
@@ -71,7 +79,8 @@ def rank_pixabay_hits(
     ranked: list[tuple[dict[str, Any], float]] = []
     for hit in hits:
         tags = {token for token in re.findall(r"[a-z]+", str(hit.get("tags", "")).lower())}
-        if tags & {"accident", "crash", "wreckage", "combat", "victim", "victims", "burning"}:
+        if tags & {"accident", "crash", "wreckage", "combat", "victim", "victims", "burning",
+                   "ruins", "ruin", "abandoned", "historical", "derelict"}:
             continue
         score = len(tokens & tags) / len(tokens) if tokens else 0.0
         if score >= 0.6:
@@ -131,7 +140,7 @@ def stock_video_has_motion(data: bytes) -> bool:
 
 class PixabayStock:
     adapter_id = "pixabay_stock"
-    version = "0.1.1"
+    version = "0.1.2"
     capability = Capability.STOCK_BROLL
 
     @classmethod
@@ -350,10 +359,13 @@ class PixabayStock:
             response = vision_client.request(
                 "POST", f"{ollama_cfg.base_url.rstrip('/')}/api/chat",
                 json_body={
-                    "model": "gemma4:31b", "stream": False, "format": "json",
+                    "model": "gemma4:31b", "stream": False, "format": "json", "think": False,
                     "messages": [{"role": "user", "content": (
                         f"For each image in order {ids}, score how clearly it shows {subject} "
-                        "from 0 to 10. Return JSON: {\"scores\":[{\"id\":\"...\",\"score\":0}]."
+                        "from 0 to 10. Score abandoned/historical ruins, damaged buildings, accidents, "
+                        "combat or victims zero. The subject must be clearly visible and relevant to "
+                        "a current economic/energy explainer. Return JSON only: "
+                        "{\"scores\":[{\"id\":\"...\",\"score\":0}]}"
                     ), "images": [image for _, image in thumbnails]}],
                 },
                 headers={"Authorization": f"Bearer {resolve_secret(ollama_cfg.secret_env or 'OLLAMA_API_KEY')}"},
@@ -369,13 +381,11 @@ class PixabayStock:
                 raise PipelineFailure(FailureType.RETRYABLE, f"Ollama vision returned HTTP {response.status}")
             try:
                 content = response.json().get("message", {}).get("content", "")
-                parsed = json.loads(content)
-                scores = {str(entry["id"]): float(entry["score"]) for entry in parsed["scores"]}
+                scores = parse_stock_picture_scores(content, ids)
                 vision_available = True
                 return scores
             except (ValueError, KeyError, TypeError):
-                vision_available = False
-                return None
+                raise PipelineFailure(FailureType.INTEGRITY_FAILED, 'Stock image review returned invalid scores')
 
         max_per_scene = max(2, min(3, int(getattr(request, "max_candidates", 30)) // len(scenes)))
         for scene in scenes:
@@ -392,7 +402,7 @@ class PixabayStock:
                 for query in query_group:
                     for hit in search(query):
                         clip_id = str(hit.get("id") or "")
-                        if clip_id and clip_id not in seen_ids and all(c.provider_clip_id != clip_id for c in candidates):
+                        if clip_id and clip_id not in seen_ids:
                             hits.append(hit)
                             seen_ids.add(clip_id)
                 ranked = rank_pixabay_hits(hits, subject, shot_length_s=4.0, previous_uploader=previous_uploader)

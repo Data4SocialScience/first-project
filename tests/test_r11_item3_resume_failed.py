@@ -244,6 +244,17 @@ def test_failed_job_recorded_and_resumed_to_approval1(tmp_path: Path, monkeypatc
         session.get(Job, job_id).state = "qc_rejected"
         with pytest.raises(RuntimeError, match="stock retry reached"):
             pipeline.resume(job_id)
+        from vp.approvals import create_approval
+        apr2 = create_approval(session, tenant_id='tenant_default', job_id=job_id,
+                               kind='approval2', bundle={'preview':'rejected'})
+        decide(session, approval_id=apr2.id, decision='rejected', decided_by='test')
+        session.get(Job, job_id).state = 'waiting_approval_2'
+        with pytest.raises(RuntimeError, match="stock retry reached"):
+            pipeline.resume(job_id, retry_edit=True)
+        assert apr2.decision == 'superseded'
+        replacement = create_approval(session, tenant_id='tenant_default', job_id=job_id,
+                                       kind='approval2', bundle={'preview':'new'})
+        assert latest(session, job_id=job_id, kind='approval2').id == replacement.id
 
 
 def test_cli_resume_failed_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
