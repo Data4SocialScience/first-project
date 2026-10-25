@@ -625,6 +625,8 @@ class EditPlanCompiler:
         )
         timeline = Timeline(
             timeline_id=p["timeline_id"],
+            version=int(p.get("timeline_version", 1)),
+            parent_version=p.get("parent_version"),
             job_id=p["job_id"],
             tenant_id=p["tenant_id"],
             fps=fps,

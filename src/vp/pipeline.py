@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from vp.adapters.registry import AdapterRegistry
@@ -95,6 +96,13 @@ _logger = get_logger("vp.pipeline")
 
 def _as_ref(data: dict[str, Any]) -> ArtifactRef:
     return ArtifactRef.model_validate(data)
+
+
+def _next_timeline_revision(session: Session, job_id: str) -> tuple[int, int | None]:
+    previous = session.execute(select(TimelineVersionRow.version).where(
+        TimelineVersionRow.job_id == job_id
+    ).order_by(TimelineVersionRow.version.desc())).scalars().first()
+    return (previous + 1, previous) if previous is not None else (1, None)
 
 
 def _release_fixture_entry(ledger: LedgerService, entry: Any) -> Any:
@@ -1357,6 +1365,7 @@ class OfflinePipeline:
             result_type=EditPlanningResult,
         )
         edit_plan_ref = _as_ref(self.store.ref_dict(plan_res.artifacts[0].artifact_id))
+        timeline_version, parent_version = _next_timeline_revision(self.session, job.id)
 
         timeline_res = self._run(
             C("timeline_building"),
@@ -1370,6 +1379,8 @@ class OfflinePipeline:
                     "assets": assets,
                     "media_meta": media_meta,
                     "timeline_id": new_id("tl"),
+                    "timeline_version": timeline_version,
+                    "parent_version": parent_version,
                     "style_transitions": list(style.transitions),
                     "transition_duration_s": 0.5,
                     "job_id": job.id,
@@ -1399,7 +1410,8 @@ class OfflinePipeline:
                 id=new_id("tlv"),
                 tenant_id=tenant_id,
                 job_id=job.id,
-                version=1,
+                version=timeline_version,
+                parent_version=parent_version,
                 timeline_hash=tl_hash,
                 content_json=Timeline.model_validate(
                     json.loads(self.store.get_bytes(timeline_ref.artifact_id).decode("utf-8"))
