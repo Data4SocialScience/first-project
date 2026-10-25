@@ -16,3 +16,5 @@ def test_rank_requires_main_subject_before_quality_and_diversity() -> None:
     assert scene_stock_query_groups('cargo ship', ['cargo ship', 'cargo ship port', 'ship ocean']) == (
         ['cargo ship', 'cargo ship port'], ['"cargo ship"']
     )
+    accident = {**hits[2], 'id':4, 'tags':'oil tanker, accident, crash, wreckage'}
+    assert not rank_pixabay_hits([accident], 'oil tanker', shot_length_s=4)

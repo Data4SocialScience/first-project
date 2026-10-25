@@ -1396,7 +1396,7 @@ class OllamaCloudScriptReview(OllamaCloudBase):
 
 class OllamaCloudShotPlanner(OllamaCloudBase):
     adapter_id = "ollama_cloud_shot_planner"
-    version = "0.1.1"
+    version = "0.1.2"
     capability = Capability.SHOT_PLANNING
 
     def execute(self, request: Any) -> dict[str, Any]:
@@ -1467,6 +1467,8 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             ex_str = ", ".join(f"'{q}'" for q in stock_examples[:4])
             stock_directive = f"Use representational stock footage relevant to the topic (e.g. {ex_str})."
             query_hint = f"short English visual search query (e.g. '{stock_examples[0]}')"
+            if require_subject_queries:
+                stock_directive += f" Choose main_subject exactly from these operator-approved representative subjects: {ex_str}."
         else:
             stock_directive = "Use topic-relevant representational stock footage matching each script segment."
             query_hint = "short English visual search query describing the scene"

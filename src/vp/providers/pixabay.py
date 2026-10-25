@@ -65,6 +65,8 @@ def rank_pixabay_hits(
     ranked: list[tuple[dict[str, Any], float]] = []
     for hit in hits:
         tags = {token for token in re.findall(r"[a-z]+", str(hit.get("tags", "")).lower())}
+        if tags & {"accident", "crash", "wreckage", "combat", "victim", "victims", "burning"}:
+            continue
         score = len(tokens & tags) / len(tokens) if tokens else 0.0
         if score >= 0.6:
             ranked.append((hit, score))
@@ -398,7 +400,7 @@ class PixabayStock:
                     if visual is not None and (visual_score is None or visual_score < 6.0):
                         continue
                     videos = hit.get("videos") or {}
-                    best = videos.get("medium") or videos.get("large") or videos.get("small") or {}
+                    best = videos.get("large") or videos.get("medium") or videos.get("small") or {}
                     if not best.get("url"):
                         continue
                     _check_rate_limit()
