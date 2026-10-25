@@ -5,7 +5,7 @@ from vp.media.captions import build_ass, build_srt, group_caption_words
 from vp.profiles.style_profile import load_style_profile
 
 
-def test_urdu_phrases_keep_rtl_order_and_real_word_starts() -> None:
+def test_urdu_phrases_keep_rtl_order_and_real_word_starts(monkeypatch) -> None:
     words = [
         CaptionWord(word="مشرق", start_s=0.2, end_s=0.44),
         CaptionWord(word="وسطی", start_s=0.52, end_s=0.84),
@@ -45,3 +45,14 @@ def test_urdu_phrases_keep_rtl_order_and_real_word_starts() -> None:
     profile = load_style_profile(Path("config/style_profiles/task15_news.yaml"))
     assert profile.captions.font_size_px >= 150
     assert profile.shorts_captions.font_size_px >= 200
+    import pytest
+    from types import SimpleNamespace
+    from vp.adapters.builtins import render_adapters
+    def inspect_font_dir(*args, **kwargs):
+        assert (kwargs['font_dir'] / 'NotoNastaliqUrdu-VF.ttf').exists()
+        raise RuntimeError('bundled font directory checked')
+    monkeypatch.setattr(render_adapters, 'build_render_plan', inspect_font_dir)
+    ctx = SimpleNamespace(extra={}, read_bytes=lambda aid: timeline.model_dump_json().encode())
+    request = SimpleNamespace(timeline_ref=SimpleNamespace(artifact_id='art_tl'), preset='master')
+    with pytest.raises(RuntimeError, match='bundled font directory checked'):
+        render_adapters.FFmpegRenderer(ctx).execute(request)

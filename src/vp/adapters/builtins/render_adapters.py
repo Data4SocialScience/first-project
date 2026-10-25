@@ -32,7 +32,7 @@ from vp.media.renderer import (
 
 class FFmpegRenderer:
     adapter_id = "ffmpeg_renderer"
-    version = "1.0.0"
+    version = "1.0.1"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -87,7 +87,7 @@ class FFmpegRenderer:
                 out,
                 preset=request.preset,
                 font_dir=ctx.extra.get("font_dir")
-                or (Path(__file__).resolve().parents[3] / "config" / "fonts"),
+                or (Path(__file__).resolve().parents[4] / "config" / "fonts"),
                 font_asset=font_asset,
                 font_size_px=font_size_px,
             )
