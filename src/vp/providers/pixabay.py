@@ -111,7 +111,7 @@ def _append_download_param(video_url: str) -> str:
 
 
 def stock_video_has_motion(data: bytes) -> bool:
-    """Reject unusable or frozen footage in the four seconds a paced shot needs."""
+    """Reject freezes anywhere: later source offsets may be used during editing."""
     with tempfile.TemporaryDirectory(prefix="vp_stock_probe_") as directory:
         path = Path(directory) / "candidate.mp4"
         path.write_bytes(data)
@@ -120,7 +120,7 @@ def stock_video_has_motion(data: bytes) -> bool:
             if not probe.has_video or probe.duration_s < 4.0:
                 return False
             scan = run_ffmpeg(
-                ["-loglevel", "info", "-i", str(path), "-t", "4", "-vf", "freezedetect=n=-60dB:d=1", "-f", "null", "-"],
+                ["-loglevel", "info", "-i", str(path), "-vf", "freezedetect=n=-60dB:d=1", "-f", "null", "-"],
                 timeout_s=60,
                 full_stderr=True,
             )
@@ -131,7 +131,7 @@ def stock_video_has_motion(data: bytes) -> bool:
 
 class PixabayStock:
     adapter_id = "pixabay_stock"
-    version = "0.1.0"
+    version = "0.1.1"
     capability = Capability.STOCK_BROLL
 
     @classmethod

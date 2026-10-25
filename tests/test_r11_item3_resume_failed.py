@@ -241,6 +241,9 @@ def test_failed_job_recorded_and_resumed_to_approval1(tmp_path: Path, monkeypatc
         monkeypatch.setattr(pipeline, "_run_step5_to_7", retry_stock)
         with pytest.raises(RuntimeError, match="stock retry reached"):
             pipeline.resume(job_id)
+        session.get(Job, job_id).state = "qc_rejected"
+        with pytest.raises(RuntimeError, match="stock retry reached"):
+            pipeline.resume(job_id)
 
 
 def test_cli_resume_failed_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,7 +1,7 @@
 from vp.providers.pixabay import rank_pixabay_hits, scene_stock_query_groups, select_stock_video
 
 
-def test_rank_requires_main_subject_before_quality_and_diversity() -> None:
+def test_rank_requires_main_subject_before_quality_and_diversity(monkeypatch) -> None:
     hits = [
         {"id": 1, "tags": "city, cars, road", "duration": 20, "user": "a", "views": 999999,
          "videos": {"medium": {"width": 1920, "url": "https://cdn.pixabay.com/a.mp4"}}},
@@ -20,3 +20,8 @@ def test_rank_requires_main_subject_before_quality_and_diversity() -> None:
     assert not rank_pixabay_hits([accident], 'oil tanker', shot_length_s=4)
     assert select_stock_video({'large':{'width':3840,'size':90_000_000,'url':'large'},
                                'medium':{'width':1920,'size':20_000_000,'url':'medium'}})['url'] == 'medium'
+    from types import SimpleNamespace
+    from vp.providers import pixabay
+    monkeypatch.setattr(pixabay, 'ffprobe', lambda path: SimpleNamespace(has_video=True, duration_s=14))
+    monkeypatch.setattr(pixabay, 'run_ffmpeg', lambda args, **kwargs: '' if '-t' in args else 'freeze_start: 8.2')
+    assert not pixabay.stock_video_has_motion(b'clip freezes after eight seconds')
