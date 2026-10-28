@@ -736,6 +736,16 @@ def approvals_show(
                         lines.append(f"{qc_name.capitalize()} QC: {qc_data}")
 
                 # 4. Stock clips Pixabay page URL and licence
+                if bundle.get("visual_story"):
+                    lines.append("\n--- VISUAL STORY ---")
+                    for index, shot in enumerate(bundle["visual_story"], 1):
+                        lines.append(f"Shot {index}: {shot.get('sentence')}")
+                        lines.append(f"  Intent: {shot.get('main_subject')} | {shot.get('context')} | {shot.get('shot_size')}")
+                        lines.append(f"  Chosen: {shot.get('media_kind')} {shot.get('provider_clip_id')} | score {shot.get('visual_score')} | actual {shot.get('actual_shot_size')}")
+                        lines.append(f"  Source: {shot.get('source_page_url') or 'local information card'}")
+                    lines.append(f"No repeated source IDs: {bundle.get('no_repeated_source_ids')}")
+                if bundle.get("stock_reuse_override"):
+                    lines.append("OWNER OVERRIDE: repeated stock permitted for this preview")
                 lines.append("\n--- STOCK FOOTAGE CLIPS ---")
                 stock_clips = bundle.get("stock_clips") or ckpt.get("stock_clips") or []
                 if stock_clips:

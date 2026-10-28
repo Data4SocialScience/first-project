@@ -624,6 +624,8 @@ class OfflinePipeline:
                 job_id=job.id,
                 script_ref=script_ref,
                 brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
+                params={"visual_news_guide": (_config_dir() / "style_guides" / "visual_news.md").read_text(encoding="utf-8"),
+                        "pacing": style.pacing.model_dump(mode="json")},
             ),
             result_type=ShotPlanningResult,
         )
@@ -1020,6 +1022,7 @@ class OfflinePipeline:
             if scene.get("main_subject") and scene.get("visual_queries")
         )
         ranked_reuse = bool(real_pixabay and not curated_ids and len(ranked_scenes) == len(shots.get("scenes", [])))
+        visual_story = bool(ranked_scenes and all(s.get("context") and s.get("shot_size") for s in ranked_scenes))
         stock_rules = brief.get("representation_rules")
         if curated_ids:
             stock_rules = {
@@ -1029,6 +1032,8 @@ class OfflinePipeline:
         paced_stock = False
         stock_shots_needed = 0
         stock_limit = min(12, max(4, len(shots.get("scenes", []))))
+        if real_pixabay:
+            stock_limit = min(100, max(stock_limit, len(shots.get("scenes", []))))
         if real_pixabay:
             expected_s = float(brief.get("target_duration_s") or (
                 targets.long_target_duration_s if fmt == "long_form" else targets.shorts_target_duration_s
@@ -1061,7 +1066,7 @@ class OfflinePipeline:
                 f"Zero usable stock clips returned for visual queries: {stock_queries}",
                 {"queries": stock_queries},
             )
-        minimum_stock = math.ceil(stock_shots_needed / 2) if (curated_reuse or ranked_reuse) else stock_shots_needed
+        minimum_stock = len(ranked_scenes) if visual_story else (math.ceil(stock_shots_needed / 2) if (curated_reuse or ranked_reuse) else stock_shots_needed)
         if paced_stock and len(stock_res.artifacts) < minimum_stock:
             raise PipelineFailure(
                 FailureType.INTEGRITY_FAILED,
@@ -1071,6 +1076,16 @@ class OfflinePipeline:
 
         stock_refs = [_as_ref(self.store.ref_dict(art.artifact_id)) for art in stock_res.artifacts]
         stock_cands = list(getattr(stock_res, "candidates", ()))
+        if visual_story:
+            candidate_by_scene = {c.scene_id: c for c in stock_cands}
+            for scene in shots["scenes"]:
+                if candidate_by_scene[scene["scene_id"]].media_kind != "card":
+                    scene["card_kind"] = ""
+            # The plan request must see whether a card was actually selected.
+            row = self.store.put(tenant_id=tenant_id, job_id=job.id,
+                data=json.dumps(shots, ensure_ascii=False).encode("utf-8"), media_type="application/json",
+                adapter_id="visual_story", adapter_version="1", exact_params={"selected_media": True})
+            shots_ref = _as_ref(self.store.ref_dict(row.artifact_id))
         report.metrics["stock_selection"] = [candidate.model_dump(mode="json") for candidate in stock_cands]
         stock_clip_dicts = []
         for i, r in enumerate(stock_refs):
@@ -1082,6 +1097,9 @@ class OfflinePipeline:
                 cand_scene = getattr(stock_cands[i], "scene_id", None)
                 if cand_scene:
                     d["scene_id"] = cand_scene
+                d.update({key: getattr(stock_cands[i], key, None) for key in (
+                    "provider_clip_id", "media_kind", "actual_shot_size", "visual_score", "source_page_url",
+                    "provider", "subject", "context", "sentence", "requested_shot_size")})
             stock_clip_dicts.append(d)
 
         assets: dict[str, Any] = {
@@ -1093,7 +1111,7 @@ class OfflinePipeline:
             dur = float(stock_cands[i].duration_s) if i < len(stock_cands) and stock_cands[i].duration_s else 15.0
             media_meta[sref.artifact_id] = {
                 "duration_s": dur,
-                "kind": "video",
+                "kind": "video" if sref.media_type.startswith("video/") else "photo",
             }
 
         # 5b. final narration (voice authority) + word timings (PAID CALL)
@@ -1340,7 +1358,8 @@ class OfflinePipeline:
                         {"artifact_id": r.artifact_id, "duration_s": media_meta[r.artifact_id]["duration_s"]}
                         for r in stock_refs
                     ]} if paced_stock else {}),
-                    "allow_stock_reuse": curated_reuse or ranked_reuse,
+                    "allow_stock_reuse": curated_reuse,
+                    "visual_story": visual_story,
                     "require_scene_match": ranked_reuse,
                     "pacing": {
                         "min_shot_s": style.pacing.min_shot_s,
@@ -1904,6 +1923,7 @@ class OfflinePipeline:
             )
 
         distinct_clips_count = 0
+        tl_data: dict[str, Any] = {}
         try:
             tl_data = json.loads(self.store.get_bytes(timeline_ref.artifact_id).decode("utf-8"))
             if isinstance(tl_data, dict):
@@ -1930,6 +1950,8 @@ class OfflinePipeline:
                     "licence": lic,
                     "licence_type": lic,
                 })
+        from vp.visual_story import visual_story_rows
+        story_rows, no_repeats = visual_story_rows(tl_data)
 
         proxy_path = ""
         if hasattr(self.store, "store") and hasattr(self.store.store, "_path"):
@@ -1965,6 +1987,9 @@ class OfflinePipeline:
                 "policy": report.qc.get("policy"),
             },
             "stock_clips": stock_clips_info,
+            "visual_story": story_rows,
+            "no_repeated_source_ids": no_repeats,
+            "stock_reuse_override": any(c.get("visual_intent", {}).get("reuse_override") for c in tl_data.get("video_clips", [])),
             "publishing_blocked": publishing_blocked,
         }
         apr2 = create_approval(

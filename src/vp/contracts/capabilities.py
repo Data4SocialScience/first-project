@@ -203,6 +203,14 @@ class SceneShot(BaseModel):
     visual_source: str  # avatar|stock|generated_video|generated_image|owner_media|graphics
     visual_query: str = ""  # short English visual query for stock search
     main_subject: str = ""
+    sentence: str = ""
+    context: str = ""
+    shot_size: str = ""
+    exclude_terms: tuple[str, ...] = ()
+    beat_id: str = ""
+    section_id: str = ""
+    card_kind: str = ""
+    card_text: str = ""
     visual_queries: tuple[str, ...] = ()
     reason: str = ""  # why this source was chosen (§5.7)
     continuity_group: str = ""
@@ -316,6 +324,12 @@ class StockCandidate(BaseModel):
     visual_score: float | None = None
     tags: str | None = None
     uploader: str | None = None
+    media_kind: str = "video"
+    actual_shot_size: str | None = None
+    subject: str = ""
+    context: str = ""
+    sentence: str = ""
+    requested_shot_size: str = ""
 
     def __getitem__(self, item: str) -> Any:
         val = getattr(self, item)

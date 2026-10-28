@@ -438,6 +438,21 @@ class EditQCChecker:
         )
 
         # Every pinned insert present exactly once, at its anchor span, with declared treatment (§5.8, §5.12).
+        from vp.visual_story import visual_story_rows
+        rows, unique = visual_story_rows(timeline.model_dump(mode="json"))
+        if rows:
+            override = all(r.get("reuse_override") for r in rows)
+            check("unique_pixabay_ids", unique or override, "Owner reuse override active" if override else "Each Pixabay source must appear at most once")
+            check("visual_shot_sizes", all(not r.get("shot_size") or r.get("actual_shot_size") == r.get("shot_size") for r in rows))
+            beats: dict[str, list[str]] = {}
+            for row in rows:
+                if row.get("beat_id"):
+                    beats.setdefault(row["beat_id"], []).append(row.get("actual_shot_size"))
+            if beats:
+                check("visual_beat_order", all(sizes == ["wide", "medium", "close"] for sizes in beats.values()))
+                check("no_visual_jump_cuts", all(
+                    (a.get("main_subject"), a.get("actual_shot_size")) != (b.get("main_subject"), b.get("actual_shot_size"))
+                    for a, b in zip(rows, rows[1:])))
         realized = {c.insert_id: c for c in timeline.video_clips if c.insert_id}
         for p in timeline.pinned_inserts:
             clip = realized.get(p.insert_id)

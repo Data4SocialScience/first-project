@@ -13,6 +13,26 @@ from vp.profiles.targets import TargetsDocument, load_targets_document, resolve_
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture(autouse=True)
+def legacy_editorial_test_planner(request, monkeypatch):
+    """Older editorial fixtures exercise pre-intent responses, not visual selection.
+
+    Keep their real provider parser, but omit the new guide contract in those
+    narrowly scoped fixtures. Task16 exercises the guide/intents separately.
+    """
+    legacy = {"test_r7_verification_e2e.py", "test_r9_task2_script_review.py",
+              "test_r11_verification_e2e.py", "test_r11_item4_db_resolution.py",
+              "test_r13_verification_e2e.py"}
+    if request.path.name in legacy:
+        from vp.providers.ollama import OllamaCloudShotPlanner
+        original = OllamaCloudShotPlanner.execute
+
+        def execute(self, req):
+            return original(self, req.model_copy(update={"params": {**req.params, "visual_news_guide": ""}}))
+
+        monkeypatch.setattr(OllamaCloudShotPlanner, "execute", execute)
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
         "--reverse",

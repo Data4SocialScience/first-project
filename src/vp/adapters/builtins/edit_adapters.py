@@ -103,7 +103,11 @@ class FakeEditPlanner:
         overlap_d = 0.3 if task15_edit else 0.5
         available_stock = params.get("available_stock_clips")
         allow_stock_reuse = bool(params.get("allow_stock_reuse", False))
-        if available_stock is not None and scenes_in:
+        visual_story = bool(params.get("visual_story"))
+        if visual_story:
+            from vp.visual_story import story_plan
+            scenes_in = story_plan(scenes_in, params)
+        if available_stock is not None and scenes_in and not visual_story:
             required = max(
                 len(scenes_in),
                 math.ceil(total_duration / (max_s - overlap_d)) if task15_edit
@@ -128,7 +132,7 @@ class FakeEditPlanner:
                 word_timings, total_s=total_duration, shot_count=n_scenes,
                 min_shot_s=max(3.0, float(pacing.get("min_shot_s", 1.0))),
                 max_shot_s=max_s - overlap_d,
-            ) if task15_edit else []
+            ) if task15_edit and not visual_story else []
         )
         total_words = max(1, len(word_timings))
         words_per_scene = max(1, -(-total_words // max(1, len(scenes_in))))
@@ -144,7 +148,10 @@ class FakeEditPlanner:
             start = span[0]["start_s"] if span else 0.0
             end = span[-1]["end_s"] if span else float(i + 1)
             span_dur = end - start
-            if task15_edit:
+            if visual_story:
+                dur = scene["target_duration_s"]
+                cur_start = scene["timeline_start_s"]
+            elif task15_edit:
                 next_section = i + 1 < n_scenes and (
                     str(scene["scene_id"]).split("_part_")[0]
                     != str(scenes_in[i + 1]["scene_id"]).split("_part_")[0]
@@ -165,13 +172,14 @@ class FakeEditPlanner:
                 gen_used += gen_s
             scenes.append(
                 {
+                    **({key: scene.get(key) for key in ("sentence", "main_subject", "context", "shot_size", "beat_id", "section_id", "card_text")} if visual_story else {}),
                     "scene_id": scene["scene_id"],
                     "script_segment_ids": scene["script_segment_ids"],
                     "visual_query": scene.get("visual_query") or scene.get("query", ""),
                     "continuity_group": scene.get("continuity_group", "cg_main"),
                     "target_duration_s": round(dur, 3),
                     "timeline_start_s": round(cur_start, 3),
-                    "section_start": task15_edit and i > 0 and (
+                    "section_start": scene.get("section_start", False) if visual_story else task15_edit and i > 0 and (
                         str(scene["scene_id"]).split("_part_")[0]
                         != str(scenes_in[i - 1]["scene_id"]).split("_part_")[0]
                     ),
@@ -187,6 +195,8 @@ class FakeEditPlanner:
                 cur_start += dur - overlap_d
 
         plan = {
+            "visual_story": visual_story,
+            "reuse_override": allow_stock_reuse and not visual_story,
             "scenes": scenes,
             "require_unique_stock": available_stock is not None and not allow_stock_reuse,
             "require_scene_match": bool(params.get("require_scene_match", False)),
@@ -219,7 +229,7 @@ class FakeEditPlanner:
 
 class EditPlanner(FakeEditPlanner):
     adapter_id = "edit_planner"
-    version = "1.0.0"
+    version = "1.1.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -289,7 +299,7 @@ class EditPlanCompiler:
     """edit plan + assets → canonical timeline v1 (`timeline_building`)."""
 
     adapter_id = "edit_plan_compiler"
-    version = "1.0.0"
+    version = "1.1.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -366,6 +376,8 @@ class EditPlanCompiler:
 
         clip_reuse_counts: dict[str, int] = {}
         prev_aid: str | None = None
+        used_provider_ids: set[str] = set()
+        story_previous = None
 
         for idx, scene in enumerate(scenes):
             primary = scene["source_policy"]["primary"]
@@ -373,12 +385,30 @@ class EditPlanCompiler:
                 total_stock_scenes += 1
                 scene_query = str(scene.get("visual_query") or scene.get("query") or "").strip().lower()
                 matching_clips = query_to_clips.get(scene_query, [])
+                if not plan.get("reuse_override") and not plan.get("visual_story"):
+                    from vp.visual_story import source_key
+                    matching_clips = [c for c in matching_clips if not c.get("provider_clip_id") or source_key(c) not in used_provider_ids]
                 if plan.get("require_scene_match"):
                     base_scene_id = str(scene["scene_id"]).split("_part_")[0]
                     matching_clips = [c for c in matching_clips if c.get("scene_id") == base_scene_id]
                     if not matching_clips:
                         raise PipelineFailure(FailureType.INTEGRITY_FAILED, f"No subject-matched stock for {base_scene_id}")
-                if plan.get("require_unique_stock"):
+                if plan.get("visual_story"):
+                    matching_clips = [c for c in stock_clips if c.get("scene_id") == scene["scene_id"]]
+                    if not matching_clips:
+                        raise PipelineFailure(FailureType.INTEGRITY_FAILED, f"No precise visual for {scene['scene_id']}")
+                    ref = matching_clips[0]
+                    from vp.visual_story import source_key, require
+                    if ref.get("provider") == "pixabay":
+                        identity = source_key(ref)
+                        require(identity not in used_provider_ids, f"Repeated Pixabay source {identity}")
+                        used_provider_ids.add(identity)
+                    require(ref.get("actual_shot_size") == scene["shot_size"], "Actual shot size does not match visual beat")
+                    current = (scene["main_subject"], scene["shot_size"])
+                    require(current != story_previous, "Consecutive subject/size jump cut")
+                    story_previous = current
+                    matched_scenes_count += 1
+                elif plan.get("require_unique_stock"):
                     available_matches = [c for c in matching_clips if c["artifact_id"] not in clip_reuse_counts]
                     available_any = [c for c in stock_clips if c["artifact_id"] not in clip_reuse_counts]
                     if not available_any:
@@ -395,17 +425,27 @@ class EditPlanCompiler:
                     ref = matching_clips[pick_idx]
                     query_rotation_idx[scene_query] = pick_idx + 1
                 else:
-                    n_stock = len(stock_clips)
+                    unused = [c for c in stock_clips if not c.get("provider_clip_id") or f"{c.get('media_kind', 'video')}:{c['provider_clip_id']}" not in used_provider_ids]
+                    if not unused and not plan.get("reuse_override"):
+                        raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Insufficient unique Pixabay sources")
+                    pool = stock_clips if plan.get("reuse_override") else unused
+                    n_stock = len(pool)
                     pick_idx = idx % n_stock
-                    if n_stock > 1 and stock_clips[pick_idx]["artifact_id"] == prev_aid:
+                    if n_stock > 1 and pool[pick_idx]["artifact_id"] == prev_aid:
                         pick_idx = (pick_idx + 1) % n_stock
-                    ref = stock_clips[pick_idx]
+                    ref = pool[pick_idx]
             else:
                 ref = assets.get(primary) or (stock_clips[0] if stock_clips else assets.get("stock"))
 
             aid = ref["artifact_id"]
+            if not plan.get("visual_story") and ref.get("provider_clip_id"):
+                from vp.visual_story import source_key, require
+                identity = source_key(ref)
+                require(identity not in used_provider_ids or bool(plan.get("reuse_override")),
+                        f"Repeated Pixabay source {identity}")
+                used_provider_ids.add(identity)
             prev_aid = aid
-            is_still = ref["media_type"] == "image/png"
+            is_still = ref["media_type"].startswith("image/")
             dur = float(scene["target_duration_s"])
             start = float(scene.get("timeline_start_s", 0.0))
             kind = "cut"
@@ -444,10 +484,13 @@ class EditPlanCompiler:
                 source_out_s=max(round(in_s + 0.2, 3), round(src_out, 3)),
                 timeline_start_s=round(start, 6),
                 continuity_group=scene.get("continuity_group", ""),
+                visual_intent={**scene, **{key: ref.get(key) for key in ("provider", "provider_clip_id", "media_kind", "visual_score", "actual_shot_size", "source_page_url")},
+                               "source_key": f"{ref.get('media_kind', 'video')}:{ref.get('provider_clip_id')}",
+                               "reuse_override": bool(plan.get("reuse_override"))} if plan.get("visual_story") or ref.get("provider_clip_id") else {},
             )
             if is_still:
                 clip: VideoClip | StillClip = StillClip(
-                    kind="still", artifact=_as_ref(ref), **common
+                    kind="still", pan_zoom=ref.get("media_kind") != "card", artifact=_as_ref(ref), **common
                 )
             else:
                 clip = VideoClip(artifact=_as_ref(ref), **common)

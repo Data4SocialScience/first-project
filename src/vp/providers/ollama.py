@@ -1392,6 +1392,7 @@ class OllamaCloudScriptReview(OllamaCloudBase):
 
 
 class OllamaCloudShotPlanner(OllamaCloudBase):
+    version = "0.1.3"
     adapter_id = "ollama_cloud_shot_planner"
     version = "0.1.2"
     capability = Capability.SHOT_PLANNING
@@ -1517,6 +1518,15 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
         user_parts.append(f"\nScript Segments:\n{segments_text}")
         user_parts.append("\nPlan scenes covering every script segment above. Return ONLY strict JSON.")
         user = "\n".join(user_parts)
+        visual_guide = (getattr(request, "params", {}) or {}).get("visual_news_guide", "")
+        if visual_guide:
+            user += "\n\nOwner visual style guide:\n" + visual_guide
+            user += "\nReturn all visual-intent fields on every scene. Plan each beat as wide, medium, close."
+            user += f"\nNarration target: {brief_data.get('target_duration_s')} seconds. Choose enough beats for this duration."
+            user += "\nTypical style maximum is 4 seconds: plan wide 4s, medium 3-4s, close 2-3s."
+            user += "\nEvery scene needs visual_query (equal to first visual_queries entry), main_subject, sentence, context, shot_size, exclude_terms, beat_id, section_id. Optional card_kind and card_text."
+            user += "\nStyle pacing limits: " + json.dumps((request.params or {}).get("pacing", {}))
+            user += "\nScript outline (use these section changes): " + json.dumps(script_data.get("outline"), ensure_ascii=False)
 
         def _try_parse_scenes(raw_text: str) -> list[SceneShot] | None:
             try:
@@ -1544,12 +1554,23 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                                 visual_source=str(sc.get("visual_source", "stock")),
                                 visual_query=queries[0] if require_subject_queries else str(sc.get("visual_query") or sc.get("query", "")),
                                 main_subject=subject,
+                                sentence=str(sc.get("sentence") or ""),
+                                context=str(sc.get("context") or ""),
+                                shot_size=str(sc.get("shot_size") or ""),
+                                exclude_terms=tuple(str(x) for x in sc.get("exclude_terms", ())),
+                                beat_id=str(sc.get("beat_id") or ""),
+                                section_id=str(sc.get("section_id") or ""),
+                                card_kind=str(sc.get("card_kind") or ""),
+                                card_text=str(sc.get("card_text") or ""),
                                 visual_queries=queries,
                                 reason=str(sc.get("reason", "representational footage")),
                                 continuity_group=str(sc.get("continuity_group", "main")),
                             )
                         )
                     if parsed_scenes:
+                        if visual_guide:
+                            from vp.visual_story import validate_intents
+                            validate_intents([s.model_dump(mode="json") for s in parsed_scenes], script_data)
                         return parsed_scenes
             except Exception:
                 pass

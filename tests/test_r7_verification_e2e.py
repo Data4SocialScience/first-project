@@ -302,6 +302,10 @@ def test_news_middle_east_oil_urdu_e2e_verification(tmp_path: Path, monkeypatch)
                         },
                     },
                 ]
+                # Unique sources for the 50-shot fixture: reuse is no longer legal.
+                import hashlib
+                hits = [{**hits[j % 2], "id": int(hashlib.sha256(query_val.encode()).hexdigest()[:8], 16) * 100 + j}
+                        for j in range(16)]
                 return httpx.Response(200, json={"total": len(hits), "hits": hits})
 
             if "/download/" in url:

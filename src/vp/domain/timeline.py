@@ -62,6 +62,7 @@ class BaseClip(BaseModel):
     is_pinned_insert: bool = False  # owner inserts may be video clips or photos (§5.8)
     insert_id: str | None = None  # set when this clip realises a pinned insert
     continuity_group: str = ""
+    visual_intent: dict[str, Any] = Field(default_factory=dict)
 
     @property
     def timeline_duration_s(self) -> float:
