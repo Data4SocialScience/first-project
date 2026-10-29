@@ -20,6 +20,8 @@
 
 # --- Generated and review media ---
 /artifacts/
+/outputs/
+/objects/
 /media/
 /output/
 /out/
