@@ -24,6 +24,10 @@ uv run pytest                # run the fully isolated test suite
 uv run vp demo offline-e2e   # run the fully offline end-to-end demo
 ```
 
+## Current status
+
+The first strict real Urdu video was delivered locally as a dry run. See [development handoff](docs/HANDOFF.md) for the proven workflow, operating steps and remaining work.
+
 ## Documentation
 
 - **[Project Status & Audits](docs/PROJECT_STATUS.md)**

@@ -1,24 +1,29 @@
-# Task 16 visuals handoff
+# Development handoff
 
-The requested handoff file was missing at task start. See AGENTS.md for commands.
+The reference real run is `job_8414348dd4c7` at `3dba9d5`. It produced an 83.44-second 1920×1080 master, a 1080×1920 vertical version, and an Urdu `.srt`, with word-timed RTL ASS captions. Across all real jobs, the local ledger recorded an estimated $0.25. These are local dry-run deliverables; publication was not tested in this run. The source report and media remain in the owner's separate run folder and are not part of this repository.
 
-Visual intents are carried from the editable visual_news.md guide (request/cache
-input) through shot planning, Pixabay preview review, timeline clips and gate 2.
-Video and photo searches use the same key/allowed hosts documented at
-https://pixabay.com/api/docs/ (images: /api/, videos: /api/videos/). Search results
-are cached for 24 hours in the adapter's existing cache. Search is bounded to
-three queries and two pages per medium, inspecting at most three hits per query.
-Strict preview review rejects scores below 8, obvious confusions and wrong sizes.
-Photo fallback pans with a fixed overscale/crop. Local number cards quote sourced
-script text; map fallback requires representation_rules.owner_map_path supplied
-by the owner. No geography or figures are invented.
+## What works
 
-The compiler and edit QC retain source identity independently of artifact ID.
-Owner stock_curation.allow_reuse is the only explicit repeat override; gate 2
-flags it. News beats have requested and actual wide/medium/close sizes; cuts use
-word pauses/starts within size/style bounds, section crossfades use 0.3 seconds.
-Unfillable precise coverage fails before narration; no unrelated substitute is
-chosen. An insufficient set of narration-aligned boundaries fails before render.
+The real pipeline performed multi-query research, generated an outline and grounded Urdu script, reviewed evidence and the script, planned stock shots, and passed Approval 1. It selected Pixabay stock automatically with subject ranking and thumbnail image scores, generated ElevenLabs narration, compiled and rendered the edit, ran technical/edit/policy QC, passed Approval 2 after a rejected preview was revised, and exported both video formats and subtitles. QC alone did not catch every visual defect: dense frame review found unrelated ruins, and final frame review found a font-path error that clipped vertical captions. Both were corrected; the delivered files are the `_fontfixed` outputs in the private run folder.
 
-Real acceptance requires a new Hormuz/petrol-price job, human run authorization,
-and the owner's approvals at gates 1 and 2. No live acceptance has been claimed.
+## Running a real job
+
+Use Python 3.12 and `uv sync --locked`. Supply `OLLAMA_API_KEY`, `ELEVENLABS_API_KEY`, `PIXABAY_API_KEY`, `VP_NETWORK_POLICY=allow_listed`, and `VP_DATABASE_URL` in the local environment. Never place values in a brief or commit. The profile is `config/profiles/ollama_cloud_elevenlabs_pixabay.yaml`; example briefs are under `config/briefs/` and the owner's run folder. For Urdu news, set `audience_region: Pakistan`, `target_overrides.urdu_chars_per_second: 16.0`, and `strict_checks: true`.
+
+From the run checkout, create a job with `uv run vp run <brief.yaml>`. Before provider calls, create its local `run_approvals/<job>.json` with the provider, USD cap in minor units, purpose and human approver. Keep that file outside Git. Continue with `uv run vp resume <job>`. Inspect the complete gate output with `uv run vp approvals show <job> approval1`; approve only after checking evidence, script, length, language and stock-only coverage using `uv run vp approve <job> approval1 --by <owner>`. Resume, inspect the preview, QC and dense frames, then show and approve `approval2` only if all checks pass. Resume again to export. A rejected preview can be revised with `uv run vp resume <job> --retry-edit`; the new timeline needs a new Approval 2. See `docs/RUNBOOK.md` and `docs/RUN_APPROVALS.md` for operational details.
+
+## Development work still needed
+
+- Make news grounding and date extraction dependable: confirmed article dates, full-context claims, stronger source diversity and independent editorial checks. Most final factual claims rely on one source; the final script does not explicitly explain the Pakistan impact despite the audience-region input. Outline coverage and spoken-style rubric scoring need stronger enforcement. The conjunction fix applies going forward; this frozen script's original claim map retains some fragments from its earlier generation.
+- Build proper media-aware selection: subject coverage, full source-range motion checks, persistent 24-hour search caching, actual video/thumbnail review, supplier synthetic-content labels, licence handling and content-level dedup/reuse accounting. The new score parser and stricter exclusions fix this run, but model scores alone are not a production editorial review.
+- Add real pixel-based caption/reframe QC and listening/alignment review. Technical QC missed clipped captions and the wrong font directory; final human-equivalent visual inspection was essential. Validate font packaging through the actual adapter, not only direct sample rendering.
+- Consolidate resumable execution, immutable revision and approval lifecycles. Status still displays a stale earlier failure after successful delivery; fix that presentation while preserving failure history. The local font-corrected render report is authoritative for the delivered `_fontfixed` files.
+- Reconcile ledger estimates against provider usage and invoices, persist paid-repeat memory, and strengthen retry/integration coverage before unattended regular production. Keep uploads disabled until that work is reviewed.
+
+The paid-repeat guard currently remembers prior calls only within its process. The ledger records Ollama as $0 and converts ElevenLabs units at a fixed rate, rather than reconciling provider invoices. The YouTube uploader treats a `308` response without `Range` as received and does not refresh the access token during long uploads. Test-session cleanup deletes repository-root `.vp_jobs.json` instead of preventing its creation. Publication dates can be unknown or inferred only from URLs, and status can show an old failure after successful delivery.
+
+Do not weaken run approvals, spending caps, the two human gates, network policy, key redaction, or refusal to upload test-mode jobs.
+
+## Changes after the reference run
+
+Commit `2c9c054` added sentence-level visual intents from the editable `config/style_guides/visual_news.md` through shot planning, preview review, timelines and Approval 2. Pixabay video/photo searches use the same key and allowed hosts, with bounded searches and 24-hour caching. Strict preview review rejects visual scores below 8, subject confusions and wrong shot sizes. Photo fallback uses a fixed pan; number cards quote sourced script text; maps require an owner-supplied path. Timeline and edit QC keep original source identity, and only an explicit owner curation override permits repeat footage, which Approval 2 flags. Unfillable coverage fails before narration. This later visual work has **not** been accepted in a new real run; the reference evidence above remains for `3dba9d5`.
