@@ -2,6 +2,8 @@
 
 The reference real run is `job_8414348dd4c7` at `3dba9d5`. It produced an 83.44-second 1920×1080 master, a 1080×1920 vertical version, and an Urdu `.srt`, with word-timed RTL ASS captions. Across all real jobs, the local ledger recorded an estimated $0.25. These are local dry-run deliverables; publication was not tested in this run. The source report and media remain in the owner's separate run folder and are not part of this repository.
 
+The private Release assets and per-job manifests are documented in [Private run media](MEDIA.md).
+
 ## What works
 
 The real pipeline performed multi-query research, generated an outline and grounded Urdu script, reviewed evidence and the script, planned stock shots, and passed Approval 1. It selected Pixabay stock automatically with subject ranking and thumbnail image scores, generated ElevenLabs narration, compiled and rendered the edit, ran technical/edit/policy QC, passed Approval 2 after a rejected preview was revised, and exported both video formats and subtitles. QC alone did not catch every visual defect: dense frame review found unrelated ruins, and final frame review found a font-path error that clipped vertical captions. Both were corrected; the delivered files are the `_fontfixed` outputs in the private run folder.
