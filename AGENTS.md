@@ -39,6 +39,9 @@ Keep this file current in the same commit as behaviour changes.
 
 ## Test discipline
 
+- Before changing script prompts, read `docs/guides/SCRIPT_STORYTELLING_GUIDE.md`.
+- Before changing footage selection or editing, read `docs/guides/VISUAL_EDITING_TASK.md`.
+- A pipeline change is complete only after a real run produces a video and the owner approves both gates.
 - `uv run pytest -q` must pass with no local services running (unit/schema/
   migration tests run on SQLite-backed variants) and no paid calls.
 - Tests that need Temporal use the SDK's in-process test environment.

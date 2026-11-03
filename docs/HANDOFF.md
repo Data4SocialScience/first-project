@@ -24,8 +24,13 @@ From the run checkout, create a job with `uv run vp run <brief.yaml>`. Before pr
 
 The paid-repeat guard currently remembers prior calls only within its process. The ledger records Ollama as $0 and converts ElevenLabs units at a fixed rate, rather than reconciling provider invoices. The YouTube uploader treats a `308` response without `Range` as received and does not refresh the access token during long uploads. Test-session cleanup deletes repository-root `.vp_jobs.json` instead of preventing its creation. Publication dates can be unknown or inferred only from URLs, and status can show an old failure after successful delivery.
 
+## Owner guides
+
+- [Script storytelling guide](guides/SCRIPT_STORYTELLING_GUIDE.md)
+- [Visual editing task](guides/VISUAL_EDITING_TASK.md)
+
 Do not weaken run approvals, spending caps, the two human gates, network policy, key redaction, or refusal to upload test-mode jobs.
 
 ## Changes after the reference run
 
-Commit `2c9c054` added sentence-level visual intents from the editable `config/style_guides/visual_news.md` through shot planning, preview review, timelines and Approval 2. Pixabay video/photo searches use the same key and allowed hosts, with bounded searches and 24-hour caching. Strict preview review rejects visual scores below 8, subject confusions and wrong shot sizes. Photo fallback uses a fixed pan; number cards quote sourced script text; maps require an owner-supplied path. Timeline and edit QC keep original source identity, and only an explicit owner curation override permits repeat footage, which Approval 2 flags. Unfillable coverage fails before narration. This later visual work has **not** been accepted in a new real run; the reference evidence above remains for `3dba9d5`.
+Commit `2c9c054` ("Implement precise sentence-level visual stories and unique Pixabay sources") is newer than the reference run `job_8414348dd4c7` at `3dba9d5` and **has not been verified by a real run**. It added sentence-level visual intents from the editable `config/style_guides/visual_news.md` through shot planning, preview review, timelines and Approval 2. Pixabay video/photo searches use the same key and allowed hosts, with bounded searches and 24-hour caching. Strict preview review rejects visual scores below 8, subject confusions and wrong shot sizes. Photo fallback uses a fixed pan; number cards quote sourced script text; maps require an owner-supplied path. Timeline and edit QC keep original source identity, and only an explicit owner curation override permits repeat footage, which Approval 2 flags. Unfillable coverage fails before narration.
