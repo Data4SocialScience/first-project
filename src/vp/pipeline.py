@@ -325,6 +325,14 @@ class OfflinePipeline:
 
         t0 = time.monotonic()
 
+        supplied = None
+        if "supplied_narration" in brief:
+            if not isinstance(brief["supplied_narration"], dict) or not brief["supplied_narration"]:
+                raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Supplied narration specification is empty or invalid")
+            from vp.adapters.supplied_narration import snapshot
+            supplied = snapshot(self.store, tenant_id, job.id, brief["supplied_narration"])
+            brief = {**brief, "_supplied_narration": supplied}
+
         # 1. intake + brief normalization ------------------------------------
         raw_brief = dict(brief)
         raw_brief["owner_inserts"] = owner_inserts
@@ -389,6 +397,8 @@ class OfflinePipeline:
             "style_guide": style_guide,
             "script_prompt_version": "urdu_outline_v1",
         }
+        if supplied:
+            script_params["supplied_narration"] = supplied
         pipeline_relaxed_warnings: list[str] = []
 
         script_res = self._run(
@@ -402,6 +412,7 @@ class OfflinePipeline:
                 params=script_params,
             ),
             result_type=ScriptWritingResult,
+            adapter_id="supplied_script" if supplied else None,
         )
         for w in getattr(script_res, "warnings", ()) or ():
             if w not in pipeline_relaxed_warnings:
@@ -416,12 +427,18 @@ class OfflinePipeline:
                 job_id=job.id,
                 claims_ref=script_ref,
                 sources_ref=research_art,
-                allow_repair=True,
+                allow_repair=not bool(supplied),
                 repair_attempt=0,
             ),
             result_type=EvidenceReviewResult,
         )
         evidence_art = evidence_res.artifacts[0]
+
+        # A recording cannot follow an automatically rewritten script.
+        if supplied and any(str(getattr(c.status, "value", c.status)).lower() in {"unsupported", "conflicting"}
+                            for c in getattr(evidence_res, "claim_map", ())):
+            raise PipelineFailure(FailureType.INTEGRITY_FAILED,
+                                  "Supplied narration has unsupported claims; revise text and recording together")
 
         # Check for unsupported claims: Item A4 repair round
         claim_map_entries = list(getattr(evidence_res, "claim_map", ()))
@@ -756,6 +773,7 @@ class OfflinePipeline:
         if not isinstance(rubric_scores, dict):
             rubric_scores = {}
         approval1_bundle = {
+            "supplied_narration": supplied,
             "kind": "approval1",
             "job_id": job.id,
             "strict_checks": strict_checks,
@@ -1114,7 +1132,8 @@ class OfflinePipeline:
                 "kind": "video" if sref.media_type.startswith("video/") else "photo",
             }
 
-        # 5b. final narration (voice authority) + word timings (PAID CALL)
+        # 5b. narration and word timings: supplied artifacts or selected provider.
+        supplied = brief.get("_supplied_narration")
         voice_res = self._run(
             C("voice"),
             request=VoiceRequest(
@@ -1122,8 +1141,10 @@ class OfflinePipeline:
                 job_id=job.id,
                 text_ref=script_ref,
                 language=Lang(language),
+                params={"supplied_narration": supplied} if supplied else {},
             ),
             result_type=VoiceResult,
+            adapter_id="supplied_voice" if supplied else None,
         )
         narration_ref = _as_ref(self.store.ref_dict(voice_res.artifacts[0].artifact_id))
         timings_ref = _as_ref(self.store.ref_dict(voice_res.artifacts[1].artifact_id))
@@ -2392,7 +2413,11 @@ class OfflinePipeline:
         adapter_id: str | None = None,
     ) -> Any:
         self._current_stage = stage_ctx.stage
-        candidates, max_repairs = self._resolve_adapter_candidates(request, adapter_id)
+        if adapter_id in {"supplied_script", "supplied_voice"} and request.params.get("supplied_narration"):
+            # Explicit supplied inputs must never fall back to paid generation.
+            candidates, max_repairs = [adapter_id], 0
+        else:
+            candidates, max_repairs = self._resolve_adapter_candidates(request, adapter_id)
         last_error = None
         for attempt_idx, chosen_adapter in enumerate(candidates):
             if attempt_idx > max_repairs:
