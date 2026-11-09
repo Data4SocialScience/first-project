@@ -360,7 +360,7 @@ def test_canary_leakage_audit_across_all_providers(monkeypatch, tmp_path: Path, 
         for e in entries:
             for canary in ALL_CANARIES:
                 for col in e.__table__.columns:
-                    val = getattr(e, col)
+                    val = getattr(e, col.name)
                     if val and canary in str(val):
                         leaks.append(f"LEAK in LedgerEntry {e.id}.{col}: found {canary}")
 
@@ -369,7 +369,7 @@ def test_canary_leakage_audit_across_all_providers(monkeypatch, tmp_path: Path, 
         for a in arts:
             for canary in ALL_CANARIES:
                 for col in a.__table__.columns:
-                    val = getattr(a, col)
+                    val = getattr(a, col.name)
                     if val and canary in str(val):
                         leaks.append(f"LEAK in ArtifactRow {a.artifact_id}.{col}: found {canary}")
 
