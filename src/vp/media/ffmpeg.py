@@ -81,7 +81,9 @@ class ProbeResult:
 def ffprobe(path: Path | str) -> ProbeResult:
     import subprocess as sp
 
-    exe = ffmpeg_bin().replace("ffmpeg.exe", "ffprobe.exe")
+    ffmpeg_path = Path(ffmpeg_bin())
+    probe_name = "ffprobe.exe" if ffmpeg_path.name.lower() == "ffmpeg.exe" else "ffprobe"
+    exe = str(ffmpeg_path.with_name(probe_name))
     if not Path(exe).exists():
         exe = shutil.which("ffprobe") or ""
     if not exe:
@@ -90,7 +92,7 @@ def ffprobe(path: Path | str) -> ProbeResult:
         exe,
         "-v",
         "error",
-        "-print_format",
+        "-of",
         "json",
         "-show_format",
         "-show_streams",
