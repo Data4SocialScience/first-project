@@ -492,9 +492,8 @@ def test_urdu_captions_render_in_final_pixels(fixture_media, tmp_path: Path) -> 
     # 1. Non-empty: caption glyphs must be rendered on screen (>=50 pixels).
     # 2. Horizontal centering: subtitle is centered horizontally within +-15px of frame midpoint (480).
     # 3. Typographic bounding box: clean single-line Urdu text ("یہ سنہری") occupies a compact,
-    #    single-line bounding box (height in [8, 25], width in [15, 35]).
-    #    In contrast, malformed ASS with raw tags ('{\k0...') and stray braces leaks markup onto
-    #    the screen, expanding the horizontal bounding box to >=40px.
+    #    single-line bounding box. Pixel width varies by libass/font rasterizer version, so use a
+    #    generous upper bound here and compare malformed output against clean output below.
     assert len(altered_coords) >= 50, (
         "No caption glyph pixels detected in safe area (tautology failure)"
     )
@@ -508,9 +507,7 @@ def test_urdu_captions_render_in_final_pixels(fixture_media, tmp_path: Path) -> 
         f"Caption not horizontally centered: x_center={x_center}"
     )
     assert 8 <= h_box <= 25, f"Caption height {h_box} outside single-line text bounds [8, 25]"
-    assert 15 <= w_box <= 35, (
-        f"Caption width {w_box} outside clean Urdu word bounds [15, 35]; markup leakage expands width"
-    )
+    assert 15 <= w_box <= 100, f"Caption width {w_box} outside compact Urdu text bounds [15, 100]"
 
 
 def test_urdu_captions_rejects_malformed_ass_markup(fixture_media, tmp_path: Path) -> None:
@@ -531,6 +528,19 @@ def test_urdu_captions_rejects_malformed_ass_markup(fixture_media, tmp_path: Pat
         font_asset="bundled/NotoNastaliqUrdu-VF.ttf",
     )
     execute_plan(plan_nocap, timeout_s=300.0)
+
+    # Render the correctly generated caption too; compare malformed output with this baseline
+    # instead of relying on a renderer-specific absolute glyph width.
+    out_clean = tmp_path / "urdu_clean.mp4"
+    plan_clean = build_render_plan(
+        tl,
+        mmap,
+        out_clean,
+        preset="proxy",
+        font_dir=FONTS,
+        font_asset="bundled/NotoNastaliqUrdu-VF.ttf",
+    )
+    execute_plan(plan_clean, timeout_s=300.0)
 
     # Render with malformed ASS markup injected
     out_bad = tmp_path / "urdu_bad.mp4"
@@ -553,27 +563,33 @@ def test_urdu_captions_rejects_malformed_ass_markup(fixture_media, tmp_path: Pat
     caption_crop = "crop=iw:ih*0.25:0:ih*0.75"
     rgb_bad = _extract_crop_rgb(out_bad, 7.2, vf=caption_crop)
     rgb_nocap = _extract_crop_rgb(out_nocap, 7.2, vf=caption_crop)
+    rgb_clean = _extract_crop_rgb(out_clean, 7.2, vf=caption_crop)
 
     crop_w = 960
-    bad_coords = [
-        (i % crop_w, i // crop_w)
-        for i in range(len(rgb_bad) // 3)
-        if (
-            abs(rgb_bad[i * 3] - rgb_nocap[i * 3])
-            + abs(rgb_bad[i * 3 + 1] - rgb_nocap[i * 3 + 1])
-            + abs(rgb_bad[i * 3 + 2] - rgb_nocap[i * 3 + 2])
-        )
-        > 40
-    ]
-    bad_xs = [c[0] for c in bad_coords]
-    bad_w_box = max(bad_xs) - min(bad_xs) + 1
 
-    # Structural verification: malformed ASS markup expands bounding box width beyond clean text bounds
-    assert bad_w_box >= 40, f"Malformed ASS failed to expand bounding box width: {bad_w_box}"
-    with pytest.raises(AssertionError, match=r"outside clean Urdu word bounds"):
-        assert 15 <= bad_w_box <= 35, (
-            f"Caption width {bad_w_box} outside clean Urdu word bounds [15, 35]; markup leakage expands width"
-        )
+    def changed_coords(image: bytes) -> list[tuple[int, int]]:
+        return [
+            (i % crop_w, i // crop_w)
+            for i in range(len(image) // 3)
+            if (
+                abs(image[i * 3] - rgb_nocap[i * 3])
+                + abs(image[i * 3 + 1] - rgb_nocap[i * 3 + 1])
+                + abs(image[i * 3 + 2] - rgb_nocap[i * 3 + 2])
+            )
+            > 40
+        ]
+
+    bad_coords = changed_coords(rgb_bad)
+    clean_coords = changed_coords(rgb_clean)
+    bad_xs = [c[0] for c in bad_coords]
+    clean_xs = [c[0] for c in clean_coords]
+    bad_w_box = max(bad_xs) - min(bad_xs) + 1
+    clean_w_box = max(clean_xs) - min(clean_xs) + 1
+
+    # Structural verification: malformed ASS markup visibly expands beyond the clean rendering.
+    assert bad_w_box > clean_w_box + 10, (
+        f"Malformed ASS did not expand caption width: clean={clean_w_box}, malformed={bad_w_box}"
+    )
 
 
 def test_ass_output_is_rtl_marked_and_karaoke(fixture_media, tmp_path: Path) -> None:
