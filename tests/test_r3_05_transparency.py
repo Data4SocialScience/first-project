@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 from unittest.mock import Mock
+
 import pytest
 
 from vp.adapters.builtins.edit_adapters import EditPlanCompiler
@@ -31,22 +32,40 @@ def test_full_frame_insert_does_not_bleed_base_video(tmp_path: Path, fit_mode: s
     narr = media_dir / "narr.wav"
 
     # Base video: solid green (RGB 0, 255, 0)
-    run_ffmpeg([
-        "-f", "lavfi", "-i", "color=c=green:size=320x180:rate=25:duration=3",
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", str(base_video)
-    ], timeout_s=30)
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=green:size=320x180:rate=25:duration=3",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(base_video),
+        ],
+        timeout_s=30,
+    )
 
     # Owner photo: semi-transparent red (50% alpha, 0 green)
-    run_ffmpeg([
-        "-f", "lavfi", "-i", "color=c=red@0.5:size=320x180:duration=1,format=rgba",
-        "-frames:v", "1", str(owner_img)
-    ], timeout_s=30)
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red@0.5:size=320x180:duration=1,format=rgba",
+            "-frames:v",
+            "1",
+            str(owner_img),
+        ],
+        timeout_s=30,
+    )
 
     # Narration dummy audio
-    run_ffmpeg([
-        "-f", "lavfi", "-i", "sine=frequency=200:duration=3:sample_rate=48000",
-        str(narr)
-    ], timeout_s=30)
+    run_ffmpeg(
+        ["-f", "lavfi", "-i", "sine=frequency=200:duration=3:sample_rate=48000", str(narr)],
+        timeout_s=30,
+    )
 
     plan_data = {
         "plan_id": "plan_r3_05",
@@ -129,12 +148,7 @@ def test_full_frame_insert_does_not_bleed_base_video(tmp_path: Path, fit_mode: s
 
     # Extract a frame at t=1.0 (inside the full-frame insert)
     frame_path = tmp_path / "frame_t1.0.png"
-    run_ffmpeg([
-        "-ss", "1.0",
-        "-i", str(out_mp4),
-        "-vframes", "1",
-        str(frame_path)
-    ], timeout_s=30)
+    run_ffmpeg(["-ss", "1.0", "-i", str(out_mp4), "-vframes", "1", str(frame_path)], timeout_s=30)
     assert frame_path.exists()
 
     # Read raw RGB values of extracted frame
@@ -143,13 +157,20 @@ def test_full_frame_insert_does_not_bleed_base_video(tmp_path: Path, fit_mode: s
     # If alpha bleeds through, G will be ~128 (> 50).
     # If flattened, full-frame insert completely obscures base video (G < 5).
     pixel_file = tmp_path / "pixel.raw"
-    run_ffmpeg([
-        "-i", str(frame_path),
-        "-vf", "crop=1:1:160:90",
-        "-f", "rawvideo",
-        "-pix_fmt", "rgb24",
-        str(pixel_file)
-    ], timeout_s=30)
+    run_ffmpeg(
+        [
+            "-i",
+            str(frame_path),
+            "-vf",
+            "crop=1:1:160:90",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            str(pixel_file),
+        ],
+        timeout_s=30,
+    )
     raw_bytes = pixel_file.read_bytes()
 
     r, g, b = raw_bytes[0], raw_bytes[1], raw_bytes[2]

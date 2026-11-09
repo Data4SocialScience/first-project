@@ -21,9 +21,8 @@ import pytest
 from vp.contracts.base import ArtifactRef
 from vp.contracts.capabilities import ScriptWritingRequest
 from vp.failures import FailureType, PipelineFailure
-from vp.profiles.targets import ResolvedTargets, load_targets_document, resolve_targets
+from vp.profiles.targets import load_targets_document, resolve_targets
 from vp.providers.ollama import OllamaCloudScript
-
 
 # Exact 1,151-character Urdu script from the real run job_ee8175271776
 RAW_1151_URDU_TEXT = (
@@ -41,19 +40,26 @@ RAW_1151_URDU_TEXT = (
 VALID_1800_URDU_TEXT = (RAW_1151_URDU_TEXT * 2)[:1800]
 
 
-def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport, monkeypatch: pytest.MonkeyPatch | None = None):
+def _make_ctx(
+    tmp_path: Path,
+    run_id: str,
+    transport: httpx.BaseTransport,
+    monkeypatch: pytest.MonkeyPatch | None = None,
+):
     appr_dir = tmp_path / "approvals"
     appr_dir.mkdir(parents=True, exist_ok=True)
     if monkeypatch:
         monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
     (appr_dir / f"{run_id}.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 1000,
-            "currency": "USD",
-            "purpose": "Test script length verification",
-            "approved_by": "owner",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 1000,
+                "currency": "USD",
+                "purpose": "Test script length verification",
+                "approved_by": "owner",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -74,8 +80,16 @@ def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport, monke
         def read_bytes(self, aid: str) -> bytes:
             return self.artifacts.get(aid, b"{}")
 
-        def write_artifact(self, data: bytes, media_type=None, parent_ids=(), adapter_id=None, adapter_version=None, exact_params=None):
-            aid = f"art_{len(self.artifacts)+1}"
+        def write_artifact(
+            self,
+            data: bytes,
+            media_type=None,
+            parent_ids=(),
+            adapter_id=None,
+            adapter_version=None,
+            exact_params=None,
+        ):
+            aid = f"art_{len(self.artifacts) + 1}"
             self.artifacts[aid] = data
             return ArtifactRef(
                 artifact_id=aid,
@@ -103,7 +117,9 @@ def test_spoken_duration_tolerance_in_targets_configuration() -> None:
     assert resolved.urdu_chars_per_second == 12.0
 
 
-def test_real_1151_character_script_rejected_for_150s_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_real_1151_character_script_rejected_for_150s_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The real 1,151-character script is rejected for a 150-second target after 1 repair turn."""
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
@@ -137,12 +153,24 @@ def test_real_1151_character_script_rejected_for_150s_target(tmp_path: Path, mon
                     },
                 ]
             }
-            return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}})
+            return httpx.Response(
+                200,
+                json={
+                    "message": {
+                        "role": "assistant",
+                        "content": json.dumps(payload, ensure_ascii=False),
+                    }
+                },
+            )
         else:
             # Second reply (after repair turn): verify feedback was provided
             assert "1151" in user_msg or "95.9" in user_msg or "96" in user_msg
             assert "150" in user_msg
-            assert "lengthen" in user_msg.lower() or "longer" in user_msg.lower() or "increase" in user_msg.lower()
+            assert (
+                "lengthen" in user_msg.lower()
+                or "longer" in user_msg.lower()
+                or "increase" in user_msg.lower()
+            )
 
             # Model still returns 1,151 characters on repair attempt (fails repair)
             payload = {
@@ -156,24 +184,38 @@ def test_real_1151_character_script_rejected_for_150s_target(tmp_path: Path, mon
                     }
                 ]
             }
-            return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}})
+            return httpx.Response(
+                200,
+                json={
+                    "message": {
+                        "role": "assistant",
+                        "content": json.dumps(payload, ensure_ascii=False),
+                    }
+                },
+            )
 
-    ctx = _make_ctx(tmp_path, "run_b1_reject_1151", httpx.MockTransport(handler), monkeypatch=monkeypatch)
+    ctx = _make_ctx(
+        tmp_path, "run_b1_reject_1151", httpx.MockTransport(handler), monkeypatch=monkeypatch
+    )
     brief_art = ctx.write_artifact(
-        json.dumps({"topic": "Oil Market 2026", "language": "ur", "target_duration_s": 150.0}).encode("utf-8"),
+        json.dumps(
+            {"topic": "Oil Market 2026", "language": "ur", "target_duration_s": 150.0}
+        ).encode("utf-8"),
         media_type="application/json",
     )
     research_art = ctx.write_artifact(
-        json.dumps({
-            "sources": [
-                {
-                    "identifier": "src_1",
-                    "title": "Middle East Oil",
-                    "url": "https://example.com/oil",
-                    "content": RAW_1151_URDU_TEXT,
-                }
-            ]
-        }).encode("utf-8"),
+        json.dumps(
+            {
+                "sources": [
+                    {
+                        "identifier": "src_1",
+                        "title": "Middle East Oil",
+                        "url": "https://example.com/oil",
+                        "content": RAW_1151_URDU_TEXT,
+                    }
+                ]
+            }
+        ).encode("utf-8"),
         media_type="application/json",
     )
 
@@ -202,7 +244,9 @@ def test_real_1151_character_script_rejected_for_150s_target(tmp_path: Path, mon
     assert "1151" in err_msg or "95.9" in err_msg or "96" in err_msg
 
 
-def test_short_script_succeeds_when_repaired_to_valid_character_length(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_short_script_succeeds_when_repaired_to_valid_character_length(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A first reply that is too short succeeds when the second reply lengthens narration text to ~1,800 chars."""
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
@@ -217,36 +261,76 @@ def test_short_script_succeeds_when_repaired_to_valid_character_length(tmp_path:
             # Attempt 1: 1,151 chars (too short for 150s at 12 chars/s)
             payload = {
                 "segments": [
-                    {"segment_id": "seg_1", "text": RAW_1151_URDU_TEXT, "target_duration_s": 150.0, "source_ids": ["src_1"], "is_opinion": False}
+                    {
+                        "segment_id": "seg_1",
+                        "text": RAW_1151_URDU_TEXT,
+                        "target_duration_s": 150.0,
+                        "source_ids": ["src_1"],
+                        "is_opinion": False,
+                    }
                 ]
             }
-            return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}})
+            return httpx.Response(
+                200,
+                json={
+                    "message": {
+                        "role": "assistant",
+                        "content": json.dumps(payload, ensure_ascii=False),
+                    }
+                },
+            )
         else:
             # Attempt 2: 1,800 chars (150s at 12 chars/s, within ±15% of 150s)
             payload = {
                 "segments": [
-                    {"segment_id": "seg_1", "text": VALID_1800_URDU_TEXT[:900], "target_duration_s": 75.0, "source_ids": ["src_1"], "is_opinion": False},
-                    {"segment_id": "seg_2", "text": VALID_1800_URDU_TEXT[900:], "target_duration_s": 75.0, "source_ids": ["src_1"], "is_opinion": False},
+                    {
+                        "segment_id": "seg_1",
+                        "text": VALID_1800_URDU_TEXT[:900],
+                        "target_duration_s": 75.0,
+                        "source_ids": ["src_1"],
+                        "is_opinion": False,
+                    },
+                    {
+                        "segment_id": "seg_2",
+                        "text": VALID_1800_URDU_TEXT[900:],
+                        "target_duration_s": 75.0,
+                        "source_ids": ["src_1"],
+                        "is_opinion": False,
+                    },
                 ]
             }
-            return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}})
+            return httpx.Response(
+                200,
+                json={
+                    "message": {
+                        "role": "assistant",
+                        "content": json.dumps(payload, ensure_ascii=False),
+                    }
+                },
+            )
 
-    ctx = _make_ctx(tmp_path, "run_b1_repair_pass", httpx.MockTransport(handler), monkeypatch=monkeypatch)
+    ctx = _make_ctx(
+        tmp_path, "run_b1_repair_pass", httpx.MockTransport(handler), monkeypatch=monkeypatch
+    )
     brief_art = ctx.write_artifact(
-        json.dumps({"topic": "Oil Market 2026", "language": "ur", "target_duration_s": 150.0}).encode("utf-8"),
+        json.dumps(
+            {"topic": "Oil Market 2026", "language": "ur", "target_duration_s": 150.0}
+        ).encode("utf-8"),
         media_type="application/json",
     )
     research_art = ctx.write_artifact(
-        json.dumps({
-            "sources": [
-                {
-                    "identifier": "src_1",
-                    "title": "Middle East Oil",
-                    "url": "https://example.com/oil",
-                    "content": VALID_1800_URDU_TEXT,
-                }
-            ]
-        }).encode("utf-8"),
+        json.dumps(
+            {
+                "sources": [
+                    {
+                        "identifier": "src_1",
+                        "title": "Middle East Oil",
+                        "url": "https://example.com/oil",
+                        "content": VALID_1800_URDU_TEXT,
+                    }
+                ]
+            }
+        ).encode("utf-8"),
         media_type="application/json",
     )
 
@@ -265,7 +349,9 @@ def test_short_script_succeeds_when_repaired_to_valid_character_length(tmp_path:
     assert total_chars == 1800
 
 
-def test_declared_duration_is_information_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_declared_duration_is_information_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The model's declared durations become information only; text length within ±15% passes without repair."""
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
@@ -288,24 +374,35 @@ def test_declared_duration_is_information_only(tmp_path: Path, monkeypatch: pyte
                 }
             ]
         }
-        return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}})
+        return httpx.Response(
+            200,
+            json={
+                "message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}
+            },
+        )
 
-    ctx = _make_ctx(tmp_path, "run_b1_info_only", httpx.MockTransport(handler), monkeypatch=monkeypatch)
+    ctx = _make_ctx(
+        tmp_path, "run_b1_info_only", httpx.MockTransport(handler), monkeypatch=monkeypatch
+    )
     brief_art = ctx.write_artifact(
-        json.dumps({"topic": "Oil Market 2026", "language": "ur", "target_duration_s": 150.0}).encode("utf-8"),
+        json.dumps(
+            {"topic": "Oil Market 2026", "language": "ur", "target_duration_s": 150.0}
+        ).encode("utf-8"),
         media_type="application/json",
     )
     research_art = ctx.write_artifact(
-        json.dumps({
-            "sources": [
-                {
-                    "identifier": "src_1",
-                    "title": "Middle East Oil",
-                    "url": "https://example.com/oil",
-                    "content": VALID_1800_URDU_TEXT,
-                }
-            ]
-        }).encode("utf-8"),
+        json.dumps(
+            {
+                "sources": [
+                    {
+                        "identifier": "src_1",
+                        "title": "Middle East Oil",
+                        "url": "https://example.com/oil",
+                        "content": VALID_1800_URDU_TEXT,
+                    }
+                ]
+            }
+        ).encode("utf-8"),
         media_type="application/json",
     )
 

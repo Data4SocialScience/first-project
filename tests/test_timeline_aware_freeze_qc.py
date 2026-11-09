@@ -65,24 +65,46 @@ def test_intentional_held_still_passes_qc(tmp_path: Path):
     """
     # 1. Synthesize video: 2s moving, 3s frozen still, 2s moving (total 7s) with normalized audio
     video_path = tmp_path / "intentional_still.mp4"
-    run_ffmpeg([
-        "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=2",
-        "-f", "lavfi", "-i", "color=c=blue:size=320x240:rate=30:duration=3",
-        "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=2",
-        "-f", "lavfi", "-i", "sine=frequency=440:duration=7:sample_rate=48000",
-        "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v];[3:a]loudnorm=I=-14:TP=-1:LRA=11[a]",
-        "-map", "[v]",
-        "-map", "[a]",
-        "-c:v", "libx264",
-        "-pix_fmt", "yuv420p",
-        "-c:a", "aac",
-        str(video_path),
-    ])
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x240:rate=30:duration=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:size=320x240:rate=30:duration=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x240:rate=30:duration=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=7:sample_rate=48000",
+            "-filter_complex",
+            "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v];[3:a]loudnorm=I=-14:TP=-1:LRA=11[a]",
+            "-map",
+            "[v]",
+            "-map",
+            "[a]",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            str(video_path),
+        ]
+    )
 
     runner, store, ctx, session, engine = _setup_stage_runner(tmp_path)
     try:
         # Create timeline specifying still clip from 2.0s to 5.0s
-        dummy_art = store.put(tenant_id=TENANT_ID, job_id="freeze_test_job", data=b"dummy", media_type="video/mp4")
+        dummy_art = store.put(
+            tenant_id=TENANT_ID, job_id="freeze_test_job", data=b"dummy", media_type="video/mp4"
+        )
         dummy_ref = ArtifactRef.model_validate(store.ref_dict(dummy_art.artifact_id))
 
         tl = Timeline(
@@ -99,22 +121,38 @@ def test_intentional_held_still_passes_qc(tmp_path: Path):
             ),
             video_clips=(
                 VideoClip(
-                    clip_id="c1", track_id="V1", artifact=dummy_ref,
-                    source_in_s=0.0, source_out_s=2.0, timeline_start_s=0.0,
+                    clip_id="c1",
+                    track_id="V1",
+                    artifact=dummy_ref,
+                    source_in_s=0.0,
+                    source_out_s=2.0,
+                    timeline_start_s=0.0,
                 ),
                 StillClip(
-                    clip_id="c_still", track_id="V1", artifact=dummy_ref,
-                    source_in_s=0.0, source_out_s=3.0, timeline_start_s=2.0,
+                    clip_id="c_still",
+                    track_id="V1",
+                    artifact=dummy_ref,
+                    source_in_s=0.0,
+                    source_out_s=3.0,
+                    timeline_start_s=2.0,
                 ),
                 VideoClip(
-                    clip_id="c2", track_id="V1", artifact=dummy_ref,
-                    source_in_s=0.0, source_out_s=2.0, timeline_start_s=5.0,
+                    clip_id="c2",
+                    track_id="V1",
+                    artifact=dummy_ref,
+                    source_in_s=0.0,
+                    source_out_s=2.0,
+                    timeline_start_s=5.0,
                 ),
             ),
             audio_clips=(
                 AudioClip(
-                    clip_id="a1", track_id="A1", artifact=dummy_ref,
-                    source_in_s=0.0, source_out_s=7.0, timeline_start_s=0.0,
+                    clip_id="a1",
+                    track_id="A1",
+                    artifact=dummy_ref,
+                    source_in_s=0.0,
+                    source_out_s=7.0,
+                    timeline_start_s=0.0,
                 ),
             ),
         )
@@ -141,7 +179,13 @@ def test_intentional_held_still_passes_qc(tmp_path: Path):
             job_id="freeze_test_job",
             subject_ref=subject_ref,
             timeline_ref=tl_ref,
-            checks=("width:320", "height:240", "min_duration:6.5", "has_audio:true", "loudness_lufs:-14.0"),
+            checks=(
+                "width:320",
+                "height:240",
+                "min_duration:6.5",
+                "has_audio:true",
+                "loudness_lufs:-14.0",
+            ),
         )
 
         _run, res = runner.execute(
@@ -167,23 +211,45 @@ def test_unintended_freeze_in_moving_footage_fails_qc(tmp_path: Path):
     """Prove that an unintended freeze (encoder stall) during moving footage FAILS technical QC."""
     # 1. Synthesize video with unintended freeze from 1.0s to 3.5s in what should be continuous motion
     video_path = tmp_path / "unintended_freeze.mp4"
-    run_ffmpeg([
-        "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=1",
-        "-f", "lavfi", "-i", "color=c=red:size=320x240:rate=30:duration=2.5",
-        "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=2",
-        "-f", "lavfi", "-i", "sine=frequency=440:duration=5.5:sample_rate=48000",
-        "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v];[3:a]loudnorm=I=-14:TP=-1:LRA=11[a]",
-        "-map", "[v]",
-        "-map", "[a]",
-        "-c:v", "libx264",
-        "-pix_fmt", "yuv420p",
-        "-c:a", "aac",
-        str(video_path),
-    ])
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x240:rate=30:duration=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=red:size=320x240:rate=30:duration=2.5",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x240:rate=30:duration=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=5.5:sample_rate=48000",
+            "-filter_complex",
+            "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v];[3:a]loudnorm=I=-14:TP=-1:LRA=11[a]",
+            "-map",
+            "[v]",
+            "-map",
+            "[a]",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            str(video_path),
+        ]
+    )
 
     runner, store, ctx, session, engine = _setup_stage_runner(tmp_path)
     try:
-        dummy_art = store.put(tenant_id=TENANT_ID, job_id="freeze_test_job", data=b"dummy", media_type="video/mp4")
+        dummy_art = store.put(
+            tenant_id=TENANT_ID, job_id="freeze_test_job", data=b"dummy", media_type="video/mp4"
+        )
         dummy_ref = ArtifactRef.model_validate(store.ref_dict(dummy_art.artifact_id))
 
         # Timeline declares all moving video clips (no intentional stills)
@@ -201,14 +267,22 @@ def test_unintended_freeze_in_moving_footage_fails_qc(tmp_path: Path):
             ),
             video_clips=(
                 VideoClip(
-                    clip_id="c1", track_id="V1", artifact=dummy_ref,
-                    source_in_s=0.0, source_out_s=5.5, timeline_start_s=0.0,
+                    clip_id="c1",
+                    track_id="V1",
+                    artifact=dummy_ref,
+                    source_in_s=0.0,
+                    source_out_s=5.5,
+                    timeline_start_s=0.0,
                 ),
             ),
             audio_clips=(
                 AudioClip(
-                    clip_id="a1", track_id="A1", artifact=dummy_ref,
-                    source_in_s=0.0, source_out_s=5.5, timeline_start_s=0.0,
+                    clip_id="a1",
+                    track_id="A1",
+                    artifact=dummy_ref,
+                    source_in_s=0.0,
+                    source_out_s=5.5,
+                    timeline_start_s=0.0,
                 ),
             ),
         )
@@ -269,25 +343,49 @@ def test_owner_photo_held_for_several_seconds_passes_qc(tmp_path: Path):
 
     rendered_mp4 = tmp_path / "held_photo_output.mp4"
     # Render video: 2s moving intro -> 4s owner photo held static -> 2s moving outro (total 8s)
-    run_ffmpeg([
-        "-f", "lavfi", "-i", "testsrc2=size=960x540:rate=30:duration=2",
-        "-loop", "1", "-t", "4", "-framerate", "30", "-i", str(photo_path),
-        "-f", "lavfi", "-i", "testsrc2=size=960x540:rate=30:duration=2",
-        "-f", "lavfi", "-i", "sine=frequency=300:duration=8:sample_rate=48000",
-        "-filter_complex", (
-            "[0:v]setsar=1[v0];"
-            "[1:v]scale=960:540,setsar=1[v1];"
-            "[2:v]setsar=1[v2];"
-            "[v0][v1][v2]concat=n=3:v=1:a=0[v];"
-            "[3:a]loudnorm=I=-14:TP=-1:LRA=11[a]"
-        ),
-        "-map", "[v]",
-        "-map", "[a]",
-        "-c:v", "libx264",
-        "-pix_fmt", "yuv420p",
-        "-c:a", "aac",
-        str(rendered_mp4),
-    ])
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=960x540:rate=30:duration=2",
+            "-loop",
+            "1",
+            "-t",
+            "4",
+            "-framerate",
+            "30",
+            "-i",
+            str(photo_path),
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=960x540:rate=30:duration=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=300:duration=8:sample_rate=48000",
+            "-filter_complex",
+            (
+                "[0:v]setsar=1[v0];"
+                "[1:v]scale=960:540,setsar=1[v1];"
+                "[2:v]setsar=1[v2];"
+                "[v0][v1][v2]concat=n=3:v=1:a=0[v];"
+                "[3:a]loudnorm=I=-14:TP=-1:LRA=11[a]"
+            ),
+            "-map",
+            "[v]",
+            "-map",
+            "[a]",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            str(rendered_mp4),
+        ]
+    )
     assert rendered_mp4.exists()
 
     # Export artifact to review directory for inspection
@@ -299,7 +397,9 @@ def test_owner_photo_held_for_several_seconds_passes_qc(tmp_path: Path):
     # Build timeline: 2s intro video -> 4s owner photo held static -> 2s outro video (total 8s)
     runner, store, ctx, session, engine = _setup_stage_runner(tmp_path)
     try:
-        dummy_art = store.put(tenant_id=TENANT_ID, job_id="photo_job", data=b"dummy", media_type="video/mp4")
+        dummy_art = store.put(
+            tenant_id=TENANT_ID, job_id="photo_job", data=b"dummy", media_type="video/mp4"
+        )
         dummy_ref = ArtifactRef.model_validate(store.ref_dict(dummy_art.artifact_id))
 
         tl = Timeline(
@@ -316,23 +416,39 @@ def test_owner_photo_held_for_several_seconds_passes_qc(tmp_path: Path):
             ),
             video_clips=(
                 VideoClip(
-                    clip_id="c_intro", track_id="V1", artifact=dummy_ref,
-                    source_in_s=0.0, source_out_s=2.0, timeline_start_s=0.0,
+                    clip_id="c_intro",
+                    track_id="V1",
+                    artifact=dummy_ref,
+                    source_in_s=0.0,
+                    source_out_s=2.0,
+                    timeline_start_s=0.0,
                 ),
                 StillClip(
-                    clip_id="c_photo_held", track_id="V1", artifact=dummy_ref,
-                    source_in_s=0.0, source_out_s=4.0, timeline_start_s=2.0,
+                    clip_id="c_photo_held",
+                    track_id="V1",
+                    artifact=dummy_ref,
+                    source_in_s=0.0,
+                    source_out_s=4.0,
+                    timeline_start_s=2.0,
                     pan_zoom=False,
                 ),
                 VideoClip(
-                    clip_id="c_outro", track_id="V1", artifact=dummy_ref,
-                    source_in_s=0.0, source_out_s=2.0, timeline_start_s=6.0,
+                    clip_id="c_outro",
+                    track_id="V1",
+                    artifact=dummy_ref,
+                    source_in_s=0.0,
+                    source_out_s=2.0,
+                    timeline_start_s=6.0,
                 ),
             ),
             audio_clips=(
                 AudioClip(
-                    clip_id="a_bed", track_id="A1", artifact=dummy_ref,
-                    source_in_s=0.0, source_out_s=8.0, timeline_start_s=0.0,
+                    clip_id="a_bed",
+                    track_id="A1",
+                    artifact=dummy_ref,
+                    source_in_s=0.0,
+                    source_out_s=8.0,
+                    timeline_start_s=0.0,
                 ),
             ),
         )
@@ -359,7 +475,13 @@ def test_owner_photo_held_for_several_seconds_passes_qc(tmp_path: Path):
             job_id="photo_job",
             subject_ref=subject_ref,
             timeline_ref=tl_ref,
-            checks=("width:960", "height:540", "min_duration:7.5", "has_audio:true", "loudness_lufs:-14.0"),
+            checks=(
+                "width:960",
+                "height:540",
+                "min_duration:7.5",
+                "has_audio:true",
+                "loudness_lufs:-14.0",
+            ),
         )
 
         _run, res = runner.execute(

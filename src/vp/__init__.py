@@ -7,6 +7,7 @@ bytes (brief §5.4).
 
 __version__ = "0.1.0"
 
-from vp.redaction import RedactingFilter, install_redacting_filter
+from vp.redaction import RedactingFilter as RedactingFilter
+from vp.redaction import install_redacting_filter
 
 install_redacting_filter()

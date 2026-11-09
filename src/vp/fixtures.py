@@ -67,30 +67,63 @@ def ensure_fixtures(out_dir: Path) -> dict[str, Path]:
 
 def ensure_fixture_rights(session: Any, tenant_id: str = "tenant_default") -> list[Any]:
     """Register standard fixture rights records in SQLite with CC0-1.0 licence and commercial clearance.
-    
+
     Ensures every procedural and fake asset used in offline test/eval profiles carries genuine
     rights attribution with valid consent and commercial clearance.
     """
     from sqlalchemy import select
+
     from vp.db.models import RightsRecordRow
     from vp.ids import new_id
 
     fixture_specs = [
-        ("stock_footage", "vp-fixtures", "CC0-1.0", "procedural stock footage fixture for offline testing"),
-        ("stock_footage", "stock", "CC0-1.0", "procedural stock footage fixture for offline testing"),
-        ("music", "background_music", "CC0-1.0", "synthesized sine/music fixture for offline testing"),
+        (
+            "stock_footage",
+            "vp-fixtures",
+            "CC0-1.0",
+            "procedural stock footage fixture for offline testing",
+        ),
+        (
+            "stock_footage",
+            "stock",
+            "CC0-1.0",
+            "procedural stock footage fixture for offline testing",
+        ),
+        (
+            "music",
+            "background_music",
+            "CC0-1.0",
+            "synthesized sine/music fixture for offline testing",
+        ),
         ("music", "music", "CC0-1.0", "synthesized sine/music fixture for offline testing"),
-        ("ai_output", "generated_video", "CC0-1.0", "procedural fake video gen fixture for offline testing"),
+        (
+            "ai_output",
+            "generated_video",
+            "CC0-1.0",
+            "procedural fake video gen fixture for offline testing",
+        ),
         ("ai_output", "video", "CC0-1.0", "procedural fake video gen fixture for offline testing"),
-        ("ai_output", "generated_image", "CC0-1.0", "procedural fake image gen fixture for offline testing"),
+        (
+            "ai_output",
+            "generated_image",
+            "CC0-1.0",
+            "procedural fake image gen fixture for offline testing",
+        ),
         ("ai_output", "image", "CC0-1.0", "procedural fake image gen fixture for offline testing"),
-        ("face", "avatar_identity", "CC0-1.0", "procedural placeholder avatar fixture for offline testing"),
+        (
+            "face",
+            "avatar_identity",
+            "CC0-1.0",
+            "procedural placeholder avatar fixture for offline testing",
+        ),
         ("face", "avatar", "CC0-1.0", "procedural placeholder avatar fixture for offline testing"),
     ]
 
-    existing_rows = session.execute(
-        select(RightsRecordRow).where(RightsRecordRow.tenant_id == tenant_id)
-    ).scalars().all()
+    existing_rows = (
+        session.execute(select(RightsRecordRow).where(RightsRecordRow.tenant_id == tenant_id))
+        .scalars()
+        .all()
+    )
     existing_keys = {f"{r.kind}:{r.subject}" for r in existing_rows}
 
     created = []

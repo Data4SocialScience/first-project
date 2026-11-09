@@ -43,7 +43,10 @@ Our systematic investigation confirmed that while the test suite grew to 177 pas
   ```python
   # Force proxy technical QC to return failure
   def mock_execute(ctx, *, adapter_id, request, result_type, **kwargs):
-      if adapter_id == "ffmpeg_technical_qc" or getattr(request, "capability", None) == Capability.TECHNICAL_QC:
+      if (
+          adapter_id == "ffmpeg_technical_qc"
+          or getattr(request, "capability", None) == Capability.TECHNICAL_QC
+      ):
           ...
           return run, failed_technical_result
       return orig_execute(...)
@@ -91,7 +94,9 @@ Our systematic investigation confirmed that while the test suite grew to 177 pas
   ```python
   # 3. Consumption
   consume_run_approval("run_valid")
-  assert run_approval("run_valid") is None, "Consumed run approval must not be accepted for further calls"
+  assert run_approval("run_valid") is None, (
+      "Consumed run approval must not be accepted for further calls"
+  )
   saved = json.loads((appr_dir / "run_valid.json").read_text())
   assert saved.get("consumed") is True
   assert "consumed_at" in saved
@@ -109,12 +114,17 @@ Our systematic investigation confirmed that while the test suite grew to 177 pas
   ```python
   captured_timeout: list[float] = []
 
+
   def mock_execute_plan(plan, timeout_s=300.0):
       captured_timeout.append(timeout_s)
       Path(plan.args[-1]).write_bytes(b"dummy_rendered_bytes")
 
+
   monkeypatch.setattr("vp.adapters.builtins.render_adapters.execute_plan", mock_execute_plan)
-  monkeypatch.setattr("vp.adapters.builtins.render_adapters.probe_or_raise", lambda p: type("Probe", (), {"width": 1920, "height": 1080, "duration_s": 480.0})())
+  monkeypatch.setattr(
+      "vp.adapters.builtins.render_adapters.probe_or_raise",
+      lambda p: type("Probe", (), {"width": 1920, "height": 1080, "duration_s": 480.0})(),
+  )
   ...
   assert captured_timeout[0] == 1920.0
   ```

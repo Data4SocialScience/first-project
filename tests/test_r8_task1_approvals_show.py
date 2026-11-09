@@ -19,13 +19,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
 from typer.testing import CliRunner
 
 from vp.cli import app
-from vp.contracts.capabilities import ClaimMapEntry, ClaimStatus, SceneShot
-from vp.pipeline import OfflinePipeline, PipelinePaths
-from vp.profiles.style_profile import load_style_profile
 from vp.storage import ArtifactStore, FilesystemObjectStore
 
 runner = CliRunner()
@@ -37,10 +33,10 @@ def test_approvals_show_approval1_and_approval2(tmp_path: Path) -> None:
     db_path = work / "test.db"
     db_url = f"sqlite:///{db_path.resolve()}"
 
-    from vp.db.session import make_engine, session_scope
-    from vp.db.models import Base, Job
-    from vp.ids import new_id
     from vp.approvals import create_approval
+    from vp.db.models import Base, Job
+    from vp.db.session import make_engine, session_scope
+    from vp.ids import new_id
 
     engine = make_engine(db_url)
     Base.metadata.create_all(engine)

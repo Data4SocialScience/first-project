@@ -38,13 +38,15 @@ def _make_ctx(
     appr_dir = tmp_path / "approvals"
     appr_dir.mkdir(parents=True, exist_ok=True)
     (appr_dir / f"{run_id}.json").write_text(
-        json.dumps({
-            "provider": "youtube.com",
-            "max_budget_minor": 1000,
-            "currency": "USD",
-            "purpose": "Test YouTube upload",
-            "approved_by": "owner",
-        }),
+        json.dumps(
+            {
+                "provider": "youtube.com",
+                "max_budget_minor": 1000,
+                "currency": "USD",
+                "purpose": "Test YouTube upload",
+                "approved_by": "owner",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -107,16 +109,18 @@ def _make_ctx(
                 "adapter_version": adapter_version,
             }
             self.written.append(rec)
-            return ArtifactRef.model_validate({
-                "artifact_id": aid,
-                "tenant_id": self.tenant_id,
-                "object_key": f"obj_{aid}",
-                "sha256": "fake_sha",
-                "media_type": media_type,
-                "schema_version": "1",
-                "size_bytes": len(data),
-                "synthetic": False,
-            })
+            return ArtifactRef.model_validate(
+                {
+                    "artifact_id": aid,
+                    "tenant_id": self.tenant_id,
+                    "object_key": f"obj_{aid}",
+                    "sha256": "fake_sha",
+                    "media_type": media_type,
+                    "schema_version": "1",
+                    "size_bytes": len(data),
+                    "synthetic": False,
+                }
+            )
 
     return FakeCtx()
 
@@ -144,7 +148,11 @@ def test_youtube_private_upload_hosts_headers_and_synthetic_disclosure(monkeypat
             assert form.get("refresh_token") == ["test_refresh_token_abc"]
             return httpx.Response(
                 200,
-                json={"access_token": "mock_access_token_999", "expires_in": 3600, "token_type": "Bearer"},
+                json={
+                    "access_token": "mock_access_token_999",
+                    "expires_in": 3600,
+                    "token_type": "Bearer",
+                },
             )
 
         # Verify Bearer auth on all Google API requests
@@ -159,10 +167,14 @@ def test_youtube_private_upload_hosts_headers_and_synthetic_disclosure(monkeypat
                 status = body.get("status", {})
                 assert status.get("privacyStatus") == "private"
                 assert status.get("containsSyntheticMedia") is True
-                vid_type = "short" if "Short" in body.get("snippet", {}).get("title", "") else "master"
+                vid_type = (
+                    "short" if "Short" in body.get("snippet", {}).get("title", "") else "master"
+                )
                 return httpx.Response(
                     200,
-                    headers={"Location": f"https://www.googleapis.com/upload/youtube/v3/videos?upload_id=session_{vid_type}"},
+                    headers={
+                        "Location": f"https://www.googleapis.com/upload/youtube/v3/videos?upload_id=session_{vid_type}"
+                    },
                 )
             if request.method == "PUT":
                 # Upload bytes
@@ -177,7 +189,9 @@ def test_youtube_private_upload_hosts_headers_and_synthetic_disclosure(monkeypat
                 assert body.get("snippet", {}).get("videoId") == "yt_master_id_123"
                 return httpx.Response(
                     200,
-                    headers={"Location": "https://www.googleapis.com/upload/youtube/v3/captions?upload_id=session_captions"},
+                    headers={
+                        "Location": "https://www.googleapis.com/upload/youtube/v3/captions?upload_id=session_captions"
+                    },
                 )
             if request.method == "PUT":
                 assert b"1\n00:00:01,000" in request.content
@@ -187,10 +201,12 @@ def test_youtube_private_upload_hosts_headers_and_synthetic_disclosure(monkeypat
 
     transport = httpx.MockTransport(handler)
 
-    meta_json = json.dumps({
-        "title": "Middle East Oil Analysis",
-        "description": "Comprehensive report on global crude oil prices.",
-    }).encode("utf-8")
+    meta_json = json.dumps(
+        {
+            "title": "Middle East Oil Analysis",
+            "description": "Comprehensive report on global crude oil prices.",
+        }
+    ).encode("utf-8")
 
     srt_content = b"1\n00:00:01,000 --> 00:00:03,000\nMiddle East Oil Analysis\n"
 
@@ -207,46 +223,54 @@ def test_youtube_private_upload_hosts_headers_and_synthetic_disclosure(monkeypat
     req = PublishRequest(
         tenant_id="tenant_test",
         job_id="job_test_yt",
-        video_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_master_vid",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_master",
-            "sha256": "sha_master",
-            "media_type": "video/mp4",
-            "schema_version": "1",
-            "size_bytes": len(b"fake_master_mp4_bytes"),
-            "synthetic": False,
-        }),
-        metadata_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_meta",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_meta",
-            "sha256": "sha_meta",
-            "media_type": "application/json",
-            "schema_version": "1",
-            "size_bytes": len(meta_json),
-            "synthetic": False,
-        }),
-        captions_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_srt",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_srt",
-            "sha256": "sha_srt",
-            "media_type": "text/plain",
-            "schema_version": "1",
-            "size_bytes": len(srt_content),
-            "synthetic": False,
-        }),
-        vertical_video_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_short_vid",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_short",
-            "sha256": "sha_short",
-            "media_type": "video/mp4",
-            "schema_version": "1",
-            "size_bytes": len(b"fake_short_mp4_bytes"),
-            "synthetic": False,
-        }),
+        video_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_master_vid",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_master",
+                "sha256": "sha_master",
+                "media_type": "video/mp4",
+                "schema_version": "1",
+                "size_bytes": len(b"fake_master_mp4_bytes"),
+                "synthetic": False,
+            }
+        ),
+        metadata_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_meta",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_meta",
+                "sha256": "sha_meta",
+                "media_type": "application/json",
+                "schema_version": "1",
+                "size_bytes": len(meta_json),
+                "synthetic": False,
+            }
+        ),
+        captions_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_srt",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_srt",
+                "sha256": "sha_srt",
+                "media_type": "text/plain",
+                "schema_version": "1",
+                "size_bytes": len(srt_content),
+                "synthetic": False,
+            }
+        ),
+        vertical_video_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_short_vid",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_short",
+                "sha256": "sha_short",
+                "media_type": "video/mp4",
+                "schema_version": "1",
+                "size_bytes": len(b"fake_short_mp4_bytes"),
+                "synthetic": False,
+            }
+        ),
         visibility="private",
         dry_run=False,
         contains_synthetic_media=True,
@@ -291,26 +315,30 @@ def test_youtube_private_refuses_non_private_visibility(monkeypatch, tmp_path: P
         req = PublishRequest(
             tenant_id="tenant_test",
             job_id="job_test_yt",
-            video_ref=ArtifactRef.model_validate({
-                "artifact_id": "art_vid",
-                "tenant_id": "tenant_test",
-                "object_key": "obj_vid",
-                "sha256": "sha_vid",
-                "media_type": "video/mp4",
-                "schema_version": "1",
-                "size_bytes": 5,
-                "synthetic": False,
-            }),
-            metadata_ref=ArtifactRef.model_validate({
-                "artifact_id": "art_meta",
-                "tenant_id": "tenant_test",
-                "object_key": "obj_meta",
-                "sha256": "sha_meta",
-                "media_type": "application/json",
-                "schema_version": "1",
-                "size_bytes": 10,
-                "synthetic": False,
-            }),
+            video_ref=ArtifactRef.model_validate(
+                {
+                    "artifact_id": "art_vid",
+                    "tenant_id": "tenant_test",
+                    "object_key": "obj_vid",
+                    "sha256": "sha_vid",
+                    "media_type": "video/mp4",
+                    "schema_version": "1",
+                    "size_bytes": 5,
+                    "synthetic": False,
+                }
+            ),
+            metadata_ref=ArtifactRef.model_validate(
+                {
+                    "artifact_id": "art_meta",
+                    "tenant_id": "tenant_test",
+                    "object_key": "obj_meta",
+                    "sha256": "sha_meta",
+                    "media_type": "application/json",
+                    "schema_version": "1",
+                    "size_bytes": 10,
+                    "synthetic": False,
+                }
+            ),
             visibility=bad_vis,
             dry_run=False,
             contains_synthetic_media=False,
@@ -363,56 +391,66 @@ def test_youtube_private_retry_does_not_upload_again(monkeypatch, tmp_path: Path
     req = PublishRequest(
         tenant_id="tenant_test",
         job_id="job_test_yt",
-        video_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_vid",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_vid",
-            "sha256": "sha_vid",
-            "media_type": "video/mp4",
-            "schema_version": "1",
-            "size_bytes": 5,
-            "synthetic": False,
-        }),
-        metadata_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_meta",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_meta",
-            "sha256": "sha_meta",
-            "media_type": "application/json",
-            "schema_version": "1",
-            "size_bytes": 10,
-            "synthetic": False,
-        }),
-        captions_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_captions",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_cap",
-            "sha256": "sha_cap",
-            "media_type": "text/plain",
-            "schema_version": "1",
-            "size_bytes": 8,
-            "synthetic": False,
-        }),
-        vertical_video_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_short",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_short",
-            "sha256": "sha_short",
-            "media_type": "video/mp4",
-            "schema_version": "1",
-            "size_bytes": 5,
-            "synthetic": False,
-        }),
-        publish_record_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_existing_pub",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_pub",
-            "sha256": "sha_pub",
-            "media_type": "application/json",
-            "schema_version": "1",
-            "size_bytes": len(existing_record_bytes),
-            "synthetic": False,
-        }),
+        video_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_vid",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_vid",
+                "sha256": "sha_vid",
+                "media_type": "video/mp4",
+                "schema_version": "1",
+                "size_bytes": 5,
+                "synthetic": False,
+            }
+        ),
+        metadata_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_meta",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_meta",
+                "sha256": "sha_meta",
+                "media_type": "application/json",
+                "schema_version": "1",
+                "size_bytes": 10,
+                "synthetic": False,
+            }
+        ),
+        captions_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_captions",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_cap",
+                "sha256": "sha_cap",
+                "media_type": "text/plain",
+                "schema_version": "1",
+                "size_bytes": 8,
+                "synthetic": False,
+            }
+        ),
+        vertical_video_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_short",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_short",
+                "sha256": "sha_short",
+                "media_type": "video/mp4",
+                "schema_version": "1",
+                "size_bytes": 5,
+                "synthetic": False,
+            }
+        ),
+        publish_record_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_existing_pub",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_pub",
+                "sha256": "sha_pub",
+                "media_type": "application/json",
+                "schema_version": "1",
+                "size_bytes": len(existing_record_bytes),
+                "synthetic": False,
+            }
+        ),
         visibility="private",
         dry_run=False,
     )
@@ -450,26 +488,30 @@ def test_youtube_private_missing_credentials_fails_before_request(monkeypatch, t
     req = PublishRequest(
         tenant_id="tenant_test",
         job_id="job_test_yt",
-        video_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_vid",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_vid",
-            "sha256": "sha_vid",
-            "media_type": "video/mp4",
-            "schema_version": "1",
-            "size_bytes": 5,
-            "synthetic": False,
-        }),
-        metadata_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_meta",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_meta",
-            "sha256": "sha_meta",
-            "media_type": "application/json",
-            "schema_version": "1",
-            "size_bytes": 10,
-            "synthetic": False,
-        }),
+        video_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_vid",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_vid",
+                "sha256": "sha_vid",
+                "media_type": "video/mp4",
+                "schema_version": "1",
+                "size_bytes": 5,
+                "synthetic": False,
+            }
+        ),
+        metadata_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_meta",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_meta",
+                "sha256": "sha_meta",
+                "media_type": "application/json",
+                "schema_version": "1",
+                "size_bytes": 10,
+                "synthetic": False,
+            }
+        ),
         visibility="private",
         dry_run=False,
     )
@@ -490,7 +532,6 @@ def test_youtube_private_quota_error_surfaces_as_rate_limited(monkeypatch, tmp_p
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(tmp_path / "approvals"))
 
-
     def handler(request: httpx.Request) -> httpx.Response:
         url_str = str(request.url)
         if "/token" in url_str:
@@ -502,11 +543,13 @@ def test_youtube_private_quota_error_surfaces_as_rate_limited(monkeypatch, tmp_p
                 "error": {
                     "code": 403,
                     "message": "The request cannot be completed because you have exceeded your quota.",
-                    "errors": [{
-                        "domain": "youtube.quota",
-                        "reason": "quotaExceeded",
-                        "message": "The request cannot be completed because you have exceeded your quota.",
-                    }],
+                    "errors": [
+                        {
+                            "domain": "youtube.quota",
+                            "reason": "quotaExceeded",
+                            "message": "The request cannot be completed because you have exceeded your quota.",
+                        }
+                    ],
                 }
             },
         )
@@ -519,26 +562,30 @@ def test_youtube_private_quota_error_surfaces_as_rate_limited(monkeypatch, tmp_p
     req = PublishRequest(
         tenant_id="tenant_test",
         job_id="job_test_yt",
-        video_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_vid",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_vid",
-            "sha256": "sha_vid",
-            "media_type": "video/mp4",
-            "schema_version": "1",
-            "size_bytes": 5,
-            "synthetic": False,
-        }),
-        metadata_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_meta",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_meta",
-            "sha256": "sha_meta",
-            "media_type": "application/json",
-            "schema_version": "1",
-            "size_bytes": 10,
-            "synthetic": False,
-        }),
+        video_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_vid",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_vid",
+                "sha256": "sha_vid",
+                "media_type": "video/mp4",
+                "schema_version": "1",
+                "size_bytes": 5,
+                "synthetic": False,
+            }
+        ),
+        metadata_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_meta",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_meta",
+                "sha256": "sha_meta",
+                "media_type": "application/json",
+                "schema_version": "1",
+                "size_bytes": 10,
+                "synthetic": False,
+            }
+        ),
         visibility="private",
         dry_run=False,
     )
@@ -571,18 +618,19 @@ def test_youtube_private_pipeline_e2e_both_videos_and_captions(monkeypatch, tmp_
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("VP_ALLOW_OWNER_MEDIA_EGRESS", "1")
 
-
     appr_dir = tmp_path / "approvals"
     appr_dir.mkdir(parents=True, exist_ok=True)
     job_id = "job_yt_e2e"
     (appr_dir / f"{job_id}.json").write_text(
-        json.dumps({
-            "provider": "youtube",
-            "max_budget_minor": 10000,
-            "currency": "USD",
-            "purpose": "E2E YouTube upload test",
-            "approved_by": "owner",
-        }),
+        json.dumps(
+            {
+                "provider": "youtube",
+                "max_budget_minor": 10000,
+                "currency": "USD",
+                "purpose": "E2E YouTube upload test",
+                "approved_by": "owner",
+            }
+        ),
         encoding="utf-8",
     )
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
@@ -599,7 +647,12 @@ def test_youtube_private_pipeline_e2e_both_videos_and_captions(monkeypatch, tmp_
                 title = body.get("snippet", {}).get("title", "")
                 kind = "short" if "Short" in title else "master"
                 uploaded.append((kind, "init", body))
-                return httpx.Response(200, headers={"Location": f"https://www.googleapis.com/upload/youtube/v3/videos?upload_id=session_{kind}"})
+                return httpx.Response(
+                    200,
+                    headers={
+                        "Location": f"https://www.googleapis.com/upload/youtube/v3/videos?upload_id=session_{kind}"
+                    },
+                )
             if request.method == "PUT":
                 kind = "short" if "session_short" in url_str else "master"
                 uploaded.append((kind, "data", len(request.content)))
@@ -608,7 +661,12 @@ def test_youtube_private_pipeline_e2e_both_videos_and_captions(monkeypatch, tmp_
             if request.method == "POST":
                 body = json.loads(request.content.decode("utf-8"))
                 uploaded.append(("captions", "init", body))
-                return httpx.Response(200, headers={"Location": "https://www.googleapis.com/upload/youtube/v3/captions?upload_id=session_captions"})
+                return httpx.Response(
+                    200,
+                    headers={
+                        "Location": "https://www.googleapis.com/upload/youtube/v3/captions?upload_id=session_captions"
+                    },
+                )
             if request.method == "PUT":
                 uploaded.append(("captions", "data", len(request.content)))
                 return httpx.Response(200, json={"id": "yt_cap_id_888"})
@@ -618,6 +676,7 @@ def test_youtube_private_pipeline_e2e_both_videos_and_captions(monkeypatch, tmp_
 
     # Patch ProviderHTTPClient to use our mock transport
     from vp.providers.http import ProviderHTTPClient
+
     orig_init = ProviderHTTPClient.__init__
 
     def patched_init(self, *args, **kwargs):
@@ -749,40 +808,52 @@ def test_missing_video_id_fails_with_unknown_outcome(monkeypatch, tmp_path: Path
             return httpx.Response(200, json={"access_token": "token_test", "token_type": "Bearer"})
         if "/upload/youtube/v3/videos" in url_str:
             if request.method == "POST":
-                return httpx.Response(200, headers={"Location": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=session_1"})
+                return httpx.Response(
+                    200,
+                    headers={
+                        "Location": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=session_1"
+                    },
+                )
             if request.method == "PUT":
                 # Returns 200 OK without "id"
                 return httpx.Response(200, json={})
         return httpx.Response(404)
 
     transport = httpx.MockTransport(handler)
-    artifacts = {"art_vid": b"video_bytes", "art_meta": b'{"title": "Test Title", "description": "Test Desc"}'}
+    artifacts = {
+        "art_vid": b"video_bytes",
+        "art_meta": b'{"title": "Test Title", "description": "Test Desc"}',
+    }
     ctx = _make_ctx(tmp_path, "run_missing_id", transport, artifacts)
     publisher = YouTubePrivatePublisher(ctx=ctx)
 
     req = PublishRequest(
         tenant_id="tenant_test",
         job_id="job_test_yt",
-        video_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_vid",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_vid",
-            "sha256": "sha_vid",
-            "media_type": "video/mp4",
-            "schema_version": "1",
-            "size_bytes": 11,
-            "synthetic": False,
-        }),
-        metadata_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_meta",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_meta",
-            "sha256": "sha_meta",
-            "media_type": "application/json",
-            "schema_version": "1",
-            "size_bytes": 10,
-            "synthetic": False,
-        }),
+        video_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_vid",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_vid",
+                "sha256": "sha_vid",
+                "media_type": "video/mp4",
+                "schema_version": "1",
+                "size_bytes": 11,
+                "synthetic": False,
+            }
+        ),
+        metadata_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_meta",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_meta",
+                "sha256": "sha_meta",
+                "media_type": "application/json",
+                "schema_version": "1",
+                "size_bytes": 10,
+                "synthetic": False,
+            }
+        ),
         visibility="private",
         dry_run=False,
     )
@@ -816,33 +887,40 @@ def test_missing_location_header_fails_with_typed_error(monkeypatch, tmp_path: P
         return httpx.Response(404)
 
     transport = httpx.MockTransport(handler)
-    artifacts = {"art_vid": b"video_bytes", "art_meta": b'{"title": "Test Title", "description": "Test Desc"}'}
+    artifacts = {
+        "art_vid": b"video_bytes",
+        "art_meta": b'{"title": "Test Title", "description": "Test Desc"}',
+    }
     ctx = _make_ctx(tmp_path, "run_missing_loc", transport, artifacts)
     publisher = YouTubePrivatePublisher(ctx=ctx)
 
     req = PublishRequest(
         tenant_id="tenant_test",
         job_id="job_test_yt",
-        video_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_vid",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_vid",
-            "sha256": "sha_vid",
-            "media_type": "video/mp4",
-            "schema_version": "1",
-            "size_bytes": 11,
-            "synthetic": False,
-        }),
-        metadata_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_meta",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_meta",
-            "sha256": "sha_meta",
-            "media_type": "application/json",
-            "schema_version": "1",
-            "size_bytes": 10,
-            "synthetic": False,
-        }),
+        video_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_vid",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_vid",
+                "sha256": "sha_vid",
+                "media_type": "video/mp4",
+                "schema_version": "1",
+                "size_bytes": 11,
+                "synthetic": False,
+            }
+        ),
+        metadata_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_meta",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_meta",
+                "sha256": "sha_meta",
+                "media_type": "application/json",
+                "schema_version": "1",
+                "size_bytes": 10,
+                "synthetic": False,
+            }
+        ),
         visibility="private",
         dry_run=False,
     )
@@ -876,7 +954,12 @@ def test_multi_chunk_upload_with_308_responses(monkeypatch, tmp_path: Path):
         if "/upload/youtube/v3/videos" in url_str:
             if request.method == "POST":
                 assert request.headers.get("x-upload-content-length") == str(total_size)
-                return httpx.Response(200, headers={"Location": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=session_multi"})
+                return httpx.Response(
+                    200,
+                    headers={
+                        "Location": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=session_multi"
+                    },
+                )
             if request.method == "PUT":
                 content_range = request.headers.get("content-range", "")
                 chunks_received.append(content_range)
@@ -887,11 +970,16 @@ def test_multi_chunk_upload_with_308_responses(monkeypatch, tmp_path: Path):
                 elif content_range == f"bytes {2 * chunk_size}-{total_size - 1}/{total_size}":
                     return httpx.Response(200, json={"id": "yt_multi_chunk_id"})
                 else:
-                    return httpx.Response(400, json={"error": f"Unexpected Content-Range: {content_range}"})
+                    return httpx.Response(
+                        400, json={"error": f"Unexpected Content-Range: {content_range}"}
+                    )
         return httpx.Response(404)
 
     transport = httpx.MockTransport(handler)
-    artifacts = {"art_vid": video_data, "art_meta": b'{"title": "Test Title", "description": "Test Desc"}'}
+    artifacts = {
+        "art_vid": video_data,
+        "art_meta": b'{"title": "Test Title", "description": "Test Desc"}',
+    }
     ctx = _make_ctx(tmp_path, "run_multi_chunk", transport, artifacts)
     publisher = YouTubePrivatePublisher(ctx=ctx)
     publisher.chunk_size = chunk_size
@@ -899,26 +987,30 @@ def test_multi_chunk_upload_with_308_responses(monkeypatch, tmp_path: Path):
     req = PublishRequest(
         tenant_id="tenant_test",
         job_id="job_test_yt",
-        video_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_vid",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_vid",
-            "sha256": "sha_vid",
-            "media_type": "video/mp4",
-            "schema_version": "1",
-            "size_bytes": total_size,
-            "synthetic": False,
-        }),
-        metadata_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_meta",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_meta",
-            "sha256": "sha_meta",
-            "media_type": "application/json",
-            "schema_version": "1",
-            "size_bytes": 10,
-            "synthetic": False,
-        }),
+        video_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_vid",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_vid",
+                "sha256": "sha_vid",
+                "media_type": "video/mp4",
+                "schema_version": "1",
+                "size_bytes": total_size,
+                "synthetic": False,
+            }
+        ),
+        metadata_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_meta",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_meta",
+                "sha256": "sha_meta",
+                "media_type": "application/json",
+                "schema_version": "1",
+                "size_bytes": 10,
+                "synthetic": False,
+            }
+        ),
         visibility="private",
         dry_run=False,
     )
@@ -951,7 +1043,12 @@ def test_dropped_connection_mid_file_resumes_from_server_offset(monkeypatch, tmp
             return httpx.Response(200, json={"access_token": "token_test", "token_type": "Bearer"})
         if "/upload/youtube/v3/videos" in url_str:
             if request.method == "POST":
-                return httpx.Response(200, headers={"Location": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=session_resume"})
+                return httpx.Response(
+                    200,
+                    headers={
+                        "Location": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=session_resume"
+                    },
+                )
             if request.method == "PUT":
                 content_range = request.headers.get("content-range", "")
                 # Status query: Content-Range: bytes */total_size
@@ -973,7 +1070,10 @@ def test_dropped_connection_mid_file_resumes_from_server_offset(monkeypatch, tmp
         return httpx.Response(404)
 
     transport = httpx.MockTransport(handler)
-    artifacts = {"art_vid": video_data, "art_meta": b'{"title": "Test Title", "description": "Test Desc"}'}
+    artifacts = {
+        "art_vid": video_data,
+        "art_meta": b'{"title": "Test Title", "description": "Test Desc"}',
+    }
     ctx = _make_ctx(tmp_path, "run_drop_resume", transport, artifacts)
     publisher = YouTubePrivatePublisher(ctx=ctx)
     publisher.chunk_size = chunk_size
@@ -981,26 +1081,30 @@ def test_dropped_connection_mid_file_resumes_from_server_offset(monkeypatch, tmp
     req = PublishRequest(
         tenant_id="tenant_test",
         job_id="job_test_yt",
-        video_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_vid",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_vid",
-            "sha256": "sha_vid",
-            "media_type": "video/mp4",
-            "schema_version": "1",
-            "size_bytes": total_size,
-            "synthetic": False,
-        }),
-        metadata_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_meta",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_meta",
-            "sha256": "sha_meta",
-            "media_type": "application/json",
-            "schema_version": "1",
-            "size_bytes": 10,
-            "synthetic": False,
-        }),
+        video_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_vid",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_vid",
+                "sha256": "sha_vid",
+                "media_type": "video/mp4",
+                "schema_version": "1",
+                "size_bytes": total_size,
+                "synthetic": False,
+            }
+        ),
+        metadata_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_meta",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_meta",
+                "sha256": "sha_meta",
+                "media_type": "application/json",
+                "schema_version": "1",
+                "size_bytes": 10,
+                "synthetic": False,
+            }
+        ),
         visibility="private",
         dry_run=False,
     )
@@ -1036,62 +1140,79 @@ def test_expired_session_starts_cleanly(monkeypatch, tmp_path: Path):
                 return httpx.Response(404, json={"error": "Not Found / Expired"})
             if request.method == "POST":
                 new_session_started = True
-                return httpx.Response(200, headers={"Location": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=new_fresh_session"})
+                return httpx.Response(
+                    200,
+                    headers={
+                        "Location": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=new_fresh_session"
+                    },
+                )
             if "upload_id=new_fresh_session" in url_str and request.method == "PUT":
                 return httpx.Response(200, json={"id": "yt_fresh_session_video_id"})
         return httpx.Response(404)
 
     transport = httpx.MockTransport(handler)
     # Provide existing publish record with old expired session
-    existing_records = [{
-        "kind": "youtube_publish_record",
-        "job_id": "job_test_yt",
-        "uploaded_videos": {},
-        "upload_sessions": {"master": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=old_expired_session"},
-    }]
+    existing_records = [
+        {
+            "kind": "youtube_publish_record",
+            "job_id": "job_test_yt",
+            "uploaded_videos": {},
+            "upload_sessions": {
+                "master": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=old_expired_session"
+            },
+        }
+    ]
     record_bytes = json.dumps(existing_records[0]).encode("utf-8")
     artifacts = {
         "art_vid": video_data,
         "art_meta": b'{"title": "Test Title", "description": "Test Desc"}',
         "art_prev_rec": record_bytes,
     }
-    ctx = _make_ctx(tmp_path, "run_expired_sess", transport, artifacts, existing_records=existing_records)
+    ctx = _make_ctx(
+        tmp_path, "run_expired_sess", transport, artifacts, existing_records=existing_records
+    )
     publisher = YouTubePrivatePublisher(ctx=ctx)
     publisher.chunk_size = chunk_size
 
     req = PublishRequest(
         tenant_id="tenant_test",
         job_id="job_test_yt",
-        video_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_vid",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_vid",
-            "sha256": "sha_vid",
-            "media_type": "video/mp4",
-            "schema_version": "1",
-            "size_bytes": total_size,
-            "synthetic": False,
-        }),
-        metadata_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_meta",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_meta",
-            "sha256": "sha_meta",
-            "media_type": "application/json",
-            "schema_version": "1",
-            "size_bytes": 10,
-            "synthetic": False,
-        }),
-        publish_record_ref=ArtifactRef.model_validate({
-            "artifact_id": "art_prev_rec",
-            "tenant_id": "tenant_test",
-            "object_key": "obj_prev_rec",
-            "sha256": "sha_prev_rec",
-            "media_type": "application/json",
-            "schema_version": "1",
-            "size_bytes": len(record_bytes),
-            "synthetic": False,
-        }),
+        video_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_vid",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_vid",
+                "sha256": "sha_vid",
+                "media_type": "video/mp4",
+                "schema_version": "1",
+                "size_bytes": total_size,
+                "synthetic": False,
+            }
+        ),
+        metadata_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_meta",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_meta",
+                "sha256": "sha_meta",
+                "media_type": "application/json",
+                "schema_version": "1",
+                "size_bytes": 10,
+                "synthetic": False,
+            }
+        ),
+        publish_record_ref=ArtifactRef.model_validate(
+            {
+                "artifact_id": "art_prev_rec",
+                "tenant_id": "tenant_test",
+                "object_key": "obj_prev_rec",
+                "sha256": "sha_prev_rec",
+                "media_type": "application/json",
+                "schema_version": "1",
+                "size_bytes": len(record_bytes),
+                "synthetic": False,
+            }
+        ),
         visibility="private",
         dry_run=False,
     )
@@ -1099,8 +1220,3 @@ def test_expired_session_starts_cleanly(monkeypatch, tmp_path: Path):
     res = publisher.execute(req)
     assert res["remote_video_id"] == "yt_fresh_session_video_id"
     assert new_session_started is True
-
-
-
-
-

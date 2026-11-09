@@ -60,7 +60,9 @@ def upgrade() -> None:
         sa.Column("media_type", sa.String(128), nullable=False),
         sa.Column("schema_version", sa.String(8), default="1", nullable=False),
         sa.Column("size_bytes", sa.Integer(), default=0, nullable=False),
-        sa.Column("produced_by_stage_run", sa.String(40), sa.ForeignKey("stage_runs.id"), nullable=True),
+        sa.Column(
+            "produced_by_stage_run", sa.String(40), sa.ForeignKey("stage_runs.id"), nullable=True
+        ),
         sa.Column("adapter_id", sa.String(128), nullable=True),
         sa.Column("adapter_version", sa.String(32), nullable=True),
         sa.Column("params_json", sa.JSON(), nullable=False),
@@ -73,8 +75,20 @@ def upgrade() -> None:
     op.create_table(
         "lineage_edges",
         sa.Column("id", sa.Integer(), primary_key=True, autoincrement=True),
-        sa.Column("parent_id", sa.String(40), sa.ForeignKey("artifacts.artifact_id"), index=True, nullable=False),
-        sa.Column("child_id", sa.String(40), sa.ForeignKey("artifacts.artifact_id"), index=True, nullable=False),
+        sa.Column(
+            "parent_id",
+            sa.String(40),
+            sa.ForeignKey("artifacts.artifact_id"),
+            index=True,
+            nullable=False,
+        ),
+        sa.Column(
+            "child_id",
+            sa.String(40),
+            sa.ForeignKey("artifacts.artifact_id"),
+            index=True,
+            nullable=False,
+        ),
         sa.Column("relation", sa.String(32), default="derived", nullable=False),
         sa.UniqueConstraint("parent_id", "child_id", name="uq_edge"),
     )
@@ -153,7 +167,12 @@ def upgrade() -> None:
         sa.Column("item_id", sa.String(40), primary_key=True),
         sa.Column("tenant_id", sa.String(64), index=True, nullable=False),
         sa.Column("kind", sa.String(8), nullable=False),
-        sa.Column("rights_record_id", sa.String(40), sa.ForeignKey("rights_records.rights_id"), nullable=False),
+        sa.Column(
+            "rights_record_id",
+            sa.String(40),
+            sa.ForeignKey("rights_records.rights_id"),
+            nullable=False,
+        ),
         sa.Column("object_key", sa.String(512), nullable=False),
         sa.Column("sha256", sa.String(64), nullable=False),
         sa.Column("analysis_json", sa.JSON(), nullable=False),
@@ -164,7 +183,9 @@ def upgrade() -> None:
         "cache_entries",
         sa.Column("cache_key", sa.String(80), primary_key=True),
         sa.Column("tenant_id", sa.String(64), index=True, nullable=False),
-        sa.Column("artifact_id", sa.String(40), sa.ForeignKey("artifacts.artifact_id"), nullable=False),
+        sa.Column(
+            "artifact_id", sa.String(40), sa.ForeignKey("artifacts.artifact_id"), nullable=False
+        ),
         sa.Column("stage", sa.String(64), default="", nullable=False),
         sa.Column("hits", sa.Integer(), default=0, nullable=False),
         sa.Column("created_at", sa.DateTime(), nullable=False),

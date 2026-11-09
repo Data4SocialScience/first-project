@@ -6,10 +6,10 @@ configuration and database. Offline by default; no command makes a paid call.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import json
 import os
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +18,8 @@ import typer
 if sys.stdout.encoding and sys.stdout.encoding.lower() not in ("utf-8", "utf8"):
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
     sys.stderr.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
+
+import contextlib
 
 from vp.adapters.registry import AdapterRegistry
 from vp.contracts.base import Capability
@@ -31,9 +33,13 @@ db_app = typer.Typer(help="database migrations", no_args_is_help=True)
 app.add_typer(db_app, name="db")
 approvals_app = typer.Typer(help="manage human approvals (brief §2.1, §5.17)", no_args_is_help=True)
 app.add_typer(approvals_app, name="approvals")
-quarantine_app = typer.Typer(help="manage quarantined jobs and artifacts (OPERATIONS.md)", no_args_is_help=True)
+quarantine_app = typer.Typer(
+    help="manage quarantined jobs and artifacts (OPERATIONS.md)", no_args_is_help=True
+)
 app.add_typer(quarantine_app, name="quarantine")
-providers_app = typer.Typer(help="provider credentials and preflight checks (Task 5)", no_args_is_help=True)
+providers_app = typer.Typer(
+    help="provider credentials and preflight checks (Task 5)", no_args_is_help=True
+)
 app.add_typer(providers_app, name="providers")
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -55,7 +61,7 @@ def record_job_db(job_id: str, db_url: str, work_dir: Path | None = None) -> Non
     entry = {
         "db_url": norm_url,
         "work_dir": str(work_dir.resolve().as_posix()) if work_dir else None,
-        "recorded_at": datetime.now(timezone.utc).isoformat(),
+        "recorded_at": datetime.now(UTC).isoformat(),
     }
 
     locations = [Path.cwd() / JOBS_REGISTRY_FILENAME]
@@ -420,7 +426,7 @@ def approvals_show(
 
     if kind not in ("approval1", "approval2"):
         typer.echo(f"Error: Unknown approval kind '{kind}'. Must be 'approval1' or 'approval2'.")
-        raise typer.Exit(1)
+        raise typer.Exit(1) from None
 
     url, rec_work = _resolve_job_db_url(job_id, db_url, work_dir)
     if work_dir is not None:
@@ -448,10 +454,8 @@ def approvals_show(
             outputs_dir.mkdir(parents=True, exist_ok=True)
 
             raw_ckpt = None
-            try:
+            with contextlib.suppress(Exception):
                 raw_ckpt = store.get(f"checkpoints/{job_id}.json")
-            except Exception:
-                pass
 
             if not raw_ckpt:
                 typer.echo(f"Error: Checkpoint for job '{job_id}' not found in object store.")
@@ -463,7 +467,9 @@ def approvals_show(
             if kind == "approval1":
                 bundle = ckpt.get("approval1_bundle") or {}
                 if not bundle:
-                    typer.echo(f"Error: approval1 data not found for job '{job_id}'. Run 'vp resume {job_id}' first.")
+                    typer.echo(
+                        f"Error: approval1 data not found for job '{job_id}'. Run 'vp resume {job_id}' first."
+                    )
                     raise typer.Exit(1)
 
                 lines.append("=" * 80)
@@ -558,7 +564,11 @@ def approvals_show(
                             url = s.get("url", "")
                             published = s.get("publication_date")
                             inferred = s.get("inferred_publication_date")
-                            date_label = published or (f"{inferred} (inferred from URL; unconfirmed)" if inferred else "unknown")
+                            date_label = published or (
+                                f"{inferred} (inferred from URL; unconfirmed)"
+                                if inferred
+                                else "unknown"
+                            )
                             lines.append(f"  - {title}: {url} | Publication Date: {date_label}")
                         else:
                             lines.append(f"  - {s}")
@@ -581,13 +591,19 @@ def approvals_show(
                 claim_map = bundle.get("claim_map", [])
                 unsupported_claims = bundle.get("unsupported_claims", [])
                 if not unsupported_claims:
-                    unsupported_claims = [c for c in claim_map if str(c.get("status", "")).lower() == "unsupported"]
+                    unsupported_claims = [
+                        c for c in claim_map if str(c.get("status", "")).lower() == "unsupported"
+                    ]
 
                 total_claims = len(claim_map)
-                supp_count = sum(1 for c in claim_map if str(c.get("status", "")).lower() == "supported")
+                supp_count = sum(
+                    1 for c in claim_map if str(c.get("status", "")).lower() == "supported"
+                )
                 unsupp_count = len(unsupported_claims)
                 op_count = total_claims - supp_count - unsupp_count
-                lines.append(f"Claim Summary: {total_claims} total | {supp_count} supported | {unsupp_count} unsupported | {op_count} opinion/other")
+                lines.append(
+                    f"Claim Summary: {total_claims} total | {supp_count} supported | {unsupp_count} unsupported | {op_count} opinion/other"
+                )
 
                 if unsupported_claims:
                     lines.append("\n*** WARNING: UNSUPPORTED CLAIMS DETECTED ***")
@@ -602,13 +618,18 @@ def approvals_show(
                 undated_factual_claims = bundle.get("undated_factual_claims", [])
                 if not undated_factual_claims and is_time_sensitive:
                     undated_factual_claims = [
-                        c for c in claim_map
+                        c
+                        for c in claim_map
                         if str(c.get("status", "")).lower() != "opinion"
-                        and (not c.get("publication_date") or c.get("publication_date") == "unknown")
+                        and (
+                            not c.get("publication_date") or c.get("publication_date") == "unknown"
+                        )
                     ]
 
                 if is_time_sensitive and undated_factual_claims:
-                    lines.append("\n*** WARNING: TIME-SENSITIVE TOPIC HAS CLAIMS WITH NO DATED SOURCE ***")
+                    lines.append(
+                        "\n*** WARNING: TIME-SENSITIVE TOPIC HAS CLAIMS WITH NO DATED SOURCE ***"
+                    )
                     for uc in undated_factual_claims:
                         cid = uc.get("claim_id", "")
                         stmt = uc.get("statement", "")
@@ -658,10 +679,17 @@ def approvals_show(
                 verdict = bundle.get("review_verdict") or "unknown"
                 reasons = bundle.get("review_reasons") or []
                 scores = bundle.get("rubric_scores") or {}
-                s_hash = bundle.get("script_sha256") or (bundle.get("script_ref", {}).get("sha256") if isinstance(bundle.get("script_ref"), dict) else "")
+                s_hash = bundle.get("script_sha256") or (
+                    bundle.get("script_ref", {}).get("sha256")
+                    if isinstance(bundle.get("script_ref"), dict)
+                    else ""
+                )
                 lines.append(f"Review Verdict: {verdict}")
                 if scores:
-                    lines.append("Rubric Scores (0-10): " + ", ".join(f"{key}={value}" for key, value in scores.items()))
+                    lines.append(
+                        "Rubric Scores (0-10): "
+                        + ", ".join(f"{key}={value}" for key, value in scores.items())
+                    )
                 if reasons:
                     lines.append("Review Reasons:")
                     for r in reasons:
@@ -686,7 +714,9 @@ def approvals_show(
             elif kind == "approval2":
                 bundle = ckpt.get("approval2_bundle") or {}
                 if not bundle:
-                    typer.echo(f"Error: approval2 data not found for job '{job_id}'. Resume pipeline to approval2 gate first.")
+                    typer.echo(
+                        f"Error: approval2 data not found for job '{job_id}'. Resume pipeline to approval2 gate first."
+                    )
                     raise typer.Exit(1)
 
                 lines.append("=" * 80)
@@ -714,12 +744,20 @@ def approvals_show(
                 lines.append(f"\nProxy Video Path: {proxy_path}")
 
                 # 2. Distinct clips count & Scene matching count
-                distinct_count = bundle.get("distinct_clips_count", ckpt.get("distinct_clips_count", 0))
+                distinct_count = bundle.get(
+                    "distinct_clips_count", ckpt.get("distinct_clips_count", 0)
+                )
                 lines.append(f"Distinct Clips Count: {distinct_count}")
-                matched_count = bundle.get("scenes_matching_own_query_count", ckpt.get("scenes_matching_own_query_count"))
-                total_stock_count = bundle.get("total_stock_scenes_count", ckpt.get("total_stock_scenes_count"))
+                matched_count = bundle.get(
+                    "scenes_matching_own_query_count", ckpt.get("scenes_matching_own_query_count")
+                )
+                total_stock_count = bundle.get(
+                    "total_stock_scenes_count", ckpt.get("total_stock_scenes_count")
+                )
                 if matched_count is not None:
-                    lines.append(f"Scenes Matching Own Query Count: {matched_count}/{total_stock_count}")
+                    lines.append(
+                        f"Scenes Matching Own Query Count: {matched_count}/{total_stock_count}"
+                    )
 
                 # 3. QC results
                 lines.append("\n--- QC RESULTS ---")
@@ -740,9 +778,15 @@ def approvals_show(
                     lines.append("\n--- VISUAL STORY ---")
                     for index, shot in enumerate(bundle["visual_story"], 1):
                         lines.append(f"Shot {index}: {shot.get('sentence')}")
-                        lines.append(f"  Intent: {shot.get('main_subject')} | {shot.get('context')} | {shot.get('shot_size')}")
-                        lines.append(f"  Chosen: {shot.get('media_kind')} {shot.get('provider_clip_id')} | score {shot.get('visual_score')} | actual {shot.get('actual_shot_size')}")
-                        lines.append(f"  Source: {shot.get('source_page_url') or 'local information card'}")
+                        lines.append(
+                            f"  Intent: {shot.get('main_subject')} | {shot.get('context')} | {shot.get('shot_size')}"
+                        )
+                        lines.append(
+                            f"  Chosen: {shot.get('media_kind')} {shot.get('provider_clip_id')} | score {shot.get('visual_score')} | actual {shot.get('actual_shot_size')}"
+                        )
+                        lines.append(
+                            f"  Source: {shot.get('source_page_url') or 'local information card'}"
+                        )
                     lines.append(f"No repeated source IDs: {bundle.get('no_repeated_source_ids')}")
                 if bundle.get("stock_reuse_override"):
                     lines.append("OWNER OVERRIDE: repeated stock permitted for this preview")
@@ -798,7 +842,9 @@ def approve_cmd(
                 typer.echo(f"Error: No {kind} found for job {job_id}")
                 raise typer.Exit(1)
             if apr.decision == "approved":
-                typer.echo(f"Notice: {kind} for job {job_id} is already approved by {apr.decided_by}.")
+                typer.echo(
+                    f"Notice: {kind} for job {job_id} is already approved by {apr.decided_by}."
+                )
                 return
 
             decide(
@@ -865,8 +911,12 @@ def resume_job(
         False, "--auto-approve/--wait-approvals", help="Auto approve downstream gates"
     ),
     by: str = typer.Option("owner", "--by", help="Approver identity for downstream auto-approvals"),
-    retry_edit: bool = typer.Option(False, "--retry-edit", help="Revise an unapproved preview, retaining script and cached narration"),
-    work_dir: Path | None = typer.Option(  # noqa: B008
+    retry_edit: bool = typer.Option(
+        False,
+        "--retry-edit",
+        help="Revise an unapproved preview, retaining script and cached narration",
+    ),
+    work_dir: Path | None = typer.Option(
         None, "--work-dir", help="Directory where artifacts and objects live"
     ),
 ) -> None:
@@ -921,7 +971,9 @@ def resume_job(
                 store,
                 PipelinePaths(work_dir=work, font_dir=ROOT / "config" / "fonts"),
             )
-            report = pipeline.resume(job_id, auto_approve=auto_approve, approver=by, retry_edit=retry_edit)
+            report = pipeline.resume(
+                job_id, auto_approve=auto_approve, approver=by, retry_edit=retry_edit
+            )
             typer.echo(report.to_json())
             if report.status == "waiting_approval":
                 gate = (
@@ -1025,7 +1077,9 @@ def job_status_cmd(
 def run_job(
     brief_file: Path = typer.Argument(..., help="Path to YAML brief file (UTF-8 encoded)"),
     db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
-    work_dir: Path | None = typer.Option(None, "--work-dir", help="Directory where artifacts and objects live"),
+    work_dir: Path | None = typer.Option(
+        None, "--work-dir", help="Directory where artifacts and objects live"
+    ),
     auto_approve: bool = typer.Option(
         False, "--auto-approve/--wait-approvals", help="Auto approve downstream gates (test only)"
     ),
@@ -1035,6 +1089,7 @@ def run_job(
     import yaml
     from alembic import command as alembic_command
     from alembic.config import Config as AlembicConfig
+
     from vp.adapters.builtins import BUILTIN_ADAPTERS
     from vp.adapters.registry import AdapterRegistry
     from vp.db.session import make_engine, session_scope
@@ -1046,7 +1101,7 @@ def run_job(
 
     if not brief_file.exists():
         typer.echo(f"Error: brief file not found: {brief_file}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from None
 
     # Validate UTF-8 encoding
     try:
@@ -1054,13 +1109,13 @@ def run_job(
         text = raw_bytes.decode("utf-8")
     except UnicodeDecodeError as exc:
         typer.echo(f"Error: brief file {brief_file} must be valid UTF-8: {exc}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from None
 
     try:
         data = yaml.safe_load(text)
     except Exception as exc:
         typer.echo(f"Error: failed to parse YAML from {brief_file}: {exc}", err=True)
-        raise typer.Exit(1)
+        raise typer.Exit(1) from None
 
     if not isinstance(data, dict):
         typer.echo("Error: brief file must contain a YAML mapping", err=True)
@@ -1195,7 +1250,7 @@ def run_job(
 
             store = FilesystemObjectStore(work / "objects")
             style_profile = load_style_profile(style_path)
-            stack_profile = load_stack_profile(profile_path)
+            load_stack_profile(profile_path)
 
             pipeline = OfflinePipeline(
                 session,
@@ -1281,7 +1336,11 @@ def run_job(
 
 @demo_app.command("offline-e2e")
 def demo_offline_e2e(
-    supplied_narration: Path | None = typer.Option(None, "--supplied-narration", help="JSON supplied narration specification; replaces demo script/voice"),
+    supplied_narration: Path | None = typer.Option(
+        None,
+        "--supplied-narration",
+        help="JSON supplied narration specification; replaces demo script/voice",
+    ),
     topic: str = typer.Option("the physics of paper planes", "--topic"),
     language: str = typer.Option("en", "--language", help="en | ur"),
     fmt: str = typer.Option("long_form", "--format", help="long_form | shorts"),
@@ -1289,7 +1348,7 @@ def demo_offline_e2e(
     style: str = typer.Option("fast_explainer", "--style"),
     auto_approve: bool = typer.Option(False, "--auto-approve/--wait-approvals"),
     render_shorts_variant: bool = typer.Option(True, "--shorts/--no-shorts"),
-    work_dir: Path | None = typer.Option(  # noqa: B008
+    work_dir: Path | None = typer.Option(
         None, "--work-dir", help="Directory where artifacts and objects live"
     ),
     db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
@@ -1318,10 +1377,7 @@ def demo_offline_e2e(
         else:
             work = ROOT / "artifacts" / "demo"
     else:
-        if work_dir is not None:
-            work = work_dir
-        else:
-            work = ROOT / "artifacts" / "demo"
+        work = work_dir if work_dir is not None else ROOT / "artifacts" / "demo"
         db_path = work / "demo.db"
         url = f"sqlite:///{db_path.resolve()}"
     work.mkdir(parents=True, exist_ok=True)
@@ -1427,11 +1483,19 @@ def demo_offline_e2e(
             PipelinePaths(work_dir=work, font_dir=ROOT / "config" / "fonts"),
         )
         if auto_approve:
-            typer.echo("AUTO-APPROVE ACTIVE: downstream human approval gates will be automatically approved.")
+            typer.echo(
+                "AUTO-APPROVE ACTIVE: downstream human approval gates will be automatically approved."
+            )
         else:
-            typer.echo("WAIT-APPROVALS ACTIVE: pipeline will pause at approval gates for human review.")
+            typer.echo(
+                "WAIT-APPROVALS ACTIVE: pipeline will pause at approval gates for human review."
+            )
 
-        supplied = json.loads(supplied_narration.read_text(encoding="utf-8")) if supplied_narration else None
+        supplied = (
+            json.loads(supplied_narration.read_text(encoding="utf-8"))
+            if supplied_narration
+            else None
+        )
         if supplied is not None and not isinstance(supplied, dict):
             raise typer.BadParameter("Supplied narration JSON must contain an object")
         report = pipeline.run(
@@ -1617,7 +1681,9 @@ def demo_dry_run_m45() -> None:
 @app.command("render")
 def render_version(
     job_id: str = typer.Option(..., "--job", help="job id to render"),
-    version: int | None = typer.Option(None, "--version", help="timeline version number (defaults to latest)"),
+    version: int | None = typer.Option(
+        None, "--version", help="timeline version number (defaults to latest)"
+    ),
     preset: str = typer.Option("master", "--preset", help="master | proxy"),
     db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
 ) -> None:
@@ -1667,7 +1733,9 @@ def render_version(
             preset=preset,
         )
         res = renderer.execute(req)
-        typer.echo(f"Rendered job {job_id} version {tv.version} ({preset}): {res['artifacts'][0]['artifact_id']}")
+        typer.echo(
+            f"Rendered job {job_id} version {tv.version} ({preset}): {res['artifacts'][0]['artifact_id']}"
+        )
 
 
 @quarantine_app.command("list")
@@ -1683,19 +1751,27 @@ def quarantine_list(
     try:
         engine = make_engine(_cli_db_url(db_url))
         with session_scope(engine) as session:
-            runs = session.execute(
-                select(StageRun).where(StageRun.status.in_(["quarantined", "poisoned"]))
-            ).scalars().all()
-            jobs = session.execute(
-                select(Job).where(Job.state.in_(["quarantined", "poisoned"]))
-            ).scalars().all()
+            runs = (
+                session.execute(
+                    select(StageRun).where(StageRun.status.in_(["quarantined", "poisoned"]))
+                )
+                .scalars()
+                .all()
+            )
+            jobs = (
+                session.execute(select(Job).where(Job.state.in_(["quarantined", "poisoned"])))
+                .scalars()
+                .all()
+            )
             if not runs and not jobs:
                 typer.echo("no quarantined jobs or artifacts")
                 return
             for j in jobs:
                 typer.echo(f"job_id={j.id} state={j.state} title={j.title}")
             for r in runs:
-                typer.echo(f"job_id={r.job_id} stage={r.stage} status={r.status} adapter={r.adapter_id}")
+                typer.echo(
+                    f"job_id={r.job_id} stage={r.stage} status={r.status} adapter={r.adapter_id}"
+                )
     except Exception:
         typer.echo("no quarantined jobs or artifacts")
 
@@ -1732,7 +1808,9 @@ def providers_check_cmd(
     typer.echo("=" * 60)
     if not network:
         typer.echo("SAFE PREFLIGHT: No network calls were made.")
-        typer.echo("Run with --network to verify credentials against live read-only provider endpoints:")
+        typer.echo(
+            "Run with --network to verify credentials against live read-only provider endpoints:"
+        )
         typer.echo("  vp providers check --network")
     else:
         typer.echo("LIVE PREFLIGHT COMPLETE: 0 spend recorded (read-only verification).")
@@ -1744,4 +1822,3 @@ def providers_check_cmd(
 
 if __name__ == "__main__":
     app()
-

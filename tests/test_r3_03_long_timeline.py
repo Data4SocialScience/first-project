@@ -1,6 +1,4 @@
-import sys
 from pathlib import Path
-import pytest
 
 from vp.contracts.base import ArtifactRef
 from vp.domain.timeline import (
@@ -22,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FONTS = ROOT / "config" / "fonts"
 TENANT = "tenant_test"
 
+
 def _ref(name: str, media_type: str = "video/mp4") -> ArtifactRef:
     return ArtifactRef(
         artifact_id=f"art_{name}",
@@ -30,6 +29,7 @@ def _ref(name: str, media_type: str = "video/mp4") -> ArtifactRef:
         sha256="0" * 64,
         media_type=media_type,
     )
+
 
 def test_render_150_clips_without_winerror_206(tmp_path: Path):
     # 1. Synthesize minimal test media
@@ -40,27 +40,52 @@ def test_render_150_clips_without_winerror_206(tmp_path: Path):
     narr = media_dir / "narr.wav"
     music = media_dir / "music.wav"
 
-    run_ffmpeg([
-        "-f", "lavfi", "-i", "testsrc2=duration=2:size=320x180:rate=25",
-        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "35",
-        "-pix_fmt", "yuv420p", str(stock)
-    ], timeout_s=30)
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=duration=2:size=320x180:rate=25",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "35",
+            "-pix_fmt",
+            "yuv420p",
+            str(stock),
+        ],
+        timeout_s=30,
+    )
 
-    run_ffmpeg([
-        "-f", "lavfi", "-i", "gradients=size=320x180:duration=1",
-        "-frames:v", "1", str(still)
-    ], timeout_s=30)
+    run_ffmpeg(
+        ["-f", "lavfi", "-i", "gradients=size=320x180:duration=1", "-frames:v", "1", str(still)],
+        timeout_s=30,
+    )
 
     total_s = 15.0
-    run_ffmpeg([
-        "-f", "lavfi", "-i", f"sine=frequency=440:duration={total_s}:sample_rate=48000",
-        str(narr)
-    ], timeout_s=30)
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=frequency=440:duration={total_s}:sample_rate=48000",
+            str(narr),
+        ],
+        timeout_s=30,
+    )
 
-    run_ffmpeg([
-        "-f", "lavfi", "-i", f"sine=frequency=220:duration={total_s}:sample_rate=48000",
-        str(music)
-    ], timeout_s=30)
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=frequency=220:duration={total_s}:sample_rate=48000",
+            str(music),
+        ],
+        timeout_s=30,
+    )
 
     # 2. Build realistic timeline with >= 150 clips
     N = 150
@@ -73,7 +98,7 @@ def test_render_150_clips_without_winerror_206(tmp_path: Path):
     prev_id = ""
 
     for i in range(N):
-        is_still = (i % 4 == 3)
+        is_still = i % 4 == 3
         cid = f"clip_{i}"
         track = "V1" if i % 2 == 0 else "V3"
         if i > 0:
@@ -87,19 +112,23 @@ def test_render_150_clips_without_winerror_206(tmp_path: Path):
             continuity_group="cg_main",
         )
         if is_still:
-            c: VideoClip | StillClip = StillClip(kind="still", artifact=_ref("still", "image/png"), **common)
+            c: VideoClip | StillClip = StillClip(
+                kind="still", artifact=_ref("still", "image/png"), **common
+            )
             c = c.model_copy(update={"pan_zoom": True, "crop_fit": CropFit(mode="cover")})
         else:
             c = VideoClip(artifact=_ref("stock", "video/mp4"), **common)
         clips.append(c)
-        transitions.append(Transition(
-            transition_id=f"tr_{i}",
-            kind="cut" if i == 0 else "cross_dissolve",
-            at_s=common["timeline_start_s"],
-            duration_s=0.0 if i == 0 else OV,
-            from_clip_id=prev_id or None,
-            to_clip_id=cid,
-        ))
+        transitions.append(
+            Transition(
+                transition_id=f"tr_{i}",
+                kind="cut" if i == 0 else "cross_dissolve",
+                at_s=common["timeline_start_s"],
+                duration_s=0.0 if i == 0 else OV,
+                from_clip_id=prev_id or None,
+                to_clip_id=cid,
+            )
+        )
         prev_id = cid
         prev_end = start + SCENE
 
@@ -111,25 +140,27 @@ def test_render_150_clips_without_winerror_206(tmp_path: Path):
     step_t = actual_duration / len(words)
     for i in range(0, len(words), 3):
         chunk = words[i : i + 3]
-        captions.append(CaptionClip(
-            clip_id=f"cap_{i // 3}",
-            track_id="C1",
-            language="en",
-            direction="ltr",
-            text=" ".join(chunk),
-            words=tuple(
-                CaptionWord(
-                    word=w,
-                    start_s=round((i + j) * step_t, 3),
-                    end_s=round((i + j + 1) * step_t, 3),
-                )
-                for j, w in enumerate(chunk)
-            ),
-            animation="word_highlight",
-            font_size_px=54,
-            timeline_start_s=round(i * step_t, 3),
-            timeline_end_s=round((i + 3) * step_t, 3),
-        ))
+        captions.append(
+            CaptionClip(
+                clip_id=f"cap_{i // 3}",
+                track_id="C1",
+                language="en",
+                direction="ltr",
+                text=" ".join(chunk),
+                words=tuple(
+                    CaptionWord(
+                        word=w,
+                        start_s=round((i + j) * step_t, 3),
+                        end_s=round((i + j + 1) * step_t, 3),
+                    )
+                    for j, w in enumerate(chunk)
+                ),
+                animation="word_highlight",
+                font_size_px=54,
+                timeline_start_s=round(i * step_t, 3),
+                timeline_end_s=round((i + 3) * step_t, 3),
+            )
+        )
 
     tl = Timeline(
         timeline_id="tl_150_clips",

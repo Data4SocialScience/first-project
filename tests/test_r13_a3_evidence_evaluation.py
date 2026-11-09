@@ -21,7 +21,9 @@ from vp.contracts.capabilities import ClaimStatus, EvidenceReviewRequest
 from vp.providers.ollama import OllamaCloudEvidenceReview
 
 
-def test_evidence_review_passes_full_source_excerpt_in_prompt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_evidence_review_passes_full_source_excerpt_in_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Evidence review prompt includes the full source article excerpt from research, not just title and URL."""
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
@@ -49,13 +51,15 @@ def test_evidence_review_passes_full_source_excerpt_in_prompt(tmp_path: Path, mo
     appr_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
     (appr_dir / "run_ev_full.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 1000,
-            "currency": "USD",
-            "purpose": "Test full source excerpt prompt",
-            "approved_by": "owner",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 1000,
+                "currency": "USD",
+                "purpose": "Test full source excerpt prompt",
+                "approved_by": "owner",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -70,8 +74,16 @@ def test_evidence_review_passes_full_source_excerpt_in_prompt(tmp_path: Path, mo
         def read_bytes(self, aid: str) -> bytes:
             return artifacts[aid]
 
-        def write_artifact(self, data: bytes, media_type=None, parent_ids=(), adapter_id=None, adapter_version=None, exact_params=None):
-            aid = f"art_{len(artifacts)+1}"
+        def write_artifact(
+            self,
+            data: bytes,
+            media_type=None,
+            parent_ids=(),
+            adapter_id=None,
+            adapter_version=None,
+            exact_params=None,
+        ):
+            aid = f"art_{len(artifacts) + 1}"
             artifacts[aid] = data
             return ArtifactRef(
                 artifact_id=aid,
@@ -91,33 +103,39 @@ def test_evidence_review_passes_full_source_excerpt_in_prompt(tmp_path: Path, mo
         "LONDON — Brent crude climbed to $82.50 per barrel on Monday amidst growing concerns over shipping "
         "routes through the Red Sea. Analysts at Energy First predict sustained volatility across the quarter."
     )
-    excerpt_art = ctx.write_artifact(full_article_text.encode("utf-8"), media_type="text/plain; charset=utf-8")
+    excerpt_art = ctx.write_artifact(
+        full_article_text.encode("utf-8"), media_type="text/plain; charset=utf-8"
+    )
 
     # Research artifact references excerpt_ref
-    research_bytes = json.dumps({
-        "sources": [
-            {
-                "identifier": "src_detailed_1",
-                "title": "Global Energy Outlook",
-                "url": "https://example.com/energy-report",
-                "publication_date": "2026-10-15",
-                "excerpt_ref": {"artifact_id": excerpt_art.artifact_id},
-            }
-        ]
-    }).encode("utf-8")
+    research_bytes = json.dumps(
+        {
+            "sources": [
+                {
+                    "identifier": "src_detailed_1",
+                    "title": "Global Energy Outlook",
+                    "url": "https://example.com/energy-report",
+                    "publication_date": "2026-10-15",
+                    "excerpt_ref": {"artifact_id": excerpt_art.artifact_id},
+                }
+            ]
+        }
+    ).encode("utf-8")
     research_art = ctx.write_artifact(research_bytes)
 
     # Claims artifact
-    script_bytes = json.dumps({
-        "segments": [
-            {
-                "segment_id": "seg_1",
-                "text": "Crude oil rose past eighty dollars amidst regional shipping disruptions.",
-                "source_ids": ["src_detailed_1"],
-                "is_opinion": False,
-            }
-        ]
-    }).encode("utf-8")
+    script_bytes = json.dumps(
+        {
+            "segments": [
+                {
+                    "segment_id": "seg_1",
+                    "text": "Crude oil rose past eighty dollars amidst regional shipping disruptions.",
+                    "source_ids": ["src_detailed_1"],
+                    "is_opinion": False,
+                }
+            ]
+        }
+    ).encode("utf-8")
     claims_art = ctx.write_artifact(script_bytes)
 
     req = EvidenceReviewRequest(
@@ -144,7 +162,9 @@ def test_evidence_review_passes_full_source_excerpt_in_prompt(tmp_path: Path, mo
     assert "Brent crude climbed to $82.50" in (entry.quote or entry.note)
 
 
-def test_fix_src_unknown_and_generate_deterministic_identifiers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_fix_src_unknown_and_generate_deterministic_identifiers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Sources without an explicit identifier receive a deterministic src_ identifier, never src_unknown."""
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
@@ -161,6 +181,7 @@ def test_fix_src_unknown_and_generate_deterministic_identifiers(tmp_path: Path, 
         # Reply using the generated source id
         # Extract the source id from the prompt
         import re
+
         match = re.search(r"\[(src_[a-zA-Z0-9_]+)\]", prompt)
         sid = match.group(1) if match else "src_gen"
 
@@ -182,13 +203,15 @@ def test_fix_src_unknown_and_generate_deterministic_identifiers(tmp_path: Path, 
     appr_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
     (appr_dir / "run_ev_no_unknown.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 1000,
-            "currency": "USD",
-            "purpose": "Test no src_unknown",
-            "approved_by": "owner",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 1000,
+                "currency": "USD",
+                "purpose": "Test no src_unknown",
+                "approved_by": "owner",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -196,15 +219,26 @@ def test_fix_src_unknown_and_generate_deterministic_identifiers(tmp_path: Path, 
 
     class FakeCtx:
         def __init__(self):
-            self.extra = {"http_transport": httpx.MockTransport(handler), "run_id": "run_ev_no_unknown"}
+            self.extra = {
+                "http_transport": httpx.MockTransport(handler),
+                "run_id": "run_ev_no_unknown",
+            }
             self.job_id = "job_ev_no_unknown"
             self.tenant_id = "tenant_default"
 
         def read_bytes(self, aid: str) -> bytes:
             return artifacts[aid]
 
-        def write_artifact(self, data: bytes, media_type=None, parent_ids=(), adapter_id=None, adapter_version=None, exact_params=None):
-            aid = f"art_{len(artifacts)+1}"
+        def write_artifact(
+            self,
+            data: bytes,
+            media_type=None,
+            parent_ids=(),
+            adapter_id=None,
+            adapter_version=None,
+            exact_params=None,
+        ):
+            aid = f"art_{len(artifacts) + 1}"
             artifacts[aid] = data
             return ArtifactRef(
                 artifact_id=aid,
@@ -220,28 +254,32 @@ def test_fix_src_unknown_and_generate_deterministic_identifiers(tmp_path: Path, 
     ctx = FakeCtx()
 
     # Source has NO identifier and content string directly
-    research_bytes = json.dumps({
-        "sources": [
-            {
-                # Missing identifier
-                "title": "Precious Metals Daily",
-                "url": "https://example.com/gold-record",
-                "publication_date": "2026-10-18",
-                "content": "Gold reached $2,700 per ounce for the first time in history on Friday.",
-            }
-        ]
-    }).encode("utf-8")
+    research_bytes = json.dumps(
+        {
+            "sources": [
+                {
+                    # Missing identifier
+                    "title": "Precious Metals Daily",
+                    "url": "https://example.com/gold-record",
+                    "publication_date": "2026-10-18",
+                    "content": "Gold reached $2,700 per ounce for the first time in history on Friday.",
+                }
+            ]
+        }
+    ).encode("utf-8")
     research_art = ctx.write_artifact(research_bytes)
 
-    claims_bytes = json.dumps({
-        "segments": [
-            {
-                "segment_id": "seg_1",
-                "text": "Gold prices hit an all time high across global exchanges.",
-                "is_opinion": False,
-            }
-        ]
-    }).encode("utf-8")
+    claims_bytes = json.dumps(
+        {
+            "segments": [
+                {
+                    "segment_id": "seg_1",
+                    "text": "Gold prices hit an all time high across global exchanges.",
+                    "is_opinion": False,
+                }
+            ]
+        }
+    ).encode("utf-8")
     claims_art = ctx.write_artifact(claims_bytes)
 
     req = EvidenceReviewRequest(

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+
 import httpx
 import pytest
 from typer.testing import CliRunner
@@ -28,17 +29,21 @@ from vp.failures import FailureType, PipelineFailure
 from vp.providers.ollama import OllamaCloudScriptReview
 
 
-def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport, artifacts: dict[str, bytes]):
+def _make_ctx(
+    tmp_path: Path, run_id: str, transport: httpx.BaseTransport, artifacts: dict[str, bytes]
+):
     appr_dir = tmp_path / "approvals"
     appr_dir.mkdir(parents=True, exist_ok=True)
     (appr_dir / f"{run_id}.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 1000,
-            "currency": "USD",
-            "purpose": "Test script review",
-            "approved_by": "owner",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 1000,
+                "currency": "USD",
+                "purpose": "Test script review",
+                "approved_by": "owner",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -59,8 +64,16 @@ def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport, artif
         def read_bytes(self, aid: str) -> bytes:
             return self.artifacts.get(aid, b"{}")
 
-        def write_artifact(self, data: bytes, media_type=None, parent_ids=(), adapter_id=None, adapter_version=None, exact_params=None):
-            aid = f"art_{len(self.artifacts)+1}"
+        def write_artifact(
+            self,
+            data: bytes,
+            media_type=None,
+            parent_ids=(),
+            adapter_id=None,
+            adapter_version=None,
+            exact_params=None,
+        ):
+            aid = f"art_{len(self.artifacts) + 1}"
             self.artifacts[aid] = data
             return ArtifactRef(
                 artifact_id=aid,
@@ -76,7 +89,9 @@ def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport, artif
     return FakeCtx()
 
 
-def test_script_review_sends_full_script_and_claim_map(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_script_review_sends_full_script_and_claim_map(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """OllamaCloudScriptReview prompt must contain the full script text and claim map."""
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(tmp_path / "approvals"))
@@ -92,25 +107,48 @@ def test_script_review_sends_full_script_and_claim_map(tmp_path: Path, monkeypat
             json={
                 "message": {
                     "role": "assistant",
-                    "content": json.dumps({
-                        "verdict": "approve",
-                        "reasons": ["Script adheres to factual claim map", "Pacing is consistent"],
-                    }),
+                    "content": json.dumps(
+                        {
+                            "verdict": "approve",
+                            "reasons": [
+                                "Script adheres to factual claim map",
+                                "Pacing is consistent",
+                            ],
+                        }
+                    ),
                 }
             },
         )
 
     script_data = {
         "segments": [
-            {"segment_id": "seg_1", "text": "مشرق وسطی میں کشیدگی کی وجہ سے خام تیل کی فراہمی متاثر ہو رہی ہے۔", "target_duration_s": 75.0},
-            {"segment_id": "seg_2", "text": "عالمی منڈی میں برینٹ خام تیل کی قیمتیں اسی ڈالر فی بیرل سے تجاوز کر گئی ہیں۔", "target_duration_s": 75.0},
+            {
+                "segment_id": "seg_1",
+                "text": "مشرق وسطی میں کشیدگی کی وجہ سے خام تیل کی فراہمی متاثر ہو رہی ہے۔",
+                "target_duration_s": 75.0,
+            },
+            {
+                "segment_id": "seg_2",
+                "text": "عالمی منڈی میں برینٹ خام تیل کی قیمتیں اسی ڈالر فی بیرل سے تجاوز کر گئی ہیں۔",
+                "target_duration_s": 75.0,
+            },
         ]
     }
     script_bytes = json.dumps(script_data).encode("utf-8")
     evidence_data = {
         "claim_map": [
-            {"claim_id": "c1", "statement": "خام تیل کی فراہمی متاثر", "status": "supported", "source": "Reuters"},
-            {"claim_id": "c2", "statement": "قیمتیں اسی ڈالر سے تجاوز", "status": "supported", "source": "Bloomberg"},
+            {
+                "claim_id": "c1",
+                "statement": "خام تیل کی فراہمی متاثر",
+                "status": "supported",
+                "source": "Reuters",
+            },
+            {
+                "claim_id": "c2",
+                "statement": "قیمتیں اسی ڈالر سے تجاوز",
+                "status": "supported",
+                "source": "Bloomberg",
+            },
         ]
     }
     evidence_bytes = json.dumps(evidence_data).encode("utf-8")
@@ -155,7 +193,9 @@ def test_script_review_sends_full_script_and_claim_map(tmp_path: Path, monkeypat
     assert "Reuters" in prompt_str
 
 
-def test_unparseable_reply_fails_with_typed_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_unparseable_reply_fails_with_typed_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """An unparseable reply or missing verdict must raise a typed PipelineFailure (INTEGRITY_FAILED)."""
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(tmp_path / "approvals"))
@@ -163,14 +203,21 @@ def test_unparseable_reply_fails_with_typed_error(tmp_path: Path, monkeypatch: p
 
     for bad_content in [
         "I think the script looks good overall.",  # prose
-        json.dumps({"opinion": "looks okay"}),    # JSON but no verdict
-        json.dumps({"verdict": "maybe"}),         # Invalid verdict value
+        json.dumps({"opinion": "looks okay"}),  # JSON but no verdict
+        json.dumps({"verdict": "maybe"}),  # Invalid verdict value
     ]:
-        def handler(req: httpx.Request) -> httpx.Response:
-            return httpx.Response(200, json={"message": {"role": "assistant", "content": bad_content}})
 
-        script_bytes = json.dumps({"segments": [{"segment_id": "s1", "text": "متن"}]}).encode("utf-8")
-        ctx = _make_ctx(tmp_path, "run_bad_reply", httpx.MockTransport(handler), {"art_s": script_bytes})
+        def handler(req: httpx.Request, bad_content: str = bad_content) -> httpx.Response:
+            return httpx.Response(
+                200, json={"message": {"role": "assistant", "content": bad_content}}
+            )
+
+        script_bytes = json.dumps({"segments": [{"segment_id": "s1", "text": "متن"}]}).encode(
+            "utf-8"
+        )
+        ctx = _make_ctx(
+            tmp_path, "run_bad_reply", httpx.MockTransport(handler), {"art_s": script_bytes}
+        )
         adapter = OllamaCloudScriptReview(ctx)
         req = ScriptReviewRequest(
             tenant_id="tenant_default",
@@ -192,14 +239,15 @@ def test_unparseable_reply_fails_with_typed_error(tmp_path: Path, monkeypatch: p
         assert exc_info.value.failure_type == FailureType.INTEGRITY_FAILED
 
 
-def test_reject_reply_stops_run_before_gate_1_with_reasons_visible(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_reject_reply_stops_run_before_gate_1_with_reasons_visible(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A 'reject' reply stops the run before gate 1 (approval 1), with its reasons visible."""
-    from vp.db.session import make_engine, session_scope
-    from vp.db.models import Base, Job, Approval
-    from vp.pipeline import OfflinePipeline, PipelinePaths
-    from vp.storage import FilesystemObjectStore, ArtifactStore
     from vp.adapters.registry import AdapterRegistry
-    from vp.adapters.builtins import BUILTIN_ADAPTERS
+    from vp.db.models import Approval, Base, Job
+    from vp.db.session import make_engine, session_scope
+    from vp.pipeline import OfflinePipeline, PipelinePaths
+    from vp.storage import FilesystemObjectStore
 
     work = tmp_path / "work"
     work.mkdir(parents=True, exist_ok=True)
@@ -220,9 +268,18 @@ def test_reject_reply_stops_run_before_gate_1_with_reasons_visible(tmp_path: Pat
     def rejecting_transport(req: httpx.Request) -> httpx.Response:
         url = str(req.url)
         if "/api/web_search" in url:
-            return httpx.Response(200, json={"results": [{"url": "https://example.com/oil", "title": "Oil Report"}]})
+            return httpx.Response(
+                200, json={"results": [{"url": "https://example.com/oil", "title": "Oil Report"}]}
+            )
         if "/api/web_fetch" in url:
-            return httpx.Response(200, json={"title": "Oil Report", "content": "Crude oil details", "publication_date": "2026-10-10"})
+            return httpx.Response(
+                200,
+                json={
+                    "title": "Oil Report",
+                    "content": "Crude oil details",
+                    "publication_date": "2026-10-10",
+                },
+            )
         if "/api/chat" in url:
             body = json.loads(req.content.decode("utf-8")) if req.content else {}
             messages = body.get("messages", [])
@@ -250,13 +307,35 @@ def test_reject_reply_stops_run_before_gate_1_with_reasons_visible(tmp_path: Pat
                 )
                 payload = {
                     "segments": [
-                        {"segment_id": "seg_1", "text": seg1, "target_duration_s": 75.0, "source_ids": ["src_1"], "is_opinion": False},
-                        {"segment_id": "seg_2", "text": seg2, "target_duration_s": 75.0, "source_ids": ["src_1"], "is_opinion": False},
+                        {
+                            "segment_id": "seg_1",
+                            "text": seg1,
+                            "target_duration_s": 75.0,
+                            "source_ids": ["src_1"],
+                            "is_opinion": False,
+                        },
+                        {
+                            "segment_id": "seg_2",
+                            "text": seg2,
+                            "target_duration_s": 75.0,
+                            "source_ids": ["src_1"],
+                            "is_opinion": False,
+                        },
                     ]
                 }
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}})
+                return httpx.Response(
+                    200,
+                    json={
+                        "message": {
+                            "role": "assistant",
+                            "content": json.dumps(payload, ensure_ascii=False),
+                        }
+                    },
+                )
             if "research" in content_str:
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": "Findings"}})
+                return httpx.Response(
+                    200, json={"message": {"role": "assistant", "content": "Findings"}}
+                )
             if "editorial" in content_str or "review script" in content_str:
                 # REJECT VERDICT WITH EXPLICIT REASONS
                 return httpx.Response(
@@ -264,38 +343,70 @@ def test_reject_reply_stops_run_before_gate_1_with_reasons_visible(tmp_path: Pat
                     json={
                         "message": {
                             "role": "assistant",
-                            "content": json.dumps({
-                                "verdict": "reject",
-                                "reasons": ["Unsubstantiated speculation on oil prices", "Tone does not meet neutral standard"],
-                            }),
+                            "content": json.dumps(
+                                {
+                                    "verdict": "reject",
+                                    "reasons": [
+                                        "Unsubstantiated speculation on oil prices",
+                                        "Tone does not meet neutral standard",
+                                    ],
+                                }
+                            ),
                         }
                     },
                 )
-            if "evidence review" in content_str or "factual claims" in content_str or "verified sources" in content_str:
+            if (
+                "evidence review" in content_str
+                or "factual claims" in content_str
+                or "verified sources" in content_str
+            ):
                 import re
+
                 raw_content = " ".join(m.get("content", "") for m in messages)
                 matches = re.findall(r"-\s*\[(c\d+)\]\s*(.*)", raw_content)
                 src_ids = re.findall(r"\[(src_[a-f0-9]+)\]", raw_content)
                 src = src_ids[0] if src_ids else "src_1"
                 claims_res = []
                 for cid, stmt in matches:
-                    claims_res.append({
-                        "claim_id": cid,
-                        "statement": stmt.strip(),
-                        "status": "supported",
-                        "source_ids": [src],
-                        "source": "https://example.com/oil",
-                        "publication_date": "2026-10-10",
-                        "quote": "Crude oil details",
-                        "note": "Verified factual claim",
-                    })
+                    claims_res.append(
+                        {
+                            "claim_id": cid,
+                            "statement": stmt.strip(),
+                            "status": "supported",
+                            "source_ids": [src],
+                            "source": "https://example.com/oil",
+                            "publication_date": "2026-10-10",
+                            "quote": "Crude oil details",
+                            "note": "Verified factual claim",
+                        }
+                    )
                 if not claims_res:
-                    claims_res = [{"claim_id": "c1", "statement": "تیل کی رپورٹ", "status": "supported", "source_ids": [src], "source": "https://example.com/oil", "publication_date": "2026-10-10", "quote": "Crude oil details", "note": "Verified"}]
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(claims_res, ensure_ascii=False)}})
+                    claims_res = [
+                        {
+                            "claim_id": "c1",
+                            "statement": "تیل کی رپورٹ",
+                            "status": "supported",
+                            "source_ids": [src],
+                            "source": "https://example.com/oil",
+                            "publication_date": "2026-10-10",
+                            "quote": "Crude oil details",
+                            "note": "Verified",
+                        }
+                    ]
+                return httpx.Response(
+                    200,
+                    json={
+                        "message": {
+                            "role": "assistant",
+                            "content": json.dumps(claims_res, ensure_ascii=False),
+                        }
+                    },
+                )
             return httpx.Response(200, json={"message": {"role": "assistant", "content": "{}"}})
         return httpx.Response(200, json={})
 
     from vp.providers.http import ProviderHTTPClient
+
     orig_init = ProviderHTTPClient.__init__
 
     def patched_init(self, *args, **kwargs):
@@ -307,8 +418,19 @@ def test_reject_reply_stops_run_before_gate_1_with_reasons_visible(tmp_path: Pat
     registry = AdapterRegistry()
     registry.discover_entry_points()
     from vp.profiles.style_profile import load_style_profile
-    from vp.providers.ollama import OllamaCloudResearch, OllamaCloudScript, OllamaCloudEvidenceReview, OllamaCloudScriptReview
-    for cls in (OllamaCloudResearch, OllamaCloudScript, OllamaCloudEvidenceReview, OllamaCloudScriptReview):
+    from vp.providers.ollama import (
+        OllamaCloudEvidenceReview,
+        OllamaCloudResearch,
+        OllamaCloudScript,
+        OllamaCloudScriptReview,
+    )
+
+    for cls in (
+        OllamaCloudResearch,
+        OllamaCloudScript,
+        OllamaCloudEvidenceReview,
+        OllamaCloudScriptReview,
+    ):
         if cls.manifest().adapter_id not in registry._by_id:
             registry.register(cls.manifest(), cls)
 
@@ -326,19 +448,23 @@ def test_reject_reply_stops_run_before_gate_1_with_reasons_visible(tmp_path: Pat
 
     cfg_dir = Path(__file__).resolve().parents[1] / "config"
     from vp.profiles.stack_profile import load_stack_profile
-    from vp.profiles.style_profile import load_style_profile
-    stack_profile = load_stack_profile(cfg_dir / "profiles" / "ollama_cloud_elevenlabs_pixabay.yaml")
+
+    stack_profile = load_stack_profile(
+        cfg_dir / "profiles" / "ollama_cloud_elevenlabs_pixabay.yaml"
+    )
     style_profile = load_style_profile(cfg_dir / "style_profiles" / "fast_explainer.yaml")
 
     job_id = "job_test_reject"
     (appr_dir / f"{job_id}.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud_elevenlabs_pixabay",
-            "max_budget_minor": 10000,
-            "currency": "USD",
-            "purpose": "Test reject review",
-            "approved_by": "owner",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud_elevenlabs_pixabay",
+                "max_budget_minor": 10000,
+                "currency": "USD",
+                "purpose": "Test reject review",
+                "approved_by": "owner",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -378,24 +504,36 @@ def test_reject_reply_stops_run_before_gate_1_with_reasons_visible(tmp_path: Pat
         assert exc_info.value.failure_type == FailureType.POLICY_BLOCKED
         err_msg = exc_info.value.message
         # Reasons must be visible in error message
-        assert "Unsubstantiated speculation on oil prices" in err_msg or "Tone does not meet neutral standard" in err_msg
+        assert (
+            "Unsubstantiated speculation on oil prices" in err_msg
+            or "Tone does not meet neutral standard" in err_msg
+        )
 
         # No approval 1 row must exist in the database (stopped before gate 1)
         approvals = session.query(Approval).all()
         assert len(approvals) == 0, f"Expected 0 approvals before gate 1, found {len(approvals)}"
 
 
-def test_reviewed_script_hash_matches_script_in_bundle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_reviewed_script_hash_matches_script_in_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The reviewed script's hash matches the script in the bundle and is displayed in vp approvals show."""
-    from vp.db.session import make_engine, session_scope
-    from vp.db.models import Base, Job, Approval
-    from vp.pipeline import OfflinePipeline, PipelinePaths
-    from vp.storage import FilesystemObjectStore
-    from vp.adapters.registry import AdapterRegistry
-    from vp.adapters.builtins import BUILTIN_ADAPTERS
-    from vp.providers.ollama import OllamaCloudResearch, OllamaCloudScript, OllamaCloudEvidenceReview, OllamaCloudScriptReview, OllamaCloudShotPlanner
-    from vp.cli import app
     import hashlib
+
+    from vp.adapters.builtins import BUILTIN_ADAPTERS
+    from vp.adapters.registry import AdapterRegistry
+    from vp.cli import app
+    from vp.db.models import Approval, Base, Job
+    from vp.db.session import make_engine, session_scope
+    from vp.pipeline import OfflinePipeline, PipelinePaths
+    from vp.providers.ollama import (
+        OllamaCloudEvidenceReview,
+        OllamaCloudResearch,
+        OllamaCloudScript,
+        OllamaCloudScriptReview,
+        OllamaCloudShotPlanner,
+    )
+    from vp.storage import FilesystemObjectStore
 
     work = tmp_path / "work"
     work.mkdir(parents=True, exist_ok=True)
@@ -415,9 +553,18 @@ def test_reviewed_script_hash_matches_script_in_bundle(tmp_path: Path, monkeypat
     def approving_transport(req: httpx.Request) -> httpx.Response:
         url = str(req.url)
         if "/api/web_search" in url:
-            return httpx.Response(200, json={"results": [{"url": "https://example.com/oil", "title": "Oil Report"}]})
+            return httpx.Response(
+                200, json={"results": [{"url": "https://example.com/oil", "title": "Oil Report"}]}
+            )
         if "/api/web_fetch" in url:
-            return httpx.Response(200, json={"title": "Oil Report", "content": "Crude oil details", "publication_date": "2026-10-10"})
+            return httpx.Response(
+                200,
+                json={
+                    "title": "Oil Report",
+                    "content": "Crude oil details",
+                    "publication_date": "2026-10-10",
+                },
+            )
         if "/api/chat" in url:
             body = json.loads(req.content.decode("utf-8")) if req.content else {}
             messages = body.get("messages", [])
@@ -445,53 +592,131 @@ def test_reviewed_script_hash_matches_script_in_bundle(tmp_path: Path, monkeypat
                 )
                 payload = {
                     "segments": [
-                        {"segment_id": "seg_1", "text": seg1, "target_duration_s": 75.0, "source_ids": ["src_1"], "is_opinion": False},
-                        {"segment_id": "seg_2", "text": seg2, "target_duration_s": 75.0, "source_ids": ["src_1"], "is_opinion": False},
+                        {
+                            "segment_id": "seg_1",
+                            "text": seg1,
+                            "target_duration_s": 75.0,
+                            "source_ids": ["src_1"],
+                            "is_opinion": False,
+                        },
+                        {
+                            "segment_id": "seg_2",
+                            "text": seg2,
+                            "target_duration_s": 75.0,
+                            "source_ids": ["src_1"],
+                            "is_opinion": False,
+                        },
                     ]
                 }
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}})
+                return httpx.Response(
+                    200,
+                    json={
+                        "message": {
+                            "role": "assistant",
+                            "content": json.dumps(payload, ensure_ascii=False),
+                        }
+                    },
+                )
             if "research" in content_str:
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": "Findings"}})
+                return httpx.Response(
+                    200, json={"message": {"role": "assistant", "content": "Findings"}}
+                )
             if "editorial" in content_str or "review script" in content_str:
                 return httpx.Response(
                     200,
                     json={
                         "message": {
                             "role": "assistant",
-                            "content": json.dumps({
-                                "verdict": "approve",
-                                "reasons": ["Editorial review passed", "Verified sources"],
-                            }),
+                            "content": json.dumps(
+                                {
+                                    "verdict": "approve",
+                                    "reasons": ["Editorial review passed", "Verified sources"],
+                                }
+                            ),
                         }
                     },
                 )
-            if "evidence review" in content_str or "factual claims" in content_str or "verified sources" in content_str:
+            if (
+                "evidence review" in content_str
+                or "factual claims" in content_str
+                or "verified sources" in content_str
+            ):
                 import re
+
                 raw_content = " ".join(m.get("content", "") for m in messages)
                 matches = re.findall(r"-\s*\[(c\d+)\]\s*(.*)", raw_content)
                 src_ids = re.findall(r"\[(src_[a-f0-9]+)\]", raw_content)
                 src = src_ids[0] if src_ids else "src_1"
                 claims_res = []
                 for cid, stmt in matches:
-                    claims_res.append({
-                        "claim_id": cid,
-                        "statement": stmt.strip(),
-                        "status": "supported",
-                        "source_ids": [src],
-                        "source": "https://example.com/oil",
-                        "publication_date": "2026-10-10",
-                        "quote": "Crude oil details",
-                        "note": "Verified factual claim",
-                    })
+                    claims_res.append(
+                        {
+                            "claim_id": cid,
+                            "statement": stmt.strip(),
+                            "status": "supported",
+                            "source_ids": [src],
+                            "source": "https://example.com/oil",
+                            "publication_date": "2026-10-10",
+                            "quote": "Crude oil details",
+                            "note": "Verified factual claim",
+                        }
+                    )
                 if not claims_res:
-                    claims_res = [{"claim_id": "c1", "statement": "تیل کی رپورٹ", "status": "supported", "source_ids": [src], "source": "https://example.com/oil", "publication_date": "2026-10-10", "quote": "Crude oil details", "note": "Verified"}]
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(claims_res, ensure_ascii=False)}})
+                    claims_res = [
+                        {
+                            "claim_id": "c1",
+                            "statement": "تیل کی رپورٹ",
+                            "status": "supported",
+                            "source_ids": [src],
+                            "source": "https://example.com/oil",
+                            "publication_date": "2026-10-10",
+                            "quote": "Crude oil details",
+                            "note": "Verified",
+                        }
+                    ]
+                return httpx.Response(
+                    200,
+                    json={
+                        "message": {
+                            "role": "assistant",
+                            "content": json.dumps(claims_res, ensure_ascii=False),
+                        }
+                    },
+                )
             if "visual director" in content_str or "plan scenes" in content_str:
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"scenes": [{"scene_id": "scene_1", "script_segment_ids": ["seg_1"], "visual_source": "stock", "visual_query": "oil refinery sunset", "reason": "refinery"}, {"scene_id": "scene_2", "script_segment_ids": ["seg_2"], "visual_source": "stock", "visual_query": "oil trading market", "reason": "trading"}]})}})
+                return httpx.Response(
+                    200,
+                    json={
+                        "message": {
+                            "role": "assistant",
+                            "content": json.dumps(
+                                {
+                                    "scenes": [
+                                        {
+                                            "scene_id": "scene_1",
+                                            "script_segment_ids": ["seg_1"],
+                                            "visual_source": "stock",
+                                            "visual_query": "oil refinery sunset",
+                                            "reason": "refinery",
+                                        },
+                                        {
+                                            "scene_id": "scene_2",
+                                            "script_segment_ids": ["seg_2"],
+                                            "visual_source": "stock",
+                                            "visual_query": "oil trading market",
+                                            "reason": "trading",
+                                        },
+                                    ]
+                                }
+                            ),
+                        }
+                    },
+                )
             return httpx.Response(200, json={"message": {"role": "assistant", "content": "{}"}})
         return httpx.Response(200, json={})
 
     from vp.providers.http import ProviderHTTPClient
+
     orig_init = ProviderHTTPClient.__init__
 
     def patched_init(self, *args, **kwargs):
@@ -505,7 +730,13 @@ def test_reviewed_script_hash_matches_script_in_bundle(tmp_path: Path, monkeypat
     for _aid, bcls in BUILTIN_ADAPTERS.items():
         if _aid not in registry._by_id:
             registry.register(bcls.manifest(), bcls)
-    for cls in (OllamaCloudResearch, OllamaCloudScript, OllamaCloudEvidenceReview, OllamaCloudScriptReview, OllamaCloudShotPlanner):
+    for cls in (
+        OllamaCloudResearch,
+        OllamaCloudScript,
+        OllamaCloudEvidenceReview,
+        OllamaCloudScriptReview,
+        OllamaCloudShotPlanner,
+    ):
         if cls.manifest().adapter_id not in registry._by_id:
             registry.register(cls.manifest(), cls)
 
@@ -524,18 +755,23 @@ def test_reviewed_script_hash_matches_script_in_bundle(tmp_path: Path, monkeypat
     cfg_dir = Path(__file__).resolve().parents[1] / "config"
     from vp.profiles.stack_profile import load_stack_profile
     from vp.profiles.style_profile import load_style_profile
-    stack_profile = load_stack_profile(cfg_dir / "profiles" / "ollama_cloud_elevenlabs_pixabay.yaml")
+
+    stack_profile = load_stack_profile(
+        cfg_dir / "profiles" / "ollama_cloud_elevenlabs_pixabay.yaml"
+    )
     style_profile = load_style_profile(cfg_dir / "style_profiles" / "fast_explainer.yaml")
 
     job_id = "job_test_approve"
     (appr_dir / f"{job_id}.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud_elevenlabs_pixabay",
-            "max_budget_minor": 10000,
-            "currency": "USD",
-            "purpose": "Test approve review",
-            "approved_by": "owner",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud_elevenlabs_pixabay",
+                "max_budget_minor": 10000,
+                "currency": "USD",
+                "purpose": "Test approve review",
+                "approved_by": "owner",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -586,7 +822,9 @@ def test_reviewed_script_hash_matches_script_in_bundle(tmp_path: Path, monkeypat
         script_sha = script_ref.get("sha256")
         reviewed_sha = bundle.get("script_sha256")
         assert script_sha and reviewed_sha
-        assert script_sha == reviewed_sha, f"Script ref sha {script_sha} does not match reviewed sha {reviewed_sha}"
+        assert script_sha == reviewed_sha, (
+            f"Script ref sha {script_sha} does not match reviewed sha {reviewed_sha}"
+        )
 
         # Verify hash matches actual artifact content
         script_bytes = store.get(script_ref.get("object_key"))
@@ -595,7 +833,9 @@ def test_reviewed_script_hash_matches_script_in_bundle(tmp_path: Path, monkeypat
 
     # Now verify vp approvals show <job_id> approval1
     runner = CliRunner()
-    res = runner.invoke(app, ["approvals", "show", job_id, "approval1", "--work-dir", str(work), "--db-url", db_url])
+    res = runner.invoke(
+        app, ["approvals", "show", job_id, "approval1", "--work-dir", str(work), "--db-url", db_url]
+    )
     assert res.exit_code == 0, f"vp approvals show failed: {res.output}"
     assert "EDITORIAL SCRIPT REVIEW" in res.output
     assert "approve" in res.output

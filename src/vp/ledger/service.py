@@ -81,7 +81,9 @@ class LedgerService:
             return next(iter(cls._registry.values()))
         return None
 
-    def __init__(self, session: Session, targets: ResolvedTargets, job_id: str | None = None) -> None:
+    def __init__(
+        self, session: Session, targets: ResolvedTargets, job_id: str | None = None
+    ) -> None:
         self.session = session
         self.targets = targets
         self.job_id = job_id
@@ -238,7 +240,9 @@ class LedgerService:
                 {"provider_id": entry.provider_id},
             )
         if self.committed_for_day(entry.tenant_id) + amount > self.targets.daily_spend_cap_minor:
-            self.set_kill_switch(True, reason="global daily spend cap exceeded — kill switch triggers (§2.4)")
+            self.set_kill_switch(
+                True, reason="global daily spend cap exceeded — kill switch triggers (§2.4)"
+            )
             raise PipelineFailure(
                 FailureType.BUDGET_BLOCKED,
                 "global daily spend cap exceeded — kill switch triggers (§2.4)",

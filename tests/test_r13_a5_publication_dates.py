@@ -12,30 +12,25 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
+import httpx
 import pytest
 from typer.testing import CliRunner
 
 from vp.cli import app
 from vp.contracts.base import ArtifactRef
 from vp.contracts.capabilities import (
-    ClaimMapEntry,
-    ClaimStatus,
     EvidenceReviewRequest,
-    EvidenceReviewResult,
-    ResearchRequest,
-    ResearchResult,
-    SourceRecord,
 )
 from vp.db.base import Base
+from vp.db.models import Job
 from vp.db.session import make_engine, session_scope
-from vp.db.models import Approval, Job
-from vp.failures import PipelineFailure
 from vp.providers.ollama import OllamaCloudEvidenceReview
-import httpx
 
-def test_ollama_evidence_review_never_substitutes_retrieval_date_for_publication_date(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+
+def test_ollama_evidence_review_never_substitutes_retrieval_date_for_publication_date(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A5.3: Retrieval date must never be presented or used as publication date."""
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
@@ -72,13 +67,15 @@ def test_ollama_evidence_review_never_substitutes_retrieval_date_for_publication
     appr_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
     (appr_dir / "run_ev_date.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 1000,
-            "currency": "USD",
-            "purpose": "Test publication date handling",
-            "approved_by": "owner",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 1000,
+                "currency": "USD",
+                "purpose": "Test publication date handling",
+                "approved_by": "owner",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -93,8 +90,16 @@ def test_ollama_evidence_review_never_substitutes_retrieval_date_for_publication
         def read_bytes(self, aid: str) -> bytes:
             return artifacts[aid]
 
-        def write_artifact(self, data: bytes, media_type=None, parent_ids=(), adapter_id=None, adapter_version=None, exact_params=None):
-            aid = f"art_{len(artifacts)+1}"
+        def write_artifact(
+            self,
+            data: bytes,
+            media_type=None,
+            parent_ids=(),
+            adapter_id=None,
+            adapter_version=None,
+            exact_params=None,
+        ):
+            aid = f"art_{len(artifacts) + 1}"
             artifacts[aid] = data
             return ArtifactRef(
                 tenant_id="t1",
@@ -107,15 +112,19 @@ def test_ollama_evidence_review_never_substitutes_retrieval_date_for_publication
 
     ctx = FakeCtx()
     sources_art = ctx.write_artifact(json.dumps({"sources": sources}).encode("utf-8"))
-    claims_art = ctx.write_artifact(json.dumps({
-        "claims": [
+    claims_art = ctx.write_artifact(
+        json.dumps(
             {
-                "claim_id": "c1",
-                "statement": "Oil production increased by 200,000 barrels per day.",
-                "source_ids": ["src_1"],
+                "claims": [
+                    {
+                        "claim_id": "c1",
+                        "statement": "Oil production increased by 200,000 barrels per day.",
+                        "source_ids": ["src_1"],
+                    }
+                ]
             }
-        ]
-    }).encode("utf-8"))
+        ).encode("utf-8")
+    )
 
     req = EvidenceReviewRequest(
         tenant_id="t1",
@@ -161,8 +170,18 @@ def test_time_sensitive_topic_approval1_bundle_and_cli_warning(tmp_path: Path) -
         "evidence_sha256": "sha_ev",
         "review_verdict": "approve",
         "sources": [
-            {"title": "Source 1", "url": "https://example.com/s1", "publication_date": None, "retrieved_at": "2026-10-22"},
-            {"title": "Source 2", "url": "https://example.com/s2", "publication_date": "2026-09-15", "retrieved_at": "2026-10-22"},
+            {
+                "title": "Source 1",
+                "url": "https://example.com/s1",
+                "publication_date": None,
+                "retrieved_at": "2026-10-22",
+            },
+            {
+                "title": "Source 2",
+                "url": "https://example.com/s2",
+                "publication_date": "2026-09-15",
+                "retrieved_at": "2026-10-22",
+            },
         ],
         "claim_map": [
             {
@@ -216,7 +235,9 @@ def test_time_sensitive_topic_approval1_bundle_and_cli_warning(tmp_path: Path) -
     from vp.approvals import create_approval
 
     with session_scope(engine) as session:
-        job = Job(id="job_a5_ts", tenant_id="t1", state="running", format="long_form", language="ur")
+        job = Job(
+            id="job_a5_ts", tenant_id="t1", state="running", format="long_form", language="ur"
+        )
         session.add(job)
         create_approval(
             session,
@@ -227,7 +248,19 @@ def test_time_sensitive_topic_approval1_bundle_and_cli_warning(tmp_path: Path) -
         )
 
     runner = CliRunner()
-    result = runner.invoke(app, ["approvals", "show", "job_a5_ts", "approval1", "--work-dir", str(work), "--db-url", db_url])
+    result = runner.invoke(
+        app,
+        [
+            "approvals",
+            "show",
+            "job_a5_ts",
+            "approval1",
+            "--work-dir",
+            str(work),
+            "--db-url",
+            db_url,
+        ],
+    )
     assert result.exit_code == 0, result.output
     # Must show warning about time-sensitive topic having undated factual claims
     assert "WARNING: TIME-SENSITIVE TOPIC HAS CLAIMS WITH NO DATED SOURCE" in result.output
@@ -236,7 +269,9 @@ def test_time_sensitive_topic_approval1_bundle_and_cli_warning(tmp_path: Path) -
     assert "Oil prices jumped 5% today" in result.output
     # c2 has a publication date ("2026-09-15"), so it should NOT be in the warning list
     # c3 is an opinion, so it should NOT be in the undated factual claims warning list
-    warning_section = result.output.split("WARNING: TIME-SENSITIVE TOPIC HAS CLAIMS WITH NO DATED SOURCE")[1].split("Claim 1:")[0]
+    warning_section = result.output.split(
+        "WARNING: TIME-SENSITIVE TOPIC HAS CLAIMS WITH NO DATED SOURCE"
+    )[1].split("Claim 1:")[0]
     assert "c2" not in warning_section
     assert "c3" not in warning_section
 
@@ -284,7 +319,9 @@ def test_non_time_sensitive_topic_shows_no_undated_warning(tmp_path: Path) -> No
     )
 
     with session_scope(engine) as session:
-        job = Job(id="job_a5_nonts", tenant_id="t1", state="running", format="long_form", language="ur")
+        job = Job(
+            id="job_a5_nonts", tenant_id="t1", state="running", format="long_form", language="ur"
+        )
         session.add(job)
         create_approval(
             session,
@@ -295,6 +332,18 @@ def test_non_time_sensitive_topic_shows_no_undated_warning(tmp_path: Path) -> No
         )
 
     runner = CliRunner()
-    result = runner.invoke(app, ["approvals", "show", "job_a5_nonts", "approval1", "--work-dir", str(work), "--db-url", db_url])
+    result = runner.invoke(
+        app,
+        [
+            "approvals",
+            "show",
+            "job_a5_nonts",
+            "approval1",
+            "--work-dir",
+            str(work),
+            "--db-url",
+            db_url,
+        ],
+    )
     assert result.exit_code == 0, result.output
     assert "WARNING: TIME-SENSITIVE TOPIC HAS CLAIMS WITH NO DATED SOURCE" not in result.output

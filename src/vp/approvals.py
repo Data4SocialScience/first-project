@@ -73,7 +73,11 @@ def latest(session: Session, *, job_id: str, kind: str) -> Approval | None:
         session.execute(
             select(Approval)
             .where(Approval.job_id == job_id, Approval.kind == kind)
-            .order_by((Approval.decision == "pending").desc(), Approval.decided_at.desc(), Approval.id.desc())
+            .order_by(
+                (Approval.decision == "pending").desc(),
+                Approval.decided_at.desc(),
+                Approval.id.desc(),
+            )
         )
         .scalars()
         .first()

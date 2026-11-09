@@ -14,14 +14,10 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+
 import httpx
 import pytest
-import typer
 from typer.testing import CliRunner
-
-from alembic import command as alembic_command
-from alembic.config import Config as AlembicConfig
 
 from vp.adapters.builtins import BUILTIN_ADAPTERS
 from vp.adapters.context import AdapterRunContext, StageContext
@@ -30,21 +26,15 @@ from vp.cli import app
 from vp.contracts.base import ArtifactRef
 from vp.contracts.capabilities import (
     BriefNormalizationRequest,
-    BriefNormalizationResult,
-    Lang,
-    MetadataRequest,
-    NormalizedBrief,
     PublishRequest,
     ScriptWritingRequest,
-    ShotPlanningRequest,
 )
 from vp.db.models import Job
 from vp.db.session import make_engine, session_scope
 from vp.failures import FailureType, PipelineFailure
 from vp.pipeline import OfflinePipeline, PipelinePaths
-from vp.profiles.stack_profile import CapabilityBinding, StackProfileDocument
+from vp.profiles.stack_profile import CapabilityBinding
 from vp.profiles.style_profile import StyleProfile
-from vp.providers import PROVIDER_ADAPTERS
 from vp.providers.ollama import OllamaCloudScript
 from vp.providers.youtube import YouTubePrivatePublisher
 from vp.storage import ArtifactStore, FilesystemObjectStore
@@ -111,7 +101,9 @@ def test_brief_option_strict_checks_defaults_to_true(tmp_path: Path) -> None:
     assert brief.get("strict_checks") is True
 
 
-def test_script_length_b1_stops_run_when_strict_checks_true(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_script_length_b1_stops_run_when_strict_checks_true(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Script length check (B1) fails with typed error when strict_checks: True (or default)."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
@@ -121,12 +113,14 @@ def test_script_length_b1_stops_run_when_strict_checks_true(tmp_path: Path, monk
     approvals_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
     (approvals_dir / "run_script_strict.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 100000,
-            "currency": "USD",
-            "approved_by": "test",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 100000,
+                "currency": "USD",
+                "approved_by": "test",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -137,7 +131,9 @@ def test_script_length_b1_stops_run_when_strict_checks_true(tmp_path: Path, monk
     brief_art = store.put(
         tenant_id="tenant_1",
         job_id="job_b1_strict",
-        data=json.dumps({"topic": "Oil", "language": "ur", "target_duration_s": 100, "strict_checks": True}).encode("utf-8"),
+        data=json.dumps(
+            {"topic": "Oil", "language": "ur", "target_duration_s": 100, "strict_checks": True}
+        ).encode("utf-8"),
         media_type="application/json",
         synthetic=False,
     )
@@ -148,7 +144,11 @@ def test_script_length_b1_stops_run_when_strict_checks_true(tmp_path: Path, monk
     }
 
     def mock_send(self, request: httpx.Request, **kwargs) -> httpx.Response:
-        return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(short_script)}}, request=request)
+        return httpx.Response(
+            200,
+            json={"message": {"role": "assistant", "content": json.dumps(short_script)}},
+            request=request,
+        )
 
     monkeypatch.setattr(httpx.Client, "send", mock_send)
 
@@ -176,7 +176,9 @@ def test_script_length_b1_stops_run_when_strict_checks_true(tmp_path: Path, monk
     assert "Script spoken duration" in str(exc_info.value)
 
 
-def test_script_length_b1_warns_when_strict_checks_false(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_script_length_b1_warns_when_strict_checks_false(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Script length check (B1) becomes a warning when strict_checks: False."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
@@ -186,12 +188,14 @@ def test_script_length_b1_warns_when_strict_checks_false(tmp_path: Path, monkeyp
     approvals_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
     (approvals_dir / "run_script_relaxed.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 100000,
-            "currency": "USD",
-            "approved_by": "test",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 100000,
+                "currency": "USD",
+                "approved_by": "test",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -202,7 +206,9 @@ def test_script_length_b1_warns_when_strict_checks_false(tmp_path: Path, monkeyp
     brief_art = store.put(
         tenant_id="tenant_1",
         job_id="job_b1_relaxed",
-        data=json.dumps({"topic": "Oil", "language": "ur", "target_duration_s": 100, "strict_checks": False}).encode("utf-8"),
+        data=json.dumps(
+            {"topic": "Oil", "language": "ur", "target_duration_s": 100, "strict_checks": False}
+        ).encode("utf-8"),
         media_type="application/json",
         synthetic=False,
     )
@@ -213,7 +219,11 @@ def test_script_length_b1_warns_when_strict_checks_false(tmp_path: Path, monkeyp
     }
 
     def mock_send(self, request: httpx.Request, **kwargs) -> httpx.Response:
-        return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(short_script)}}, request=request)
+        return httpx.Response(
+            200,
+            json={"message": {"role": "assistant", "content": json.dumps(short_script)}},
+            request=request,
+        )
 
     monkeypatch.setattr(httpx.Client, "send", mock_send)
 
@@ -244,7 +254,9 @@ def test_script_length_b1_warns_when_strict_checks_false(tmp_path: Path, monkeyp
     assert any("B1" in w or "Script length check" in w for w in warnings)
 
 
-def test_youtube_private_refuses_test_mode_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_youtube_private_refuses_test_mode_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The youtube_private uploader must refuse any job that ran with strict_checks: false."""
     monkeypatch.setenv("YOUTUBE_CLIENT_ID", "mock_id")
     monkeypatch.setenv("YOUTUBE_CLIENT_SECRET", "mock_secret")
@@ -256,8 +268,20 @@ def test_youtube_private_refuses_test_mode_job(tmp_path: Path, monkeypatch: pyte
     obj_dir.mkdir(parents=True, exist_ok=True)
     store = ArtifactStore(_Session(), FilesystemObjectStore(obj_dir))
 
-    v_art = store.put(tenant_id="tenant_1", job_id="job_yt_refuse", data=b"dummy_mp4", media_type="video/mp4", synthetic=False)
-    m_art = store.put(tenant_id="tenant_1", job_id="job_yt_refuse", data=b'{"title": "Test"}', media_type="application/json", synthetic=False)
+    v_art = store.put(
+        tenant_id="tenant_1",
+        job_id="job_yt_refuse",
+        data=b"dummy_mp4",
+        media_type="video/mp4",
+        synthetic=False,
+    )
+    m_art = store.put(
+        tenant_id="tenant_1",
+        job_id="job_yt_refuse",
+        data=b'{"title": "Test"}',
+        media_type="application/json",
+        synthetic=False,
+    )
 
     req = PublishRequest(
         tenant_id="tenant_1",
@@ -270,10 +294,14 @@ def test_youtube_private_refuses_test_mode_job(tmp_path: Path, monkeypatch: pyte
     with pytest.raises(PipelineFailure) as exc_info:
         uploader.execute(req)
     assert exc_info.value.failure_type == FailureType.POLICY_BLOCKED
-    assert "strict_checks: false" in str(exc_info.value) or "test mode" in str(exc_info.value).lower()
+    assert (
+        "strict_checks: false" in str(exc_info.value) or "test mode" in str(exc_info.value).lower()
+    )
 
 
-def test_parse_failure_still_stops_run_when_strict_checks_false(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_parse_failure_still_stops_run_when_strict_checks_false(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Parse failures still stop the run in test mode."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
@@ -283,12 +311,14 @@ def test_parse_failure_still_stops_run_when_strict_checks_false(tmp_path: Path, 
     approvals_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
     (approvals_dir / "run_parse_test.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 100000,
-            "currency": "USD",
-            "approved_by": "test",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 100000,
+                "currency": "USD",
+                "approved_by": "test",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -306,7 +336,11 @@ def test_parse_failure_still_stops_run_when_strict_checks_false(tmp_path: Path, 
 
     # Return invalid prose reply on all attempts
     def mock_send(self, request: httpx.Request, **kwargs) -> httpx.Response:
-        return httpx.Response(200, json={"message": {"role": "assistant", "content": "I cannot output JSON."}}, request=request)
+        return httpx.Response(
+            200,
+            json={"message": {"role": "assistant", "content": "I cannot output JSON."}},
+            request=request,
+        )
 
     monkeypatch.setattr(httpx.Client, "send", mock_send)
 
@@ -337,32 +371,41 @@ def test_parse_failure_still_stops_run_when_strict_checks_false(tmp_path: Path, 
 def test_b2_post_narration_duration_strict_vs_relaxed(tmp_path: Path) -> None:
     """Post-narration length check (B2) stops run when strict_checks: True and warns when strict_checks: False."""
     import sys
+
     tests_dir = str(Path(__file__).parent)
     if tests_dir not in sys.path:
         sys.path.insert(0, tests_dir)
-    from test_r13_b2_narration_duration import _make_pipeline_with_mocks
-
     from unittest.mock import MagicMock
-    from vp.profiles.targets import ResolvedTargets
-    from vp.profiles.style_profile import StyleProfile
-    from vp.pipeline import PipelineReport
 
-    targets = ResolvedTargets(urdu_chars_per_second=12.0, spoken_duration_tolerance_pct=0.15, long_target_duration_s=100)
+    from test_r13_b2_narration_duration import _make_pipeline_with_mocks
+    from vp.pipeline import PipelineReport
+    from vp.profiles.style_profile import StyleProfile
+    from vp.profiles.targets import ResolvedTargets
+
+    targets = ResolvedTargets(
+        urdu_chars_per_second=12.0, spoken_duration_tolerance_pct=0.15, long_target_duration_s=100
+    )
     style = StyleProfile(name="fast_explainer")
 
     # Target duration 100s, actual duration 50s (outside tolerance +/-15%)
-    setup_strict = _make_pipeline_with_mocks(tmp_path / "strict", target_duration_s=100.0, audio_duration_s=50.0)
+    setup_strict = _make_pipeline_with_mocks(
+        tmp_path / "strict", target_duration_s=100.0, audio_duration_s=50.0
+    )
     with session_scope(setup_strict["engine"]) as session:
         job = session.get(Job, setup_strict["job_id"])
         pipe_strict = OfflinePipeline(
             session=session,
             registry=MagicMock(),
             objects=setup_strict["store"],
-            paths=PipelinePaths(work_dir=setup_strict["work"], outputs_dir=setup_strict["work"] / "export"),
+            paths=PipelinePaths(
+                work_dir=setup_strict["work"], outputs_dir=setup_strict["work"] / "export"
+            ),
         )
         pipe_strict._run = setup_strict["mock_run"]
         pipe_strict.resolved_bindings = {}
-        pipe_strict.current_stack_profile = MagicMock(not_used=("avatar", "video_generation", "image_generation", "music", "sfx", "captions"))
+        pipe_strict.current_stack_profile = MagicMock(
+            not_used=("avatar", "video_generation", "image_generation", "music", "sfx", "captions")
+        )
         rep_strict = PipelineReport(job_id=job.id)
 
         with pytest.raises(PipelineFailure) as exc_info:
@@ -384,18 +427,24 @@ def test_b2_post_narration_duration_strict_vs_relaxed(tmp_path: Path) -> None:
         assert exc_info.value.failure_type == FailureType.INTEGRITY_FAILED
         assert "Synthesized narration duration" in str(exc_info.value)
 
-    setup_relaxed = _make_pipeline_with_mocks(tmp_path / "relaxed", target_duration_s=100.0, audio_duration_s=50.0)
+    setup_relaxed = _make_pipeline_with_mocks(
+        tmp_path / "relaxed", target_duration_s=100.0, audio_duration_s=50.0
+    )
     with session_scope(setup_relaxed["engine"]) as session:
         job = session.get(Job, setup_relaxed["job_id"])
         pipe_relaxed = OfflinePipeline(
             session=session,
             registry=MagicMock(),
             objects=setup_relaxed["store"],
-            paths=PipelinePaths(work_dir=setup_relaxed["work"], outputs_dir=setup_relaxed["work"] / "export"),
+            paths=PipelinePaths(
+                work_dir=setup_relaxed["work"], outputs_dir=setup_relaxed["work"] / "export"
+            ),
         )
         pipe_relaxed._run = setup_relaxed["mock_run"]
         pipe_relaxed.resolved_bindings = {}
-        pipe_relaxed.current_stack_profile = MagicMock(not_used=("avatar", "video_generation", "image_generation", "music", "sfx", "captions"))
+        pipe_relaxed.current_stack_profile = MagicMock(
+            not_used=("avatar", "video_generation", "image_generation", "music", "sfx", "captions")
+        )
         rep_relaxed = PipelineReport(job_id=job.id)
 
         # In test mode, this should not raise but record warning
@@ -425,10 +474,10 @@ def test_approvals_show_and_status_display_test_mode(tmp_path: Path) -> None:
     db_path = work / "test_cli.db"
     db_url = f"sqlite:///{db_path.resolve()}"
 
-    from vp.db.session import make_engine, session_scope
-    from vp.db.models import Base, Job
-    from vp.ids import new_id
     from vp.approvals import create_approval
+    from vp.db.models import Base, Job
+    from vp.db.session import make_engine, session_scope
+    from vp.ids import new_id
 
     engine = make_engine(db_url)
     Base.metadata.create_all(engine)
@@ -451,10 +500,27 @@ def test_approvals_show_and_status_display_test_mode(tmp_path: Path) -> None:
         store = FilesystemObjectStore(work / "objects")
         art_store = ArtifactStore(session, store)
 
-        s_bytes = json.dumps({"segments": [{"segment_id": "seg_1", "text": "اردو ٹیکسٹ", "target_duration_s": 10.0}]}).encode("utf-8")
-        s_art = art_store.put(tenant_id="tenant_default", job_id=job_id, data=s_bytes, media_type="application/json")
-        sh_bytes = json.dumps({"scenes": [{"scene_id": "s1", "visual_source": "stock", "visual_query": "oil", "script_segment_ids": ["seg_1"]}]}).encode("utf-8")
-        sh_art = art_store.put(tenant_id="tenant_default", job_id=job_id, data=sh_bytes, media_type="application/json")
+        s_bytes = json.dumps(
+            {"segments": [{"segment_id": "seg_1", "text": "اردو ٹیکسٹ", "target_duration_s": 10.0}]}
+        ).encode("utf-8")
+        s_art = art_store.put(
+            tenant_id="tenant_default", job_id=job_id, data=s_bytes, media_type="application/json"
+        )
+        sh_bytes = json.dumps(
+            {
+                "scenes": [
+                    {
+                        "scene_id": "s1",
+                        "visual_source": "stock",
+                        "visual_query": "oil",
+                        "script_segment_ids": ["seg_1"],
+                    }
+                ]
+            }
+        ).encode("utf-8")
+        sh_art = art_store.put(
+            tenant_id="tenant_default", job_id=job_id, data=sh_bytes, media_type="application/json"
+        )
 
         approval1_bundle = {
             "kind": "approval1",
@@ -466,8 +532,16 @@ def test_approvals_show_and_status_display_test_mode(tmp_path: Path) -> None:
                 "Script length check (B1): estimated duration 5.0s (60 characters) misses target 100.0s",
                 "Evidence review check: 1 unsupported or conflicting claim(s) remain (§A4): claim_1",
             ],
-            "script_ref": {"artifact_id": s_art.artifact_id, "object_key": s_art.object_key, "sha256": s_art.sha256},
-            "shots_ref": {"artifact_id": sh_art.artifact_id, "object_key": sh_art.object_key, "sha256": sh_art.sha256},
+            "script_ref": {
+                "artifact_id": s_art.artifact_id,
+                "object_key": s_art.object_key,
+                "sha256": s_art.sha256,
+            },
+            "shots_ref": {
+                "artifact_id": sh_art.artifact_id,
+                "object_key": sh_art.object_key,
+                "sha256": sh_art.sha256,
+            },
             "urdu_char_count": 60,
             "estimated_spoken_duration_s": 5.0,
             "declared_duration_s": 10.0,
@@ -475,7 +549,13 @@ def test_approvals_show_and_status_display_test_mode(tmp_path: Path) -> None:
             "claim_map": [],
         }
 
-        create_approval(session, tenant_id="tenant_default", job_id=job_id, kind="approval1", bundle=approval1_bundle)
+        create_approval(
+            session,
+            tenant_id="tenant_default",
+            job_id=job_id,
+            kind="approval1",
+            bundle=approval1_bundle,
+        )
 
         ckpt_data = {
             "tenant_id": "tenant_default",
@@ -487,11 +567,15 @@ def test_approvals_show_and_status_display_test_mode(tmp_path: Path) -> None:
             "shots_ref": {"artifact_id": sh_art.artifact_id, "object_key": sh_art.object_key},
             "approval1_bundle": approval1_bundle,
         }
-        store.put(f"checkpoints/{job_id}.json", json.dumps(ckpt_data).encode("utf-8"), "application/json")
+        store.put(
+            f"checkpoints/{job_id}.json", json.dumps(ckpt_data).encode("utf-8"), "application/json"
+        )
 
     runner = CliRunner()
     # Test approvals show
-    res_show = runner.invoke(app, ["approvals", "show", job_id, "approval1", "--db-url", db_url, "--work-dir", str(work)])
+    res_show = runner.invoke(
+        app, ["approvals", "show", job_id, "approval1", "--db-url", db_url, "--work-dir", str(work)]
+    )
     assert res_show.exit_code == 0, res_show.stdout
     assert "TEST MODE: checks relaxed" in res_show.stdout
     assert "Script length check (B1)" in res_show.stdout
@@ -509,31 +593,52 @@ def test_evidence_review_unsupported_claims_strict_vs_relaxed(tmp_path: Path) ->
     from vp.adapters.manifest import AdapterManifest, LicenceInfo
     from vp.contracts.base import CONTRACT_SCHEMA_VERSION, Capability
     from vp.contracts.capabilities import ClaimMapEntry, ClaimStatus, EvidenceReviewRequest
-    from vp.profiles.stack_profile import CapabilityBinding, load_stack_profile
     from vp.db.base import Base
+    from vp.profiles.stack_profile import load_stack_profile
 
     class PersistentBadScript:
         adapter_id = "mock_bad_script"
         version = "1.0.0"
+
         def __init__(self, ctx=None):
             self.ctx = ctx
+
         def execute(self, req):
-            content = {"segments": [{"segment_id": "seg_1", "text": "غیر تصدیق شدہ دعویٰ", "target_duration_s": 10.0}]}
+            content = {
+                "segments": [
+                    {"segment_id": "seg_1", "text": "غیر تصدیق شدہ دعویٰ", "target_duration_s": 10.0}
+                ]
+            }
             art = self.ctx.write_artifact(
                 json.dumps(content).encode("utf-8"),
                 media_type="application/json",
                 adapter_id=self.adapter_id,
                 adapter_version=self.version,
             )
-            return {"contract_version": "1", "request_id": "r_s", "artifacts": [art], "adapter_id": self.adapter_id, "adapter_version": self.version}
+            return {
+                "contract_version": "1",
+                "request_id": "r_s",
+                "artifacts": [art],
+                "adapter_id": self.adapter_id,
+                "adapter_version": self.version,
+            }
 
     class PersistentBadEvidence:
         adapter_id = "mock_bad_evidence"
         version = "1.0.0"
+
         def __init__(self, ctx=None):
             self.ctx = ctx
+
         def execute(self, req: EvidenceReviewRequest):
-            claims = [ClaimMapEntry(claim_id="c1", status=ClaimStatus.UNSUPPORTED, statement="غیر تصدیق شدہ دعویٰ", note="No evidence")]
+            claims = [
+                ClaimMapEntry(
+                    claim_id="c1",
+                    status=ClaimStatus.UNSUPPORTED,
+                    statement="غیر تصدیق شدہ دعویٰ",
+                    note="No evidence",
+                )
+            ]
             payload = {"claim_map": [c.model_dump(mode="json") for c in claims]}
             art = self.ctx.write_artifact(
                 json.dumps(payload).encode("utf-8"),
@@ -541,7 +646,15 @@ def test_evidence_review_unsupported_claims_strict_vs_relaxed(tmp_path: Path) ->
                 adapter_id=self.adapter_id,
                 adapter_version=self.version,
             )
-            return {"contract_version": "1", "request_id": "r_e", "artifacts": [art], "adapter_id": self.adapter_id, "adapter_version": self.version, "claim_map": claims, "unresolved_risks": ()}
+            return {
+                "contract_version": "1",
+                "request_id": "r_e",
+                "artifacts": [art],
+                "adapter_id": self.adapter_id,
+                "adapter_version": self.version,
+                "claim_map": claims,
+                "unresolved_risks": (),
+            }
 
     def make_manifest(aid: str, cap: Capability) -> AdapterManifest:
         return AdapterManifest(
@@ -566,7 +679,9 @@ def test_evidence_review_unsupported_claims_strict_vs_relaxed(tmp_path: Path) ->
     for _aid, cls in BUILTIN_ADAPTERS.items():
         reg_s.register(cls.manifest(), cls)
     reg_s.register(make_manifest("mock_bad_script", Capability.SCRIPT_WRITING), PersistentBadScript)
-    reg_s.register(make_manifest("mock_bad_evidence", Capability.EVIDENCE_REVIEW), PersistentBadEvidence)
+    reg_s.register(
+        make_manifest("mock_bad_evidence", Capability.EVIDENCE_REVIEW), PersistentBadEvidence
+    )
 
     root_cfg = Path(__file__).resolve().parents[1] / "config"
     prof = load_stack_profile(root_cfg / "profiles" / "offline_fake.yaml")
@@ -575,16 +690,20 @@ def test_evidence_review_unsupported_claims_strict_vs_relaxed(tmp_path: Path) ->
     bindings["evidence_review"] = CapabilityBinding(adapter="mock_bad_evidence", version="*")
     prof_doc = prof.model_copy(update={"bindings": bindings})
 
-    with pytest.raises(PipelineFailure) as exc_info:
-        with session_scope(engine_s) as session:
-            pipe = OfflinePipeline(session, reg_s, store_s, PipelinePaths(work_dir=work_strict, outputs_dir=work_strict / "outputs"))
-            pipe.run(
-                brief={"topic": "Claim Test", "language": "ur", "strict_checks": True},
-                owner_inserts=[],
-                style=StyleProfile(name="test"),
-                auto_approve=False,
-                stack_profile=prof_doc,
-            )
+    with pytest.raises(PipelineFailure) as exc_info, session_scope(engine_s) as session:
+        pipe = OfflinePipeline(
+            session,
+            reg_s,
+            store_s,
+            PipelinePaths(work_dir=work_strict, outputs_dir=work_strict / "outputs"),
+        )
+        pipe.run(
+            brief={"topic": "Claim Test", "language": "ur", "strict_checks": True},
+            owner_inserts=[],
+            style=StyleProfile(name="test"),
+            auto_approve=False,
+            stack_profile=prof_doc,
+        )
     assert exc_info.value.failure_type == FailureType.POLICY_BLOCKED
     assert "Evidence review failed closed" in str(exc_info.value)
 
@@ -601,10 +720,17 @@ def test_evidence_review_unsupported_claims_strict_vs_relaxed(tmp_path: Path) ->
     for _aid, cls in BUILTIN_ADAPTERS.items():
         reg_r.register(cls.manifest(), cls)
     reg_r.register(make_manifest("mock_bad_script", Capability.SCRIPT_WRITING), PersistentBadScript)
-    reg_r.register(make_manifest("mock_bad_evidence", Capability.EVIDENCE_REVIEW), PersistentBadEvidence)
+    reg_r.register(
+        make_manifest("mock_bad_evidence", Capability.EVIDENCE_REVIEW), PersistentBadEvidence
+    )
 
     with session_scope(engine_r) as session:
-        pipe = OfflinePipeline(session, reg_r, store_r, PipelinePaths(work_dir=work_rel, outputs_dir=work_rel / "outputs"))
+        pipe = OfflinePipeline(
+            session,
+            reg_r,
+            store_r,
+            PipelinePaths(work_dir=work_rel, outputs_dir=work_rel / "outputs"),
+        )
         report = pipe.run(
             brief={"topic": "Claim Test", "language": "ur", "strict_checks": False},
             owner_inserts=[],
@@ -620,5 +746,3 @@ def test_evidence_review_unsupported_claims_strict_vs_relaxed(tmp_path: Path) ->
     assert bundle.get("test_mode") is True
     warnings = bundle.get("warnings", [])
     assert any("Evidence review check" in w for w in warnings)
-
-

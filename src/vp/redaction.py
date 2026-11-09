@@ -16,7 +16,9 @@ _REDACT_URL_QUERY = re.compile(r"(?i)([?&](?:key|api[_-]?key|token|secret)=)[^&\
 _REDACT_PREFIX = re.compile(r"(sk-ant-|sk-|ghp_|xox[bpars]-|AKIA)[A-Za-z0-9_-]{8,}")
 _REDACT_PATTERNS = [_REDACT_KV, _REDACT_URL_QUERY, _REDACT_PREFIX]
 
-_SENSITIVE_DICT_KEY = re.compile(r"(?i)^(key|api[_-]?key|token|secret|password|authorization|xi-api-key)$")
+_SENSITIVE_DICT_KEY = re.compile(
+    r"(?i)^(key|api[_-]?key|token|secret|password|authorization|xi-api-key)$"
+)
 
 
 def _redact(value: Any) -> Any:

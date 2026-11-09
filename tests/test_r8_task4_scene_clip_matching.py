@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from unittest.mock import MagicMock
 
 from vp.adapters.builtins.edit_adapters import EditPlanCompiler
 from vp.contracts.base import ArtifactRef
@@ -115,9 +114,17 @@ def test_timeline_compiler_matches_clips_to_scene_queries(tmp_path: Path) -> Non
         def read_bytes(self, aid: str) -> bytes:
             return edit_plan_bytes
 
-        def write_artifact(self, data, media_type=None, parent_ids=(), adapter_id=None, adapter_version=None, exact_params=None):
+        def write_artifact(
+            self,
+            data,
+            media_type=None,
+            parent_ids=(),
+            adapter_id=None,
+            adapter_version=None,
+            exact_params=None,
+        ):
             art = {
-                "artifact_id": f"art_tl_{len(self.written_artifacts)+1}",
+                "artifact_id": f"art_tl_{len(self.written_artifacts) + 1}",
                 "tenant_id": "t1",
                 "object_key": "t1/tl.json",
                 "sha256": "fake_sha",
@@ -183,19 +190,27 @@ def test_timeline_compiler_matches_clips_to_scene_queries(tmp_path: Path) -> Non
     # Scene 3 must receive clip_tanker (NOT clip_refinery)
     assert clips[2].artifact.artifact_id == "art_clip_tanker"
     # Scene 4 falls back to other clips since "solar farm" has no stock clips
-    assert clips[3].artifact.artifact_id in ("art_clip_tanker", "art_clip_pump", "art_clip_refinery")
+    assert clips[3].artifact.artifact_id in (
+        "art_clip_tanker",
+        "art_clip_pump",
+        "art_clip_refinery",
+    )
 
     # Extra report must include count of scenes receiving a clip from their own query
-    assert (result.get("scenes_matching_own_query_count") or result.get("extra", {}).get("scenes_matching_own_query_count")) == 3
+    assert (
+        result.get("scenes_matching_own_query_count")
+        or result.get("extra", {}).get("scenes_matching_own_query_count")
+    ) == 3
 
 
 def test_approvals_show_approval2_reports_scene_matching(tmp_path: Path) -> None:
     from typer.testing import CliRunner
-    from vp.cli import app
-    from vp.db.session import make_engine, session_scope
-    from vp.db.models import Base, Job
-    from vp.ids import new_id
+
     from vp.approvals import create_approval
+    from vp.cli import app
+    from vp.db.models import Base, Job
+    from vp.db.session import make_engine, session_scope
+    from vp.ids import new_id
     from vp.storage import FilesystemObjectStore
 
     runner = CliRunner()

@@ -12,15 +12,15 @@ Requirements:
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
+
 import pytest
 from typer.testing import CliRunner
 
+from vp.adapters.manifest import AdapterManifest
 from vp.adapters.registry import AdapterRegistry
 from vp.cli import app
 from vp.contracts.base import Capability
-from vp.adapters.manifest import AdapterManifest
 from vp.profiles.stack_profile import (
     CapabilityBinding,
     StackProfileDocument,
@@ -63,6 +63,7 @@ def test_bench_only_check_enforced_in_pipeline_for_all_runs():
         @classmethod
         def manifest(cls):
             from vp.adapters.builtins.text_adapters import LIC_MIT
+
             return AdapterManifest(
                 adapter_id=cls.adapter_id,
                 version=cls.version,
@@ -85,13 +86,12 @@ def test_bench_only_check_enforced_in_pipeline_for_all_runs():
     )
 
     # Calling validate_profile with production=True must reject bench_only adapter
-    with pytest.raises(ValueError, match="bench-only|production"):
+    with pytest.raises(ValueError, match=r"bench-only|production"):
         validate_profile(doc, reg, production=True)
 
 
 def test_pipeline_run_enforces_bench_only_check_for_all_runs(tmp_path: Path):
     """OfflinePipeline.run must enforce production=True in validate_profile for every run."""
-    from unittest.mock import MagicMock
     from vp.pipeline import OfflinePipeline, PipelinePaths
     from vp.profiles.style_profile import StyleProfile
 
@@ -105,6 +105,7 @@ def test_pipeline_run_enforces_bench_only_check_for_all_runs(tmp_path: Path):
         @classmethod
         def manifest(cls):
             from vp.adapters.builtins.text_adapters import LIC_MIT
+
             return AdapterManifest(
                 adapter_id=cls.adapter_id,
                 version=cls.version,
@@ -128,27 +129,34 @@ def test_pipeline_run_enforces_bench_only_check_for_all_runs(tmp_path: Path):
     class _Session:
         def __init__(self):
             self._objs = {}
+
         def add(self, o):
             key = getattr(o, "artifact_id", None) or getattr(o, "id", None)
             if key is not None:
                 self._objs[(type(o), str(key))] = o
-        def flush(self): pass
-        def commit(self): pass
-        def get(self, model, pk): return self._objs.get((model, pk))
+
+        def flush(self):
+            pass
+
+        def commit(self):
+            pass
+
+        def get(self, model, pk):
+            return self._objs.get((model, pk))
 
     from vp.storage import FilesystemObjectStore
+
     obj_store = FilesystemObjectStore(tmp_path / "objects")
     paths = PipelinePaths(work_dir=tmp_path / "work", outputs_dir=tmp_path / "out")
     pipeline = OfflinePipeline(session=_Session(), registry=reg, objects=obj_store, paths=paths)
 
-    with pytest.raises(ValueError, match="bench-only|production"):
+    with pytest.raises(ValueError, match=r"bench-only|production"):
         pipeline.run(
             brief={"topic": "Test", "format": "long_form"},
             owner_inserts=[],
             style=StyleProfile(name="fast_explainer"),
             stack_profile=doc,
         )
-
 
 
 def test_srt_captions_is_non_synthetic_and_bound_in_production_profile():
@@ -161,6 +169,8 @@ def test_srt_captions_is_non_synthetic_and_bound_in_production_profile():
     assert manifest.adapter_id == "srt_captions"
     assert manifest.synthetic_output is False
 
-    prod_profile = load_stack_profile(ROOT / "config" / "profiles" / "ollama_cloud_elevenlabs_pixabay.yaml")
+    prod_profile = load_stack_profile(
+        ROOT / "config" / "profiles" / "ollama_cloud_elevenlabs_pixabay.yaml"
+    )
     assert "captions" not in prod_profile.not_used
     assert prod_profile.bindings["captions"].adapter == "srt_captions"

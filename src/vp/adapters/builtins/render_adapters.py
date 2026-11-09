@@ -126,6 +126,7 @@ class FFmpegRenderer:
             },
         )
 
+
 def _extract_intentional_static_intervals(
     request: Any, ctx: AdapterRunContext
 ) -> list[tuple[float, float]]:
@@ -264,7 +265,9 @@ class FFMpegTechnicalQC:
             if "has_audio" in expect:
                 check("has_audio", probe.has_audio == (expect["has_audio"] == "true"))
             if "stream_duration_match" in request.checks or "stream_duration_match" in expect:
-                tol = float(expect.get("stream_duration_tolerance", expect.get("duration_tolerance", 0.5)))
+                tol = float(
+                    expect.get("stream_duration_tolerance", expect.get("duration_tolerance", 0.5))
+                )
                 if probe.video_duration_s is not None and probe.audio_duration_s is not None:
                     diff = abs(probe.video_duration_s - probe.audio_duration_s)
                     check(
@@ -439,20 +442,41 @@ class EditQCChecker:
 
         # Every pinned insert present exactly once, at its anchor span, with declared treatment (§5.8, §5.12).
         from vp.visual_story import visual_story_rows
+
         rows, unique = visual_story_rows(timeline.model_dump(mode="json"))
         if rows:
             override = all(r.get("reuse_override") for r in rows)
-            check("unique_pixabay_ids", unique or override, "Owner reuse override active" if override else "Each Pixabay source must appear at most once")
-            check("visual_shot_sizes", all(not r.get("shot_size") or r.get("actual_shot_size") == r.get("shot_size") for r in rows))
+            check(
+                "unique_pixabay_ids",
+                unique or override,
+                "Owner reuse override active"
+                if override
+                else "Each Pixabay source must appear at most once",
+            )
+            check(
+                "visual_shot_sizes",
+                all(
+                    not r.get("shot_size") or r.get("actual_shot_size") == r.get("shot_size")
+                    for r in rows
+                ),
+            )
             beats: dict[str, list[str]] = {}
             for row in rows:
                 if row.get("beat_id"):
                     beats.setdefault(row["beat_id"], []).append(row.get("actual_shot_size"))
             if beats:
-                check("visual_beat_order", all(sizes == ["wide", "medium", "close"] for sizes in beats.values()))
-                check("no_visual_jump_cuts", all(
-                    (a.get("main_subject"), a.get("actual_shot_size")) != (b.get("main_subject"), b.get("actual_shot_size"))
-                    for a, b in zip(rows, rows[1:])))
+                check(
+                    "visual_beat_order",
+                    all(sizes == ["wide", "medium", "close"] for sizes in beats.values()),
+                )
+                check(
+                    "no_visual_jump_cuts",
+                    all(
+                        (a.get("main_subject"), a.get("actual_shot_size"))
+                        != (b.get("main_subject"), b.get("actual_shot_size"))
+                        for a, b in pairwise(rows)
+                    ),
+                )
         realized = {c.insert_id: c for c in timeline.video_clips if c.insert_id}
         for p in timeline.pinned_inserts:
             clip = realized.get(p.insert_id)
@@ -495,7 +519,14 @@ class EditQCChecker:
             elif anchor_kind == "script_segment":
                 seg_id = getattr(anchor, "segment_id", "").lower()
                 if any(k in seg_id for k in ("intro", "hook")):
-                    intro_end = (base_visual_clips[0].timeline_start_s + base_visual_clips[0].timeline_duration_s) if base_visual_clips else 3.85
+                    intro_end = (
+                        (
+                            base_visual_clips[0].timeline_start_s
+                            + base_visual_clips[0].timeline_duration_s
+                        )
+                        if base_visual_clips
+                        else 3.85
+                    )
                     anchor_ok = clip.timeline_start_s <= intro_end + 0.1
                     check(
                         f"insert_anchor:{p.insert_id}",
@@ -515,7 +546,11 @@ class EditQCChecker:
                     check(f"insert_anchor:{p.insert_id}", anchor_ok)
             elif anchor_kind == "semantic":
                 confirmed = bool(getattr(anchor, "confirmed_by_human", False))
-                check(f"insert_anchor:{p.insert_id}", confirmed, "semantic anchor unconfirmed by human")
+                check(
+                    f"insert_anchor:{p.insert_id}",
+                    confirmed,
+                    "semantic anchor unconfirmed by human",
+                )
             else:
                 check(f"insert_anchor:{p.insert_id}", True)
 
@@ -529,7 +564,11 @@ class EditQCChecker:
                     f"placement '{treatment.placement}' is not supported or rendered",
                 )
             else:
-                expected_fit = "blur_fill" if treatment.fit == "blur_fill" else ("reframe" if treatment.fit == "reframe" else "cover")
+                expected_fit = (
+                    "blur_fill"
+                    if treatment.fit == "blur_fill"
+                    else ("reframe" if treatment.fit == "reframe" else "cover")
+                )
                 actual_fit = clip.crop_fit.mode
                 if actual_fit != expected_fit:
                     check(
@@ -595,7 +634,9 @@ class EditQCChecker:
             passed = margin_ok and duration_ok
             msg = ""
             if not margin_ok:
-                msg = f"caption safe area margin {margin:.1%} is below minimum {min_safe_margin:.1%}"
+                msg = (
+                    f"caption safe area margin {margin:.1%} is below minimum {min_safe_margin:.1%}"
+                )
             elif not duration_ok:
                 msg = f"caption {cap.clip_id} exceeds timeline end ({cap.timeline_end_s:.2f}s > {timeline.duration_s:.2f}s)"
             check(f"caption_safe:{cap.clip_id}", passed, msg)
@@ -695,12 +736,15 @@ class PolicyChecker:
         # Check owner media egress policy (§4.1, §5.4, §5.16)
         if params.get("owner_media_leaves_machine", False):
             from vp.providers.http import allow_owner_media_egress
+
             egress_ok = allow_owner_media_egress()
             checks.append(
                 {
                     "check": "owner_media_egress_authorized",
                     "passed": egress_ok,
-                    "message": "" if egress_ok else "BLOCKED: owner media egress not authorized by tenant policy",
+                    "message": ""
+                    if egress_ok
+                    else "BLOCKED: owner media egress not authorized by tenant policy",
                 }
             )
 

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 import httpx
 import pytest
@@ -20,7 +19,9 @@ from vp.contracts.capabilities import ResearchRequest
 from vp.providers.ollama import OllamaCloudResearch
 
 
-def test_research_keeps_sources_when_fetch_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_research_keeps_sources_when_fetch_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """When an article fetch returns error or empty, the source record is retained with status='unverified'."""
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
@@ -56,13 +57,15 @@ def test_research_keeps_sources_when_fetch_fails(tmp_path: Path, monkeypatch: py
     appr_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
     (appr_dir / "run_res_keep.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 1000,
-            "currency": "USD",
-            "purpose": "Test keep unverified sources",
-            "approved_by": "owner",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 1000,
+                "currency": "USD",
+                "purpose": "Test keep unverified sources",
+                "approved_by": "owner",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -77,8 +80,16 @@ def test_research_keeps_sources_when_fetch_fails(tmp_path: Path, monkeypatch: py
         def read_bytes(self, aid: str) -> bytes:
             return artifacts[aid]
 
-        def write_artifact(self, data: bytes, media_type=None, parent_ids=(), adapter_id=None, adapter_version=None, exact_params=None):
-            aid = f"art_{len(artifacts)+1}"
+        def write_artifact(
+            self,
+            data: bytes,
+            media_type=None,
+            parent_ids=(),
+            adapter_id=None,
+            adapter_version=None,
+            exact_params=None,
+        ):
+            aid = f"art_{len(artifacts) + 1}"
             artifacts[aid] = data
             return ArtifactRef(
                 artifact_id=aid,

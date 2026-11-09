@@ -94,7 +94,17 @@ class ResolvedTargets(BaseModel):
     # Spoken duration estimation & language rules
     urdu_chars_per_second: float = Field(default=12.0, gt=0)
     spoken_duration_tolerance_pct: float = Field(default=0.15, ge=0.0, le=1.0)
-    latin_script_allowlist: tuple[str, ...] = ("OPEC", "WTI", "IMF", "UN", "NATO", "AI", "US", "USD", "GDP")
+    latin_script_allowlist: tuple[str, ...] = (
+        "OPEC",
+        "WTI",
+        "IMF",
+        "UN",
+        "NATO",
+        "AI",
+        "US",
+        "USD",
+        "GDP",
+    )
 
     @field_validator("supported_languages", mode="after")
     @classmethod

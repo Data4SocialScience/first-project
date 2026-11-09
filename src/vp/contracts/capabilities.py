@@ -593,7 +593,6 @@ class PublishResult(BaseResult):
     uploaded_videos: dict[str, str] = Field(default_factory=dict)
 
 
-
 class DeliveryVerificationRequest(BaseRequest):
     capability: Capability = Capability.DELIVERY_VERIFICATION
     remote_video_id: str

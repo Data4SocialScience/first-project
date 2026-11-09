@@ -45,14 +45,18 @@ def test_urdu_phrases_keep_rtl_order_and_real_word_starts(monkeypatch) -> None:
     profile = load_style_profile(Path("config/style_profiles/task15_news.yaml"))
     assert profile.captions.font_size_px >= 150
     assert profile.shorts_captions.font_size_px >= 200
-    import pytest
     from types import SimpleNamespace
+
+    import pytest
+
     from vp.adapters.builtins import render_adapters
+
     def inspect_font_dir(*args, **kwargs):
-        assert (kwargs['font_dir'] / 'NotoNastaliqUrdu-VF.ttf').exists()
-        raise RuntimeError('bundled font directory checked')
-    monkeypatch.setattr(render_adapters, 'build_render_plan', inspect_font_dir)
+        assert (kwargs["font_dir"] / "NotoNastaliqUrdu-VF.ttf").exists()
+        raise RuntimeError("bundled font directory checked")
+
+    monkeypatch.setattr(render_adapters, "build_render_plan", inspect_font_dir)
     ctx = SimpleNamespace(extra={}, read_bytes=lambda aid: timeline.model_dump_json().encode())
-    request = SimpleNamespace(timeline_ref=SimpleNamespace(artifact_id='art_tl'), preset='master')
-    with pytest.raises(RuntimeError, match='bundled font directory checked'):
+    request = SimpleNamespace(timeline_ref=SimpleNamespace(artifact_id="art_tl"), preset="master")
+    with pytest.raises(RuntimeError, match="bundled font directory checked"):
         render_adapters.FFmpegRenderer(ctx).execute(request)

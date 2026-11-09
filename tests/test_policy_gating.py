@@ -1,11 +1,12 @@
-from pathlib import Path
 import tempfile
+from pathlib import Path
+
 import pytest
 
 from vp.adapters.builtins import BUILTIN_ADAPTERS
 from vp.adapters.registry import AdapterRegistry
-from vp.db.session import make_engine, session_scope
 from vp.db.models import Approval, Job
+from vp.db.session import make_engine, session_scope
 from vp.failures import FailureType, PipelineFailure
 from vp.fixtures import ensure_fixtures
 from vp.owner_media import (
@@ -152,13 +153,19 @@ def test_nf02_policy_qc_failure_strictly_gates_renders_and_delivery():
             if out_dir.exists():
                 master_files = list(out_dir.glob("*_master.mp4"))
                 vertical_files = list(out_dir.glob("*_vertical.mp4"))
-                assert master_files == [], f"Master video was rendered to disk despite rights failure: {master_files}"
-                assert vertical_files == [], f"Vertical video was rendered to disk despite rights failure: {vertical_files}"
+                assert master_files == [], (
+                    f"Master video was rendered to disk despite rights failure: {master_files}"
+                )
+                assert vertical_files == [], (
+                    f"Vertical video was rendered to disk despite rights failure: {vertical_files}"
+                )
 
             # Delivery outputs must not exist
             if out_dir.exists():
                 all_delivered = list(out_dir.glob("*"))
-                assert all_delivered == [], f"Files were delivered to outputs/ despite rights failure: {all_delivered}"
+                assert all_delivered == [], (
+                    f"Files were delivered to outputs/ despite rights failure: {all_delivered}"
+                )
 
         engine.dispose()
 
@@ -286,4 +293,3 @@ def test_cleared_assets_with_synthetic_disclosure_pass_policy_qc_and_produce_out
             assert len(master_files) == 1
 
         engine.dispose()
-

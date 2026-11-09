@@ -7,7 +7,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from vp.adapters.builtins.edit_adapters import EditPlanCompiler, EditPlanner, FakeEditPlanner, FakeReframing
+from vp.adapters.builtins.edit_adapters import (
+    EditPlanCompiler,
+    EditPlanner,
+    FakeEditPlanner,
+    FakeReframing,
+)
 from vp.adapters.builtins.media_adapters import (
     FakeAnimatic,
     FakeAssetMatching,
@@ -42,7 +47,6 @@ from vp.adapters.builtins.text_adapters import (
     FakeScriptReview,
     FakeShotPlanner,
 )
-
 from vp.adapters.supplied_narration import SuppliedScript, SuppliedVoice
 
 BUILTIN_ADAPTERS: dict[str, type[Any]] = {
@@ -83,4 +87,3 @@ BUILTIN_ADAPTERS: dict[str, type[Any]] = {
 }
 
 __all__ = ["BUILTIN_ADAPTERS", "BriefNormalizer", "EditPlanner", "SrtCaptions"]
-

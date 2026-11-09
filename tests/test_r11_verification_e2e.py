@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 import httpx
 import pytest
@@ -25,7 +24,9 @@ from typer.testing import CliRunner
 from vp.cli import app
 
 
-def test_r11_e2e_repaired_script_and_resumed_failed_stage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_r11_e2e_repaired_script_and_resumed_failed_stage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
@@ -51,6 +52,7 @@ def test_r11_e2e_repaired_script_and_resumed_failed_stage(tmp_path: Path, monkey
     }
     brief_file = tmp_path / "brief.yaml"
     import yaml
+
     brief_file.write_text(yaml.safe_dump(brief_data), encoding="utf-8")
 
     runner = CliRunner()
@@ -58,6 +60,7 @@ def test_r11_e2e_repaired_script_and_resumed_failed_stage(tmp_path: Path, monkey
     assert res_run.exit_code == 0, res_run.stdout + (res_run.stderr or "")
 
     import re
+
     match = re.search(r"Job ID:\s+(job_[a-f0-9]+)", res_run.stdout)
     assert match is not None, f"Could not find Job ID in output: {res_run.stdout}"
     job_id = match.group(1)
@@ -65,13 +68,18 @@ def test_r11_e2e_repaired_script_and_resumed_failed_stage(tmp_path: Path, monkey
     approvals_dir = tmp_path / "run_approvals"
     approvals_dir.mkdir(parents=True, exist_ok=True)
     appr_file = approvals_dir / f"{job_id}.json"
-    appr_file.write_text(json.dumps({
-        "provider": "ollama_cloud_elevenlabs_pixabay",
-        "max_budget_minor": 1000,
-        "currency": "USD",
-        "approved_by": "owner",
-        "purpose": "E2E verification run",
-    }), encoding="utf-8")
+    appr_file.write_text(
+        json.dumps(
+            {
+                "provider": "ollama_cloud_elevenlabs_pixabay",
+                "max_budget_minor": 1000,
+                "currency": "USD",
+                "approved_by": "owner",
+                "purpose": "E2E verification run",
+            }
+        ),
+        encoding="utf-8",
+    )
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
 
     # State tracking for mock
@@ -84,14 +92,28 @@ def test_r11_e2e_repaired_script_and_resumed_failed_stage(tmp_path: Path, monkey
         body = json.loads(request.content.decode("utf-8")) if request.content else {}
 
         if "/api/web_search" in url_str:
-            return httpx.Response(200, json={"results": [{"url": "https://example.com/solar_pk", "title": "Solar Pakistan"}]}, request=request)
+            return httpx.Response(
+                200,
+                json={
+                    "results": [{"url": "https://example.com/solar_pk", "title": "Solar Pakistan"}]
+                },
+                request=request,
+            )
         elif "/api/web_fetch" in url_str:
-            return httpx.Response(200, json={"content": "Pakistan is expanding its solar power capacity rapidly."}, request=request)
+            return httpx.Response(
+                200,
+                json={"content": "Pakistan is expanding its solar power capacity rapidly."},
+                request=request,
+            )
         elif "/api/chat" in url_str:
             messages = body.get("messages", [])
             all_text = " ".join(m.get("content", "") for m in messages).lower()
 
-            if "verified sources:" in all_text or "factual claims:" in all_text or "evidence" in all_text:
+            if (
+                "verified sources:" in all_text
+                or "factual claims:" in all_text
+                or "evidence" in all_text
+            ):
                 found_srcs = re.findall(r"\[(src_[a-f0-9]+)\]", all_text)
                 src_id = found_srcs[0] if found_srcs else "src_1"
                 found_claims = sorted(list(set(re.findall(r"\[(c\d+)\]", all_text))))
@@ -109,11 +131,17 @@ def test_r11_e2e_repaired_script_and_resumed_failed_stage(tmp_path: Path, monkey
                     }
                     for cid in found_claims
                 ]
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(claims)}}, request=request)
+                return httpx.Response(
+                    200,
+                    json={"message": {"role": "assistant", "content": json.dumps(claims)}},
+                    request=request,
+                )
 
             elif "shot" in all_text or "visual_source" in all_text:
                 if shots_should_fail:
-                    return httpx.Response(429, json={"error": "simulated rate limit on shots"}, request=request)
+                    return httpx.Response(
+                        429, json={"error": "simulated rate limit on shots"}, request=request
+                    )
                 shots_payload = {
                     "scenes": [
                         {
@@ -132,27 +160,61 @@ def test_r11_e2e_repaired_script_and_resumed_failed_stage(tmp_path: Path, monkey
                         },
                     ]
                 }
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(shots_payload)}}, request=request)
+                return httpx.Response(
+                    200,
+                    json={"message": {"role": "assistant", "content": json.dumps(shots_payload)}},
+                    request=request,
+                )
 
             elif "editorial" in all_text or "verdict" in all_text or "review script" in all_text:
                 review_payload = {
                     "verdict": "approve",
                     "reasons": ["Script is accurate, balanced, and verified by claims"],
                 }
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(review_payload)}}, request=request)
+                return httpx.Response(
+                    200,
+                    json={"message": {"role": "assistant", "content": json.dumps(review_payload)}},
+                    request=request,
+                )
 
-            elif "scriptwriter" in all_text or "script writing" in all_text or "target_duration_s" in all_text or "segments" in all_text:
+            elif (
+                "scriptwriter" in all_text
+                or "script writing" in all_text
+                or "target_duration_s" in all_text
+                or "segments" in all_text
+            ):
                 # Script writing: First call misses (short duration), second call repairs (~150s)
                 script_call_count += 1
                 if script_call_count == 1:
                     # Short first reply (misses 150s target by >15%)
                     payload = {
                         "segments": [
-                            {"segment_id": "seg_1", "text": "پاکستان میں شمسی توانائی تیزی سے مقبول ہو رہی ہے۔", "target_duration_s": 65.0, "source_ids": ["src_1"], "is_opinion": False},
-                            {"segment_id": "seg_2", "text": "یہ سستی اور ماحول دوست بجلی فراہم کرتی ہے۔", "target_duration_s": 65.0, "source_ids": ["src_1"], "is_opinion": False},
+                            {
+                                "segment_id": "seg_1",
+                                "text": "پاکستان میں شمسی توانائی تیزی سے مقبول ہو رہی ہے۔",
+                                "target_duration_s": 65.0,
+                                "source_ids": ["src_1"],
+                                "is_opinion": False,
+                            },
+                            {
+                                "segment_id": "seg_2",
+                                "text": "یہ سستی اور ماحول دوست بجلی فراہم کرتی ہے۔",
+                                "target_duration_s": 65.0,
+                                "source_ids": ["src_1"],
+                                "is_opinion": False,
+                            },
                         ]
                     }
-                    return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}}, request=request)
+                    return httpx.Response(
+                        200,
+                        json={
+                            "message": {
+                                "role": "assistant",
+                                "content": json.dumps(payload, ensure_ascii=False),
+                            }
+                        },
+                        request=request,
+                    )
                 else:
                     # Repaired reply (1692 chars, ~141.0s, within 15% tolerance of 150.0s)
                     t1 = (
@@ -173,14 +235,39 @@ def test_r11_e2e_repaired_script_and_resumed_failed_stage(tmp_path: Path, monkey
                     )
                     payload = {
                         "segments": [
-                            {"segment_id": "seg_1", "text": t1, "target_duration_s": 75.0, "source_ids": ["src_1"], "is_opinion": False},
-                            {"segment_id": "seg_2", "text": t2, "target_duration_s": 75.0, "source_ids": ["src_1"], "is_opinion": False},
+                            {
+                                "segment_id": "seg_1",
+                                "text": t1,
+                                "target_duration_s": 75.0,
+                                "source_ids": ["src_1"],
+                                "is_opinion": False,
+                            },
+                            {
+                                "segment_id": "seg_2",
+                                "text": t2,
+                                "target_duration_s": 75.0,
+                                "source_ids": ["src_1"],
+                                "is_opinion": False,
+                            },
                         ]
                     }
-                    return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}}, request=request)
+                    return httpx.Response(
+                        200,
+                        json={
+                            "message": {
+                                "role": "assistant",
+                                "content": json.dumps(payload, ensure_ascii=False),
+                            }
+                        },
+                        request=request,
+                    )
 
             elif "research" in all_text or "claim" in all_text:
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": "شمسی توانائی کے اہم حقائق"}}, request=request)
+                return httpx.Response(
+                    200,
+                    json={"message": {"role": "assistant", "content": "شمسی توانائی کے اہم حقائق"}},
+                    request=request,
+                )
 
         return httpx.Response(200, json={}, request=request)
 
@@ -188,8 +275,12 @@ def test_r11_e2e_repaired_script_and_resumed_failed_stage(tmp_path: Path, monkey
 
     # 1. First resume: script repair succeeds, then shots fails
     res_resume_1 = runner.invoke(app, ["resume", job_id])
-    assert res_resume_1.exit_code != 0, f"Expected resume 1 to fail on shots, got:\n{res_resume_1.stdout}"
-    assert script_call_count == 2, f"Expected script duration repair (2 script calls), got {script_call_count}"
+    assert res_resume_1.exit_code != 0, (
+        f"Expected resume 1 to fail on shots, got:\n{res_resume_1.stdout}"
+    )
+    assert script_call_count == 2, (
+        f"Expected script duration repair (2 script calls), got {script_call_count}"
+    )
 
     # 2. Check vp status shows failed stage and error
     res_status = runner.invoke(app, ["status", job_id])
@@ -197,7 +288,9 @@ def test_r11_e2e_repaired_script_and_resumed_failed_stage(tmp_path: Path, monkey
     status_info = json.loads(res_status.stdout)
     assert status_info["state"] == "failed"
     assert status_info["failed_stage"] in ("shot_planning", "shots")
-    assert "rate limit" in status_info.get("error", "").lower() or status_info.get("failure_type") in ("RATE_LIMITED", "EXTERNAL_ERROR", "INTEGRITY_FAILED")
+    assert "rate limit" in status_info.get("error", "").lower() or status_info.get(
+        "failure_type"
+    ) in ("RATE_LIMITED", "EXTERNAL_ERROR", "INTEGRITY_FAILED")
 
     # 3. Resume from failed stage (shots_should_fail set to False)
     shots_should_fail = False
@@ -207,11 +300,15 @@ def test_r11_e2e_repaired_script_and_resumed_failed_stage(tmp_path: Path, monkey
     )
 
     # Verify script was NOT re-run (script_call_count remains 2, cached stages reused)
-    assert script_call_count == 2, f"Script was re-run unexpectedly! script_call_count={script_call_count}"
+    assert script_call_count == 2, (
+        f"Script was re-run unexpectedly! script_call_count={script_call_count}"
+    )
 
     # 4. vp approvals show displays script review bundle and Urdu duration metrics
     res_show = runner.invoke(app, ["approvals", "show", job_id, "approval1"])
-    assert res_show.exit_code == 0, f"vp approvals show failed:\n{res_show.stdout}\n{res_show.stderr}"
+    assert res_show.exit_code == 0, (
+        f"vp approvals show failed:\n{res_show.stdout}\n{res_show.stderr}"
+    )
     assert "APPROVAL 1 REVIEW" in res_show.stdout
     assert "Total Urdu Characters:" in res_show.stdout
     assert "Estimated Spoken Duration:" in res_show.stdout

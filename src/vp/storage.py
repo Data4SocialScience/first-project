@@ -176,10 +176,13 @@ class ArtifactStore:
             self.objects.delete(row.object_key)
             from sqlalchemy import delete as sql_delete
 
-            self.session.execute(sql_delete(CacheEntryRow).where(CacheEntryRow.artifact_id == artifact_id))
+            self.session.execute(
+                sql_delete(CacheEntryRow).where(CacheEntryRow.artifact_id == artifact_id)
+            )
             self.session.execute(
                 sql_delete(LineageEdgeRow).where(
-                    (LineageEdgeRow.parent_id == artifact_id) | (LineageEdgeRow.child_id == artifact_id)
+                    (LineageEdgeRow.parent_id == artifact_id)
+                    | (LineageEdgeRow.child_id == artifact_id)
                 )
             )
             self.session.delete(row)

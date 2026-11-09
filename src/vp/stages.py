@@ -105,7 +105,13 @@ class StageRunner:
                 payload = dict(entry.result_json)
                 payload["request_id"] = f"cach_{key[:16]}"  # stable for reuse
                 cached = result_type.model_validate(payload)
-                _logger.info("stage.cache_hit", stage=ctx.stage, job_id=ctx.job_id, cache_key=key, artifact_id=art.artifact_id)
+                _logger.info(
+                    "stage.cache_hit",
+                    stage=ctx.stage,
+                    job_id=ctx.job_id,
+                    cache_key=key,
+                    artifact_id=art.artifact_id,
+                )
                 return run, cached
 
         if manifest.network.owner_media_leaves_machine:
@@ -125,7 +131,13 @@ class StageRunner:
                     f"but owner media egress is forbidden by network policy (§4, §5.4)",
                 )
 
-        _logger.info("stage.started", stage=ctx.stage, job_id=ctx.job_id, tenant_id=ctx.tenant_id, adapter_id=manifest.adapter_id)
+        _logger.info(
+            "stage.started",
+            stage=ctx.stage,
+            job_id=ctx.job_id,
+            tenant_id=ctx.tenant_id,
+            adapter_id=manifest.adapter_id,
+        )
         run = StageRun(
             id=new_id("run"),
             tenant_id=ctx.tenant_id,

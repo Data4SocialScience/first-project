@@ -42,7 +42,6 @@ LIC_MIT = LicenceInfo(
 )
 
 
-
 def _check_youtube_quota_error(status: int, body_bytes: bytes, url: str) -> None:
     """Detect YouTube 403 quotaExceeded or 429 rate limit errors and raise FailureType.RATE_LIMITED."""
     if status == 429:
@@ -344,14 +343,18 @@ class YouTubePrivatePublisher:
 
                 from vp.db.models import ArtifactRow
 
-                rows = ctx.store.session.execute(
-                    select(ArtifactRow)
-                    .where(
-                        ArtifactRow.job_id == request.job_id,
-                        ArtifactRow.adapter_id == self.adapter_id,
+                rows = (
+                    ctx.store.session.execute(
+                        select(ArtifactRow)
+                        .where(
+                            ArtifactRow.job_id == request.job_id,
+                            ArtifactRow.adapter_id == self.adapter_id,
+                        )
+                        .order_by(ArtifactRow.created_at.desc())
                     )
-                    .order_by(ArtifactRow.created_at.desc())
-                ).scalars().all()
+                    .scalars()
+                    .all()
+                )
                 for r in rows:
                     p_bytes = ctx.store.objects.get(r.object_key)
                     p_data = json.loads(p_bytes.decode("utf-8"))
@@ -372,9 +375,17 @@ class YouTubePrivatePublisher:
         needs_captions = has_captions and ("captions" not in uploaded_videos)
 
         cfg = get_provider_config("youtube")
-        transport = ctx.extra.get("http_transport") if hasattr(ctx, "extra") and isinstance(ctx.extra, dict) else None
+        transport = (
+            ctx.extra.get("http_transport")
+            if hasattr(ctx, "extra") and isinstance(ctx.extra, dict)
+            else None
+        )
         run_id = (
-            (ctx.extra.get("run_id") if hasattr(ctx, "extra") and isinstance(ctx.extra, dict) else None)
+            (
+                ctx.extra.get("run_id")
+                if hasattr(ctx, "extra") and isinstance(ctx.extra, dict)
+                else None
+            )
             or getattr(getattr(ctx, "stage_ctx", None), "run_id", None)
             or getattr(ctx, "job_id", request.job_id)
         )
@@ -390,12 +401,14 @@ class YouTubePrivatePublisher:
         access_token: str | None = None
         if needs_master or needs_short or needs_captions:
             token_url = "https://oauth2.googleapis.com/token"
-            token_body = urlencode({
-                "client_id": client_id,
-                "client_secret": client_secret,
-                "refresh_token": refresh_token,
-                "grant_type": "refresh_token",
-            }).encode("utf-8")
+            token_body = urlencode(
+                {
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                    "refresh_token": refresh_token,
+                    "grant_type": "refresh_token",
+                }
+            ).encode("utf-8")
 
             token_call = client.request(
                 "POST",
@@ -444,26 +457,36 @@ class YouTubePrivatePublisher:
             master_data = None
             if upload_url:
                 master_data, expired = self._upload_resumable_chunks(
-                    client, auth_headers, upload_url, request.video_ref.artifact_id, "video/mp4", ctx, session_resumed=True
+                    client,
+                    auth_headers,
+                    upload_url,
+                    request.video_ref.artifact_id,
+                    "video/mp4",
+                    ctx,
+                    session_resumed=True,
                 )
                 if expired:
                     upload_url = None
                     upload_sessions.pop("master", None)
 
             if not upload_url:
-                _, master_total_len, _needs_c = _stream_and_size_for_artifact(ctx, request.video_ref.artifact_id)
-                master_init_body = json.dumps({
-                    "snippet": {
-                        "title": meta_title,
-                        "description": meta_desc,
-                        "tags": meta_tags,
-                    },
-                    "status": {
-                        "privacyStatus": "private",
-                        "containsSyntheticMedia": bool(request.contains_synthetic_media),
-                        "selfDeclaredMadeForKids": False,
-                    },
-                }).encode("utf-8")
+                _, master_total_len, _needs_c = _stream_and_size_for_artifact(
+                    ctx, request.video_ref.artifact_id
+                )
+                master_init_body = json.dumps(
+                    {
+                        "snippet": {
+                            "title": meta_title,
+                            "description": meta_desc,
+                            "tags": meta_tags,
+                        },
+                        "status": {
+                            "privacyStatus": "private",
+                            "containsSyntheticMedia": bool(request.contains_synthetic_media),
+                            "selfDeclaredMadeForKids": False,
+                        },
+                    }
+                ).encode("utf-8")
 
                 init_url = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"
                 init_call = client.request(
@@ -487,11 +510,19 @@ class YouTubePrivatePublisher:
                     )
 
                 upload_url = None
-                for h, v in getattr(init_call, "headers", {}).items() if hasattr(init_call, "headers") else []:
+                for h, v in (
+                    getattr(init_call, "headers", {}).items()
+                    if hasattr(init_call, "headers")
+                    else []
+                ):
                     if h.lower() == "location":
                         upload_url = v
                         break
-                if not upload_url and hasattr(client, "_last_response") and client._last_response is not None:
+                if (
+                    not upload_url
+                    and hasattr(client, "_last_response")
+                    and client._last_response is not None
+                ):
                     upload_url = client._last_response.headers.get("location")
 
                 if not upload_url:
@@ -503,7 +534,13 @@ class YouTubePrivatePublisher:
 
                 upload_sessions["master"] = upload_url
                 master_data, _ = self._upload_resumable_chunks(
-                    client, auth_headers, upload_url, request.video_ref.artifact_id, "video/mp4", ctx, session_resumed=False
+                    client,
+                    auth_headers,
+                    upload_url,
+                    request.video_ref.artifact_id,
+                    "video/mp4",
+                    ctx,
+                    session_resumed=False,
                 )
 
             master_video_id = master_data.get("id") if isinstance(master_data, dict) else None
@@ -523,27 +560,37 @@ class YouTubePrivatePublisher:
             short_data = None
             if short_upload_url:
                 short_data, expired = self._upload_resumable_chunks(
-                    client, auth_headers, short_upload_url, request.vertical_video_ref.artifact_id, "video/mp4", ctx, session_resumed=True
+                    client,
+                    auth_headers,
+                    short_upload_url,
+                    request.vertical_video_ref.artifact_id,
+                    "video/mp4",
+                    ctx,
+                    session_resumed=True,
                 )
                 if expired:
                     short_upload_url = None
                     upload_sessions.pop("short", None)
 
             if not short_upload_url:
-                _, short_total_len, _ = _stream_and_size_for_artifact(ctx, request.vertical_video_ref.artifact_id)
+                _, short_total_len, _ = _stream_and_size_for_artifact(
+                    ctx, request.vertical_video_ref.artifact_id
+                )
                 short_title = f"{meta_title} #Shorts"[:100]
-                short_init_body = json.dumps({
-                    "snippet": {
-                        "title": short_title,
-                        "description": meta_desc,
-                        "tags": [*meta_tags, "Shorts"],
-                    },
-                    "status": {
-                        "privacyStatus": "private",
-                        "containsSyntheticMedia": bool(request.contains_synthetic_media),
-                        "selfDeclaredMadeForKids": False,
-                    },
-                }).encode("utf-8")
+                short_init_body = json.dumps(
+                    {
+                        "snippet": {
+                            "title": short_title,
+                            "description": meta_desc,
+                            "tags": [*meta_tags, "Shorts"],
+                        },
+                        "status": {
+                            "privacyStatus": "private",
+                            "containsSyntheticMedia": bool(request.contains_synthetic_media),
+                            "selfDeclaredMadeForKids": False,
+                        },
+                    }
+                ).encode("utf-8")
 
                 short_init_url = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status"
                 short_init_call = client.request(
@@ -559,30 +606,51 @@ class YouTubePrivatePublisher:
                     estimated_minor=0,
                     provider_id="youtube",
                 )
-                _check_youtube_quota_error(short_init_call.status, short_init_call.body, short_init_url)
+                _check_youtube_quota_error(
+                    short_init_call.status, short_init_call.body, short_init_url
+                )
                 if short_init_call.status not in (200, 201):
                     raise PipelineFailure(
-                        FailureType.FATAL if short_init_call.status < 500 else FailureType.RETRYABLE,
+                        FailureType.FATAL
+                        if short_init_call.status < 500
+                        else FailureType.RETRYABLE,
                         f"videos.insert (short) initiation failed with HTTP {short_init_call.status}",
                     )
 
                 short_upload_url = None
-                for h, v in getattr(short_init_call, "headers", {}).items() if hasattr(short_init_call, "headers") else []:
+                for h, v in (
+                    getattr(short_init_call, "headers", {}).items()
+                    if hasattr(short_init_call, "headers")
+                    else []
+                ):
                     if h.lower() == "location":
                         short_upload_url = v
                         break
-                if not short_upload_url and hasattr(client, "_last_response") and client._last_response is not None:
+                if (
+                    not short_upload_url
+                    and hasattr(client, "_last_response")
+                    and client._last_response is not None
+                ):
                     short_upload_url = client._last_response.headers.get("location")
                 if not short_upload_url:
                     raise PipelineFailure(
                         FailureType.UNKNOWN_OUTCOME,
                         "videos.insert (short) initiation response missing Location header",
-                        {"status": short_init_call.status, "headers": getattr(short_init_call, "headers", {})},
+                        {
+                            "status": short_init_call.status,
+                            "headers": getattr(short_init_call, "headers", {}),
+                        },
                     )
 
                 upload_sessions["short"] = short_upload_url
                 short_data, _ = self._upload_resumable_chunks(
-                    client, auth_headers, short_upload_url, request.vertical_video_ref.artifact_id, "video/mp4", ctx, session_resumed=False
+                    client,
+                    auth_headers,
+                    short_upload_url,
+                    request.vertical_video_ref.artifact_id,
+                    "video/mp4",
+                    ctx,
+                    session_resumed=False,
                 )
 
             short_video_id = short_data.get("id") if isinstance(short_data, dict) else None
@@ -602,22 +670,32 @@ class YouTubePrivatePublisher:
             cap_data = None
             if cap_upload_url:
                 cap_data, expired = self._upload_resumable_chunks(
-                    client, auth_headers, cap_upload_url, request.captions_ref.artifact_id, "text/plain", ctx, session_resumed=True
+                    client,
+                    auth_headers,
+                    cap_upload_url,
+                    request.captions_ref.artifact_id,
+                    "text/plain",
+                    ctx,
+                    session_resumed=True,
                 )
                 if expired:
                     cap_upload_url = None
                     upload_sessions.pop("captions", None)
 
             if not cap_upload_url:
-                _, cap_total_len, _ = _stream_and_size_for_artifact(ctx, request.captions_ref.artifact_id)
-                cap_init_body = json.dumps({
-                    "snippet": {
-                        "videoId": uploaded_videos["master"],
-                        "language": meta_lang,
-                        "name": "Urdu Captions" if meta_lang == "ur" else "Captions",
-                        "isDraft": False,
+                _, cap_total_len, _ = _stream_and_size_for_artifact(
+                    ctx, request.captions_ref.artifact_id
+                )
+                cap_init_body = json.dumps(
+                    {
+                        "snippet": {
+                            "videoId": uploaded_videos["master"],
+                            "language": meta_lang,
+                            "name": "Urdu Captions" if meta_lang == "ur" else "Captions",
+                            "isDraft": False,
+                        }
                     }
-                }).encode("utf-8")
+                ).encode("utf-8")
 
                 cap_init_url = "https://www.googleapis.com/upload/youtube/v3/captions?uploadType=resumable&part=snippet"
                 cap_init_call = client.request(
@@ -641,22 +719,39 @@ class YouTubePrivatePublisher:
                     )
 
                 cap_upload_url = None
-                for h, v in getattr(cap_init_call, "headers", {}).items() if hasattr(cap_init_call, "headers") else []:
+                for h, v in (
+                    getattr(cap_init_call, "headers", {}).items()
+                    if hasattr(cap_init_call, "headers")
+                    else []
+                ):
                     if h.lower() == "location":
                         cap_upload_url = v
                         break
-                if not cap_upload_url and hasattr(client, "_last_response") and client._last_response is not None:
+                if (
+                    not cap_upload_url
+                    and hasattr(client, "_last_response")
+                    and client._last_response is not None
+                ):
                     cap_upload_url = client._last_response.headers.get("location")
                 if not cap_upload_url:
                     raise PipelineFailure(
                         FailureType.UNKNOWN_OUTCOME,
                         "captions.insert initiation response missing Location header",
-                        {"status": cap_init_call.status, "headers": getattr(cap_init_call, "headers", {})},
+                        {
+                            "status": cap_init_call.status,
+                            "headers": getattr(cap_init_call, "headers", {}),
+                        },
                     )
 
                 upload_sessions["captions"] = cap_upload_url
                 cap_data, _ = self._upload_resumable_chunks(
-                    client, auth_headers, cap_upload_url, request.captions_ref.artifact_id, "text/plain", ctx, session_resumed=False
+                    client,
+                    auth_headers,
+                    cap_upload_url,
+                    request.captions_ref.artifact_id,
+                    "text/plain",
+                    ctx,
+                    session_resumed=False,
                 )
 
             cap_id = cap_data.get("id") if isinstance(cap_data, dict) else None
@@ -695,7 +790,9 @@ class YouTubePrivatePublisher:
         )
 
         req_id = getattr(request, "request_id", None) or f"req_pub_{request.job_id}"
-        art_ref = pub_art if isinstance(pub_art, ArtifactRef) else ArtifactRef.model_validate(pub_art)
+        art_ref = (
+            pub_art if isinstance(pub_art, ArtifactRef) else ArtifactRef.model_validate(pub_art)
+        )
         return {
             "contract_version": "1",
             "request_id": req_id,

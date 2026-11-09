@@ -16,11 +16,10 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
-import httpx
 import pytest
 
-from vp.contracts.base import ArtifactRef, Capability
-from vp.contracts.capabilities import VoiceRequest, VoiceResult, WordTiming
+from vp.contracts.base import ArtifactRef
+from vp.contracts.capabilities import WordTiming
 from vp.failures import FailureType, PipelineFailure
 from vp.pipeline import OfflinePipeline, PipelinePaths, PipelineReport
 from vp.profiles.style_profile import StyleProfile
@@ -41,11 +40,10 @@ def _make_pipeline_with_mocks(
     work.mkdir(parents=True, exist_ok=True)
     db_url = f"sqlite:///{(work / 'test_b2.db').resolve().as_posix()}"
 
-    from vp.db.session import make_engine, session_scope
     from vp.db.models import Base, Job
+    from vp.db.session import make_engine, session_scope
     from vp.ids import new_id
     from vp.storage import ArtifactStore, FilesystemObjectStore
-    from vp.adapters.registry import AdapterRegistry
 
     engine = make_engine(db_url)
     Base.metadata.create_all(engine)
@@ -141,9 +139,7 @@ def _make_pipeline_with_mocks(
             voice_calls += 1
             res = MagicMock()
             res.artifacts = [audio_ref, timings_ref]
-            res.word_timings = [
-                WordTiming(word="لفظ", start_s=0.0, end_s=audio_duration_s)
-            ]
+            res.word_timings = [WordTiming(word="لفظ", start_s=0.0, end_s=audio_duration_s)]
             res.measured_duration_s = audio_duration_s
             return res
         if stage == "edit_planning":
@@ -151,10 +147,18 @@ def _make_pipeline_with_mocks(
             plan_art = ctx.store.put(
                 tenant_id="tenant_default",
                 job_id=job_id,
-                data=json.dumps({
-                    "scenes": [{"scene_id": "s1", "target_duration_s": audio_duration_s, "source_policy": {"primary": "stock"}}],
-                    "audio": {},
-                }).encode("utf-8"),
+                data=json.dumps(
+                    {
+                        "scenes": [
+                            {
+                                "scene_id": "s1",
+                                "target_duration_s": audio_duration_s,
+                                "source_policy": {"primary": "stock"},
+                            }
+                        ],
+                        "audio": {},
+                    }
+                ).encode("utf-8"),
                 media_type="application/json",
             )
             res.artifacts = [_as_ref(ctx.store.ref_dict(plan_art.artifact_id))]
@@ -198,10 +202,12 @@ def _make_pipeline_with_mocks(
     }
 
 
-def test_narration_outside_tolerance_stops_before_rendering_with_typed_failure(tmp_path: Path) -> None:
+def test_narration_outside_tolerance_stops_before_rendering_with_typed_failure(
+    tmp_path: Path,
+) -> None:
     """If ElevenLabs audio duration is outside tolerance, stop before rendering with typed failure showing numbers."""
-    from vp.db.session import session_scope
     from vp.db.models import Job
+    from vp.db.session import session_scope
 
     # Target duration 150s, but actual narration is 90.0s (36s under min 127.5s, >15% off)
     setup = _make_pipeline_with_mocks(
@@ -228,7 +234,9 @@ def test_narration_outside_tolerance_stops_before_rendering_with_typed_failure(t
         )
         pipeline._run = setup["mock_run"]
         pipeline.resolved_bindings = {}
-        pipeline.current_stack_profile = MagicMock(not_used=("avatar", "video_generation", "image_generation", "music", "sfx", "captions"))
+        pipeline.current_stack_profile = MagicMock(
+            not_used=("avatar", "video_generation", "image_generation", "music", "sfx", "captions")
+        )
         report = PipelineReport(job_id=job.id)
 
         with pytest.raises(PipelineFailure) as exc_info:
@@ -274,8 +282,8 @@ def test_narration_outside_tolerance_stops_before_rendering_with_typed_failure(t
 
 def test_narration_within_tolerance_records_duration_and_measured_rate(tmp_path: Path) -> None:
     """When narration audio is within tolerance, duration and measured chars/s are recorded, and configured rate is untouched."""
-    from vp.db.session import session_scope
     from vp.db.models import Job
+    from vp.db.session import session_scope
 
     # Target 150s, actual audio 148.0s (measured cps: 1800 / 148 = 12.16 chars/s)
     setup = _make_pipeline_with_mocks(
@@ -302,7 +310,9 @@ def test_narration_within_tolerance_records_duration_and_measured_rate(tmp_path:
         )
         pipeline._run = setup["mock_run"]
         pipeline.resolved_bindings = {}
-        pipeline.current_stack_profile = MagicMock(not_used=("avatar", "video_generation", "image_generation", "music", "sfx", "captions"))
+        pipeline.current_stack_profile = MagicMock(
+            not_used=("avatar", "video_generation", "image_generation", "music", "sfx", "captions")
+        )
         report = PipelineReport(job_id=job.id)
 
         rep_mid = pipeline._run_step5_to_7(

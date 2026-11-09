@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 import httpx
 import pytest
@@ -49,12 +48,14 @@ def _setup_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_id: str) -> 
     approvals_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
     (approvals_dir / f"{run_id}.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 100000,
-            "currency": "USD",
-            "approved_by": "test",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 100000,
+                "currency": "USD",
+                "approved_by": "test",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -63,7 +64,9 @@ def _setup_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_id: str) -> 
     return ArtifactStore(_Session(), FilesystemObjectStore(obj_dir))
 
 
-def test_shot_planner_mock_detects_and_fails_if_script_text_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_shot_planner_mock_detects_and_fails_if_script_text_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Mock strictly fails if script text is missing from the prompt."""
     run_id = "run_shots_rigor_1"
     store = _setup_env(tmp_path, monkeypatch, run_id)
@@ -88,11 +91,19 @@ def test_shot_planner_mock_detects_and_fails_if_script_text_missing(tmp_path: Pa
 
     def mock_send(self, request: httpx.Request, **kwargs) -> httpx.Response:
         body = json.loads(request.content.decode("utf-8")) if request.content else {}
-        user_msg = next((m["content"] for m in body.get("messages", []) if m.get("role") == "user"), "")
+        user_msg = next(
+            (m["content"] for m in body.get("messages", []) if m.get("role") == "user"), ""
+        )
         if expected_script_token not in user_msg:
             # Strictly fail: mock refuses canned reply when script text is missing
-            raise AssertionError(f"Rigor test passed: Mock caught missing script token {expected_script_token!r} in prompt!")
-        return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps({"scenes": []})}}, request=request)
+            raise AssertionError(
+                f"Rigor test passed: Mock caught missing script token {expected_script_token!r} in prompt!"
+            )
+        return httpx.Response(
+            200,
+            json={"message": {"role": "assistant", "content": json.dumps({"scenes": []})}},
+            request=request,
+        )
 
     monkeypatch.setattr(httpx.Client, "send", mock_send)
 
@@ -118,7 +129,9 @@ def test_shot_planner_mock_detects_and_fails_if_script_text_missing(tmp_path: Pa
         adapter.execute(req)
 
 
-def test_metadata_mock_detects_and_fails_if_script_text_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_metadata_mock_detects_and_fails_if_script_text_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Mock strictly fails if approved script text is missing from the prompt."""
     run_id = "run_meta_rigor_1"
     store = _setup_env(tmp_path, monkeypatch, run_id)
@@ -143,11 +156,17 @@ def test_metadata_mock_detects_and_fails_if_script_text_missing(tmp_path: Path, 
 
     def mock_send(self, request: httpx.Request, **kwargs) -> httpx.Response:
         body = json.loads(request.content.decode("utf-8")) if request.content else {}
-        user_msg = next((m["content"] for m in body.get("messages", []) if m.get("role") == "user"), "")
+        user_msg = next(
+            (m["content"] for m in body.get("messages", []) if m.get("role") == "user"), ""
+        )
         if expected_script_token not in user_msg:
             # Strictly fail: mock refuses canned reply when script text is missing
-            raise AssertionError(f"Rigor test passed: Mock caught missing script token {expected_script_token!r} in prompt!")
-        return httpx.Response(200, json={"message": {"role": "assistant", "content": "{}"}}, request=request)
+            raise AssertionError(
+                f"Rigor test passed: Mock caught missing script token {expected_script_token!r} in prompt!"
+            )
+        return httpx.Response(
+            200, json={"message": {"role": "assistant", "content": "{}"}}, request=request
+        )
 
     monkeypatch.setattr(httpx.Client, "send", mock_send)
 
@@ -175,7 +194,9 @@ def test_metadata_mock_detects_and_fails_if_script_text_missing(tmp_path: Path, 
         adapter.execute(req)
 
 
-def test_shot_planner_prose_reply_retry_succeeds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_shot_planner_prose_reply_retry_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Prose reply on first attempt followed by valid JSON on retry succeeds."""
     run_id = "run_shots_rigor_retry"
     store = _setup_env(tmp_path, monkeypatch, run_id)
@@ -207,11 +228,22 @@ def test_shot_planner_prose_reply_retry_succeeds(tmp_path: Path, monkeypatch: py
         nonlocal calls
         calls += 1
         body = json.loads(request.content.decode("utf-8")) if request.content else {}
-        user_msg = next((m["content"] for m in body.get("messages", []) if m.get("role") == "user"), "")
+        user_msg = next(
+            (m["content"] for m in body.get("messages", []) if m.get("role") == "user"), ""
+        )
         assert "پہلا حصہ" in user_msg and "دوسرا حصہ" in user_msg
 
         if calls == 1:
-            return httpx.Response(200, json={"message": {"role": "assistant", "content": "Here is your plan in prose: scene 1 covers seg 1."}}, request=request)
+            return httpx.Response(
+                200,
+                json={
+                    "message": {
+                        "role": "assistant",
+                        "content": "Here is your plan in prose: scene 1 covers seg 1.",
+                    }
+                },
+                request=request,
+            )
         valid_scenes = {
             "scenes": [
                 {
@@ -232,7 +264,11 @@ def test_shot_planner_prose_reply_retry_succeeds(tmp_path: Path, monkeypatch: py
                 },
             ]
         }
-        return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(valid_scenes)}}, request=request)
+        return httpx.Response(
+            200,
+            json={"message": {"role": "assistant", "content": json.dumps(valid_scenes)}},
+            request=request,
+        )
 
     monkeypatch.setattr(httpx.Client, "send", mock_send)
 
@@ -259,14 +295,14 @@ def test_shot_planner_prose_reply_retry_succeeds(tmp_path: Path, monkeypatch: py
     assert len(res["scenes"]) == 2
 
 
-def test_shot_planner_two_prose_replies_fails_with_typed_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_shot_planner_two_prose_replies_fails_with_typed_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Two prose replies fail with typed PipelineFailure(FailureType.INTEGRITY_FAILED)."""
     run_id = "run_shots_rigor_2prose"
     store = _setup_env(tmp_path, monkeypatch, run_id)
 
-    script_data = {
-        "segments": [{"segment_id": "seg_1", "text": "پہلا حصہ۔"}]
-    }
+    script_data = {"segments": [{"segment_id": "seg_1", "text": "پہلا حصہ۔"}]}
     script_art = store.put(
         tenant_id="tenant_1",
         job_id="job_shots_rigor_2prose",
@@ -287,7 +323,16 @@ def test_shot_planner_two_prose_replies_fails_with_typed_error(tmp_path: Path, m
     def mock_send(self, request: httpx.Request, **kwargs) -> httpx.Response:
         nonlocal calls
         calls += 1
-        return httpx.Response(200, json={"message": {"role": "assistant", "content": "Sorry, I can only provide descriptive prose."}}, request=request)
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "role": "assistant",
+                    "content": "Sorry, I can only provide descriptive prose.",
+                }
+            },
+            request=request,
+        )
 
     monkeypatch.setattr(httpx.Client, "send", mock_send)
 
@@ -315,7 +360,9 @@ def test_shot_planner_two_prose_replies_fails_with_typed_error(tmp_path: Path, m
     assert calls == 2
 
 
-def test_shot_planner_uncovered_segment_fails_with_typed_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_shot_planner_uncovered_segment_fails_with_typed_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A segment left uncovered fails with typed PipelineFailure(FailureType.INTEGRITY_FAILED)."""
     run_id = "run_shots_rigor_uncovered"
     store = _setup_env(tmp_path, monkeypatch, run_id)
@@ -355,7 +402,11 @@ def test_shot_planner_uncovered_segment_fails_with_typed_error(tmp_path: Path, m
                 }
             ]
         }
-        return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(bad_scenes)}}, request=request)
+        return httpx.Response(
+            200,
+            json={"message": {"role": "assistant", "content": json.dumps(bad_scenes)}},
+            request=request,
+        )
 
     monkeypatch.setattr(httpx.Client, "send", mock_send)
 
@@ -383,13 +434,17 @@ def test_shot_planner_uncovered_segment_fails_with_typed_error(tmp_path: Path, m
     assert "uncovered" in str(exc_info.value).lower()
 
 
-def test_metadata_prose_reply_retry_succeeds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_metadata_prose_reply_retry_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Metadata prose reply on first attempt followed by valid JSON on retry succeeds."""
     run_id = "run_meta_rigor_retry"
     store = _setup_env(tmp_path, monkeypatch, run_id)
 
     script_data = {
-        "segments": [{"segment_id": "seg_1", "text": "تیل کی عالمی قیمتوں میں نمایاں اضافہ ریکارڈ کیا گیا۔"}]
+        "segments": [
+            {"segment_id": "seg_1", "text": "تیل کی عالمی قیمتوں میں نمایاں اضافہ ریکارڈ کیا گیا۔"}
+        ]
     }
     script_art = store.put(
         tenant_id="tenant_1",
@@ -412,17 +467,32 @@ def test_metadata_prose_reply_retry_succeeds(tmp_path: Path, monkeypatch: pytest
         nonlocal calls
         calls += 1
         body = json.loads(request.content.decode("utf-8")) if request.content else {}
-        user_msg = next((m["content"] for m in body.get("messages", []) if m.get("role") == "user"), "")
+        user_msg = next(
+            (m["content"] for m in body.get("messages", []) if m.get("role") == "user"), ""
+        )
         assert "تیل کی عالمی قیمتوں" in user_msg
 
         if calls == 1:
-            return httpx.Response(200, json={"message": {"role": "assistant", "content": "Here is title in prose: Middle East Oil."}}, request=request)
+            return httpx.Response(
+                200,
+                json={
+                    "message": {
+                        "role": "assistant",
+                        "content": "Here is title in prose: Middle East Oil.",
+                    }
+                },
+                request=request,
+            )
         valid_meta = {
             "title": "مشرق وسطی اور تیل",
             "description": "عالمی منڈی کا تفصیلی جائزہ",
             "tags": ["تیل", "تجارت", "معیشت"],
         }
-        return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(valid_meta)}}, request=request)
+        return httpx.Response(
+            200,
+            json={"message": {"role": "assistant", "content": json.dumps(valid_meta)}},
+            request=request,
+        )
 
     monkeypatch.setattr(httpx.Client, "send", mock_send)
 
@@ -452,7 +522,9 @@ def test_metadata_prose_reply_retry_succeeds(tmp_path: Path, monkeypatch: pytest
     assert "تیل" in res["tags"]
 
 
-def test_metadata_two_prose_replies_fails_with_typed_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_metadata_two_prose_replies_fails_with_typed_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Metadata two prose replies fail with typed PipelineFailure(FailureType.INTEGRITY_FAILED)."""
     run_id = "run_meta_rigor_2prose"
     store = _setup_env(tmp_path, monkeypatch, run_id)
@@ -480,7 +552,16 @@ def test_metadata_two_prose_replies_fails_with_typed_error(tmp_path: Path, monke
     def mock_send(self, request: httpx.Request, **kwargs) -> httpx.Response:
         nonlocal calls
         calls += 1
-        return httpx.Response(200, json={"message": {"role": "assistant", "content": "Just a plain conversational description."}}, request=request)
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "role": "assistant",
+                    "content": "Just a plain conversational description.",
+                }
+            },
+            request=request,
+        )
 
     monkeypatch.setattr(httpx.Client, "send", mock_send)
 

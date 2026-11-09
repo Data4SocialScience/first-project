@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+
 import httpx
 import pytest
 
@@ -47,6 +48,7 @@ class _Session:
 
     def execute(self, stmt: object) -> object:
         from unittest.mock import MagicMock
+
         m = MagicMock()
         m.scalar_one_or_none.return_value = None
         return m
@@ -63,19 +65,29 @@ def test_shot_planner_fails_typed_error_when_unparseable(tmp_path: Path, monkeyp
     appr_dir = tmp_path / "approvals"
     appr_dir.mkdir(parents=True, exist_ok=True)
     (appr_dir / "job_shot1.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 10000,
-            "currency": "USD",
-            "purpose": "shot planning",
-            "approved_by": "owner",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 10000,
+                "currency": "USD",
+                "purpose": "shot planning",
+                "approved_by": "owner",
+            }
+        ),
         encoding="utf-8",
     )
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
 
     def mock_bad_planner(req: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"message": {"role": "assistant", "content": "Here is my creative idea for the scenes..."}})
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "role": "assistant",
+                    "content": "Here is my creative idea for the scenes...",
+                }
+            },
+        )
 
     transport = httpx.MockTransport(mock_bad_planner)
     store = ArtifactStore(_Session(), FilesystemObjectStore(tmp_path / "objects"))
@@ -94,7 +106,9 @@ def test_shot_planner_fails_typed_error_when_unparseable(tmp_path: Path, monkeyp
     )
 
     script_art = ctx.write_artifact(
-        json.dumps({"segments": [{"segment_id": "s1", "text": "Oil markets spiked."}]}).encode("utf-8"),
+        json.dumps({"segments": [{"segment_id": "s1", "text": "Oil markets spiked."}]}).encode(
+            "utf-8"
+        ),
         media_type="application/json",
         adapter_id="script",
         adapter_version="1.0.0",
@@ -130,13 +144,15 @@ def test_pixabay_prefers_medium_rendition(tmp_path: Path, monkeypatch):
     appr_dir = tmp_path / "approvals"
     appr_dir.mkdir(parents=True, exist_ok=True)
     (appr_dir / "job_pix1.json").write_text(
-        json.dumps({
-            "provider": "pixabay",
-            "max_budget_minor": 10000,
-            "currency": "USD",
-            "purpose": "stock footage",
-            "approved_by": "owner",
-        }),
+        json.dumps(
+            {
+                "provider": "pixabay",
+                "max_budget_minor": 10000,
+                "currency": "USD",
+                "purpose": "stock footage",
+                "approved_by": "owner",
+            }
+        ),
         encoding="utf-8",
     )
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
@@ -184,7 +200,7 @@ def test_pixabay_prefers_medium_rendition(tmp_path: Path, monkeypatch):
         extra={"run_id": "job_pix1", "http_transport": transport},
     )
 
-    from vp.providers.pixabay import PixabayStock, _SEARCH_CACHE
+    from vp.providers.pixabay import _SEARCH_CACHE, PixabayStock
 
     _SEARCH_CACHE.clear()
     adapter = PixabayStock(ctx=ctx)
@@ -221,7 +237,7 @@ def test_timeline_compilation_uses_distinct_clips_with_different_inpoints(tmp_pa
     media_meta = {}
     for i in range(3):
         art = ctx.write_artifact(
-            f"CLIP_DATA_{i}".encode("utf-8"),
+            f"CLIP_DATA_{i}".encode(),
             media_type="video/mp4",
             adapter_id="stock",
             adapter_version="1.0.0",
@@ -234,11 +250,18 @@ def test_timeline_compilation_uses_distinct_clips_with_different_inpoints(tmp_pa
 
     # Create 6 scenes
     scenes = [
-        {"scene_id": f"scene_{i}", "script_segment_ids": [f"seg_{i}"], "target_duration_s": 3.0, "source_policy": {"primary": "stock"}}
+        {
+            "scene_id": f"scene_{i}",
+            "script_segment_ids": [f"seg_{i}"],
+            "target_duration_s": 3.0,
+            "source_policy": {"primary": "stock"},
+        }
         for i in range(6)
     ]
     plan_art = ctx.write_artifact(
-        json.dumps({"scenes": scenes, "audio": {}, "style_profile_name": "fast_explainer"}).encode("utf-8"),
+        json.dumps({"scenes": scenes, "audio": {}, "style_profile_name": "fast_explainer"}).encode(
+            "utf-8"
+        ),
         media_type="application/json",
         adapter_id="edit_planner",
         adapter_version="1.0.0",
@@ -271,6 +294,7 @@ def test_timeline_compilation_uses_distinct_clips_with_different_inpoints(tmp_pa
     )
 
     from vp.domain.timeline import Timeline
+
     tl_data = json.loads(ctx.read_bytes(res["artifacts"][0]["artifact_id"]).decode("utf-8"))
     tl = Timeline.model_validate(tl_data)
     v_clips = list(tl.video_clips)
@@ -282,14 +306,16 @@ def test_timeline_compilation_uses_distinct_clips_with_different_inpoints(tmp_pa
 
     # Verify never same clip back-to-back
     for i in range(1, len(v_clips)):
-        assert v_clips[i].artifact.artifact_id != v_clips[i-1].artifact.artifact_id
+        assert v_clips[i].artifact.artifact_id != v_clips[i - 1].artifact.artifact_id
 
     # Verify that when a clip is reused, source_in_s is different
     first_seen = {}
     for c in v_clips:
         aid = c.artifact.artifact_id
         if aid in first_seen:
-            assert c.source_in_s != first_seen[aid], f"Reused clip {aid} should have distinct in-point"
+            assert c.source_in_s != first_seen[aid], (
+                f"Reused clip {aid} should have distinct in-point"
+            )
         else:
             first_seen[aid] = c.source_in_s
 
@@ -299,8 +325,9 @@ def test_zero_hits_fails_before_paid_voice_call_and_records_real_durations(tmp_p
     When hits are found, real duration_s from StockCandidate must be recorded in media_meta.
     """
     from unittest.mock import MagicMock
-    from vp.pipeline import OfflinePipeline, PipelinePaths
+
     from vp.db.models import Job
+    from vp.pipeline import OfflinePipeline, PipelinePaths
     from vp.profiles.style_profile import StyleProfile
 
     # Test 1: Zero hits raises PipelineFailure before voice call
@@ -308,7 +335,9 @@ def test_zero_hits_fails_before_paid_voice_call_and_records_real_durations(tmp_p
     obj_store = FilesystemObjectStore(tmp_path / "objects")
     store = ArtifactStore(mock_session, obj_store)
     paths = PipelinePaths(work_dir=tmp_path / "work", outputs_dir=tmp_path / "out")
-    pipeline = OfflinePipeline(session=mock_session, registry=MagicMock(), objects=obj_store, paths=paths)
+    pipeline = OfflinePipeline(
+        session=mock_session, registry=MagicMock(), objects=obj_store, paths=paths
+    )
 
     job = Job(id="job_zero_hits", tenant_id="t1", state="running")
     mock_session.add(job)
@@ -320,11 +349,21 @@ def test_zero_hits_fails_before_paid_voice_call_and_records_real_durations(tmp_p
             {"scene_id": "sc2", "visual_source": "stock", "visual_query": "crude oil tanker"},
         ]
     }
-    s_art = store.put(tenant_id="t1", job_id="job_zero_hits", data=json.dumps(shots_data).encode("utf-8"), media_type="application/json")
+    s_art = store.put(
+        tenant_id="t1",
+        job_id="job_zero_hits",
+        data=json.dumps(shots_data).encode("utf-8"),
+        media_type="application/json",
+    )
     shots_ref = ArtifactRef.model_validate(store.ref_dict(s_art.artifact_id))
 
     script_data = {"segments": [{"segment_id": "seg1", "text": "Oil prices jumped."}]}
-    sc_art = store.put(tenant_id="t1", job_id="job_zero_hits", data=json.dumps(script_data).encode("utf-8"), media_type="application/json")
+    sc_art = store.put(
+        tenant_id="t1",
+        job_id="job_zero_hits",
+        data=json.dumps(script_data).encode("utf-8"),
+        media_type="application/json",
+    )
     script_ref = ArtifactRef.model_validate(store.ref_dict(sc_art.artifact_id))
 
     voice_called = False
@@ -352,6 +391,7 @@ def test_zero_hits_fails_before_paid_voice_call_and_records_real_durations(tmp_p
     pipeline.current_stack_profile = MagicMock(not_used=())
 
     from vp.pipeline import PipelineReport
+
     report = PipelineReport(job_id=job.id, status="running")
     style = StyleProfile(name="fast_explainer")
     targets = MagicMock(currency="USD")
@@ -384,15 +424,18 @@ def test_zero_hits_fails_before_paid_voice_call_and_records_real_durations(tmp_p
 def test_real_clip_durations_recorded_in_media_meta(tmp_path: Path):
     """Stock clips must record their real duration from StockCandidate.duration_s, not fake 150s."""
     from unittest.mock import MagicMock
-    from vp.pipeline import OfflinePipeline, PipelinePaths, PipelineReport
+
     from vp.db.models import Job
+    from vp.pipeline import OfflinePipeline, PipelinePaths, PipelineReport
     from vp.profiles.style_profile import StyleProfile
 
     mock_session = _Session()
     obj_store = FilesystemObjectStore(tmp_path / "objects")
     store = ArtifactStore(mock_session, obj_store)
     paths = PipelinePaths(work_dir=tmp_path / "work", outputs_dir=tmp_path / "out")
-    pipeline = OfflinePipeline(session=mock_session, registry=MagicMock(), objects=obj_store, paths=paths)
+    pipeline = OfflinePipeline(
+        session=mock_session, registry=MagicMock(), objects=obj_store, paths=paths
+    )
 
     job = Job(id="job_real_dur", tenant_id="t1", state="running")
     mock_session.add(job)
@@ -402,19 +445,35 @@ def test_real_clip_durations_recorded_in_media_meta(tmp_path: Path):
             {"scene_id": "sc1", "visual_source": "stock", "visual_query": "oil refinery"},
         ]
     }
-    s_art = store.put(tenant_id="t1", job_id="job_real_dur", data=json.dumps(shots_data).encode("utf-8"), media_type="application/json")
+    s_art = store.put(
+        tenant_id="t1",
+        job_id="job_real_dur",
+        data=json.dumps(shots_data).encode("utf-8"),
+        media_type="application/json",
+    )
     shots_ref = ArtifactRef.model_validate(store.ref_dict(s_art.artifact_id))
 
     script_data = {"segments": [{"segment_id": "seg1", "text": "Oil prices jumped."}]}
-    sc_art = store.put(tenant_id="t1", job_id="job_real_dur", data=json.dumps(script_data).encode("utf-8"), media_type="application/json")
+    sc_art = store.put(
+        tenant_id="t1",
+        job_id="job_real_dur",
+        data=json.dumps(script_data).encode("utf-8"),
+        media_type="application/json",
+    )
     script_ref = ArtifactRef.model_validate(store.ref_dict(sc_art.artifact_id))
 
-    stock_art = store.put(tenant_id="t1", job_id="job_real_dur", data=b"CLIP_BYTES", media_type="video/mp4")
+    stock_art = store.put(
+        tenant_id="t1", job_id="job_real_dur", data=b"CLIP_BYTES", media_type="video/mp4"
+    )
     stock_ref = ArtifactRef.model_validate(store.ref_dict(stock_art.artifact_id))
 
-    voice_art = store.put(tenant_id="t1", job_id="job_real_dur", data=b"VOICE_BYTES", media_type="audio/wav")
+    voice_art = store.put(
+        tenant_id="t1", job_id="job_real_dur", data=b"VOICE_BYTES", media_type="audio/wav"
+    )
     voice_ref = ArtifactRef.model_validate(store.ref_dict(voice_art.artifact_id))
-    timings_art = store.put(tenant_id="t1", job_id="job_real_dur", data=b"[]", media_type="application/json")
+    timings_art = store.put(
+        tenant_id="t1", job_id="job_real_dur", data=b"[]", media_type="application/json"
+    )
     timings_ref = ArtifactRef.model_validate(store.ref_dict(timings_art.artifact_id))
 
     def mock_run(ctx, request, result_type=None, **kwargs):
@@ -445,7 +504,18 @@ def test_real_clip_durations_recorded_in_media_meta(tmp_path: Path):
             plan_art = store.put(
                 tenant_id="t1",
                 job_id="job_real_dur",
-                data=json.dumps({"scenes": [{"scene_id": "sc1", "target_duration_s": 5.0, "source_policy": {"primary": "stock"}}], "audio": {}}).encode("utf-8"),
+                data=json.dumps(
+                    {
+                        "scenes": [
+                            {
+                                "scene_id": "sc1",
+                                "target_duration_s": 5.0,
+                                "source_policy": {"primary": "stock"},
+                            }
+                        ],
+                        "audio": {},
+                    }
+                ).encode("utf-8"),
                 media_type="application/json",
             )
             res.artifacts = [ArtifactRef.model_validate(store.ref_dict(plan_art.artifact_id))]
@@ -467,7 +537,12 @@ def test_real_clip_durations_recorded_in_media_meta(tmp_path: Path):
                 "video_clips": [],
                 "audio_clips": [],
             }
-            tl_art = store.put(tenant_id="t1", job_id="job_real_dur", data=json.dumps(tl_data).encode("utf-8"), media_type="application/json")
+            tl_art = store.put(
+                tenant_id="t1",
+                job_id="job_real_dur",
+                data=json.dumps(tl_data).encode("utf-8"),
+                media_type="application/json",
+            )
             res.artifacts = [ArtifactRef.model_validate(store.ref_dict(tl_art.artifact_id))]
             res.timeline_hash = "fake_tl_hash"
             return res
@@ -477,11 +552,18 @@ def test_real_clip_durations_recorded_in_media_meta(tmp_path: Path):
 
     pipeline._run = mock_run
     pipeline.resolved_bindings = {}
-    pipeline.current_stack_profile = MagicMock(not_used=("avatar", "video_generation", "image_generation", "music", "sfx", "captions"))
+    pipeline.current_stack_profile = MagicMock(
+        not_used=("avatar", "video_generation", "image_generation", "music", "sfx", "captions")
+    )
 
     report = PipelineReport(job_id=job.id, status="running")
     style = StyleProfile(name="fast_explainer")
-    targets = MagicMock(currency="USD", cost_cap_long_minor=10000, cost_cap_short_minor=10000, daily_spend_cap_minor=100000)
+    targets = MagicMock(
+        currency="USD",
+        cost_cap_long_minor=10000,
+        cost_cap_short_minor=10000,
+        daily_spend_cap_minor=100000,
+    )
 
     pipeline._run_step5_to_7(
         job=job,
@@ -505,18 +587,22 @@ def test_disabled_capabilities_fail_before_approval1(tmp_path: Path):
     the run must fail at shot planning before approval 1 and before any paid narration.
     """
     from unittest.mock import MagicMock
-    from vp.pipeline import OfflinePipeline, PipelinePaths
+
     from vp.db.models import Job
+    from vp.pipeline import OfflinePipeline, PipelinePaths
     from vp.profiles.style_profile import StyleProfile
 
     mock_session = _Session()
     mock_session.add(Job(id="job_cap_fail", tenant_id="t1", state="draft"))
     obj_store = FilesystemObjectStore(tmp_path / "objects")
     paths = PipelinePaths(work_dir=tmp_path / "work", outputs_dir=tmp_path / "out")
-    pipeline = OfflinePipeline(session=mock_session, registry=MagicMock(), objects=obj_store, paths=paths)
+    pipeline = OfflinePipeline(
+        session=mock_session, registry=MagicMock(), objects=obj_store, paths=paths
+    )
 
     # Mock stack profile with video_generation disabled
     from vp.profiles.stack_profile import StackProfileDocument
+
     mock_profile = StackProfileDocument(
         name="test_cap_fail_profile",
         production=False,
@@ -534,7 +620,9 @@ def test_disabled_capabilities_fail_before_approval1(tmp_path: Path):
     shots_art = pipeline.store.put(
         tenant_id="t1",
         job_id="job_cap_fail",
-        data=json.dumps({"scenes": [{"scene_id": "sc1", "visual_source": "generated_video"}]}).encode("utf-8"),
+        data=json.dumps(
+            {"scenes": [{"scene_id": "sc1", "visual_source": "generated_video"}]}
+        ).encode("utf-8"),
         media_type="application/json",
     )
 
@@ -543,23 +631,36 @@ def test_disabled_capabilities_fail_before_approval1(tmp_path: Path):
         res = MagicMock()
         res.artifacts = [ArtifactRef.model_validate(pipeline.store.ref_dict(shots_art.artifact_id))]
         if stage == "brief":
-            b_art = pipeline.store.put(tenant_id="t1", job_id="job_cap_fail", data=b"{}", media_type="application/json")
+            b_art = pipeline.store.put(
+                tenant_id="t1", job_id="job_cap_fail", data=b"{}", media_type="application/json"
+            )
             res.artifacts = [ArtifactRef.model_validate(pipeline.store.ref_dict(b_art.artifact_id))]
             return res
         if stage == "research":
-            r_art = pipeline.store.put(tenant_id="t1", job_id="job_cap_fail", data=b"{}", media_type="application/json")
+            r_art = pipeline.store.put(
+                tenant_id="t1", job_id="job_cap_fail", data=b"{}", media_type="application/json"
+            )
             res.artifacts = [ArtifactRef.model_validate(pipeline.store.ref_dict(r_art.artifact_id))]
             return res
         if stage == "script_writing":
-            sc_art = pipeline.store.put(tenant_id="t1", job_id="job_cap_fail", data=json.dumps({"segments": []}).encode("utf-8"), media_type="application/json")
-            res.artifacts = [ArtifactRef.model_validate(pipeline.store.ref_dict(sc_art.artifact_id))]
+            sc_art = pipeline.store.put(
+                tenant_id="t1",
+                job_id="job_cap_fail",
+                data=json.dumps({"segments": []}).encode("utf-8"),
+                media_type="application/json",
+            )
+            res.artifacts = [
+                ArtifactRef.model_validate(pipeline.store.ref_dict(sc_art.artifact_id))
+            ]
             return res
         if stage == "evidence_review":
             res.claim_map = ()
             res.unresolved_risks = ()
             return res
         if stage == "shot_planning":
-            res.scenes = [SceneShot(scene_id="sc1", visual_source="generated_video", reason="combat scene")]
+            res.scenes = [
+                SceneShot(scene_id="sc1", visual_source="generated_video", reason="combat scene")
+            ]
             return res
         return res
 
@@ -590,23 +691,39 @@ def test_disabled_capabilities_fail_before_approval1(tmp_path: Path):
 def test_distinct_clips_count_in_approval2_bundle(tmp_path: Path):
     """Approval 2 bundle must report distinct_clips_count computed from the timeline."""
     from unittest.mock import MagicMock
-    from vp.pipeline import OfflinePipeline, PipelinePaths, PipelineReport
+
     from vp.db.models import Job
+    from vp.pipeline import OfflinePipeline, PipelinePaths, PipelineReport
     from vp.profiles.style_profile import StyleProfile
 
     mock_session = _Session()
     obj_store = FilesystemObjectStore(tmp_path / "objects")
     store = ArtifactStore(mock_session, obj_store)
     paths = PipelinePaths(work_dir=tmp_path / "work", outputs_dir=tmp_path / "out")
-    pipeline = OfflinePipeline(session=mock_session, registry=MagicMock(), objects=obj_store, paths=paths)
+    pipeline = OfflinePipeline(
+        session=mock_session, registry=MagicMock(), objects=obj_store, paths=paths
+    )
 
     job = Job(id="job_dcount", tenant_id="t1", state="running")
     mock_session.add(job)
 
     # 3 distinct clips in timeline
     tl_clips = [
-        {"artifact": {"artifact_id": f"art_c{i}", "media_type": "video/mp4", "adapter_id": "stock", "adapter_version": "1.0", "size_bytes": 100, "sha256": "x", "schema_version": "1", "synthetic": False},
-         "timeline_start_s": i * 5.0, "timeline_duration_s": 5.0, "source_in_s": 0.0}
+        {
+            "artifact": {
+                "artifact_id": f"art_c{i}",
+                "media_type": "video/mp4",
+                "adapter_id": "stock",
+                "adapter_version": "1.0",
+                "size_bytes": 100,
+                "sha256": "x",
+                "schema_version": "1",
+                "synthetic": False,
+            },
+            "timeline_start_s": i * 5.0,
+            "timeline_duration_s": 5.0,
+            "source_in_s": 0.0,
+        }
         for i in range(3)
     ]
     tl_data = {
@@ -618,10 +735,17 @@ def test_distinct_clips_count_in_approval2_bundle(tmp_path: Path):
         "video_clips": tl_clips,
         "audio_clips": [],
     }
-    tl_art = store.put(tenant_id="t1", job_id="job_dcount", data=json.dumps(tl_data).encode("utf-8"), media_type="application/json")
+    tl_art = store.put(
+        tenant_id="t1",
+        job_id="job_dcount",
+        data=json.dumps(tl_data).encode("utf-8"),
+        media_type="application/json",
+    )
     tl_ref = ArtifactRef.model_validate(store.ref_dict(tl_art.artifact_id))
 
-    proxy_art = store.put(tenant_id="t1", job_id="job_dcount", data=b"PROXY_DATA", media_type="video/mp4")
+    proxy_art = store.put(
+        tenant_id="t1", job_id="job_dcount", data=b"PROXY_DATA", media_type="video/mp4"
+    )
 
     # Mock QC steps
     def mock_render(ctx, tenant_id, job_id, tl_ref, preset, fmt):
@@ -670,6 +794,3 @@ def test_distinct_clips_count_in_approval2_bundle(tmp_path: Path):
     assert "approval2_bundle" in ckpt
     assert "distinct_clips_count" in ckpt["approval2_bundle"]
     assert ckpt["approval2_bundle"]["distinct_clips_count"] == 3
-
-
-

@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 import httpx
 import pytest
@@ -23,7 +22,9 @@ from vp.contracts.capabilities import EvidenceReviewRequest
 from vp.providers.ollama import OllamaCloudEvidenceReview, compute_evidence_request_key
 
 
-def test_changing_source_content_changes_evidence_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_changing_source_content_changes_evidence_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A6: Changing a source's content must change the evidence key and idempotency key."""
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
@@ -32,13 +33,15 @@ def test_changing_source_content_changes_evidence_key(tmp_path: Path, monkeypatc
     appr_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
     (appr_dir / "run_ev_a6.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 1000,
-            "currency": "USD",
-            "purpose": "Test A6 evidence keys",
-            "approved_by": "owner",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 1000,
+                "currency": "USD",
+                "purpose": "Test A6 evidence keys",
+                "approved_by": "owner",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -57,6 +60,7 @@ def test_changing_source_content_changes_evidence_key(tmp_path: Path, monkeypatc
                 }
             ]
             return httpx.Response(200, json={"message": {"content": json.dumps(reply)}})
+
         return handler
 
     # Run 1: Original source content
@@ -64,17 +68,35 @@ def test_changing_source_content_changes_evidence_key(tmp_path: Path, monkeypatc
 
     class FakeCtx1:
         def __init__(self):
-            self.extra = {"http_transport": httpx.MockTransport(make_handler()), "run_id": "run_ev_a6"}
+            self.extra = {
+                "http_transport": httpx.MockTransport(make_handler()),
+                "run_id": "run_ev_a6",
+            }
             self.job_id = "job_a6_1"
             self.tenant_id = "t1"
 
         def read_bytes(self, aid: str) -> bytes:
             return artifacts1[aid]
 
-        def write_artifact(self, data: bytes, media_type=None, parent_ids=(), adapter_id=None, adapter_version=None, exact_params=None):
-            aid = f"art_{len(artifacts1)+1}"
+        def write_artifact(
+            self,
+            data: bytes,
+            media_type=None,
+            parent_ids=(),
+            adapter_id=None,
+            adapter_version=None,
+            exact_params=None,
+        ):
+            aid = f"art_{len(artifacts1) + 1}"
             artifacts1[aid] = data
-            return ArtifactRef(tenant_id="t1", artifact_id=aid, object_key=aid, media_type="application/json", sha256="sha1", size_bytes=len(data))
+            return ArtifactRef(
+                tenant_id="t1",
+                artifact_id=aid,
+                object_key=aid,
+                media_type="application/json",
+                sha256="sha1",
+                size_bytes=len(data),
+            )
 
     ctx1 = FakeCtx1()
     sources1_data = {
@@ -109,17 +131,35 @@ def test_changing_source_content_changes_evidence_key(tmp_path: Path, monkeypatc
 
     class FakeCtx2:
         def __init__(self):
-            self.extra = {"http_transport": httpx.MockTransport(make_handler()), "run_id": "run_ev_a6"}
+            self.extra = {
+                "http_transport": httpx.MockTransport(make_handler()),
+                "run_id": "run_ev_a6",
+            }
             self.job_id = "job_a6_2"
             self.tenant_id = "t1"
 
         def read_bytes(self, aid: str) -> bytes:
             return artifacts2[aid]
 
-        def write_artifact(self, data: bytes, media_type=None, parent_ids=(), adapter_id=None, adapter_version=None, exact_params=None):
-            aid = f"art_{len(artifacts2)+1}"
+        def write_artifact(
+            self,
+            data: bytes,
+            media_type=None,
+            parent_ids=(),
+            adapter_id=None,
+            adapter_version=None,
+            exact_params=None,
+        ):
+            aid = f"art_{len(artifacts2) + 1}"
             artifacts2[aid] = data
-            return ArtifactRef(tenant_id="t1", artifact_id=aid, object_key=aid, media_type="application/json", sha256="sha2", size_bytes=len(data))
+            return ArtifactRef(
+                tenant_id="t1",
+                artifact_id=aid,
+                object_key=aid,
+                media_type="application/json",
+                sha256="sha2",
+                size_bytes=len(data),
+            )
 
     ctx2 = FakeCtx2()
     sources2_data = {
@@ -172,8 +212,12 @@ def test_evidence_key_includes_all_required_inputs() -> None:
         {"claim_id": "c2", "statement": "Gas remained flat."},
     ]
 
-    key_attempt0, idemp0 = compute_evidence_request_key(claims, sources, repair_attempt=0, schema_version="1.0")
-    key_attempt1, idemp1 = compute_evidence_request_key(claims, sources, repair_attempt=1, schema_version="1.0")
+    key_attempt0, idemp0 = compute_evidence_request_key(
+        claims, sources, repair_attempt=0, schema_version="1.0"
+    )
+    key_attempt1, idemp1 = compute_evidence_request_key(
+        claims, sources, repair_attempt=1, schema_version="1.0"
+    )
 
     # 1. Claim text is present
     assert "Oil increased." in key_attempt0
@@ -196,6 +240,8 @@ def test_evidence_key_includes_all_required_inputs() -> None:
     different_claims = [
         {"claim_id": "c1", "statement": "Oil decreased significantly."},
     ]
-    key_diff_claims, idemp_diff_claims = compute_evidence_request_key(different_claims, sources, repair_attempt=0)
+    key_diff_claims, idemp_diff_claims = compute_evidence_request_key(
+        different_claims, sources, repair_attempt=0
+    )
     assert key_diff_claims != key_attempt0
     assert idemp_diff_claims != idemp0

@@ -69,7 +69,9 @@ def test_extract_atomic_claims_english_compound_sentence() -> None:
     assert claims[1]["sentence"] == script_data["segments"][0]["text"]
 
 
-def test_evidence_review_evaluates_atomic_claims_not_whole_segments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_evidence_review_evaluates_atomic_claims_not_whole_segments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Evidence review passes atomic claims to the model prompt rather than whole segments."""
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
@@ -105,13 +107,15 @@ def test_evidence_review_evaluates_atomic_claims_not_whole_segments(tmp_path: Pa
     appr_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
     (appr_dir / "run_ev_atomic.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 1000,
-            "currency": "USD",
-            "purpose": "Test atomic claims evidence review",
-            "approved_by": "owner",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 1000,
+                "currency": "USD",
+                "purpose": "Test atomic claims evidence review",
+                "approved_by": "owner",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -126,8 +130,16 @@ def test_evidence_review_evaluates_atomic_claims_not_whole_segments(tmp_path: Pa
         def read_bytes(self, aid: str) -> bytes:
             return artifacts[aid]
 
-        def write_artifact(self, data: bytes, media_type=None, parent_ids=(), adapter_id=None, adapter_version=None, exact_params=None):
-            aid = f"art_{len(artifacts)+1}"
+        def write_artifact(
+            self,
+            data: bytes,
+            media_type=None,
+            parent_ids=(),
+            adapter_id=None,
+            adapter_version=None,
+            exact_params=None,
+        ):
+            aid = f"art_{len(artifacts) + 1}"
             artifacts[aid] = data
             return ArtifactRef(
                 artifact_id=aid,
@@ -157,17 +169,19 @@ def test_evidence_review_evaluates_atomic_claims_not_whole_segments(tmp_path: Pa
     script_art = ctx.write_artifact(script_bytes)
 
     # Research artifact has source 1
-    res_bytes = json.dumps({
-        "sources": [
-            {
-                "identifier": "src_1",
-                "title": "Oil Market Report",
-                "url": "https://example.com/oil",
-                "publication_date": "2026-10-15",
-                "content": "Crude oil rose past eighty dollars a barrel while foreign reserves dropped.",
-            }
-        ]
-    }).encode("utf-8")
+    res_bytes = json.dumps(
+        {
+            "sources": [
+                {
+                    "identifier": "src_1",
+                    "title": "Oil Market Report",
+                    "url": "https://example.com/oil",
+                    "publication_date": "2026-10-15",
+                    "content": "Crude oil rose past eighty dollars a barrel while foreign reserves dropped.",
+                }
+            ]
+        }
+    ).encode("utf-8")
     research_art = ctx.write_artifact(res_bytes)
 
     req = EvidenceReviewRequest(

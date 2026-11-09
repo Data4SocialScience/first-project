@@ -18,7 +18,6 @@ from typer.testing import CliRunner
 
 from vp.adapters.registry import AdapterRegistry
 from vp.cli import app
-from vp.contracts.base import ArtifactRef
 from vp.contracts.capabilities import (
     ScriptSegment,
 )
@@ -67,7 +66,9 @@ class FailThenPassScriptAdapter:
         }
 
 
-def test_failed_job_recorded_and_resumed_to_approval1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_failed_job_recorded_and_resumed_to_approval1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A job whose script stage fails is recorded as failed with stage and error,
 
     and vp resume re-runs from the failed stage reaching approval 1 without re-running brief/research.
@@ -90,6 +91,7 @@ def test_failed_job_recorded_and_resumed_to_approval1(tmp_path: Path, monkeypatc
 
     # Set up registry with builtins
     from vp.adapters.builtins import BUILTIN_ADAPTERS
+
     registry = AdapterRegistry()
     registry.discover_entry_points()
     for _aid, cls in BUILTIN_ADAPTERS.items():
@@ -97,14 +99,16 @@ def test_failed_job_recorded_and_resumed_to_approval1(tmp_path: Path, monkeypatc
             registry.register(cls.manifest(), cls)
 
     from vp.providers import PROVIDER_ADAPTERS
+
     for _aid, cls in PROVIDER_ADAPTERS.items():
         if _aid not in registry._by_id:
             registry.register(cls.manifest(), cls)
 
     # Register our test flaky script adapter under offline_fake profile override
-    from vp.adapters.manifest import AdapterManifest
     from vp.adapters.builtins.text_adapters import LIC_MIT
+    from vp.adapters.manifest import AdapterManifest
     from vp.contracts.base import Capability
+
     manifest = AdapterManifest(
         adapter_id="test_flaky_script",
         version="1.0.0",
@@ -119,13 +123,17 @@ def test_failed_job_recorded_and_resumed_to_approval1(tmp_path: Path, monkeypatc
 
     # Create profile that uses test_flaky_script
     import yaml
+
     from vp.profiles.stack_profile import StackProfileDocument
+
     offline_yaml = Path(__file__).resolve().parents[1] / "config" / "profiles" / "offline_fake.yaml"
     profile_data = yaml.safe_load(offline_yaml.read_text(encoding="utf-8"))
     profile_data["bindings"]["script_writing"] = {"adapter": "test_flaky_script", "version": "*"}
     stack_doc = StackProfileDocument.model_validate(profile_data)
 
-    style_path = Path(__file__).resolve().parents[1] / "config" / "style_profiles" / "fast_explainer.yaml"
+    style_path = (
+        Path(__file__).resolve().parents[1] / "config" / "style_profiles" / "fast_explainer.yaml"
+    )
     style = load_style_profile(style_path)
 
     brief = {
@@ -145,7 +153,9 @@ def test_failed_job_recorded_and_resumed_to_approval1(tmp_path: Path, monkeypatc
             session,
             registry,
             store,
-            PipelinePaths(work_dir=work, font_dir=Path(__file__).resolve().parents[1] / "config" / "fonts"),
+            PipelinePaths(
+                work_dir=work, font_dir=Path(__file__).resolve().parents[1] / "config" / "fonts"
+            ),
         )
 
         with pytest.raises(PipelineFailure) as exc_info:
@@ -192,7 +202,7 @@ def test_failed_job_recorded_and_resumed_to_approval1(tmp_path: Path, monkeypatc
         assert "script" in failed
 
     # Count initial stage run records
-    initial_runs_count = len(runs)
+    len(runs)
 
     # 3. Resume failed job: FailThenPassScriptAdapter now succeeds
     FailThenPassScriptAdapter.should_fail = False
@@ -202,7 +212,9 @@ def test_failed_job_recorded_and_resumed_to_approval1(tmp_path: Path, monkeypatc
             session,
             registry,
             store,
-            PipelinePaths(work_dir=work, font_dir=Path(__file__).resolve().parents[1] / "config" / "fonts"),
+            PipelinePaths(
+                work_dir=work, font_dir=Path(__file__).resolve().parents[1] / "config" / "fonts"
+            ),
         )
         report = pipeline.resume(job_id, auto_approve=False)
 
@@ -228,6 +240,7 @@ def test_failed_job_recorded_and_resumed_to_approval1(tmp_path: Path, monkeypatc
 
     # A stock failure has no timeline yet; resume must still validate approval 1.
     from vp.approvals import decide, latest
+
     with session_scope(engine) as session:
         pipeline = OfflinePipeline(session, registry, store, PipelinePaths(work_dir=work))
         session.get(Job, job_id).state = "failed"
@@ -236,8 +249,10 @@ def test_failed_job_recorded_and_resumed_to_approval1(tmp_path: Path, monkeypatc
         assert "approval1" in pending.approvals
         apr = latest(session, job_id=job_id, kind="approval1")
         decide(session, approval_id=apr.id, decision="approved", decided_by="test")
+
         def retry_stock(**kwargs: Any) -> None:
             raise RuntimeError("stock retry reached")
+
         monkeypatch.setattr(pipeline, "_run_step5_to_7", retry_stock)
         with pytest.raises(RuntimeError, match="stock retry reached"):
             pipeline.resume(job_id)
@@ -245,16 +260,27 @@ def test_failed_job_recorded_and_resumed_to_approval1(tmp_path: Path, monkeypatc
         with pytest.raises(RuntimeError, match="stock retry reached"):
             pipeline.resume(job_id)
         from vp.approvals import create_approval
-        apr2 = create_approval(session, tenant_id='tenant_default', job_id=job_id,
-                               kind='approval2', bundle={'preview':'rejected'})
-        decide(session, approval_id=apr2.id, decision='rejected', decided_by='test')
-        session.get(Job, job_id).state = 'waiting_approval_2'
+
+        apr2 = create_approval(
+            session,
+            tenant_id="tenant_default",
+            job_id=job_id,
+            kind="approval2",
+            bundle={"preview": "rejected"},
+        )
+        decide(session, approval_id=apr2.id, decision="rejected", decided_by="test")
+        session.get(Job, job_id).state = "waiting_approval_2"
         with pytest.raises(RuntimeError, match="stock retry reached"):
             pipeline.resume(job_id, retry_edit=True)
-        assert apr2.decision == 'superseded'
-        replacement = create_approval(session, tenant_id='tenant_default', job_id=job_id,
-                                       kind='approval2', bundle={'preview':'new'})
-        assert latest(session, job_id=job_id, kind='approval2').id == replacement.id
+        assert apr2.decision == "superseded"
+        replacement = create_approval(
+            session,
+            tenant_id="tenant_default",
+            job_id=job_id,
+            kind="approval2",
+            bundle={"preview": "new"},
+        )
+        assert latest(session, job_id=job_id, kind="approval2").id == replacement.id
 
 
 def test_cli_resume_failed_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -276,6 +302,7 @@ def test_cli_resume_failed_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     store = FilesystemObjectStore(work / "objects")
 
     from vp.adapters.builtins import BUILTIN_ADAPTERS
+
     registry = AdapterRegistry()
     registry.discover_entry_points()
     for _aid, cls in BUILTIN_ADAPTERS.items():
@@ -283,13 +310,15 @@ def test_cli_resume_failed_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
             registry.register(cls.manifest(), cls)
 
     from vp.providers import PROVIDER_ADAPTERS
+
     for _aid, cls in PROVIDER_ADAPTERS.items():
         if _aid not in registry._by_id:
             registry.register(cls.manifest(), cls)
 
-    from vp.adapters.manifest import AdapterManifest
     from vp.adapters.builtins.text_adapters import LIC_MIT
+    from vp.adapters.manifest import AdapterManifest
     from vp.contracts.base import Capability
+
     manifest = AdapterManifest(
         adapter_id="test_flaky_script",
         version="1.0.0",
@@ -303,13 +332,17 @@ def test_cli_resume_failed_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     registry.register(manifest, FailThenPassScriptAdapter)
 
     import yaml
+
     from vp.profiles.stack_profile import StackProfileDocument
+
     offline_yaml = Path(__file__).resolve().parents[1] / "config" / "profiles" / "offline_fake.yaml"
     profile_data = yaml.safe_load(offline_yaml.read_text(encoding="utf-8"))
     profile_data["bindings"]["script_writing"] = {"adapter": "test_flaky_script", "version": "*"}
     stack_doc = StackProfileDocument.model_validate(profile_data)
 
-    style_path = Path(__file__).resolve().parents[1] / "config" / "style_profiles" / "fast_explainer.yaml"
+    style_path = (
+        Path(__file__).resolve().parents[1] / "config" / "style_profiles" / "fast_explainer.yaml"
+    )
     style = load_style_profile(style_path)
 
     brief = {
@@ -329,7 +362,9 @@ def test_cli_resume_failed_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
             session,
             registry,
             store,
-            PipelinePaths(work_dir=work, font_dir=Path(__file__).resolve().parents[1] / "config" / "fonts"),
+            PipelinePaths(
+                work_dir=work, font_dir=Path(__file__).resolve().parents[1] / "config" / "fonts"
+            ),
         )
         with pytest.raises(PipelineFailure):
             pipeline.run(
@@ -356,6 +391,7 @@ def test_cli_resume_failed_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     FailThenPassScriptAdapter.should_fail = False
     # Register flaky adapter on global registry monkeypatched
     from vp.adapters.registry import AdapterRegistry as GlobalRegistry
+
     orig_discover = GlobalRegistry.discover_entry_points
 
     def patched_discover(self: Any) -> None:
@@ -374,4 +410,3 @@ def test_cli_resume_failed_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert res_status_after.exit_code == 0
     status_after = json.loads(res_status_after.stdout)
     assert status_after["state"] == "waiting_approval_1"
-

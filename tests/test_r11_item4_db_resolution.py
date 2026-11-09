@@ -13,17 +13,16 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 import pytest
 from typer.testing import CliRunner
 
 from vp.cli import app
-from vp.db.models import Job
-from vp.db.session import make_engine, session_scope
 
 
-def test_stray_demo_db_does_not_divert_job_commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_stray_demo_db_does_not_divert_job_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """With a stray artifacts/demo/demo.db present, every command still finds the job created by vp run."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("VP_DATABASE_URL", raising=False)
@@ -56,6 +55,7 @@ def test_stray_demo_db_does_not_divert_job_commands(tmp_path: Path, monkeypatch:
     }
     brief_file = tmp_path / "brief.yaml"
     import yaml
+
     brief_file.write_text(yaml.safe_dump(brief_data), encoding="utf-8")
 
     runner = CliRunner()
@@ -66,6 +66,7 @@ def test_stray_demo_db_does_not_divert_job_commands(tmp_path: Path, monkeypatch:
 
     # Extract job_id from output
     import re
+
     match = re.search(r"Job ID:\s+(job_[a-f0-9]+)", res_run.stdout)
     assert match is not None, f"Could not find Job ID in output: {res_run.stdout}"
     job_id = match.group(1)
@@ -81,13 +82,18 @@ def test_stray_demo_db_does_not_divert_job_commands(tmp_path: Path, monkeypatch:
     approvals_dir = tmp_path / "run_approvals"
     approvals_dir.mkdir(parents=True, exist_ok=True)
     appr_file = approvals_dir / f"{job_id}.json"
-    appr_file.write_text(json.dumps({
-        "provider": "ollama_cloud_elevenlabs_pixabay",
-        "max_budget_minor": 500,
-        "currency": "USD",
-        "approved_by": "owner",
-        "purpose": "Test run",
-    }), encoding="utf-8")
+    appr_file.write_text(
+        json.dumps(
+            {
+                "provider": "ollama_cloud_elevenlabs_pixabay",
+                "max_budget_minor": 500,
+                "currency": "USD",
+                "approved_by": "owner",
+                "purpose": "Test run",
+            }
+        ),
+        encoding="utf-8",
+    )
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
@@ -98,14 +104,27 @@ def test_stray_demo_db_does_not_divert_job_commands(tmp_path: Path, monkeypatch:
         url_str = str(request.url)
         body = json.loads(request.content.decode("utf-8")) if request.content else {}
         if "/api/web_search" in url_str:
-            return httpx.Response(200, json={"results": [{"url": "https://example.com/solar", "title": "Solar Energy"}]}, request=request)
+            return httpx.Response(
+                200,
+                json={"results": [{"url": "https://example.com/solar", "title": "Solar Energy"}]},
+                request=request,
+            )
         elif "/api/web_fetch" in url_str:
-            return httpx.Response(200, json={"content": "Solar panels generate clean electricity from sunlight."}, request=request)
+            return httpx.Response(
+                200,
+                json={"content": "Solar panels generate clean electricity from sunlight."},
+                request=request,
+            )
         elif "/api/chat" in url_str:
             messages = body.get("messages", [])
             all_text = " ".join(m.get("content", "") for m in messages).lower()
-            if "verified sources:" in all_text or "factual claims:" in all_text or "evidence" in all_text:
+            if (
+                "verified sources:" in all_text
+                or "factual claims:" in all_text
+                or "evidence" in all_text
+            ):
                 import re
+
                 found_srcs = re.findall(r"\[(src_[a-f0-9]+)\]", all_text)
                 src_id = found_srcs[0] if found_srcs else "src_1"
                 found_claims = sorted(list(set(re.findall(r"\[(c\d+)\]", all_text))))
@@ -123,7 +142,11 @@ def test_stray_demo_db_does_not_divert_job_commands(tmp_path: Path, monkeypatch:
                     }
                     for cid in found_claims
                 ]
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(claims_payload)}}, request=request)
+                return httpx.Response(
+                    200,
+                    json={"message": {"role": "assistant", "content": json.dumps(claims_payload)}},
+                    request=request,
+                )
             elif "shot" in all_text or "visual_source" in all_text:
                 shots_payload = {
                     "scenes": [
@@ -143,14 +166,26 @@ def test_stray_demo_db_does_not_divert_job_commands(tmp_path: Path, monkeypatch:
                         },
                     ]
                 }
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(shots_payload)}}, request=request)
+                return httpx.Response(
+                    200,
+                    json={"message": {"role": "assistant", "content": json.dumps(shots_payload)}},
+                    request=request,
+                )
             elif "editorial" in all_text or "verdict" in all_text or "review script" in all_text:
                 review_payload = {
                     "verdict": "approve",
                     "reasons": ["Script is factual and accurate"],
                 }
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(review_payload)}}, request=request)
-            elif "scriptwriter" in all_text or "target_duration_s" in all_text or "segments" in all_text:
+                return httpx.Response(
+                    200,
+                    json={"message": {"role": "assistant", "content": json.dumps(review_payload)}},
+                    request=request,
+                )
+            elif (
+                "scriptwriter" in all_text
+                or "target_duration_s" in all_text
+                or "segments" in all_text
+            ):
                 # Script writing: return 2 realistic segments (~141s at 12 chars/s)
                 t1 = (
                     "پاکستان میں شمسی توانائی کے استعمال میں حالیہ برسوں کے دوران غیر معمولی تیزی دیکھنے میں آئی ہے جس نے ملکی توانائی کے منظر نامے کو یکسر تبدیل کر دیا ہے۔ "
@@ -186,11 +221,26 @@ def test_stray_demo_db_does_not_divert_job_commands(tmp_path: Path, monkeypatch:
                         },
                     ]
                 }
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(script_payload, ensure_ascii=False)}}, request=request)
+                return httpx.Response(
+                    200,
+                    json={
+                        "message": {
+                            "role": "assistant",
+                            "content": json.dumps(script_payload, ensure_ascii=False),
+                        }
+                    },
+                    request=request,
+                )
             elif "research" in all_text or "claim" in all_text:
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": "شمسی توانائی کے اہم حقائق"}}, request=request)
+                return httpx.Response(
+                    200,
+                    json={"message": {"role": "assistant", "content": "شمسی توانائی کے اہم حقائق"}},
+                    request=request,
+                )
             else:
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": "{}"}}, request=request)
+                return httpx.Response(
+                    200, json={"message": {"role": "assistant", "content": "{}"}}, request=request
+                )
         return httpx.Response(200, json={}, request=request)
 
     monkeypatch.setattr(httpx.Client, "send", mock_send)
@@ -202,7 +252,9 @@ def test_stray_demo_db_does_not_divert_job_commands(tmp_path: Path, monkeypatch:
 
     # 5. vp approvals show finds the job WITHOUT --db-url
     res_show = runner.invoke(app, ["approvals", "show", job_id, "approval1"])
-    assert res_show.exit_code == 0, f"vp approvals show failed: {res_show.stdout}\n{res_show.stderr}"
+    assert res_show.exit_code == 0, (
+        f"vp approvals show failed: {res_show.stdout}\n{res_show.stderr}"
+    )
     assert "APPROVAL 1 REVIEW" in res_show.stdout
 
     # 6. vp approve finds the job WITHOUT --db-url
@@ -211,7 +263,9 @@ def test_stray_demo_db_does_not_divert_job_commands(tmp_path: Path, monkeypatch:
     assert f"Approved approval1 for job {job_id}" in res_appr.stdout
 
 
-def test_command_fails_clearly_when_job_not_found(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_command_fails_clearly_when_job_not_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Commands fail clearly with 'job not found in <path>' when job does not exist."""
     monkeypatch.chdir(tmp_path)
     dummy_db = tmp_path / "dummy.db"
@@ -220,6 +274,7 @@ def test_command_fails_clearly_when_job_not_found(tmp_path: Path, monkeypatch: p
 
     from alembic import command
     from alembic.config import Config
+
     alembic_ini = Path(__file__).resolve().parents[1] / "alembic.ini"
     cfg = Config(str(alembic_ini))
     cfg.set_main_option("sqlalchemy.url", dummy_url)
@@ -245,7 +300,9 @@ def test_command_fails_clearly_when_job_not_found(tmp_path: Path, monkeypatch: p
     assert "job not found in" in (res_approve.stdout + res_approve.stderr).lower()
 
 
-def test_approvals_show_does_not_create_stray_demo_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_approvals_show_does_not_create_stray_demo_db(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """vp approvals show in an empty directory does not create artifacts/demo/demo.db."""
     monkeypatch.chdir(tmp_path)
     dummy_db = tmp_path / "dummy.db"

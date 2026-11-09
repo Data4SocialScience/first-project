@@ -388,14 +388,16 @@ def test_nf01_run_approval_consumed_at_point_of_use_and_second_run_refused(
     run_id = "test_run_multi_01"
     approval_file = appr_dir / f"{run_id}.json"
     approval_file.write_text(
-        json.dumps({
-            "provider": "example",
-            "max_budget_minor": 50,
-            "currency": "USD",
-            "purpose": "test multi-stage run",
-            "approved_by": "owner",
-            "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
-        })
+        json.dumps(
+            {
+                "provider": "example",
+                "max_budget_minor": 50,
+                "currency": "USD",
+                "purpose": "test multi-stage run",
+                "approved_by": "owner",
+                "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+            }
+        )
     )
 
     client_stage1 = ProviderHTTPClient(
@@ -469,14 +471,16 @@ def test_nf01_run_approval_consumed_at_point_of_use_and_second_run_refused(
     # 5. An expired approval must fail closed
     run_expired = "test_run_expired_01"
     (appr_dir / f"{run_expired}.json").write_text(
-        json.dumps({
-            "provider": "example",
-            "max_budget_minor": 1000,
-            "currency": "USD",
-            "purpose": "test expired",
-            "approved_by": "owner",
-            "expires_at": (datetime.now(UTC) - timedelta(minutes=5)).isoformat(),
-        })
+        json.dumps(
+            {
+                "provider": "example",
+                "max_budget_minor": 1000,
+                "currency": "USD",
+                "purpose": "test expired",
+                "approved_by": "owner",
+                "expires_at": (datetime.now(UTC) - timedelta(minutes=5)).isoformat(),
+            }
+        )
     )
     client_expired = ProviderHTTPClient(
         allowed_hosts=("example.api.local",),
@@ -487,6 +491,3 @@ def test_nf01_run_approval_consumed_at_point_of_use_and_second_run_refused(
         client_expired.request("POST", "https://example.api.local/v1/test", json_body={"q": 3})
     assert exc_exp.value.failure_type == FailureType.POLICY_BLOCKED
     assert "has expired" in str(exc_exp.value)
-
-
-

@@ -1,19 +1,17 @@
 from pathlib import Path
-import pytest
 
+from vp.adapters.builtins.render_adapters import FFMpegTechnicalQC
 from vp.contracts.base import ArtifactRef
+from vp.contracts.capabilities import Capability, QCRequest
 from vp.domain.timeline import (
     AudioClip,
     Timeline,
     Track,
     TrackKind,
-    Transition,
     VideoClip,
 )
 from vp.media.ffmpeg import ffprobe, run_ffmpeg
 from vp.media.renderer import build_render_plan, execute_plan
-from vp.adapters.builtins.render_adapters import FFMpegTechnicalQC
-from vp.contracts.capabilities import Capability, QCRequest
 
 ROOT = Path(__file__).resolve().parents[1]
 TENANT = "tenant_test"
@@ -37,23 +35,46 @@ def test_video_stream_duration_matches_audio_stream(tmp_path: Path):
     music = media_dir / "music.wav"
 
     # 4s video
-    run_ffmpeg([
-        "-f", "lavfi", "-i", "testsrc2=duration=4:size=320x180:rate=25",
-        "-c:v", "libx264", "-preset", "ultrafast",
-        "-pix_fmt", "yuv420p", str(stock)
-    ], timeout_s=30)
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=duration=4:size=320x180:rate=25",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            str(stock),
+        ],
+        timeout_s=30,
+    )
 
     # 10s audio
     total_s = 10.0
-    run_ffmpeg([
-        "-f", "lavfi", "-i", f"sine=frequency=440:duration={total_s}:sample_rate=48000",
-        str(narr)
-    ], timeout_s=30)
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=frequency=440:duration={total_s}:sample_rate=48000",
+            str(narr),
+        ],
+        timeout_s=30,
+    )
 
-    run_ffmpeg([
-        "-f", "lavfi", "-i", f"sine=frequency=220:duration={total_s}:sample_rate=48000",
-        str(music)
-    ], timeout_s=30)
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=frequency=220:duration={total_s}:sample_rate=48000",
+            str(music),
+        ],
+        timeout_s=30,
+    )
 
     # Base video only has two clips covering 0..7.5s, while timeline/audio is 10.0s
     tl = Timeline(
@@ -134,6 +155,7 @@ def test_video_stream_duration_matches_audio_stream(tmp_path: Path):
 
     # Technical QC check must exist and pass
     from unittest.mock import Mock
+
     ctx = Mock()
     ctx.read_bytes.return_value = out_file.read_bytes()
     qc = FFMpegTechnicalQC(ctx)

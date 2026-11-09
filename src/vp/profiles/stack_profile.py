@@ -49,7 +49,9 @@ class StackProfileDocument(BaseModel):
     production: bool = False
     description: str = ""
     bindings: dict[str, CapabilityBinding] = Field(default_factory=dict)  # key = capability id
-    not_used: tuple[str, ...] = Field(default_factory=tuple)  # capabilities explicitly exempted/disabled
+    not_used: tuple[str, ...] = Field(
+        default_factory=tuple
+    )  # capabilities explicitly exempted/disabled
     secret_refs: dict[str, str] = Field(default_factory=dict)  # name → env var name (refs only!)
     synthetic_disclosure: bool = False
 
@@ -86,7 +88,9 @@ def validate_profile(
         capability = Capability(cap_name)
         is_cap_not_used = cap_name in doc.not_used
         pass_prod_check = bool(production or is_prod_profile) and not is_cap_not_used
-        chosen = registry.require(binding.adapter, capability=capability, production=pass_prod_check)
+        chosen = registry.require(
+            binding.adapter, capability=capability, production=pass_prod_check
+        )
         if is_prod_profile and not is_cap_not_used:
             is_fixture = (
                 chosen.manifest.synthetic_output

@@ -170,9 +170,7 @@ def apply_edit(session: Session, *, job_id: str, req: EditRequest) -> EditOutcom
     # Invalidate existing approvals so unapproved revisions cannot be published
     from vp.db.models import Approval
 
-    approvals = session.execute(
-        select(Approval).where(Approval.job_id == job_id)
-    ).scalars().all()
+    approvals = session.execute(select(Approval).where(Approval.job_id == job_id)).scalars().all()
     for appr in approvals:
         if appr.decision in ("approved", "pending"):
             appr.decision = "superseded"

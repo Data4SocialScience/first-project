@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 
 from typer.testing import CliRunner
 
-from vp.cli import app
+from vp.cli import app, demo_offline_e2e
 
 runner = CliRunner()
 
@@ -45,7 +46,6 @@ def test_engine_info_is_secret_free() -> None:
 
 
 def test_demo_offline_e2e_defaults_to_wait_approvals() -> None:
-    """NF04: demo offline-e2e must default to --wait-approvals (auto_approve=False)."""
-    result = runner.invoke(app, ["demo", "offline-e2e", "--help"])
-    assert result.exit_code == 0
-    assert "[default: wait-approvals]" in result.output
+    """NF04: demo offline-e2e defaults to waiting for approvals."""
+    default = inspect.signature(demo_offline_e2e).parameters["auto_approve"].default
+    assert default.default is False

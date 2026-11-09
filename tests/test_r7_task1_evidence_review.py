@@ -12,14 +12,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+
 import httpx
 import pytest
 
 from vp.adapters.context import AdapterRunContext, StageContext
 from vp.contracts.base import ArtifactRef
 from vp.contracts.capabilities import (
-    ClaimMapEntry,
-    ClaimStatus,
     EvidenceReviewRequest,
 )
 from vp.failures import FailureType, PipelineFailure
@@ -49,13 +48,15 @@ def _setup_context(tmp_path: Path, monkeypatch, mock_transport_fn):
     appr_dir = tmp_path / "approvals"
     appr_dir.mkdir(parents=True, exist_ok=True)
     (appr_dir / "job_ev1.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 10000,
-            "currency": "USD",
-            "purpose": "evidence review",
-            "approved_by": "owner",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 10000,
+                "currency": "USD",
+                "purpose": "evidence review",
+                "approved_by": "owner",
+            }
+        ),
         encoding="utf-8",
     )
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
@@ -114,6 +115,7 @@ def _setup_context(tmp_path: Path, monkeypatch, mock_transport_fn):
 
 def test_evidence_review_fails_when_model_replies_in_prose(tmp_path: Path, monkeypatch):
     """When the model replies in prose instead of a JSON array, review must fail with typed error."""
+
     def mock_prose(req: httpx.Request) -> httpx.Response:
         content = "Based on my extensive analysis of the articles, these claims are supported."
         return httpx.Response(200, json={"message": {"role": "assistant", "content": content}})
@@ -137,16 +139,19 @@ def test_evidence_review_fails_when_model_replies_in_prose(tmp_path: Path, monke
 
 def test_evidence_review_fails_when_model_omits_a_claim(tmp_path: Path, monkeypatch):
     """Every claim sent must come back exactly once, or review fails with typed error."""
+
     def mock_omit(req: httpx.Request) -> httpx.Response:
         # Script has 2 claims (c1 and c2). Model only returns c1.
-        content = json.dumps([
-            {
-                "claim_id": "c1",
-                "statement": "Crude oil rose 3% following conflict escalation.",
-                "status": "supported",
-                "source_ids": ["src_1234"],
-            }
-        ])
+        content = json.dumps(
+            [
+                {
+                    "claim_id": "c1",
+                    "statement": "Crude oil rose 3% following conflict escalation.",
+                    "status": "supported",
+                    "source_ids": ["src_1234"],
+                }
+            ]
+        )
         return httpx.Response(200, json={"message": {"role": "assistant", "content": content}})
 
     ctx, res_art, script_art = _setup_context(tmp_path, monkeypatch, mock_omit)
@@ -168,22 +173,25 @@ def test_evidence_review_fails_when_model_omits_a_claim(tmp_path: Path, monkeypa
 
 def test_evidence_review_fails_closed_when_model_cites_unknown_source(tmp_path: Path, monkeypatch):
     """A source_id that is not one of the fetched sources makes that claim unsupported, failing closed."""
+
     def mock_unknown_source(req: httpx.Request) -> httpx.Response:
-        content = json.dumps([
-            {
-                "claim_id": "c1",
-                "statement": "Crude oil rose 3% following conflict escalation.",
-                "status": "supported",
-                "source_ids": ["src_9999_bogus"],
-                "note": "Cited an invented source",
-            },
-            {
-                "claim_id": "c2",
-                "statement": "Shipping routes through the strait remain active.",
-                "status": "supported",
-                "source_ids": ["src_1234"],
-            },
-        ])
+        content = json.dumps(
+            [
+                {
+                    "claim_id": "c1",
+                    "statement": "Crude oil rose 3% following conflict escalation.",
+                    "status": "supported",
+                    "source_ids": ["src_9999_bogus"],
+                    "note": "Cited an invented source",
+                },
+                {
+                    "claim_id": "c2",
+                    "statement": "Shipping routes through the strait remain active.",
+                    "status": "supported",
+                    "source_ids": ["src_1234"],
+                },
+            ]
+        )
         return httpx.Response(200, json={"message": {"role": "assistant", "content": content}})
 
     ctx, res_art, script_art = _setup_context(tmp_path, monkeypatch, mock_unknown_source)
@@ -203,29 +211,34 @@ def test_evidence_review_fails_closed_when_model_cites_unknown_source(tmp_path: 
     assert "unsupported" in exc_info.value.message.lower()
 
 
-def test_evidence_review_uses_source_record_dates_not_model_invented_dates(tmp_path: Path, monkeypatch):
+def test_evidence_review_uses_source_record_dates_not_model_invented_dates(
+    tmp_path: Path, monkeypatch
+):
     """Source title, URL, publication date must come from source record, never model. Show retrieval date."""
+
     def mock_invented_date(req: httpx.Request) -> httpx.Response:
-        content = json.dumps([
-            {
-                "claim_id": "c1",
-                "statement": "Crude oil rose 3% following conflict escalation.",
-                "status": "supported",
-                "source_ids": ["src_1234"],
-                "source": "Invented Source Title",
-                "publication_date": "1999-01-01",
-                "note": "Claim verified",
-            },
-            {
-                "claim_id": "c2",
-                "statement": "Shipping routes through the strait remain active.",
-                "status": "supported",
-                "source_ids": ["src_1234"],
-                "source": "Another Fake Publisher",
-                "publication_date": "2030-12-31",
-                "note": "Route verified",
-            },
-        ])
+        content = json.dumps(
+            [
+                {
+                    "claim_id": "c1",
+                    "statement": "Crude oil rose 3% following conflict escalation.",
+                    "status": "supported",
+                    "source_ids": ["src_1234"],
+                    "source": "Invented Source Title",
+                    "publication_date": "1999-01-01",
+                    "note": "Claim verified",
+                },
+                {
+                    "claim_id": "c2",
+                    "statement": "Shipping routes through the strait remain active.",
+                    "status": "supported",
+                    "source_ids": ["src_1234"],
+                    "source": "Another Fake Publisher",
+                    "publication_date": "2030-12-31",
+                    "note": "Route verified",
+                },
+            ]
+        )
         return httpx.Response(200, json={"message": {"role": "assistant", "content": content}})
 
     ctx, res_art, script_art = _setup_context(tmp_path, monkeypatch, mock_invented_date)
@@ -255,24 +268,29 @@ def test_evidence_review_uses_source_record_dates_not_model_invented_dates(tmp_p
     assert ret_date == "2026-10-10T12:00:00Z"
 
 
-def test_evidence_review_fails_closed_when_script_contains_unsupported_claim(tmp_path: Path, monkeypatch):
+def test_evidence_review_fails_closed_when_script_contains_unsupported_claim(
+    tmp_path: Path, monkeypatch
+):
     """When a script claim is unsupported, evidence review fails closed with POLICY_BLOCKED."""
+
     def mock_unsupported(req: httpx.Request) -> httpx.Response:
-        content = json.dumps([
-            {
-                "claim_id": "c1",
-                "statement": "Crude oil rose 3% following conflict escalation.",
-                "status": "supported",
-                "source_ids": ["src_1234"],
-            },
-            {
-                "claim_id": "c2",
-                "statement": "Shipping routes through the strait remain active.",
-                "status": "unsupported",
-                "source_ids": [],
-                "note": "No source mentions shipping routes remaining active",
-            },
-        ])
+        content = json.dumps(
+            [
+                {
+                    "claim_id": "c1",
+                    "statement": "Crude oil rose 3% following conflict escalation.",
+                    "status": "supported",
+                    "source_ids": ["src_1234"],
+                },
+                {
+                    "claim_id": "c2",
+                    "statement": "Shipping routes through the strait remain active.",
+                    "status": "unsupported",
+                    "source_ids": [],
+                    "note": "No source mentions shipping routes remaining active",
+                },
+            ]
+        )
         return httpx.Response(200, json={"message": {"role": "assistant", "content": content}})
 
     ctx, res_art, script_art = _setup_context(tmp_path, monkeypatch, mock_unsupported)

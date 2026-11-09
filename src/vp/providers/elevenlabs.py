@@ -126,6 +126,7 @@ def _stitch_audio_chunks(chunks: list[bytes]) -> bytes:
         try:
             import io
             import wave
+
             out_buf = io.BytesIO()
             params = None
             raw_frames = []
@@ -152,6 +153,7 @@ def _get_audio_duration_s(audio_bytes: bytes, fallback_words: int = 0) -> float:
         try:
             import io
             import wave
+
             with wave.open(io.BytesIO(audio_bytes), "rb") as r:
                 frames = r.getnframes()
                 rate = r.getframerate()
@@ -162,7 +164,6 @@ def _get_audio_duration_s(audio_bytes: bytes, fallback_words: int = 0) -> float:
     if fallback_words > 0:
         return max(round(fallback_words * 0.4, 3), 1.0)
     return 0.0
-
 
 
 def _derive_word_timings_from_alignment(alignment: dict[str, Any]) -> list[dict[str, Any]]:
@@ -181,11 +182,13 @@ def _derive_word_timings_from_alignment(alignment: dict[str, Any]) -> list[dict[
     for ch, s, e in zip(chars, starts, ends, strict=False):
         if ch.isspace():
             if cur_word and w_start is not None:
-                words.append({
-                    "word": "".join(cur_word),
-                    "start_s": round(w_start, 3),
-                    "end_s": round(w_end, 3),
-                })
+                words.append(
+                    {
+                        "word": "".join(cur_word),
+                        "start_s": round(w_start, 3),
+                        "end_s": round(w_end, 3),
+                    }
+                )
                 cur_word = []
                 w_start = None
         else:
@@ -195,11 +198,13 @@ def _derive_word_timings_from_alignment(alignment: dict[str, Any]) -> list[dict[
             cur_word.append(ch)
 
     if cur_word and w_start is not None:
-        words.append({
-            "word": "".join(cur_word),
-            "start_s": round(w_start, 3),
-            "end_s": round(w_end, 3),
-        })
+        words.append(
+            {
+                "word": "".join(cur_word),
+                "start_s": round(w_start, 3),
+                "end_s": round(w_end, 3),
+            }
+        )
 
     return words
 
@@ -253,9 +258,15 @@ class ElevenLabsVoice:
         clean_text = ""
         try:
             parsed = json.loads(raw_bytes.decode("utf-8"))
-            if isinstance(parsed, dict) and "segments" in parsed and isinstance(parsed["segments"], list):
+            if (
+                isinstance(parsed, dict)
+                and "segments" in parsed
+                and isinstance(parsed["segments"], list)
+            ):
                 clean_text = " ".join(
-                    s["text"].strip() for s in parsed["segments"] if isinstance(s, dict) and s.get("text")
+                    s["text"].strip()
+                    for s in parsed["segments"]
+                    if isinstance(s, dict) and s.get("text")
                 )
             elif isinstance(parsed, dict) and "text" in parsed:
                 clean_text = str(parsed["text"]).strip()
@@ -277,7 +288,11 @@ class ElevenLabsVoice:
         )
 
         base_url = os.environ.get("VP_ELEVENLABS_API_BASE", cfg.base_url).rstrip("/")
-        voice_id = getattr(request, "voice_id", None) or getattr(request, "voice_profile", None) or DEFAULT_OWNER_VOICE_ID
+        voice_id = (
+            getattr(request, "voice_id", None)
+            or getattr(request, "voice_profile", None)
+            or DEFAULT_OWNER_VOICE_ID
+        )
         if not voice_id or voice_id == "default":
             voice_id = DEFAULT_OWNER_VOICE_ID
         model_id = getattr(request, "model_id", None) or self.default_model
@@ -367,11 +382,13 @@ class ElevenLabsVoice:
 
             # Make word timings continuous across chunks
             for w in chunk_words:
-                all_word_timings.append({
-                    "word": w.get("word", ""),
-                    "start_s": round(float(w.get("start_s", 0.0)) + time_offset_s, 3),
-                    "end_s": round(float(w.get("end_s", 0.0)) + time_offset_s, 3),
-                })
+                all_word_timings.append(
+                    {
+                        "word": w.get("word", ""),
+                        "start_s": round(float(w.get("start_s", 0.0)) + time_offset_s, 3),
+                        "end_s": round(float(w.get("end_s", 0.0)) + time_offset_s, 3),
+                    }
+                )
 
             # Calculate chunk duration to advance time_offset_s
             chunk_dur = 0.0
@@ -380,10 +397,14 @@ class ElevenLabsVoice:
             elif ends:
                 chunk_dur = max(float(e) for e in ends)
             else:
-                chunk_dur = _get_audio_duration_s(chunk_audio, fallback_words=len(chunk_text.split()))
+                chunk_dur = _get_audio_duration_s(
+                    chunk_audio, fallback_words=len(chunk_text.split())
+                )
 
             if chunk_dur <= 0.0:
-                chunk_dur = _get_audio_duration_s(chunk_audio, fallback_words=len(chunk_text.split()))
+                chunk_dur = _get_audio_duration_s(
+                    chunk_audio, fallback_words=len(chunk_text.split())
+                )
 
             time_offset_s = round(time_offset_s + chunk_dur, 3)
 

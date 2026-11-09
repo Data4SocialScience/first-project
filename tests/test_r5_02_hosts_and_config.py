@@ -9,14 +9,12 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
+
 import httpx
 import pytest
 
 from vp.failures import FailureType, PipelineFailure
 from vp.providers.config import (
-    ProviderHostConfig,
-    get_provider_config,
     load_providers_config,
 )
 from vp.providers.http import ProviderHTTPClient
@@ -94,12 +92,14 @@ def test_redirect_to_allowlisted_host_succeeds(tmp_path, monkeypatch):
     approvals_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
     (approvals_dir / "run_redir_ok.json").write_text(
-        json.dumps({
-            "provider": "pixabay.com",
-            "max_budget_minor": 1000,
-            "currency": "USD",
-            "approved_by": "test",
-        }),
+        json.dumps(
+            {
+                "provider": "pixabay.com",
+                "max_budget_minor": 1000,
+                "currency": "USD",
+                "approved_by": "test",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -130,12 +130,14 @@ def test_redirect_to_non_allowlisted_host_refused(tmp_path, monkeypatch):
     approvals_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
     (approvals_dir / "run_redir_bad.json").write_text(
-        json.dumps({
-            "provider": "pixabay.com",
-            "max_budget_minor": 1000,
-            "currency": "USD",
-            "approved_by": "test",
-        }),
+        json.dumps(
+            {
+                "provider": "pixabay.com",
+                "max_budget_minor": 1000,
+                "currency": "USD",
+                "approved_by": "test",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -167,12 +169,14 @@ def test_redirect_to_non_https_refused(tmp_path, monkeypatch):
     approvals_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
     (approvals_dir / "run_redir_insecure.json").write_text(
-        json.dumps({
-            "provider": "pixabay.com",
-            "max_budget_minor": 1000,
-            "currency": "USD",
-            "approved_by": "test",
-        }),
+        json.dumps(
+            {
+                "provider": "pixabay.com",
+                "max_budget_minor": 1000,
+                "currency": "USD",
+                "approved_by": "test",
+            }
+        ),
         encoding="utf-8",
     )
 

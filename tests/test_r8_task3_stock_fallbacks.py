@@ -15,15 +15,17 @@ Requirements:
 
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
+
 import pytest
 
 from vp.failures import FailureType, PipelineFailure
 from vp.pipeline import OfflinePipeline, PipelinePaths
 from vp.profiles.style_profile import load_style_profile
-from vp.storage import ArtifactStore, FilesystemObjectStore
 from vp.providers.ollama import OllamaCloudShotPlanner
+from vp.storage import ArtifactStore, FilesystemObjectStore
 
 
 def test_no_usable_english_queries_fails_with_typed_error(tmp_path: Path) -> None:
@@ -31,11 +33,11 @@ def test_no_usable_english_queries_fails_with_typed_error(tmp_path: Path) -> Non
 
     with PipelineFailure(FailureType.INTEGRITY_FAILED) instead of searching oil fallbacks.
     """
-    from vp.db.session import make_engine, session_scope
-    from vp.db.models import Base, Job
-    from vp.ids import new_id
-    from vp.adapters.registry import AdapterRegistry
     from vp.adapters.builtins import BUILTIN_ADAPTERS
+    from vp.adapters.registry import AdapterRegistry
+    from vp.db.models import Base, Job
+    from vp.db.session import make_engine, session_scope
+    from vp.ids import new_id
 
     work = tmp_path / "work"
     work.mkdir(parents=True, exist_ok=True)
@@ -67,7 +69,9 @@ def test_no_usable_english_queries_fails_with_typed_error(tmp_path: Path) -> Non
         script_row = art_store.put(
             tenant_id="tenant_default",
             job_id=job_id,
-            data=json.dumps({"segments": [{"segment_id": "s1", "text": "اردو متن"}]}).encode("utf-8"),
+            data=json.dumps({"segments": [{"segment_id": "s1", "text": "اردو متن"}]}).encode(
+                "utf-8"
+            ),
             media_type="application/json",
         )
         script_ref = art_store.ref_dict(script_row.artifact_id)
@@ -76,12 +80,18 @@ def test_no_usable_english_queries_fails_with_typed_error(tmp_path: Path) -> Non
         shots_row = art_store.put(
             tenant_id="tenant_default",
             job_id=job_id,
-            data=json.dumps({
-                "scenes": [
-                    {"scene_id": "sc1", "visual_source": "stock", "visual_query": ""},
-                    {"scene_id": "sc2", "visual_source": "stock", "visual_query": "تیل ریفائنری"},
-                ]
-            }).encode("utf-8"),
+            data=json.dumps(
+                {
+                    "scenes": [
+                        {"scene_id": "sc1", "visual_source": "stock", "visual_query": ""},
+                        {
+                            "scene_id": "sc2",
+                            "visual_source": "stock",
+                            "visual_query": "تیل ریفائنری",
+                        },
+                    ]
+                }
+            ).encode("utf-8"),
             media_type="application/json",
         )
         shots_ref = art_store.ref_dict(shots_row.artifact_id)
@@ -111,7 +121,9 @@ def test_no_usable_english_queries_fails_with_typed_error(tmp_path: Path) -> Non
             "language": "ur",
             "target_duration_s": 20,
             "style_name": "fast_explainer",
-            "style_profile": load_style_profile(Path("config/style_profiles/fast_explainer.yaml")).model_dump(mode="json"),
+            "style_profile": load_style_profile(
+                Path("config/style_profiles/fast_explainer.yaml")
+            ).model_dump(mode="json"),
             "profile_hashes": {"style_profile": "hash1", "stack_profile": "hash2"},
             "stack_profile_name": "offline_fake",
             "render_shorts": False,
@@ -123,6 +135,7 @@ def test_no_usable_english_queries_fails_with_typed_error(tmp_path: Path) -> Non
         )
 
         from vp.approvals import create_approval, decide
+
         apr1 = create_approval(
             session,
             tenant_id="tenant_default",
@@ -168,10 +181,12 @@ def test_ollama_shot_planner_prompt_topic_neutral_and_rules() -> None:
 
     class FakeCtx:
         def read_bytes(self, aid: str) -> bytes:
-            return json.dumps({
-                "topic": "History of Architecture",
-                "topic_category": "education",
-            }).encode("utf-8")
+            return json.dumps(
+                {
+                    "topic": "History of Architecture",
+                    "topic_category": "education",
+                }
+            ).encode("utf-8")
 
     class FakeRequest:
         job_id = "test_job_1"
@@ -181,21 +196,22 @@ def test_ollama_shot_planner_prompt_topic_neutral_and_rules() -> None:
 
     captured_prompt = {}
 
-    def fake_call_ollama(client, base_url, key, system, user, model, idempotency_key=None, **kwargs):
+    def fake_call_ollama(
+        client, base_url, key, system, user, model, idempotency_key=None, **kwargs
+    ):
         captured_prompt["system"] = system
         return json.dumps({"scenes": []}), type("Call", (), {"provider_request_id": "pr_1"})()
 
     import vp.providers.ollama as ollama_mod
+
     orig_call = ollama_mod._call_ollama_chat
     orig_client = ollama_mod._get_ollama_client
     ollama_mod._call_ollama_chat = fake_call_ollama
     ollama_mod._get_ollama_client = lambda ctx: (None, "http://fake", "key")
 
     try:
-        try:
+        with contextlib.suppress(Exception):
             planner.execute(FakeRequest())
-        except Exception:
-            pass
 
         assert "system" in captured_prompt
         sys_prompt = captured_prompt["system"]
@@ -207,18 +223,22 @@ def test_ollama_shot_planner_prompt_topic_neutral_and_rules() -> None:
         # Now test with representation_rules specifying stock_terms
         class FakeRulesCtx:
             def read_bytes(self, aid: str) -> bytes:
-                return json.dumps({
-                    "topic": "Renewable Solar Energy",
-                    "representation_rules": {
-                        "stock_terms": ["solar panel farm", "wind turbine landscape", "photovoltaic cell"]
-                    },
-                }).encode("utf-8")
+                return json.dumps(
+                    {
+                        "topic": "Renewable Solar Energy",
+                        "representation_rules": {
+                            "stock_terms": [
+                                "solar panel farm",
+                                "wind turbine landscape",
+                                "photovoltaic cell",
+                            ]
+                        },
+                    }
+                ).encode("utf-8")
 
         planner.ctx = FakeRulesCtx()
-        try:
+        with contextlib.suppress(Exception):
             planner.execute(FakeRequest())
-        except Exception:
-            pass
 
         sys_prompt_rules = captured_prompt["system"]
         assert "solar panel farm" in sys_prompt_rules

@@ -23,7 +23,6 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from vp.adapters.context import AdapterRunContext, StageContext
 from vp.cli import app
 from vp.contracts.base import ArtifactRef
 from vp.contracts.capabilities import ScriptWritingRequest
@@ -32,19 +31,26 @@ from vp.providers.ollama import OllamaCloudScript
 from vp.storage import ArtifactStore, FilesystemObjectStore
 
 
-def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport, monkeypatch: pytest.MonkeyPatch | None = None):
+def _make_ctx(
+    tmp_path: Path,
+    run_id: str,
+    transport: httpx.BaseTransport,
+    monkeypatch: pytest.MonkeyPatch | None = None,
+):
     appr_dir = tmp_path / "approvals"
     appr_dir.mkdir(parents=True, exist_ok=True)
     if monkeypatch:
         monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
     (appr_dir / f"{run_id}.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 1000,
-            "currency": "USD",
-            "purpose": "Test script writing",
-            "approved_by": "owner",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 1000,
+                "currency": "USD",
+                "purpose": "Test script writing",
+                "approved_by": "owner",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -65,8 +71,16 @@ def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport, monke
         def read_bytes(self, aid: str) -> bytes:
             return self.artifacts.get(aid, b"{}")
 
-        def write_artifact(self, data: bytes, media_type=None, parent_ids=(), adapter_id=None, adapter_version=None, exact_params=None):
-            aid = f"art_{len(self.artifacts)+1}"
+        def write_artifact(
+            self,
+            data: bytes,
+            media_type=None,
+            parent_ids=(),
+            adapter_id=None,
+            adapter_version=None,
+            exact_params=None,
+        ):
+            aid = f"art_{len(self.artifacts) + 1}"
             self.artifacts[aid] = data
             return ArtifactRef(
                 artifact_id=aid,
@@ -82,7 +96,9 @@ def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport, monke
     return FakeCtx()
 
 
-def test_script_repair_succeeds_when_first_reply_misses_and_second_passes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_script_repair_succeeds_when_first_reply_misses_and_second_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A first reply summing to 130s for a 150s target is repaired by a second reply summing to 150s."""
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
@@ -104,12 +120,18 @@ def test_script_repair_succeeds_when_first_reply_misses_and_second_passes(tmp_pa
                     {"segment_id": "seg_2", "text": t2, "target_duration_s": 65.0},
                 ]
             }
-            return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload)}})
+            return httpx.Response(
+                200, json={"message": {"role": "assistant", "content": json.dumps(payload)}}
+            )
         else:
             # Repair attempt: verify it received duration feedback
             assert "1100" in user_msg or "91.7" in user_msg or "150" in user_msg
             assert "150" in user_msg or "150.0" in user_msg
-            assert "lengthen" in user_msg.lower() or "increase" in user_msg.lower() or "shorten" in user_msg.lower()
+            assert (
+                "lengthen" in user_msg.lower()
+                or "increase" in user_msg.lower()
+                or "shorten" in user_msg.lower()
+            )
             assert body.get("format") == "json"
 
             # Return repaired segments summing to 150.0s (1,800 chars)
@@ -121,12 +143,18 @@ def test_script_repair_succeeds_when_first_reply_misses_and_second_passes(tmp_pa
                     {"segment_id": "seg_2", "text": t2, "target_duration_s": 75.0},
                 ]
             }
-            return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload)}})
+            return httpx.Response(
+                200, json={"message": {"role": "assistant", "content": json.dumps(payload)}}
+            )
 
-    ctx = _make_ctx(tmp_path, "run_script_repair_pass", httpx.MockTransport(handler), monkeypatch=monkeypatch)
+    ctx = _make_ctx(
+        tmp_path, "run_script_repair_pass", httpx.MockTransport(handler), monkeypatch=monkeypatch
+    )
 
     brief_art = ctx.write_artifact(
-        json.dumps({"topic": "Oil market", "language": "ur", "target_duration_s": 150.0}).encode("utf-8"),
+        json.dumps({"topic": "Oil market", "language": "ur", "target_duration_s": 150.0}).encode(
+            "utf-8"
+        ),
         media_type="application/json",
         adapter_id="brief",
         adapter_version="0.1.0",
@@ -152,7 +180,9 @@ def test_script_repair_succeeds_when_first_reply_misses_and_second_passes(tmp_pa
     assert sum(s.target_duration_s for s in segs) == 150.0
 
 
-def test_script_repair_fails_when_both_replies_miss_and_saves_both_artifacts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_script_repair_fails_when_both_replies_miss_and_saves_both_artifacts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Two short replies in a row fail with typed error, and BOTH raw replies are saved as artifacts."""
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
@@ -169,12 +199,21 @@ def test_script_repair_fails_when_both_replies_miss_and_saves_both_artifacts(tmp
                 {"segment_id": "seg_2", "text": "دوسرا حصہ مختصر", "target_duration_s": 65.0},
             ]
         }
-        return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}})
+        return httpx.Response(
+            200,
+            json={
+                "message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}
+            },
+        )
 
-    ctx = _make_ctx(tmp_path, "run_script_repair_fail", httpx.MockTransport(handler), monkeypatch=monkeypatch)
+    ctx = _make_ctx(
+        tmp_path, "run_script_repair_fail", httpx.MockTransport(handler), monkeypatch=monkeypatch
+    )
 
     brief_art = ctx.write_artifact(
-        json.dumps({"topic": "Oil market", "language": "ur", "target_duration_s": 150.0}).encode("utf-8"),
+        json.dumps({"topic": "Oil market", "language": "ur", "target_duration_s": 150.0}).encode(
+            "utf-8"
+        ),
         media_type="application/json",
         adapter_id="brief",
         adapter_version="0.1.0",
@@ -221,10 +260,10 @@ def test_approval1_bundle_and_approvals_show_metrics(tmp_path: Path) -> None:
     db_path = work / "test.db"
     db_url = f"sqlite:///{db_path.resolve()}"
 
-    from vp.db.session import make_engine, session_scope
-    from vp.db.models import Base, Job
-    from vp.ids import new_id
     from vp.approvals import create_approval
+    from vp.db.models import Base, Job
+    from vp.db.session import make_engine, session_scope
+    from vp.ids import new_id
 
     engine = make_engine(db_url)
     Base.metadata.create_all(engine)
@@ -267,7 +306,11 @@ def test_approval1_bundle_and_approvals_show_metrics(tmp_path: Path) -> None:
             media_type="application/json; charset=utf-8",
         )
 
-        shots_data = {"scenes": [{"scene_id": "s1", "visual_source": "stock", "visual_query": "oil cargo ship"}]}
+        shots_data = {
+            "scenes": [
+                {"scene_id": "s1", "visual_source": "stock", "visual_query": "oil cargo ship"}
+            ]
+        }
         sh_bytes = json.dumps(shots_data).encode("utf-8")
         sh_art = art_store.put(
             tenant_id="tenant_default",
@@ -276,9 +319,7 @@ def test_approval1_bundle_and_approvals_show_metrics(tmp_path: Path) -> None:
             media_type="application/json; charset=utf-8",
         )
 
-        from vp.pipeline import OfflinePipeline, PipelinePaths
-        from vp.adapters.registry import AdapterRegistry
-        from vp.profiles.targets import resolve_targets, load_targets_document
+        from vp.profiles.targets import load_targets_document, resolve_targets
 
         cfg_dir = Path(__file__).resolve().parents[1] / "config"
         targets = resolve_targets(load_targets_document(cfg_dir / "targets.yaml"), fmt="long_form")
@@ -289,8 +330,16 @@ def test_approval1_bundle_and_approvals_show_metrics(tmp_path: Path) -> None:
             "kind": "approval1",
             "job_id": job_id,
             "profile_hashes": {},
-            "script_ref": {"artifact_id": s_art.artifact_id, "object_key": s_art.object_key, "sha256": s_art.sha256},
-            "shots_ref": {"artifact_id": sh_art.artifact_id, "object_key": sh_art.object_key, "sha256": sh_art.sha256},
+            "script_ref": {
+                "artifact_id": s_art.artifact_id,
+                "object_key": s_art.object_key,
+                "sha256": s_art.sha256,
+            },
+            "shots_ref": {
+                "artifact_id": sh_art.artifact_id,
+                "object_key": sh_art.object_key,
+                "sha256": sh_art.sha256,
+            },
             "urdu_char_count": total_chars,
             "estimated_spoken_duration_s": est_duration,
             "declared_duration_s": 150.0,
@@ -298,7 +347,7 @@ def test_approval1_bundle_and_approvals_show_metrics(tmp_path: Path) -> None:
             "claim_map": [],
         }
 
-        apr1 = create_approval(
+        create_approval(
             session,
             tenant_id="tenant_default",
             job_id=job_id,
@@ -312,10 +361,14 @@ def test_approval1_bundle_and_approvals_show_metrics(tmp_path: Path) -> None:
             "shots_ref": {"artifact_id": sh_art.artifact_id, "object_key": sh_art.object_key},
             "approval1_bundle": approval1_bundle,
         }
-        store.put(f"checkpoints/{job_id}.json", json.dumps(ckpt_data).encode("utf-8"), "application/json")
+        store.put(
+            f"checkpoints/{job_id}.json", json.dumps(ckpt_data).encode("utf-8"), "application/json"
+        )
 
     runner = CliRunner()
-    res = runner.invoke(app, ["approvals", "show", job_id, "approval1", "--db-url", db_url, "--work-dir", str(work)])
+    res = runner.invoke(
+        app, ["approvals", "show", job_id, "approval1", "--db-url", db_url, "--work-dir", str(work)]
+    )
     assert res.exit_code == 0, res.stdout
     # Check that character count, estimated duration, and declared duration appear in output
     assert str(total_chars) in res.stdout

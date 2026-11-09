@@ -111,8 +111,15 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 ignore = ["E501"]
+allowed-confusables = ["۔", "–"]
 
 [tool.ruff.lint.per-file-ignores]
+"src/vp/cli.py" = ["B008"]
+"src/vp/providers/http.py" = ["E402"]
+"src/vp/providers/ollama.py" = ["E402"]
+"src/vp/providers/preflight.py" = ["E402"]
+"tests/conftest.py" = ["E402"]
+
 # Urdu text intentionally uses Arabic full stop (۔) — not a lookalike bug.
 "src/vp/adapters/builtins/text_adapters.py" = ["RUF001"]
 "src/vp/adapters/external.py" = ["RUF001"]

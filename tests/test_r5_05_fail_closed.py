@@ -25,7 +25,7 @@ from vp.failures import FailureType, PipelineFailure
 from vp.providers.elevenlabs import ElevenLabsVoice
 from vp.providers.http import ProviderHTTPClient
 from vp.providers.ollama import OllamaCloudResearch, _call_ollama_chat
-from vp.providers.openai import OpenAILLMResearch, _call_openai_chat
+from vp.providers.openai import OpenAILLMResearch
 from vp.providers.pixabay import PixabayStock
 from vp.storage import ArtifactStore, FilesystemObjectStore
 
@@ -68,13 +68,15 @@ def _make_ctx(
         approvals_dir = tmp_path / "approvals"
         approvals_dir.mkdir(parents=True, exist_ok=True)
         (approvals_dir / f"{run_id}.json").write_text(
-            json.dumps({
-                "provider": "test",
-                "max_budget_minor": 100000,
-                "currency": "USD",
-                "purpose": "test",
-                "approved_by": "test",
-            }),
+            json.dumps(
+                {
+                    "provider": "test",
+                    "max_budget_minor": 100000,
+                    "currency": "USD",
+                    "purpose": "test",
+                    "approved_by": "test",
+                }
+            ),
             encoding="utf-8",
         )
 
@@ -245,6 +247,7 @@ def test_expired_or_finished_approval_blocks_request(monkeypatch, tmp_path: Path
 
 def test_rate_limited_typed_failure_ollama_chat() -> None:
     """Ollama Cloud returning HTTP 429 raises typed RATE_LIMITED failure."""
+
     def handler(req: httpx.Request) -> httpx.Response:
         return httpx.Response(429, json={"error": "Too Many Requests"})
 
@@ -377,7 +380,9 @@ def test_no_run_approval_on_rerender_blocks_network(monkeypatch, tmp_path: Path)
     monkeypatch.setenv("PIXABAY_API_KEY", "fake_key")
 
     transport = MockTransport()
-    ctx = _make_ctx(tmp_path, run_id="rerender_run_no_appr", transport=transport, with_approval=False)
+    ctx = _make_ctx(
+        tmp_path, run_id="rerender_run_no_appr", transport=transport, with_approval=False
+    )
 
     adapter = PixabayStock(ctx=ctx)
     req = StockSearchRequest(
@@ -391,4 +396,3 @@ def test_no_run_approval_on_rerender_blocks_network(monkeypatch, tmp_path: Path)
     assert exc_info.value.failure_type == FailureType.POLICY_BLOCKED
     assert "no run approval record" in str(exc_info.value)
     assert len(transport.calls) == 0
-

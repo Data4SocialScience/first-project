@@ -198,11 +198,18 @@ def build_render_plan(
             pos = f"{W - pw - int(W * 0.05)}:{int(H * 0.06)}"
         else:
             chain += _fit_filters(fit, W, H)
-            if isinstance(clip, StillClip) and clip.pan_zoom and clip.visual_intent.get("media_kind") == "photo":
+            if (
+                isinstance(clip, StillClip)
+                and clip.pan_zoom
+                and clip.visual_intent.get("media_kind") == "photo"
+            ):
                 # Fixed overscale and moving crop: inexpensive pan, no per-frame zoom.
                 sw, sh = int(W * 1.06) // 2 * 2, int(H * 1.06) // 2 * 2
                 offset = clip.timeline_start_s if shift else 0.0
-                chain += [f"scale={sw}:{sh}", f"crop={W}:{H}:x='(iw-ow)*min(max((t-{offset:.6f})/{dur:.6f},0),1)':y='(ih-oh)/2'"]
+                chain += [
+                    f"scale={sw}:{sh}",
+                    f"crop={W}:{H}:x='(iw-ow)*min(max((t-{offset:.6f})/{dur:.6f},0),1)':y='(ih-oh)/2'",
+                ]
             elif isinstance(clip, StillClip) and clip.pan_zoom:
                 frames = max(2, round(dur * fps))
                 chain += [
@@ -305,14 +312,16 @@ def build_render_plan(
                 f"missing local media for audio artifact {aclip.artifact.artifact_id}"
             )
         idx = len(audio_specs) + 1  # 0 is the lavfi video demuxer
-        inputs.extend([
-            "-ss",
-            f"{aclip.source_in_s:.6f}",
-            "-t",
-            f"{(aclip.source_out_s - aclip.source_in_s):.6f}",
-            "-i",
-            str(path),
-        ])
+        inputs.extend(
+            [
+                "-ss",
+                f"{aclip.source_in_s:.6f}",
+                "-t",
+                f"{(aclip.source_out_s - aclip.source_in_s):.6f}",
+                "-i",
+                str(path),
+            ]
+        )
         audio_specs.append((f"[{idx}:a]", aclip))
 
     audio_filters: list[str] = []

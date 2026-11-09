@@ -336,7 +336,9 @@ def _media_map(media: dict[str, Path]) -> dict[str, Path]:
 
 def _frame_stddev(path: Path, at_s: float, vf: str | None = None) -> float:
     """Extract one frame and measure luma avg via signalstats (real pixels)."""
-    filter_chain = f"{vf},signalstats,metadata=print:file=-" if vf else "signalstats,metadata=print:file=-"
+    filter_chain = (
+        f"{vf},signalstats,metadata=print:file=-" if vf else "signalstats,metadata=print:file=-"
+    )
     out = subprocess.run(
         [
             str(_ffmpeg_bin()),
@@ -493,14 +495,18 @@ def test_urdu_captions_render_in_final_pixels(fixture_media, tmp_path: Path) -> 
     #    single-line bounding box (height in [8, 25], width in [15, 35]).
     #    In contrast, malformed ASS with raw tags ('{\k0...') and stray braces leaks markup onto
     #    the screen, expanding the horizontal bounding box to >=40px.
-    assert len(altered_coords) >= 50, "No caption glyph pixels detected in safe area (tautology failure)"
+    assert len(altered_coords) >= 50, (
+        "No caption glyph pixels detected in safe area (tautology failure)"
+    )
     xs = [c[0] for c in altered_coords]
     ys = [c[1] for c in altered_coords]
     w_box = max(xs) - min(xs) + 1
     h_box = max(ys) - min(ys) + 1
     x_center = (max(xs) + min(xs)) / 2
 
-    assert abs(x_center - (crop_w / 2)) <= 15.0, f"Caption not horizontally centered: x_center={x_center}"
+    assert abs(x_center - (crop_w / 2)) <= 15.0, (
+        f"Caption not horizontally centered: x_center={x_center}"
+    )
     assert 8 <= h_box <= 25, f"Caption height {h_box} outside single-line text bounds [8, 25]"
     assert 15 <= w_box <= 35, (
         f"Caption width {w_box} outside clean Urdu word bounds [15, 35]; markup leakage expands width"
@@ -517,14 +523,24 @@ def test_urdu_captions_rejects_malformed_ass_markup(fixture_media, tmp_path: Pat
     tl_nocap = tl.model_copy(update={"caption_clips": ()})
     out_nocap = tmp_path / "urdu_nocap.mp4"
     plan_nocap = build_render_plan(
-        tl_nocap, mmap, out_nocap, preset="proxy", font_dir=FONTS, font_asset="bundled/NotoNastaliqUrdu-VF.ttf"
+        tl_nocap,
+        mmap,
+        out_nocap,
+        preset="proxy",
+        font_dir=FONTS,
+        font_asset="bundled/NotoNastaliqUrdu-VF.ttf",
     )
     execute_plan(plan_nocap, timeout_s=300.0)
 
     # Render with malformed ASS markup injected
     out_bad = tmp_path / "urdu_bad.mp4"
     plan_bad = build_render_plan(
-        tl, mmap, out_bad, preset="proxy", font_dir=FONTS, font_asset="bundled/NotoNastaliqUrdu-VF.ttf"
+        tl,
+        mmap,
+        out_bad,
+        preset="proxy",
+        font_dir=FONTS,
+        font_asset="bundled/NotoNastaliqUrdu-VF.ttf",
     )
     bad_ass = out_bad.with_suffix(".ass")
     text = bad_ass.read_text(encoding="utf-8")

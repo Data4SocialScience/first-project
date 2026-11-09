@@ -37,7 +37,9 @@ from vp.storage import FilesystemObjectStore
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _create_pipeline(work: Path, reg: AdapterRegistry | None = None) -> tuple[OfflinePipeline, Session, Any]:
+def _create_pipeline(
+    work: Path, reg: AdapterRegistry | None = None
+) -> tuple[OfflinePipeline, Session, Any]:
     url = f"sqlite:///{(work / 'test.db').as_posix()}"
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.set_main_option("sqlalchemy.url", url)
@@ -79,6 +81,7 @@ def test_f05_profile_driven_adapter_selection_swaps_binding(monkeypatch: pytest.
 
     # Register mock_external_avatar for testing profile binding swap
     from vp.adapters.avatar_template import MockExternalAvatarAdapter
+
     reg.register(MockExternalAvatarAdapter.manifest(), MockExternalAvatarAdapter)
 
     with tempfile.TemporaryDirectory() as td:
@@ -132,11 +135,7 @@ def test_f05_profile_driven_adapter_selection_swaps_binding(monkeypatch: pytest.
             )
 
             # Inspect stage runs in database
-            runs = (
-                session.query(StageRun)
-                .filter_by(job_id=report.job_id, stage="avatar")
-                .all()
-            )
+            runs = session.query(StageRun).filter_by(job_id=report.job_id, stage="avatar").all()
             assert len(runs) > 0, "No stage run recorded for avatar capability"
             assert runs[0].adapter_id == "mock_external_avatar", (
                 f"Expected avatar adapter 'mock_external_avatar' from profile, got '{runs[0].adapter_id}'"
@@ -160,7 +159,9 @@ def test_f05_profile_driven_fallback_on_primary_failure(monkeypatch: pytest.Monk
         def execute(self, req):
             raise RuntimeError("Primary avatar provider unavailable")
 
-    manifest = MockExternalAvatarAdapter.manifest().model_copy(update={"adapter_id": "failing_avatar"})
+    manifest = MockExternalAvatarAdapter.manifest().model_copy(
+        update={"adapter_id": "failing_avatar"}
+    )
     reg.register(manifest, FailingAvatarAdapter)
 
     with tempfile.TemporaryDirectory() as td:
@@ -176,7 +177,9 @@ def test_f05_profile_driven_fallback_on_primary_failure(monkeypatch: pytest.Monk
                 "edit_planning": CapabilityBinding(adapter="fake_edit_planner"),
                 "planning_preview": CapabilityBinding(adapter="fake_animatic"),
                 "voice": CapabilityBinding(adapter="fake_voice"),
-                "avatar": CapabilityBinding(adapter="failing_avatar", fallbacks=("placeholder_avatar",), max_repairs=1),
+                "avatar": CapabilityBinding(
+                    adapter="failing_avatar", fallbacks=("placeholder_avatar",), max_repairs=1
+                ),
                 "stock_broll": CapabilityBinding(adapter="fake_stock"),
                 "video_generation": CapabilityBinding(adapter="fake_video_gen"),
                 "image_generation": CapabilityBinding(adapter="fake_image_gen"),
@@ -212,11 +215,7 @@ def test_f05_profile_driven_fallback_on_primary_failure(monkeypatch: pytest.Monk
                 stack_profile=custom_profile,
             )
 
-            runs = (
-                session.query(StageRun)
-                .filter_by(job_id=report.job_id, stage="avatar")
-                .all()
-            )
+            runs = session.query(StageRun).filter_by(job_id=report.job_id, stage="avatar").all()
             assert len(runs) > 0, "No stage run recorded for avatar capability"
             assert runs[-1].adapter_id == "placeholder_avatar", (
                 f"Expected fallback to 'placeholder_avatar', got '{runs[-1].adapter_id}'"
@@ -264,16 +263,19 @@ def test_addition1_explicit_per_job_ledger_binding_concurrent_jobs(monkeypatch):
 
         def mock_transport_1(req):
             import httpx
+
             transport_calls_1.append(req)
             return httpx.Response(200, json={"result": "ok_1"}, headers={"x-cost-minor": "500"})
 
         def mock_transport_2(req):
             import httpx
+
             transport_calls_2.append(req)
             return httpx.Response(200, json={"result": "ok_2"}, headers={"x-cost-minor": "300"})
 
         monkeypatch.setattr("vp.providers.http.network_policy", lambda: "allow_listed")
         import httpx
+
         client1 = ProviderHTTPClient(
             allowed_hosts=("example.api.local",),
             run_id="job_test_1",
@@ -297,13 +299,19 @@ def test_addition1_explicit_per_job_ledger_binding_concurrent_jobs(monkeypatch):
         assert spend2 == 300, f"Expected spend 300 for job 2, got {spend2}"
 
         # Verify that spending in job 1 to its cap does not block job 2
-        client1.request("POST", "https://example.api.local/endpoint1", json_body={"k": 1})  # adds 500 -> total 1000 (cap reached)
+        client1.request(
+            "POST", "https://example.api.local/endpoint1", json_body={"k": 1}
+        )  # adds 500 -> total 1000 (cap reached)
         with pytest.raises(PipelineFailure, match="budget exceeded") as exc_info:
-            client1.request("POST", "https://example.api.local/endpoint1", json_body={"k": 1})  # 3rd call exceeds budget 1000
+            client1.request(
+                "POST", "https://example.api.local/endpoint1", json_body={"k": 1}
+            )  # 3rd call exceeds budget 1000
         assert exc_info.value.failure_type == FailureType.BUDGET_BLOCKED
 
         # Job 2 must still succeed and not be affected by job 1's cap!
-        client2.request("POST", "https://example.api.local/endpoint2", json_body={"k": 2})  # adds 300 -> total 600 < 5000
+        client2.request(
+            "POST", "https://example.api.local/endpoint2", json_body={"k": 2}
+        )  # adds 300 -> total 600 < 5000
         assert client2.get_cumulative_spend() == 600
     finally:
         session.close()
@@ -335,7 +343,10 @@ def test_f07_qc_failure_gates_pipeline():
             orig_execute = pipe.runner.execute
 
             def mock_execute(ctx, *, adapter_id, request, result_type, **kwargs):
-                if adapter_id == "ffmpeg_technical_qc" or getattr(request, "capability", None) == Capability.TECHNICAL_QC:
+                if (
+                    adapter_id == "ffmpeg_technical_qc"
+                    or getattr(request, "capability", None) == Capability.TECHNICAL_QC
+                ):
                     run = StageRun(
                         id="mock_run",
                         tenant_id=ctx.tenant_id,
@@ -345,7 +356,9 @@ def test_f07_qc_failure_gates_pipeline():
                         status="succeeded",
                     )
                     return run, failed_technical_result
-                return orig_execute(ctx, adapter_id=adapter_id, request=request, result_type=result_type, **kwargs)
+                return orig_execute(
+                    ctx, adapter_id=adapter_id, request=request, result_type=result_type, **kwargs
+                )
 
             pipe.runner.execute = mock_execute
 
@@ -380,7 +393,9 @@ def test_f07_master_and_vertical_technical_qc_executed():
             )
 
             assert "master_technical" in report.qc, "Master render technical QC was not executed"
-            assert "vertical_technical" in report.qc, "Vertical 9:16 render technical QC was not executed"
+            assert "vertical_technical" in report.qc, (
+                "Vertical 9:16 render technical QC was not executed"
+            )
         finally:
             session.close()
             engine.dispose()
@@ -398,21 +413,54 @@ def test_f06_technical_qc_detects_black_frozen_and_silence():
     with tempfile.TemporaryDirectory() as td:
         work = Path(td)
         black_path = work / "black_silent.mp4"
-        run_ffmpeg([
-            "-f", "lavfi", "-i", "color=c=black:s=320x240:r=30:d=4",
-            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-            "-t", "4", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-shortest", str(black_path)
-        ])
+        run_ffmpeg(
+            [
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=320x240:r=30:d=4",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=48000:cl=stereo",
+                "-t",
+                "4",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-shortest",
+                str(black_path),
+            ]
+        )
 
         frozen_path = work / "frozen_silent.mp4"
-        run_ffmpeg([
-            "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=0.04",
-            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
-            "-vf", "loop=loop=-1:size=1,trim=duration=4",
-            "-t", "4", "-c:v", "libx264", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-shortest", str(frozen_path),
-        ])
+        run_ffmpeg(
+            [
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=s=320x240:r=30:d=0.04",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=48000:cl=stereo",
+                "-vf",
+                "loop=loop=-1:size=1,trim=duration=4",
+                "-t",
+                "4",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-shortest",
+                str(frozen_path),
+            ]
+        )
 
         from sqlalchemy import create_engine
         from sqlalchemy.orm import sessionmaker
@@ -432,6 +480,7 @@ def test_f06_technical_qc_detects_black_frozen_and_silence():
         store = ArtifactStore(session, obj_store)
         registry = AdapterRegistry()
         from vp.adapters.builtins.render_adapters import FFMpegTechnicalQC
+
         registry.register(FFMpegTechnicalQC.manifest(), FFMpegTechnicalQC)
         runner = StageRunner(registry, store)
 
@@ -468,8 +517,12 @@ def test_f06_technical_qc_detects_black_frozen_and_silence():
 
             checks_black = {c.check: c.passed for c in res_black.checks}
             # Both black frames and silence must be detected and FAIL
-            assert checks_black.get("no_black_gaps") is False, f"Black frames not detected: {res_black.checks}"
-            assert checks_black.get("no_long_silence") is False, f"Silence not detected: {res_black.checks}"
+            assert checks_black.get("no_black_gaps") is False, (
+                f"Black frames not detected: {res_black.checks}"
+            )
+            assert checks_black.get("no_long_silence") is False, (
+                f"Silence not detected: {res_black.checks}"
+            )
 
             art_frozen = store.put(
                 tenant_id=TENANT_ID,
@@ -496,8 +549,12 @@ def test_f06_technical_qc_detects_black_frozen_and_silence():
 
             checks_frozen = {c.check: c.passed for c in res_frozen.checks}
             # Both frozen frames and silence must be detected and FAIL
-            assert checks_frozen.get("no_frozen_gaps") is False, f"Frozen frames not detected: {res_frozen.checks}"
-            assert checks_frozen.get("no_long_silence") is False, f"Silence not detected: {res_frozen.checks}"
+            assert checks_frozen.get("no_frozen_gaps") is False, (
+                f"Frozen frames not detected: {res_frozen.checks}"
+            )
+            assert checks_frozen.get("no_long_silence") is False, (
+                f"Silence not detected: {res_frozen.checks}"
+            )
         finally:
             session.close()
             engine.dispose()
@@ -547,9 +604,12 @@ def test_f09_captions_ass_markup_syntax():
     text_part = dline.split(",", 9)[9]
     # Remove all valid override blocks {...} and check what's left
     import re
+
     cleaned = re.sub(r"\{[^{}]*\}", "", text_part)
     assert "\\k" not in cleaned, f"Raw \\k tag leaked into visible subtitle text: {text_part}"
-    assert "{" not in cleaned and "}" not in cleaned, f"Unescaped brace in visible text: {text_part}"
+    assert "{" not in cleaned and "}" not in cleaned, (
+        f"Unescaped brace in visible text: {text_part}"
+    )
     assert cleaned.strip() == "Today we are", f"Unexpected visible text: {cleaned}"
 
 
@@ -569,16 +629,38 @@ def test_f09_captions_probe_detects_missing_captions(tmp_path: Path):
     for name in ("a", "b", "c"):
         f = tmp_path / f"{name}.mp4"
         run_ffmpeg(
-            ["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30", "-t", "4", "-pix_fmt", "yuv420p", str(f)]
+            [
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=640x360:rate=30",
+                "-t",
+                "4",
+                "-pix_fmt",
+                "yuv420p",
+                str(f),
+            ]
         )
         media[name] = f
     still = tmp_path / "s.png"
-    run_ffmpeg(["-f", "lavfi", "-i", "color=c=red:size=640x360:rate=1", "-vframes", "1", str(still)])
+    run_ffmpeg(
+        ["-f", "lavfi", "-i", "color=c=red:size=640x360:rate=1", "-vframes", "1", str(still)]
+    )
     media["still"] = still
     media["own_photo"] = still
     media["own_clip"] = media["a"]
     tone = tmp_path / "tone.wav"
-    run_ffmpeg(["-f", "lavfi", "-i", "sine=frequency=220:duration=12:sample_rate=48000", "-ac", "2", str(tone)])
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=220:duration=12:sample_rate=48000",
+            "-ac",
+            "2",
+            str(tone),
+        ]
+    )
     media["tone"] = tone
 
     # Render a video WITHOUT captions
@@ -632,18 +714,28 @@ def test_f13_policy_qc_checks_all_job_components_and_blocks_unlicensed_fixtures(
 
             # Check that individual components were evaluated
             check_names = [c["check"] for c in policy.get("checks", [])]
-            assert any("stock_footage" in c for c in check_names), f"Stock footage was not checked: {check_names}"
+            assert any("stock_footage" in c for c in check_names), (
+                f"Stock footage was not checked: {check_names}"
+            )
             assert any("music" in c for c in check_names), f"Music was not checked: {check_names}"
-            assert any("ai_output" in c for c in check_names), f"AI output was not checked: {check_names}"
+            assert any("ai_output" in c for c in check_names), (
+                f"AI output was not checked: {check_names}"
+            )
 
             # Disclosure decision must be real: fails when synthetic components exist without acknowledgment
-            disc_check = next((c for c in policy.get("checks", []) if c["check"] == "disclosure_decision"), None)
+            disc_check = next(
+                (c for c in policy.get("checks", []) if c["check"] == "disclosure_decision"), None
+            )
             assert disc_check is not None, "disclosure_decision check missing"
-            assert disc_check["passed"] is False, "Expected disclosure_decision to fail when not acknowledged"
+            assert disc_check["passed"] is False, (
+                "Expected disclosure_decision to fail when not acknowledged"
+            )
 
             # Job state must be qc_rejected
             job = session.query(Job).first()
-            assert job.state == "qc_rejected", f"Expected job state 'qc_rejected', got '{job.state}'"
+            assert job.state == "qc_rejected", (
+                f"Expected job state 'qc_rejected', got '{job.state}'"
+            )
 
             # Approval 2 must be rejected
             apr2 = session.query(Approval).filter_by(kind="approval2").first()
@@ -660,7 +752,6 @@ def test_f14_edit_qc_verifies_anchors_treatments_and_caption_safe_margins():
     or if caption safe-area margins are set to 0.
     """
     import json
-    import sqlite3
 
     from sqlalchemy.orm import sessionmaker
 
@@ -698,21 +789,25 @@ def test_f14_edit_qc_verifies_anchors_treatments_and_caption_safe_margins():
             clip["timeline_start_s"] = round(clip["timeline_start_s"] + 7.0, 3)
             ins["treatment"]["placement"] = "split_screen"
             if not tl.get("caption_clips"):
-                tl["caption_clips"] = [{
-                    "kind": "caption",
-                    "clip_id": "cap_0",
-                    "track_id": "C1",
-                    "language": "en",
-                    "direction": "ltr",
-                    "text": "sample caption",
-                    "words": [{"word": "sample", "start_s": 0.0, "end_s": 1.0, "highlight": False}],
-                    "animation": "word_highlight",
-                    "font_size_px": 54,
-                    "position": "lower_third",
-                    "timeline_start_s": 0.0,
-                    "timeline_end_s": 1.0,
-                    "safe_area_margin_pct": 0.0,
-                }]
+                tl["caption_clips"] = [
+                    {
+                        "kind": "caption",
+                        "clip_id": "cap_0",
+                        "track_id": "C1",
+                        "language": "en",
+                        "direction": "ltr",
+                        "text": "sample caption",
+                        "words": [
+                            {"word": "sample", "start_s": 0.0, "end_s": 1.0, "highlight": False}
+                        ],
+                        "animation": "word_highlight",
+                        "font_size_px": 54,
+                        "position": "lower_third",
+                        "timeline_start_s": 0.0,
+                        "timeline_end_s": 1.0,
+                        "safe_area_margin_pct": 0.0,
+                    }
+                ]
             else:
                 for cap in tl["caption_clips"]:
                     cap["safe_area_margin_pct"] = 0.0
@@ -750,15 +845,23 @@ def test_f14_edit_qc_verifies_anchors_treatments_and_caption_safe_margins():
             assert isinstance(res, QCResult)
 
             # Edit QC must fail overall
-            assert res.overall == "fail", f"Expected Edit QC to fail on mutated timeline, got: {res.overall}"
+            assert res.overall == "fail", (
+                f"Expected Edit QC to fail on mutated timeline, got: {res.overall}"
+            )
 
             failed_checks = [c.check for c in res.checks if not c.passed]
             # Must fail anchor timing
-            assert any("insert_anchor" in c for c in failed_checks), f"Insert anchor failure not detected: {failed_checks}"
+            assert any("insert_anchor" in c for c in failed_checks), (
+                f"Insert anchor failure not detected: {failed_checks}"
+            )
             # Must fail treatment placement
-            assert any("insert_treatment" in c for c in failed_checks), f"Insert treatment failure not detected: {failed_checks}"
+            assert any("insert_treatment" in c for c in failed_checks), (
+                f"Insert treatment failure not detected: {failed_checks}"
+            )
             # Must fail caption safe area margin
-            assert any("caption_safe" in c for c in failed_checks), f"Caption safe area margin failure not detected: {failed_checks}"
+            assert any("caption_safe" in c for c in failed_checks), (
+                f"Caption safe area margin failure not detected: {failed_checks}"
+            )
         finally:
             session.close()
             engine.dispose()
@@ -783,13 +886,17 @@ def test_f10_grounded_research_verifies_fetches_and_fails_closed(monkeypatch):
         appr_dir = work / "approvals"
         appr_dir.mkdir(parents=True, exist_ok=True)
         monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
-        (appr_dir / "job_f10.json").write_text(json.dumps({
-            "provider": "example_llm_research",
-            "max_budget_minor": 10000,
-            "currency": "USD",
-            "purpose": "test",
-            "approved_by": "owner",
-        }))
+        (appr_dir / "job_f10.json").write_text(
+            json.dumps(
+                {
+                    "provider": "example_llm_research",
+                    "max_budget_minor": 10000,
+                    "currency": "USD",
+                    "purpose": "test",
+                    "approved_by": "owner",
+                }
+            )
+        )
 
         db_path = work / "test.db"
         engine = make_engine(f"sqlite:///{db_path.as_posix()}")
@@ -810,11 +917,21 @@ def test_f10_grounded_research_verifies_fetches_and_fails_closed(monkeypatch):
             # R1: LLM returns invented sources with title string only, URL cannot be fetched
             def mock_llm_invented(req: httpx.Request) -> httpx.Response:
                 if "/chat/completions" in str(req.url):
-                    content = json.dumps({"sources": [
-                        {"url": "https://invented.example/study-1", "title": "A study that does not exist"},
-                    ]})
-                    return httpx.Response(200, json={"choices": [{"message": {"content": content}}]},
-                                          headers={"x-request-id": "llm1"})
+                    content = json.dumps(
+                        {
+                            "sources": [
+                                {
+                                    "url": "https://invented.example/study-1",
+                                    "title": "A study that does not exist",
+                                },
+                            ]
+                        }
+                    )
+                    return httpx.Response(
+                        200,
+                        json={"choices": [{"message": {"content": content}}]},
+                        headers={"x-request-id": "llm1"},
+                    )
                 # Any fetch to invented.example fails / 404
                 return httpx.Response(404, text="Not Found")
 
@@ -833,7 +950,9 @@ def test_f10_grounded_research_verifies_fetches_and_fails_closed(monkeypatch):
             )
 
             # Sources must NOT include unfetched LLM invented sources
-            assert len(raw_r1.get("sources", [])) == 0, f"Unfetched LLM sources were included: {raw_r1.get('sources')}"
+            assert len(raw_r1.get("sources", [])) == 0, (
+                f"Unfetched LLM sources were included: {raw_r1.get('sources')}"
+            )
             # Claims must be unsupported
             claim_map_r1 = raw_r1.get("claim_map", [])
             assert len(claim_map_r1) > 0
@@ -866,11 +985,19 @@ def test_f10_grounded_research_verifies_fetches_and_fails_closed(monkeypatch):
 
             # Excerpt bytes must NOT be the URL string itself!
             for s in raw_r2.get("sources", []):
-                excerpt_ref = getattr(s, "excerpt_ref", None) or (s.get("excerpt_ref") if isinstance(s, dict) else None)
+                excerpt_ref = getattr(s, "excerpt_ref", None) or (
+                    s.get("excerpt_ref") if isinstance(s, dict) else None
+                )
                 if excerpt_ref:
-                    aid = excerpt_ref.artifact_id if hasattr(excerpt_ref, "artifact_id") else excerpt_ref["artifact_id"]
+                    aid = (
+                        excerpt_ref.artifact_id
+                        if hasattr(excerpt_ref, "artifact_id")
+                        else excerpt_ref["artifact_id"]
+                    )
                     data = store.get_bytes(aid).decode("utf-8")
-                    assert data != "https://www.who.int/some-page", "Swallowed exception and stored URL as excerpt!"
+                    assert data != "https://www.who.int/some-page", (
+                        "Swallowed exception and stored URL as excerpt!"
+                    )
             # Claims must be unsupported
             claim_map_r2 = raw_r2.get("claim_map", [])
             assert len(claim_map_r2) > 0
@@ -903,13 +1030,17 @@ def test_f12_voice_adapter_sends_plain_text_not_json_and_handles_402(monkeypatch
         appr_dir = work / "approvals"
         appr_dir.mkdir(parents=True, exist_ok=True)
         monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
-        (appr_dir / "job_f12.json").write_text(json.dumps({
-            "provider": "example_elevenlabs_voice",
-            "max_budget_minor": 10000,
-            "currency": "USD",
-            "purpose": "test",
-            "approved_by": "owner",
-        }))
+        (appr_dir / "job_f12.json").write_text(
+            json.dumps(
+                {
+                    "provider": "example_elevenlabs_voice",
+                    "max_budget_minor": 10000,
+                    "currency": "USD",
+                    "purpose": "test",
+                    "approved_by": "owner",
+                }
+            )
+        )
 
         db_path = work / "test.db"
         engine = make_engine(f"sqlite:///{db_path.as_posix()}")
@@ -931,7 +1062,11 @@ def test_f12_voice_adapter_sends_plain_text_not_json_and_handles_402(monkeypatch
             script_payload = {
                 "segments": [
                     {"segment_id": "seg_0", "text": "آج ہم بات کریں گے۔", "kind": "hook"},
-                    {"segment_id": "seg_1", "text": "یہ ایک معلوماتی ویڈیو ہے۔", "kind": "narration"},
+                    {
+                        "segment_id": "seg_1",
+                        "text": "یہ ایک معلوماتی ویڈیو ہے۔",
+                        "kind": "narration",
+                    },
                 ],
                 "language": "ur",
                 "raw": "LLM raw text that must not be read aloud",
@@ -950,6 +1085,7 @@ def test_f12_voice_adapter_sends_plain_text_not_json_and_handles_402(monkeypatch
                 req_json = json.loads(req.content.decode("utf-8"))
                 recorded_requests.append(req_json)
                 import base64
+
                 fake_wav = base64.b64encode(b"RIFF....WAVEfmt ....data....").decode("ascii")
                 return httpx.Response(
                     200,
@@ -984,7 +1120,9 @@ def test_f12_voice_adapter_sends_plain_text_not_json_and_handles_402(monkeypatch
             assert len(recorded_requests) == 1
             sent_text = recorded_requests[0]["text"]
             assert "segments" not in sent_text, f"Raw JSON was sent to TTS: {sent_text}"
-            assert "LLM raw text" not in sent_text, f"Internal LLM metadata was sent to TTS: {sent_text}"
+            assert "LLM raw text" not in sent_text, (
+                f"Internal LLM metadata was sent to TTS: {sent_text}"
+            )
             assert "آج ہم بات کریں گے۔" in sent_text
             assert "یہ ایک معلوماتی ویڈیو ہے۔" in sent_text
 
@@ -1028,13 +1166,17 @@ def test_addition2_real_provider_settlement(monkeypatch):
         appr_dir = work / "approvals"
         appr_dir.mkdir(parents=True, exist_ok=True)
         monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
-        (appr_dir / "job_settle.json").write_text(json.dumps({
-            "provider": "openai",
-            "max_budget_minor": 10000,
-            "currency": "USD",
-            "purpose": "test",
-            "approved_by": "owner",
-        }))
+        (appr_dir / "job_settle.json").write_text(
+            json.dumps(
+                {
+                    "provider": "openai",
+                    "max_budget_minor": 10000,
+                    "currency": "USD",
+                    "purpose": "test",
+                    "approved_by": "owner",
+                }
+            )
+        )
 
         db_path = work / "test.db"
         engine = make_engine(f"sqlite:///{db_path.as_posix()}")
@@ -1091,7 +1233,9 @@ def test_addition2_real_provider_settlement(monkeypatch):
             session.refresh(entry)
             assert entry.state == "SETTLED"
             assert entry.settled_minor is not None
-            assert entry.settled_minor == 1, f"Expected 1 cent from 1500 gpt-4o tokens, got: {entry.settled_minor}"
+            assert entry.settled_minor == 1, (
+                f"Expected 1 cent from 1500 gpt-4o tokens, got: {entry.settled_minor}"
+            )
             assert "prompt_tokens=1000" in entry.evidence
 
             # 2. ElevenLabs TTS call:
@@ -1128,7 +1272,9 @@ def test_addition2_real_provider_settlement(monkeypatch):
 
             session.refresh(entry_el)
             assert entry_el.state == "SETTLED"
-            assert entry_el.settled_minor == 15, f"Expected 15 cents from 500 chars, got: {entry_el.settled_minor}"
+            assert entry_el.settled_minor == 15, (
+                f"Expected 15 cents from 500 chars, got: {entry_el.settled_minor}"
+            )
             assert "500" in entry_el.evidence
         finally:
             LedgerService.clear_registry()
@@ -1175,13 +1321,17 @@ def test_f04_external_adapters_contract_conformance_and_llm_preservation(monkeyp
         appr_dir = work / "approvals"
         appr_dir.mkdir(parents=True, exist_ok=True)
         monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
-        (appr_dir / "job_f04.json").write_text(json.dumps({
-            "provider": "openai_compatible",
-            "max_budget_minor": 50000,
-            "currency": "USD",
-            "purpose": "test",
-            "approved_by": "owner",
-        }))
+        (appr_dir / "job_f04.json").write_text(
+            json.dumps(
+                {
+                    "provider": "openai_compatible",
+                    "max_budget_minor": 50000,
+                    "currency": "USD",
+                    "purpose": "test",
+                    "approved_by": "owner",
+                }
+            )
+        )
 
         db_path = work / "test.db"
         engine = make_engine(f"sqlite:///{db_path.as_posix()}")
@@ -1210,10 +1360,22 @@ def test_f04_external_adapters_contract_conformance_and_llm_preservation(monkeyp
 
             def mock_llm_script(req: httpx.Request) -> httpx.Response:
                 content = "HOOK: In 1440 Gutenberg changed books forever. BODY: Movable type enabled rapid dissemination of knowledge across continents. CTA: Subscribe for historical deep dives."
-                return httpx.Response(200, json={"choices": [{"message": {"content": content}}]}, headers={"x-request-id": "s1"})
+                return httpx.Response(
+                    200,
+                    json={"choices": [{"message": {"content": content}}]},
+                    headers={"x-request-id": "s1"},
+                )
 
-            ctx = AdapterRunContext(stage_ctx=stage_ctx, stage_run_id="run_s", extra={"http_transport": httpx.MockTransport(mock_llm_script)})
-            raw_script = ExampleLLMScript(ctx).execute(ScriptWritingRequest(tenant_id="tenant_default", job_id="job_f04", brief_ref=brief_ref))
+            ctx = AdapterRunContext(
+                stage_ctx=stage_ctx,
+                stage_run_id="run_s",
+                extra={"http_transport": httpx.MockTransport(mock_llm_script)},
+            )
+            raw_script = ExampleLLMScript(ctx).execute(
+                ScriptWritingRequest(
+                    tenant_id="tenant_default", job_id="job_f04", brief_ref=brief_ref
+                )
+            )
             res_script = ScriptWritingResult.model_validate(raw_script)
             assert len(res_script.segments) == 3
             assert "1440 Gutenberg" in res_script.segments[0].text
@@ -1224,13 +1386,29 @@ def test_f04_external_adapters_contract_conformance_and_llm_preservation(monkeyp
 
             # 2. ExampleLLMShotPlanner makes HTTP call and produces SceneShot instances
             llm_calls: list[str] = []
+
             def mock_llm_planner(req: httpx.Request) -> httpx.Response:
                 llm_calls.append(req.url.path)
-                return httpx.Response(200, json={"choices": [{"message": {"content": "Planned scenes."}}]}, headers={"x-request-id": "sp1"})
+                return httpx.Response(
+                    200,
+                    json={"choices": [{"message": {"content": "Planned scenes."}}]},
+                    headers={"x-request-id": "sp1"},
+                )
 
             script_art = res_script.artifacts[0]
-            ctx_sp = AdapterRunContext(stage_ctx=stage_ctx, stage_run_id="run_sp", extra={"http_transport": httpx.MockTransport(mock_llm_planner)})
-            raw_sp = ExampleLLMShotPlanner(ctx_sp).execute(ShotPlanningRequest(tenant_id="tenant_default", job_id="job_f04", script_ref=script_art, brief_ref=brief_ref))
+            ctx_sp = AdapterRunContext(
+                stage_ctx=stage_ctx,
+                stage_run_id="run_sp",
+                extra={"http_transport": httpx.MockTransport(mock_llm_planner)},
+            )
+            raw_sp = ExampleLLMShotPlanner(ctx_sp).execute(
+                ShotPlanningRequest(
+                    tenant_id="tenant_default",
+                    job_id="job_f04",
+                    script_ref=script_art,
+                    brief_ref=brief_ref,
+                )
+            )
             res_sp = ShotPlanningResult.model_validate(raw_sp)
             assert len(llm_calls) >= 1, "Shot planner did not make LLM HTTP call"
             assert len(res_sp.scenes) >= 1
@@ -1238,10 +1416,26 @@ def test_f04_external_adapters_contract_conformance_and_llm_preservation(monkeyp
 
             # 3. ExampleLLMMetadata makes HTTP call and produces MetadataResult
             def mock_llm_meta(req: httpx.Request) -> httpx.Response:
-                return httpx.Response(200, json={"choices": [{"message": {"content": "Gutenberg History Video"}}]}, headers={"x-request-id": "m1"})
+                return httpx.Response(
+                    200,
+                    json={"choices": [{"message": {"content": "Gutenberg History Video"}}]},
+                    headers={"x-request-id": "m1"},
+                )
 
-            ctx_meta = AdapterRunContext(stage_ctx=stage_ctx, stage_run_id="run_m", extra={"http_transport": httpx.MockTransport(mock_llm_meta)})
-            raw_meta = ExampleLLMMetadata(ctx_meta).execute(MetadataRequest(tenant_id="tenant_default", job_id="job_f04", script_ref=script_art, timeline_ref=script_art, language="en"))
+            ctx_meta = AdapterRunContext(
+                stage_ctx=stage_ctx,
+                stage_run_id="run_m",
+                extra={"http_transport": httpx.MockTransport(mock_llm_meta)},
+            )
+            raw_meta = ExampleLLMMetadata(ctx_meta).execute(
+                MetadataRequest(
+                    tenant_id="tenant_default",
+                    job_id="job_f04",
+                    script_ref=script_art,
+                    timeline_ref=script_art,
+                    language="en",
+                )
+            )
             res_meta = MetadataResult.model_validate(raw_meta)
             assert res_meta.title != ""
 
@@ -1262,15 +1456,21 @@ def test_f04_external_adapters_contract_conformance_and_llm_preservation(monkeyp
                     return httpx.Response(200, json={"state": "processing", "progress": 0.1})
                 return httpx.Response(404, json={"error": "result not ready"})
 
-            ctx_g = AdapterRunContext(stage_ctx=stage_ctx, stage_run_id="run_g", extra={"http_transport": httpx.MockTransport(mock_gen_processing)})
+            ctx_g = AdapterRunContext(
+                stage_ctx=stage_ctx,
+                stage_run_id="run_g",
+                extra={"http_transport": httpx.MockTransport(mock_gen_processing)},
+            )
             with pytest.raises(PipelineFailure) as exc_g:
-                ExampleVideoGen(ctx_g).execute(VideoGenerationRequest(
-                    tenant_id="tenant_default",
-                    job_id="job_f04",
-                    prompt_ref=prompt_ref,
-                    duration_s=5.0,
-                    aspect_ratio="16:9",
-                ))
+                ExampleVideoGen(ctx_g).execute(
+                    VideoGenerationRequest(
+                        tenant_id="tenant_default",
+                        job_id="job_f04",
+                        prompt_ref=prompt_ref,
+                        duration_s=5.0,
+                        aspect_ratio="16:9",
+                    )
+                )
             assert exc_g.value.failure_type == FailureType.RETRYABLE
 
             # When ready, it writes valid VideoGenerationResult
@@ -1282,31 +1482,45 @@ def test_f04_external_adapters_contract_conformance_and_llm_preservation(monkeyp
                     return httpx.Response(200, json={"state": "completed", "progress": 1.0})
                 return httpx.Response(200, content=b"\x00\x00\x00 ftypisom....moov")
 
-            ctx_g2 = AdapterRunContext(stage_ctx=stage_ctx, stage_run_id="run_g2", extra={"http_transport": httpx.MockTransport(mock_gen_done)})
-            raw_g = ExampleVideoGen(ctx_g2).execute(VideoGenerationRequest(
-                tenant_id="tenant_default",
-                job_id="job_f04",
-                prompt_ref=prompt_ref,
-                duration_s=5.0,
-                aspect_ratio="16:9",
-            ))
+            ctx_g2 = AdapterRunContext(
+                stage_ctx=stage_ctx,
+                stage_run_id="run_g2",
+                extra={"http_transport": httpx.MockTransport(mock_gen_done)},
+            )
+            raw_g = ExampleVideoGen(ctx_g2).execute(
+                VideoGenerationRequest(
+                    tenant_id="tenant_default",
+                    job_id="job_f04",
+                    prompt_ref=prompt_ref,
+                    duration_s=5.0,
+                    aspect_ratio="16:9",
+                )
+            )
             res_g = VideoGenerationResult.model_validate(raw_g)
             assert res_g.video is not None
 
             # 5. ExampleStockProvider: download 403 does not write error HTML as video artifact
             def mock_stock_403(req: httpx.Request) -> httpx.Response:
                 if "/stock/search" in req.url.path:
-                    return httpx.Response(200, json={"results": [{"id": "c1", "download_path": "/dl/c1"}]})
+                    return httpx.Response(
+                        200, json={"results": [{"id": "c1", "download_path": "/dl/c1"}]}
+                    )
                 return httpx.Response(403, text="<html>Forbidden</html>")
 
-            ctx_st = AdapterRunContext(stage_ctx=stage_ctx, stage_run_id="run_st", extra={"http_transport": httpx.MockTransport(mock_stock_403)})
-            raw_st = ExampleStockProvider(ctx_st).execute(StockSearchRequest(
-                tenant_id="tenant_default",
-                job_id="job_f04",
-                queries=("Karachi harbour",),
-                aspect_ratio="16:9",
-                max_candidates=1,
-            ))
+            ctx_st = AdapterRunContext(
+                stage_ctx=stage_ctx,
+                stage_run_id="run_st",
+                extra={"http_transport": httpx.MockTransport(mock_stock_403)},
+            )
+            raw_st = ExampleStockProvider(ctx_st).execute(
+                StockSearchRequest(
+                    tenant_id="tenant_default",
+                    job_id="job_f04",
+                    queries=("Karachi harbour",),
+                    aspect_ratio="16:9",
+                    max_candidates=1,
+                )
+            )
             res_st = StockSearchResult.model_validate(raw_st)
             # Since download was 403, 0 candidates were downloaded
             assert len(res_st.candidates) == 0
@@ -1340,7 +1554,9 @@ def test_addition3_run_approval_expiration_and_consumption(monkeypatch):
             "currency": "USD",
             "purpose": "production test run",
             "approved_by": "owner@company.com",
-            "expires_at": (datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=2)).isoformat(),
+            "expires_at": (
+                datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=2)
+            ).isoformat(),
         }
         (appr_dir / "run_valid.json").write_text(json.dumps(valid_data))
 
@@ -1354,13 +1570,17 @@ def test_addition3_run_approval_expiration_and_consumption(monkeypatch):
 
         # 2. Expired approval
         expired_data = dict(valid_data)
-        expired_data["expires_at"] = (datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=10)).isoformat()
+        expired_data["expires_at"] = (
+            datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=10)
+        ).isoformat()
         (appr_dir / "run_expired.json").write_text(json.dumps(expired_data))
         assert run_approval("run_expired") is None, "Expired run approval must be rejected"
 
         # 3. Consumption
         consume_run_approval("run_valid")
-        assert run_approval("run_valid") is None, "Consumed run approval must not be accepted for further calls"
+        assert run_approval("run_valid") is None, (
+            "Consumed run approval must not be accepted for further calls"
+        )
         # Check on-disk content has consumed=True
         saved = json.loads((appr_dir / "run_valid.json").read_text())
         assert saved.get("consumed") is True
@@ -1414,18 +1634,35 @@ def test_f08_human_approval_gate_wait_approvals_and_cli():
                     registry.register(cls.manifest(), cls)
 
                 store = FilesystemObjectStore(work / "objects")
-                style_doc = load_style_profile(ROOT / "config" / "style_profiles" / "fast_explainer.yaml")
+                style_doc = load_style_profile(
+                    ROOT / "config" / "style_profiles" / "fast_explainer.yaml"
+                )
 
-                pipe = OfflinePipeline(session, registry, store, PipelinePaths(work_dir=work, font_dir=ROOT / "config" / "fonts"))
+                pipe = OfflinePipeline(
+                    session,
+                    registry,
+                    store,
+                    PipelinePaths(work_dir=work, font_dir=ROOT / "config" / "fonts"),
+                )
                 report = pipe.run(
-                    brief={"topic": "human approvals demo", "language": "en", "format": "long_form", "target_duration_s": 20, "style_profile": "fast_explainer", "synthetic_disclosure": True},
+                    brief={
+                        "topic": "human approvals demo",
+                        "language": "en",
+                        "format": "long_form",
+                        "target_duration_s": 20,
+                        "style_profile": "fast_explainer",
+                        "synthetic_disclosure": True,
+                    },
                     style=style_doc,
                     owner_inserts=[],
                     auto_approve=False,
                 )
 
                 # Must have paused cleanly with pending approval
-                assert report.status == "waiting_approval" or "paused" in " ".join(report.errors).lower()
+                assert (
+                    report.status == "waiting_approval"
+                    or "paused" in " ".join(report.errors).lower()
+                )
                 job_id = report.job_id
                 assert job_id
 
@@ -1439,13 +1676,28 @@ def test_f08_human_approval_gate_wait_approvals_and_cli():
 
                 # 2. Test CLI commands:
                 # vp approvals list
-                res_list = runner.invoke(app, ["approvals", "list", "--db-url", url, "--job-id", job_id])
+                res_list = runner.invoke(
+                    app, ["approvals", "list", "--db-url", url, "--job-id", job_id]
+                )
                 assert res_list.exit_code == 0
                 assert "approval1" in res_list.stdout
                 assert "pending" in res_list.stdout
 
                 # vp approve <job_id> approval1 --by owner_alice
-                res_appr = runner.invoke(app, ["approve", job_id, "approval1", "--db-url", url, "--by", "owner_alice", "--notes", "looks great"])
+                res_appr = runner.invoke(
+                    app,
+                    [
+                        "approve",
+                        job_id,
+                        "approval1",
+                        "--db-url",
+                        url,
+                        "--by",
+                        "owner_alice",
+                        "--notes",
+                        "looks great",
+                    ],
+                )
                 assert res_appr.exit_code == 0
                 assert "approved" in res_appr.stdout.lower()
 
@@ -1456,17 +1708,14 @@ def test_f08_human_approval_gate_wait_approvals_and_cli():
                 assert apr_after.decided_by == "owner_alice"
 
                 # vp resume <job_id>
-                res_resume = runner.invoke(app, ["resume", job_id, "--db-url", url, "--auto-approve"])
+                res_resume = runner.invoke(
+                    app, ["resume", job_id, "--db-url", url, "--auto-approve"]
+                )
                 assert res_resume.exit_code == 0
-                assert "resumed" in res_resume.stdout.lower() or "master" in res_resume.stdout.lower() or "delivered" in res_resume.stdout.lower()
+                assert (
+                    "resumed" in res_resume.stdout.lower()
+                    or "master" in res_resume.stdout.lower()
+                    or "delivered" in res_resume.stdout.lower()
+                )
         finally:
             engine.dispose()
-
-
-
-
-
-
-
-
-

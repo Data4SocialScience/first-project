@@ -15,6 +15,7 @@ vp resume, and approval 1 only exists after it. Print the real sequence:
 from __future__ import annotations
 
 from pathlib import Path
+
 import yaml
 from typer.testing import CliRunner
 

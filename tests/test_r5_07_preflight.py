@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import httpx
-import pytest
 from typer.testing import CliRunner
 
 from vp.cli import app

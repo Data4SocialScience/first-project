@@ -1,8 +1,7 @@
-import os
 import re
 from pathlib import Path
+
 import pytest
-from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from vp.cli import app
@@ -21,7 +20,9 @@ def test_r3_10_insert_treatment_accepts_clip_audio_and_duck_under_narration():
     assert t_duck.audio == "duck_under_narration"
 
 
-def test_r3_12_resume_banner_suggests_approval1_when_approval1_blocks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_r3_12_resume_banner_suggests_approval1_when_approval1_blocks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     """R3-12: When approval1 is blocking, vp resume must suggest approving approval1, not approval2."""
     work_dir = tmp_path / "work"
     db_file = tmp_path / "test.db"
@@ -29,7 +30,9 @@ def test_r3_12_resume_banner_suggests_approval1_when_approval1_blocks(tmp_path: 
     monkeypatch.setenv("VP_DATABASE_URL", db_url)
 
     # Run demo offline-e2e which pauses at approval1
-    res_demo = runner.invoke(app, ["demo", "offline-e2e", "--wait-approvals", "--work-dir", str(work_dir)])
+    res_demo = runner.invoke(
+        app, ["demo", "offline-e2e", "--wait-approvals", "--work-dir", str(work_dir)]
+    )
     assert res_demo.exit_code == 0, res_demo.output
     m = re.search(r"Job ID:\s*(\S+)", res_demo.output)
     assert m, f"Job ID not found in demo output:\n{res_demo.output}"

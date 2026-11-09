@@ -11,17 +11,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 import httpx
-import pytest
 
 from vp.db.models import LedgerEntry
 from vp.db.session import make_engine, session_scope
-from vp.failures import FailureType
 from vp.ledger.service import LedgerService, LedgerState
 from vp.profiles.targets import ResolvedTargets
-from vp.providers.http import ProviderHTTPClient, extract_actual_usage_cost
+from vp.providers.http import ProviderHTTPClient
 
 
 class MockTransport(httpx.BaseTransport):
@@ -46,13 +43,15 @@ def _setup_ledger_env(tmp_path: Path, run_id: str = "run_settle_test", budget_mi
     appr_dir = tmp_path / "approvals"
     appr_dir.mkdir(parents=True, exist_ok=True)
     (appr_dir / f"{run_id}.json").write_text(
-        json.dumps({
-            "provider": "test",
-            "max_budget_minor": budget_minor,
-            "currency": "USD",
-            "purpose": "settlement tests",
-            "approved_by": "test",
-        }),
+        json.dumps(
+            {
+                "provider": "test",
+                "max_budget_minor": budget_minor,
+                "currency": "USD",
+                "purpose": "settlement tests",
+                "approved_by": "test",
+            }
+        ),
         encoding="utf-8",
     )
     return engine, appr_dir

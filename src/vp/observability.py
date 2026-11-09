@@ -7,23 +7,14 @@ values the process itself writes; it cannot observe other processes' egress
 
 from __future__ import annotations
 
-import re
+import logging
 from collections.abc import MutableMapping
 from typing import Any
 
 import structlog
 
-import logging
-import os
-
 from vp.redaction import (
-    RedactingFilter,
     _REDACTING_FILTER,
-    _REDACT_KV,
-    _REDACT_PATTERNS,
-    _REDACT_PREFIX,
-    _REDACT_URL_QUERY,
-    _SENSITIVE_DICT_KEY,
     _redact,
     install_redacting_filter,
 )

@@ -18,13 +18,11 @@ import base64
 import io
 import json
 import wave
-from pathlib import Path
-
-import pytest
+from typing import ClassVar
 
 from vp.contracts.base import ArtifactRef
 from vp.contracts.capabilities import VoiceRequest
-from vp.providers.elevenlabs import ElevenLabsVoice, MAX_REQUEST_CHARACTERS, split_text_into_chunks
+from vp.providers.elevenlabs import MAX_REQUEST_CHARACTERS, ElevenLabsVoice, split_text_into_chunks
 
 
 def _make_pcm_wav_b64(duration_s: float = 2.0, framerate: int = 44100) -> str:
@@ -74,8 +72,12 @@ def test_elevenlabs_chunks_long_urdu_script_above_limit(monkeypatch) -> None:
     adapter = ElevenLabsVoice()
 
     # Create Urdu text with 2 sentences, total length > 5,000 characters
-    sentence1 = ("پاکستان اور مشرق وسطی کے درمیان تجارتی تعلقات کی تاریخ بہت پرانی ہے۔ " * 60).strip()
-    sentence2 = ("توانائی کے شعبے میں تعاون دونوں خطوں کی معاشی ترقی کے لیے انتہائی اہم ہے۔ " * 60).strip()
+    sentence1 = (
+        "پاکستان اور مشرق وسطی کے درمیان تجارتی تعلقات کی تاریخ بہت پرانی ہے۔ " * 60
+    ).strip()
+    sentence2 = (
+        "توانائی کے شعبے میں تعاون دونوں خطوں کی معاشی ترقی کے لیے انتہائی اہم ہے۔ " * 60
+    ).strip()
     full_urdu_script = f"{sentence1} {sentence2}"
     assert len(full_urdu_script) > 5000
 
@@ -112,7 +114,16 @@ def test_elevenlabs_chunks_long_urdu_script_above_limit(monkeypatch) -> None:
         def __init__(self, *args, **kwargs):
             pass
 
-        def request(self, method, url, json_body=None, headers=None, idempotency_key=None, estimated_minor=0, provider_id=None):
+        def request(
+            self,
+            method,
+            url,
+            json_body=None,
+            headers=None,
+            idempotency_key=None,
+            estimated_minor=0,
+            provider_id=None,
+        ):
             req_text = (json_body or {}).get("text", "")
             # Each chunk request MUST not exceed 5,000 characters!
             assert len(req_text) <= 5000, f"Request text exceeded 5,000 chars: {len(req_text)}"
@@ -121,29 +132,36 @@ def test_elevenlabs_chunks_long_urdu_script_above_limit(monkeypatch) -> None:
             return FakeCall(f"req_{len(requests_sent)}", json_body)
 
     import vp.providers.elevenlabs as el_mod
+
     monkeypatch.setattr(el_mod, "ProviderHTTPClient", FakeClient)
 
     written_artifacts = []
 
     class FakeCtx:
-        extra = {}
+        extra: ClassVar[dict] = {}
         job_id = "job_long_urdu"
         tenant_id = "tenant_default"
         stage_ctx = type("SC", (), {"run_id": "r_long_1"})()
 
         def read_bytes(self, aid: str) -> bytes:
-            return json.dumps({
-                "segments": [
-                    {"segment_id": "seg_1", "text": full_urdu_script}
-                ]
-            }).encode("utf-8")
+            return json.dumps(
+                {"segments": [{"segment_id": "seg_1", "text": full_urdu_script}]}
+            ).encode("utf-8")
 
-        def write_artifact(self, data, media_type=None, parent_ids=(), adapter_id=None, adapter_version=None, exact_params=None):
+        def write_artifact(
+            self,
+            data,
+            media_type=None,
+            parent_ids=(),
+            adapter_id=None,
+            adapter_version=None,
+            exact_params=None,
+        ):
             art = ArtifactRef(
-                artifact_id=f"art_{len(written_artifacts)+1}",
+                artifact_id=f"art_{len(written_artifacts) + 1}",
                 tenant_id="tenant_default",
-                object_key=f"tenant_default/art_{len(written_artifacts)+1}",
-                sha256=f"hash_{len(written_artifacts)+1}",
+                object_key=f"tenant_default/art_{len(written_artifacts) + 1}",
+                sha256=f"hash_{len(written_artifacts) + 1}",
                 media_type=media_type or "application/octet-stream",
                 schema_version="1",
                 size_bytes=len(data),
@@ -196,7 +214,7 @@ def test_elevenlabs_chunks_long_urdu_script_above_limit(monkeypatch) -> None:
     assert measured_dur > 0
 
     # 5. Audio artifact was written and contains valid stitched WAV
-    audio_art, audio_data, _ = written_artifacts[0]
+    _audio_art, audio_data, _ = written_artifacts[0]
     with wave.open(io.BytesIO(audio_data), "rb") as w:
         nframes = w.getnframes()
         framerate = w.getframerate()

@@ -62,7 +62,13 @@ def create_pod_app(
         import re
 
         for seg in segments:
-            if not seg or ".." in seg or "/" in seg or "\\" in seg or not re.match(r"^[A-Za-z0-9._-]+$", seg):
+            if (
+                not seg
+                or ".." in seg
+                or "/" in seg
+                or "\\" in seg
+                or not re.match(r"^[A-Za-z0-9._-]+$", seg)
+            ):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"Invalid {label} {seg!r}: path traversal characters are forbidden",

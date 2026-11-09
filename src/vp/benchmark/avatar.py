@@ -107,7 +107,10 @@ def run_avatar_benchmark(
                 )
 
                 timing_json = json.dumps(
-                    {"duration_s": duration, "words": [{"word": "sample", "start": 0.0, "end": 1.0}]}
+                    {
+                        "duration_s": duration,
+                        "words": [{"word": "sample", "start": 0.0, "end": 1.0}],
+                    }
                 ).encode("utf-8")
                 timing_art = art_store.put(
                     tenant_id="bench_tenant",
@@ -189,7 +192,9 @@ def run_avatar_benchmark(
                                 "native_width": out.get("native_width"),
                                 "native_height": out.get("native_height"),
                                 "native_fps": out.get("native_fps"),
-                                "audio_alignment_offset_s": out.get("audio_alignment_offset_s", 0.0),
+                                "audio_alignment_offset_s": out.get(
+                                    "audio_alignment_offset_s", 0.0
+                                ),
                                 "artifact_id": art_id,
                                 "size_bytes": size_bytes,
                                 "watermark": out.get("watermark", "unknown"),

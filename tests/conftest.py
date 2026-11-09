@@ -20,15 +20,22 @@ def legacy_editorial_test_planner(request, monkeypatch):
     Keep their real provider parser, but omit the new guide contract in those
     narrowly scoped fixtures. Task16 exercises the guide/intents separately.
     """
-    legacy = {"test_r7_verification_e2e.py", "test_r9_task2_script_review.py",
-              "test_r11_verification_e2e.py", "test_r11_item4_db_resolution.py",
-              "test_r13_verification_e2e.py"}
+    legacy = {
+        "test_r7_verification_e2e.py",
+        "test_r9_task2_script_review.py",
+        "test_r11_verification_e2e.py",
+        "test_r11_item4_db_resolution.py",
+        "test_r13_verification_e2e.py",
+    }
     if request.path.name in legacy:
         from vp.providers.ollama import OllamaCloudShotPlanner
+
         original = OllamaCloudShotPlanner.execute
 
         def execute(self, req):
-            return original(self, req.model_copy(update={"params": {**req.params, "visual_news_guide": ""}}))
+            return original(
+                self, req.model_copy(update={"params": {**req.params, "visual_news_guide": ""}})
+            )
 
         monkeypatch.setattr(OllamaCloudShotPlanner, "execute", execute)
 
@@ -47,7 +54,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         items.reverse()
 
 
-
+import contextlib
 import sys
 from typing import Any
 
@@ -83,15 +90,23 @@ def _audit_hook(event: str, args: tuple[Any, ...]) -> None:
                 raise RuntimeError(
                     f"Test isolation violation: test performed '{event}' on repository artifacts directory: {p}"
                 )
-            if event == "sqlite3.connect" or (isinstance(target, (str, bytes, Path)) and str(target).endswith(".db")):
-                if s and s != ":memory:" and not s.startswith("file::memory:"):
-                    import tempfile
-                    temp_dir = Path(tempfile.gettempdir()).resolve()
-                    is_temp = temp_dir in p.parents or "pytest" in str(p).lower()
-                    if p.name == "vp_dev.db" or (not is_temp and (p == ROOT or ROOT in p.parents)):
-                        raise RuntimeError(
-                            f"Test isolation violation: test performed '{event}' on database file outside tmp_path: {p}"
-                        )
+            if (
+                (
+                    event == "sqlite3.connect"
+                    or (isinstance(target, (str, bytes, Path)) and str(target).endswith(".db"))
+                )
+                and s
+                and s != ":memory:"
+                and not s.startswith("file::memory:")
+            ):
+                import tempfile
+
+                temp_dir = Path(tempfile.gettempdir()).resolve()
+                is_temp = temp_dir in p.parents or "pytest" in str(p).lower()
+                if p.name == "vp_dev.db" or (not is_temp and (p == ROOT or ROOT in p.parents)):
+                    raise RuntimeError(
+                        f"Test isolation violation: test performed '{event}' on database file outside tmp_path: {p}"
+                    )
 
 
 sys.addaudithook(_audit_hook)
@@ -109,10 +124,8 @@ def guard_repo_artifacts(request: pytest.FixtureRequest):
         if before_exists:
             for p in artifacts_dir.rglob("*"):
                 if p.is_file():
-                    try:
+                    with contextlib.suppress(OSError):
                         before_files[p] = p.stat().st_mtime
-                    except OSError:
-                        pass
     finally:
         _GUARD_ACTIVE = True
 
@@ -129,12 +142,11 @@ def guard_repo_artifacts(request: pytest.FixtureRequest):
             after_files: dict[Path, float] = {}
             for p in artifacts_dir.rglob("*"):
                 if p.is_file():
-                    try:
+                    with contextlib.suppress(OSError):
                         after_files[p] = p.stat().st_mtime
-                    except OSError:
-                        pass
             new_or_modified = [
-                p for p, mtime in after_files.items()
+                p
+                for p, mtime in after_files.items()
                 if p not in before_files or mtime != before_files[p]
             ]
             if new_or_modified:
@@ -159,10 +171,8 @@ def clean_jobs_registry():
     yield
     jobs_file = ROOT / ".vp_jobs.json"
     if jobs_file.exists():
-        try:
+        with contextlib.suppress(OSError):
             jobs_file.unlink()
-        except OSError:
-            pass
 
 
 @pytest.fixture()

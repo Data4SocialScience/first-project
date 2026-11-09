@@ -33,7 +33,9 @@ class _Session:
         return self._objs.get((model, pk))
 
 
-def test_metadata_sends_script_text_topic_and_language_to_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_metadata_sends_script_text_topic_and_language_to_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_key")
@@ -42,12 +44,14 @@ def test_metadata_sends_script_text_topic_and_language_to_model(tmp_path: Path, 
     approvals_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
     (approvals_dir / "run_meta.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 100000,
-            "currency": "USD",
-            "approved_by": "test",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 100000,
+                "currency": "USD",
+                "approved_by": "test",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -92,7 +96,11 @@ def test_metadata_sends_script_text_topic_and_language_to_model(tmp_path: Path, 
             "description": "شمسی توانائی کے نئے منصوبوں اور معاشی فوائد کا مکمل جائزہ۔",
             "tags": ["شمسی توانائی", "پاکستان", "معیشت", "توانائی"],
         }
-        return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(resp_data)}}, request=request)
+        return httpx.Response(
+            200,
+            json={"message": {"role": "assistant", "content": json.dumps(resp_data)}},
+            request=request,
+        )
 
     monkeypatch.setattr(httpx.Client, "send", mock_send)
 
@@ -127,13 +135,17 @@ def test_metadata_sends_script_text_topic_and_language_to_model(tmp_path: Path, 
     prompt_text = " ".join(m.get("content", "") for m in messages)
 
     # Prompt must contain the script text, topic, and language
-    assert "پاکستان میں شمسی توانائی کے فروغ کے لیے نئے منصوبے" in prompt_text, "Script text missing from prompt!"
+    assert "پاکستان میں شمسی توانائی کے فروغ کے لیے نئے منصوبے" in prompt_text, (
+        "Script text missing from prompt!"
+    )
     assert "Solar Energy in Pakistan" in prompt_text
     assert "ur" in prompt_text
     assert sent_requests[0].get("format") == "json"
 
 
-def test_metadata_retry_on_prose_reply_passes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_metadata_retry_on_prose_reply_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_key")
@@ -142,12 +154,14 @@ def test_metadata_retry_on_prose_reply_passes(tmp_path: Path, monkeypatch: pytes
     approvals_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
     (approvals_dir / "run_meta_retry.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 100000,
-            "currency": "USD",
-            "approved_by": "test",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 100000,
+                "currency": "USD",
+                "approved_by": "test",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -187,17 +201,32 @@ def test_metadata_retry_on_prose_reply_passes(tmp_path: Path, monkeypatch: pytes
         messages = body.get("messages", [])
         prompt_text = " ".join(m.get("content", "") for m in messages)
         # Mock fails if script text is missing from prompt (§3)
-        assert "شمسی توانائی کی تنصیب میں تیزی آ رہی ہے۔" in prompt_text, "Script text missing from model prompt!"
+        assert "شمسی توانائی کی تنصیب میں تیزی آ رہی ہے۔" in prompt_text, (
+            "Script text missing from model prompt!"
+        )
 
         if call_count == 1:
-            return httpx.Response(200, json={"message": {"role": "assistant", "content": "Here is the title and description in prose."}}, request=request)
+            return httpx.Response(
+                200,
+                json={
+                    "message": {
+                        "role": "assistant",
+                        "content": "Here is the title and description in prose.",
+                    }
+                },
+                request=request,
+            )
         else:
             resp_data = {
                 "title": "شمسی توانائی کی تنصیب",
                 "description": "تفصیلی تجزیہ",
                 "tags": ["توانائی"],
             }
-            return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(resp_data)}}, request=request)
+            return httpx.Response(
+                200,
+                json={"message": {"role": "assistant", "content": json.dumps(resp_data)}},
+                request=request,
+            )
 
     monkeypatch.setattr(httpx.Client, "send", mock_send)
 
@@ -226,7 +255,9 @@ def test_metadata_retry_on_prose_reply_passes(tmp_path: Path, monkeypatch: pytes
     assert res["title"] == "شمسی توانائی کی تنصیب"
 
 
-def test_metadata_two_prose_replies_fails_with_typed_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_metadata_two_prose_replies_fails_with_typed_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_key")
@@ -235,12 +266,14 @@ def test_metadata_two_prose_replies_fails_with_typed_error(tmp_path: Path, monke
     approvals_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
     (approvals_dir / "run_meta_fail.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 100000,
-            "currency": "USD",
-            "approved_by": "test",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 100000,
+                "currency": "USD",
+                "approved_by": "test",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -280,9 +313,13 @@ def test_metadata_two_prose_replies_fails_with_typed_error(tmp_path: Path, monke
         messages = body.get("messages", [])
         prompt_text = " ".join(m.get("content", "") for m in messages)
         # Mock fails if script text is missing from prompt (§3)
-        assert "شمسی توانائی کی تنصیب میں تیزی آ رہی ہے۔" in prompt_text, "Script text missing from model prompt!"
+        assert "شمسی توانائی کی تنصیب میں تیزی آ رہی ہے۔" in prompt_text, (
+            "Script text missing from model prompt!"
+        )
 
-        return httpx.Response(200, json={"message": {"role": "assistant", "content": "Not JSON."}}, request=request)
+        return httpx.Response(
+            200, json={"message": {"role": "assistant", "content": "Not JSON."}}, request=request
+        )
 
     monkeypatch.setattr(httpx.Client, "send", mock_send)
 

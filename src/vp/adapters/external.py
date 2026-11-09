@@ -33,16 +33,21 @@ from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
 from vp.providers.http import ProviderHTTPClient
 
+
 def _allowed_hosts() -> tuple[str, ...]:
     from urllib.parse import urlsplit
+
     from vp.providers.config import load_providers_config
+
     hosts = set()
     try:
         cfgs = load_providers_config()
         for c in cfgs.values():
             hosts.update(c.allowed_hosts)
     except Exception:
-        hosts.update(("api.openai.com", "api.elevenlabs.io", "pixabay.com", "cdn.pixabay.com", "ollama.com"))
+        hosts.update(
+            ("api.openai.com", "api.elevenlabs.io", "pixabay.com", "cdn.pixabay.com", "ollama.com")
+        )
     custom = os.environ.get("VP_EXAMPLE_API_BASE")
     if custom:
         h = urlsplit(custom).netloc.split(":")[0]
@@ -53,13 +58,13 @@ def _allowed_hosts() -> tuple[str, ...]:
 
 def _resolve_key(var_name: str = "OPENAI_API_KEY") -> str:
     from vp.providers.secrets import resolve_secret
-    if not os.environ.get(var_name):
-        if (
-            os.environ.get("VP_EXAMPLE_API_BASE")
-            or os.environ.get("VP_ALLOW_LOOPBACK_MOCK")
-            or "PYTEST_CURRENT_TEST" in os.environ
-        ):
-            return "mock_test_token"
+
+    if not os.environ.get(var_name) and (
+        os.environ.get("VP_EXAMPLE_API_BASE")
+        or os.environ.get("VP_ALLOW_LOOPBACK_MOCK")
+        or "PYTEST_CURRENT_TEST" in os.environ
+    ):
+        return "mock_test_token"
     return resolve_secret(var_name)
 
 
@@ -288,7 +293,9 @@ class ExampleLLMResearch(ExampleLLMText):
 
         # 3. Build claim-to-source map (fails closed if ungrounded)
         # Only sources that were actually fetched and verified (have excerpt_ref and content_sha256) count
-        verified_sources = [s for s in source_records if s.excerpt_ref is not None and s.content_sha256]
+        verified_sources = [
+            s for s in source_records if s.excerpt_ref is not None and s.content_sha256
+        ]
         claim_map: list[dict[str, Any]] = []
         if verified_sources:
             claim_map.append(
@@ -375,19 +382,33 @@ class ExampleLLMScript(ExampleLLMText):
         if "HOOK:" in text or "BODY:" in text or "CTA:" in text:
             import re
 
-            hook_m = re.search(r"HOOK:\s*(.*?)(?=(?:BODY:|CTA:|$))", text, re.DOTALL | re.IGNORECASE)
-            body_m = re.search(r"BODY:\s*(.*?)(?=(?:HOOK:|CTA:|$))", text, re.DOTALL | re.IGNORECASE)
+            hook_m = re.search(
+                r"HOOK:\s*(.*?)(?=(?:BODY:|CTA:|$))", text, re.DOTALL | re.IGNORECASE
+            )
+            body_m = re.search(
+                r"BODY:\s*(.*?)(?=(?:HOOK:|CTA:|$))", text, re.DOTALL | re.IGNORECASE
+            )
             cta_m = re.search(r"CTA:\s*(.*?)(?=(?:HOOK:|BODY:|$))", text, re.DOTALL | re.IGNORECASE)
             if hook_m and hook_m.group(1).strip():
-                segments.append({"segment_id": "seg_intro", "text": hook_m.group(1).strip(), "kind": "hook"})
+                segments.append(
+                    {"segment_id": "seg_intro", "text": hook_m.group(1).strip(), "kind": "hook"}
+                )
             if body_m and body_m.group(1).strip():
-                segments.append({"segment_id": "seg_body", "text": body_m.group(1).strip(), "kind": "narration"})
+                segments.append(
+                    {"segment_id": "seg_body", "text": body_m.group(1).strip(), "kind": "narration"}
+                )
             if cta_m and cta_m.group(1).strip():
-                segments.append({"segment_id": "seg_outro", "text": cta_m.group(1).strip(), "kind": "cta"})
+                segments.append(
+                    {"segment_id": "seg_outro", "text": cta_m.group(1).strip(), "kind": "cta"}
+                )
         if not segments:
             try:
                 parsed = json.loads(text)
-                if isinstance(parsed, dict) and "segments" in parsed and isinstance(parsed["segments"], list):
+                if (
+                    isinstance(parsed, dict)
+                    and "segments" in parsed
+                    and isinstance(parsed["segments"], list)
+                ):
                     segments = parsed["segments"]
             except Exception:
                 pass
@@ -412,7 +433,11 @@ class ExampleLLMScript(ExampleLLMText):
                 ]
             else:
                 segments = [
-                    {"segment_id": "seg_intro", "text": f"Today we explore {topic}.", "kind": "hook"},
+                    {
+                        "segment_id": "seg_intro",
+                        "text": f"Today we explore {topic}.",
+                        "kind": "hook",
+                    },
                     {
                         "segment_id": "seg_body",
                         "text": f"Here is what you need to know about {topic}.",
@@ -518,7 +543,9 @@ class ExampleLLMShotPlanner(ExampleLLMText):
         script_data = json.loads(ctx.read_bytes(request.script_ref.artifact_id).decode("utf-8"))
         segments = script_data.get("segments", []) if isinstance(script_data, dict) else []
         seg_summary = "\n".join(
-            f"{s.get('segment_id', '')}: {s.get('text', '')}" for s in segments if isinstance(s, dict)
+            f"{s.get('segment_id', '')}: {s.get('text', '')}"
+            for s in segments
+            if isinstance(s, dict)
         )
         text, call = self._chat(
             "You are a professional visual shot planner. Plan visual scenes for each script segment.",
@@ -530,7 +557,7 @@ class ExampleLLMShotPlanner(ExampleLLMText):
             seg_id = s.get("segment_id", f"seg_{i}") if isinstance(s, dict) else f"seg_{i}"
             scenes.append(
                 SceneShot(
-                    scene_id=f"scene_{i+1}",
+                    scene_id=f"scene_{i + 1}",
                     script_segment_ids=(seg_id,),
                     visual_source="stock",
                     reason="relevant visual match for script segment",
@@ -599,7 +626,12 @@ class ExampleLLMMetadata(ExampleLLMText):
         title = "Optimized Video Title"
         description = "Engaging description with grounded citations."
         chapters = ({"title": "Introduction", "timestamp_s": 0.0},)
-        payload = {"title": title, "description": description, "chapters": list(chapters), "raw": text}
+        payload = {
+            "title": title,
+            "description": description,
+            "chapters": list(chapters),
+            "raw": text,
+        }
         art = ctx.write_artifact(
             json.dumps(payload, indent=2).encode("utf-8"),
             media_type="application/json",
@@ -648,7 +680,11 @@ class ExampleElevenLabsVoice(_ExternalBase):
         segments_data: list[dict[str, Any]] = []
         try:
             parsed = json.loads(raw_bytes.decode("utf-8"))
-            if isinstance(parsed, dict) and "segments" in parsed and isinstance(parsed["segments"], list):
+            if (
+                isinstance(parsed, dict)
+                and "segments" in parsed
+                and isinstance(parsed["segments"], list)
+            ):
                 segments_data = parsed["segments"]
                 clean_text = " ".join(
                     s["text"].strip()
@@ -752,11 +788,13 @@ class ExampleElevenLabsVoice(_ExternalBase):
                 w_start = wt.get("start_s", 0.0) + cumulative_duration_s
                 w_end = wt.get("end_s", 0.0) + cumulative_duration_s
                 chunk_max_end = max(chunk_max_end, wt.get("end_s", 0.0))
-                all_word_timings.append({
-                    "word": wt.get("word", ""),
-                    "start_s": round(w_start, 3),
-                    "end_s": round(w_end, 3),
-                })
+                all_word_timings.append(
+                    {
+                        "word": wt.get("word", ""),
+                        "start_s": round(w_start, 3),
+                        "end_s": round(w_end, 3),
+                    }
+                )
             cumulative_duration_s += chunk_max_end
 
         if len(all_audio_bytes) == 1:
@@ -816,7 +854,9 @@ class ExampleElevenLabsVoice(_ExternalBase):
             extra={
                 "audio": art,
                 "word_timings": [WordTiming.model_validate(w) for w in all_word_timings],
-                "measured_duration_s": round(cumulative_duration_s, 3) if cumulative_duration_s > 0 else None,
+                "measured_duration_s": round(cumulative_duration_s, 3)
+                if cumulative_duration_s > 0
+                else None,
                 "provider_request_id": last_req_id,
                 "cost": CostUsage(
                     amount_minor=cost_minor,
@@ -927,7 +967,9 @@ class ExampleVideoGen(_ExternalBase):
         fetch = client.request("GET", f"{_base_url()}/gen/fetch/{job_id}")
         if fetch.status != 200:
             raise PipelineFailure(
-                FailureType.RETRYABLE if fetch.status in (404, 502, 503, 504) else FailureType.FATAL,
+                FailureType.RETRYABLE
+                if fetch.status in (404, 502, 503, 504)
+                else FailureType.FATAL,
                 f"video generation fetch returned HTTP {fetch.status}",
                 {"job_id": job_id, "status": fetch.status},
             )

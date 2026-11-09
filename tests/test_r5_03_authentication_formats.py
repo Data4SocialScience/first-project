@@ -12,7 +12,8 @@ import base64
 import json
 from pathlib import Path
 from unittest.mock import MagicMock
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs
+
 import httpx
 import pytest
 
@@ -55,12 +56,14 @@ def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport) -> Ad
     approvals_dir = tmp_path / "approvals"
     approvals_dir.mkdir(parents=True, exist_ok=True)
     (approvals_dir / f"{run_id}.json").write_text(
-        json.dumps({
-            "provider": "test",
-            "max_budget_minor": 100000,
-            "currency": "USD",
-            "approved_by": "test",
-        }),
+        json.dumps(
+            {
+                "provider": "test",
+                "max_budget_minor": 100000,
+                "currency": "USD",
+                "approved_by": "test",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -125,7 +128,9 @@ def test_ollama_cloud_auth_and_research_flow(tmp_path, monkeypatch):
     ctx = _make_ctx(tmp_path, "run_ollama_1", httpx.MockTransport(handler))
     research_adapter = OllamaCloudResearch(ctx)
 
-    req = ResearchRequest(tenant_id="tenant_test", job_id="job_test", topic="Middle East oil prices")
+    req = ResearchRequest(
+        tenant_id="tenant_test", job_id="job_test", topic="Middle East oil prices"
+    )
     result = research_adapter.execute(req)
 
     assert result["artifacts"]
@@ -175,7 +180,9 @@ def test_elevenlabs_auth_uses_xi_api_key_header(tmp_path, monkeypatch):
         return httpx.Response(
             200,
             json={
-                "audio_base64": base64.b64encode(b"fake_wav_audio_content_bytes_333").decode("ascii"),
+                "audio_base64": base64.b64encode(b"fake_wav_audio_content_bytes_333").decode(
+                    "ascii"
+                ),
                 "alignment": {
                     "characters": ["h", "e", "l", "l", "o", " ", "o", "i", "l"],
                     "character_start_times_seconds": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8],
@@ -222,7 +229,11 @@ def test_pixabay_auth_uses_query_string_only(tmp_path, monkeypatch):
         seen_requests.append(request)
         if request.url.host == "pixabay.com":
             # Must send key in query string
-            parsed_qs = parse_qs(request.url.query.decode("ascii") if isinstance(request.url.query, bytes) else str(request.url.query))
+            parsed_qs = parse_qs(
+                request.url.query.decode("ascii")
+                if isinstance(request.url.query, bytes)
+                else str(request.url.query)
+            )
             assert parsed_qs.get("key") == [fake_px_key]
             # Must NOT send auth header
             assert "authorization" not in request.headers
@@ -244,7 +255,11 @@ def test_pixabay_auth_uses_query_string_only(tmp_path, monkeypatch):
             )
         if request.url.host == "cdn.pixabay.com":
             # Download URL must have download=1 appended
-            parsed_qs = parse_qs(request.url.query.decode("ascii") if isinstance(request.url.query, bytes) else str(request.url.query))
+            parsed_qs = parse_qs(
+                request.url.query.decode("ascii")
+                if isinstance(request.url.query, bytes)
+                else str(request.url.query)
+            )
             assert parsed_qs.get("download") == ["1"]
             return httpx.Response(200, content=b"fake_mp4_video_bytes")
         return httpx.Response(404)

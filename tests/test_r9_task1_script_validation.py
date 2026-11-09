@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from unittest.mock import MagicMock
+
 import httpx
 import pytest
 
@@ -31,13 +31,15 @@ def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport):
     appr_dir = tmp_path / "approvals"
     appr_dir.mkdir(parents=True, exist_ok=True)
     (appr_dir / f"{run_id}.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 1000,
-            "currency": "USD",
-            "purpose": "Test script writing",
-            "approved_by": "owner",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 1000,
+                "currency": "USD",
+                "purpose": "Test script writing",
+                "approved_by": "owner",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -58,8 +60,16 @@ def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport):
         def read_bytes(self, aid: str) -> bytes:
             return self.artifacts.get(aid, b"{}")
 
-        def write_artifact(self, data: bytes, media_type=None, parent_ids=(), adapter_id=None, adapter_version=None, exact_params=None):
-            aid = f"art_{len(self.artifacts)+1}"
+        def write_artifact(
+            self,
+            data: bytes,
+            media_type=None,
+            parent_ids=(),
+            adapter_id=None,
+            adapter_version=None,
+            exact_params=None,
+        ):
+            aid = f"art_{len(self.artifacts) + 1}"
             self.artifacts[aid] = data
             return ArtifactRef(
                 artifact_id=aid,
@@ -75,7 +85,9 @@ def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport):
     return FakeCtx()
 
 
-def test_prose_reply_produces_typed_failure_not_stub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_prose_reply_produces_typed_failure_not_stub(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A prose reply that cannot be parsed as JSON must retry once with format reminder
 
     and then fail with a typed error (FailureType.INTEGRITY_FAILED), never falling back to a stub.
@@ -121,13 +133,17 @@ def test_prose_reply_produces_typed_failure_not_stub(tmp_path: Path, monkeypatch
     # Must fail with typed error
     assert exc_info.value.failure_type == FailureType.INTEGRITY_FAILED
     # Must have retried once (2 requests total)
-    assert len(requests_sent) == 2, f"Expected 2 attempts (initial + retry), got {len(requests_sent)}"
+    assert len(requests_sent) == 2, (
+        f"Expected 2 attempts (initial + retry), got {len(requests_sent)}"
+    )
     # The retry request must contain format reminder
     retry_prompt = str(requests_sent[1])
     assert "JSON" in retry_prompt or "format" in retry_prompt
 
 
-def test_reply_whose_segment_durations_miss_target_by_more_than_10_percent_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_reply_whose_segment_durations_miss_target_by_more_than_10_percent_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """When segment durations sum to more or less than 10% of target_duration_s,
 
     the adapter must raise a typed PipelineFailure.
@@ -175,7 +191,9 @@ def test_reply_whose_segment_durations_miss_target_by_more_than_10_percent_fails
     assert "duration" in exc_info.value.message.lower() or "10%" in exc_info.value.message
 
 
-def test_150s_and_480s_briefs_produce_valid_duration_budgets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_150s_and_480s_briefs_produce_valid_duration_budgets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Both 150-second and 480-second briefs must request and accept valid duration budgets
 
     where segment target durations sum to target_duration_s within ±10%.
@@ -187,7 +205,11 @@ def test_150s_and_480s_briefs_produce_valid_duration_budgets(tmp_path: Path, mon
     for target_dur in (150, 480):
         requests_sent: list[dict] = []
 
-        def handler(req: httpx.Request) -> httpx.Response:
+        def handler(
+            req: httpx.Request,
+            target_dur: int = target_dur,
+            requests_sent: list[dict] = requests_sent,
+        ) -> httpx.Response:
             body = json.loads(req.content.decode("utf-8")) if req.content else {}
             requests_sent.append(body)
 
@@ -196,14 +218,16 @@ def test_150s_and_480s_briefs_produce_valid_duration_budgets(tmp_path: Path, mon
             seg_len = round(target_dur / num_segs, 2)
             segs = [
                 {
-                    "segment_id": f"seg_{i+1}",
-                    "text": (f"اردو اسکرپٹ حصہ {i+1} " * 100)[: int(round(seg_len * 12))],
+                    "segment_id": f"seg_{i + 1}",
+                    "text": (f"اردو اسکرپٹ حصہ {i + 1} " * 100)[: round(seg_len * 12)],
                     "target_duration_s": seg_len,
                 }
                 for i in range(num_segs)
             ]
             # Fix rounding so sum matches target_dur
-            segs[-1]["target_duration_s"] = round(target_dur - sum(s["target_duration_s"] for s in segs[:-1]), 2)
+            segs[-1]["target_duration_s"] = round(
+                target_dur - sum(s["target_duration_s"] for s in segs[:-1]), 2
+            )
 
             return httpx.Response(
                 200,
@@ -241,7 +265,9 @@ def test_150s_and_480s_briefs_produce_valid_duration_budgets(tmp_path: Path, mon
         assert requests_sent[0].get("format") == "json"
 
 
-def test_retry_recovers_if_second_attempt_is_valid_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_retry_recovers_if_second_attempt_is_valid_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """If first attempt is prose but second attempt returns valid JSON, the adapter succeeds."""
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(tmp_path / "approvals"))
@@ -253,15 +279,30 @@ def test_retry_recovers_if_second_attempt_is_valid_json(tmp_path: Path, monkeypa
         nonlocal attempts
         attempts += 1
         if attempts == 1:
-            return httpx.Response(200, json={"message": {"role": "assistant", "content": "Here is your script in prose..."}})
+            return httpx.Response(
+                200,
+                json={
+                    "message": {"role": "assistant", "content": "Here is your script in prose..."}
+                },
+            )
         # Second attempt returns valid JSON
         valid_script = {
             "segments": [
-                {"segment_id": "seg_1", "text": ("پہلا حصہ " * 100)[:900], "target_duration_s": 75.0},
-                {"segment_id": "seg_2", "text": ("دوسرا حصہ " * 100)[:900], "target_duration_s": 75.0},
+                {
+                    "segment_id": "seg_1",
+                    "text": ("پہلا حصہ " * 100)[:900],
+                    "target_duration_s": 75.0,
+                },
+                {
+                    "segment_id": "seg_2",
+                    "text": ("دوسرا حصہ " * 100)[:900],
+                    "target_duration_s": 75.0,
+                },
             ]
         }
-        return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(valid_script)}})
+        return httpx.Response(
+            200, json={"message": {"role": "assistant", "content": json.dumps(valid_script)}}
+        )
 
     ctx = _make_ctx(tmp_path, "run_retry_success", httpx.MockTransport(handler))
     brief_data = {

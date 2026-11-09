@@ -19,23 +19,30 @@ import pytest
 
 from vp.contracts.base import ArtifactRef
 from vp.contracts.capabilities import ScriptWritingRequest
-from vp.profiles.targets import ResolvedTargets, load_targets_document, resolve_targets
+from vp.profiles.targets import ResolvedTargets
 from vp.providers.ollama import OllamaCloudScript
 
 
-def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport, monkeypatch: pytest.MonkeyPatch | None = None):
+def _make_ctx(
+    tmp_path: Path,
+    run_id: str,
+    transport: httpx.BaseTransport,
+    monkeypatch: pytest.MonkeyPatch | None = None,
+):
     appr_dir = tmp_path / "approvals"
     appr_dir.mkdir(parents=True, exist_ok=True)
     if monkeypatch:
         monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
     (appr_dir / f"{run_id}.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 1000,
-            "currency": "USD",
-            "purpose": "Test latin script detection",
-            "approved_by": "owner",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 1000,
+                "currency": "USD",
+                "purpose": "Test latin script detection",
+                "approved_by": "owner",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -56,8 +63,16 @@ def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport, monke
         def read_bytes(self, aid: str) -> bytes:
             return self.artifacts.get(aid, b"{}")
 
-        def write_artifact(self, data: bytes, media_type=None, parent_ids=(), adapter_id=None, adapter_version=None, exact_params=None):
-            aid = f"art_{len(self.artifacts)+1}"
+        def write_artifact(
+            self,
+            data: bytes,
+            media_type=None,
+            parent_ids=(),
+            adapter_id=None,
+            adapter_version=None,
+            exact_params=None,
+        ):
+            aid = f"art_{len(self.artifacts) + 1}"
             self.artifacts[aid] = data
             return ArtifactRef(
                 artifact_id=aid,
@@ -73,7 +88,9 @@ def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport, monke
     return FakeCtx()
 
 
-def test_latin_words_in_allowlist_are_not_flagged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_latin_words_in_allowlist_are_not_flagged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Words in the configured allowlist (e.g. OPEC, WTI) are permitted and do not trigger repair."""
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
@@ -112,11 +129,15 @@ def test_latin_words_in_allowlist_are_not_flagged(tmp_path: Path, monkeypatch: p
     transport = httpx.MockTransport(handler)
     ctx = _make_ctx(tmp_path, run_id, transport, monkeypatch)
     brief_art = ctx.write_artifact(
-        json.dumps({"topic": "Oil Markets", "language": "ur", "target_duration_s": 150.0}).encode("utf-8"),
+        json.dumps({"topic": "Oil Markets", "language": "ur", "target_duration_s": 150.0}).encode(
+            "utf-8"
+        ),
         media_type="application/json",
     )
     research_art = ctx.write_artifact(
-        json.dumps({"sources": [{"identifier": "src_1", "title": "Oil", "url": "https://example.com/oil"}]}).encode("utf-8"),
+        json.dumps(
+            {"sources": [{"identifier": "src_1", "title": "Oil", "url": "https://example.com/oil"}]}
+        ).encode("utf-8"),
         media_type="application/json",
     )
 
@@ -137,7 +158,9 @@ def test_latin_words_in_allowlist_are_not_flagged(tmp_path: Path, monkeypatch: p
     assert saved_data.get("flagged_latin_words") == []
 
 
-def test_latin_word_triggers_repair_turn_and_updates_script(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_latin_word_triggers_repair_turn_and_updates_script(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Non-allowlisted Latin words trigger ONE repair turn asking for Urdu wording."""
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
@@ -146,8 +169,7 @@ def test_latin_word_triggers_repair_turn_and_updates_script(tmp_path: Path, monk
 
     # Initial reply with non-allowlisted Latin word 'crude'
     initial_text = (
-        "عالمی منڈی میں crude تیل کی قیمتیں مسلسل اضافے کی طرف گامزن ہیں اور صورتحال نازک ہے۔ "
-        * 25
+        "عالمی منڈی میں crude تیل کی قیمتیں مسلسل اضافے کی طرف گامزن ہیں اور صورتحال نازک ہے۔ " * 25
     )[:1800]
 
     # Repaired reply replaces 'crude' with Urdu 'خام'
@@ -157,29 +179,35 @@ def test_latin_word_triggers_repair_turn_and_updates_script(tmp_path: Path, monk
         data = json.loads(request.content.decode("utf-8"))
         calls.append(data)
         if len(calls) == 1:
-            content = json.dumps({
-                "segments": [
-                    {
-                        "segment_id": "seg_1",
-                        "text": initial_text,
-                        "target_duration_s": 150.0,
-                        "source_ids": ["src_1"],
-                        "is_opinion": False,
-                    }
-                ]
-            }, ensure_ascii=False)
+            content = json.dumps(
+                {
+                    "segments": [
+                        {
+                            "segment_id": "seg_1",
+                            "text": initial_text,
+                            "target_duration_s": 150.0,
+                            "source_ids": ["src_1"],
+                            "is_opinion": False,
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            )
         else:
-            content = json.dumps({
-                "segments": [
-                    {
-                        "segment_id": "seg_1",
-                        "text": repaired_text,
-                        "target_duration_s": 150.0,
-                        "source_ids": ["src_1"],
-                        "is_opinion": False,
-                    }
-                ]
-            }, ensure_ascii=False)
+            content = json.dumps(
+                {
+                    "segments": [
+                        {
+                            "segment_id": "seg_1",
+                            "text": repaired_text,
+                            "target_duration_s": 150.0,
+                            "source_ids": ["src_1"],
+                            "is_opinion": False,
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            )
         return httpx.Response(
             200,
             json={"message": {"content": content}, "total_duration": 1000},
@@ -188,11 +216,15 @@ def test_latin_word_triggers_repair_turn_and_updates_script(tmp_path: Path, monk
     transport = httpx.MockTransport(handler)
     ctx = _make_ctx(tmp_path, run_id, transport, monkeypatch)
     brief_art = ctx.write_artifact(
-        json.dumps({"topic": "Oil Markets", "language": "ur", "target_duration_s": 150.0}).encode("utf-8"),
+        json.dumps({"topic": "Oil Markets", "language": "ur", "target_duration_s": 150.0}).encode(
+            "utf-8"
+        ),
         media_type="application/json",
     )
     research_art = ctx.write_artifact(
-        json.dumps({"sources": [{"identifier": "src_1", "title": "Oil", "url": "https://example.com/oil"}]}).encode("utf-8"),
+        json.dumps(
+            {"sources": [{"identifier": "src_1", "title": "Oil", "url": "https://example.com/oil"}]}
+        ).encode("utf-8"),
         media_type="application/json",
     )
 
@@ -222,11 +254,11 @@ def test_latin_word_triggers_repair_turn_and_updates_script(tmp_path: Path, monk
 
 def test_latin_word_still_flagged_listed_at_approval1(tmp_path: Path) -> None:
     """Anything still flagged after the repair turn is listed at Approval 1 bundle and displayed."""
-    from vp.pipeline import OfflinePipeline, PipelinePaths, PipelineReport
-    from vp.profiles.style_profile import StyleProfile
-    from vp.db.session import make_engine, session_scope
     from vp.db.models import Base, Job
+    from vp.db.session import make_engine, session_scope
     from vp.ids import new_id
+    from vp.pipeline import OfflinePipeline, PipelinePaths
+    from vp.profiles.style_profile import StyleProfile
     from vp.storage import ArtifactStore, FilesystemObjectStore
 
     work = tmp_path / "work"
@@ -240,8 +272,7 @@ def test_latin_word_still_flagged_listed_at_approval1(tmp_path: Path) -> None:
 
     # Script containing un-repaired Latin word "Brent"
     script_text = (
-        "عالمی منڈی میں Brent خام تیل کی قیمتیں پچاسی ڈالر فی بیرل سے اوپر چلی گئی ہیں۔ "
-        * 15
+        "عالمی منڈی میں Brent خام تیل کی قیمتیں پچاسی ڈالر فی بیرل سے اوپر چلی گئی ہیں۔ " * 15
     )[:1800]
 
     with session_scope(engine) as session:
@@ -281,7 +312,9 @@ def test_latin_word_still_flagged_listed_at_approval1(tmp_path: Path) -> None:
         brief_row = art_store.put(
             tenant_id="tenant_default",
             job_id=job_id,
-            data=json.dumps({"topic": "Brent Oil", "language": "ur", "target_duration_s": 150.0}).encode("utf-8"),
+            data=json.dumps(
+                {"topic": "Brent Oil", "language": "ur", "target_duration_s": 150.0}
+            ).encode("utf-8"),
             media_type="application/json",
         )
         brief_ref = ArtifactRef.model_validate(art_store.ref_dict(brief_row.artifact_id))
@@ -289,7 +322,17 @@ def test_latin_word_still_flagged_listed_at_approval1(tmp_path: Path) -> None:
         research_row = art_store.put(
             tenant_id="tenant_default",
             job_id=job_id,
-            data=json.dumps({"sources": [{"identifier": "src_1", "title": "Oil Market", "url": "https://example.com/oil"}]}).encode("utf-8"),
+            data=json.dumps(
+                {
+                    "sources": [
+                        {
+                            "identifier": "src_1",
+                            "title": "Oil Market",
+                            "url": "https://example.com/oil",
+                        }
+                    ]
+                }
+            ).encode("utf-8"),
             media_type="application/json",
         )
         research_ref = ArtifactRef.model_validate(art_store.ref_dict(research_row.artifact_id))
@@ -305,7 +348,18 @@ def test_latin_word_still_flagged_listed_at_approval1(tmp_path: Path) -> None:
         shots_row = art_store.put(
             tenant_id="tenant_default",
             job_id=job_id,
-            data=json.dumps({"scenes": [{"scene_id": "s1", "visual_source": "stock", "visual_query": "oil market", "script_segment_ids": ["seg_1"]}]}).encode("utf-8"),
+            data=json.dumps(
+                {
+                    "scenes": [
+                        {
+                            "scene_id": "s1",
+                            "visual_source": "stock",
+                            "visual_query": "oil market",
+                            "script_segment_ids": ["seg_1"],
+                        }
+                    ]
+                }
+            ).encode("utf-8"),
             media_type="application/json",
         )
         shots_ref = ArtifactRef.model_validate(art_store.ref_dict(shots_row.artifact_id))
@@ -360,7 +414,7 @@ def test_latin_word_still_flagged_listed_at_approval1(tmp_path: Path) -> None:
         pipeline.resolved_bindings = {}
         pipeline.current_stack_profile = MagicMock(not_used=())
 
-        targets = ResolvedTargets(
+        ResolvedTargets(
             urdu_chars_per_second=12.0,
             spoken_duration_tolerance_pct=0.15,
             latin_script_allowlist=("OPEC", "WTI"),
@@ -386,9 +440,13 @@ def test_latin_word_still_flagged_listed_at_approval1(tmp_path: Path) -> None:
 
     # Now verify approvals show displays the flagged Latin word
     from typer.testing import CliRunner
+
     from vp.cli import app
+
     runner = CliRunner()
-    result = runner.invoke(app, ["approvals", "show", job.id, "approval1", "--db-url", db_url, "--work-dir", str(work)])
+    result = runner.invoke(
+        app, ["approvals", "show", job.id, "approval1", "--db-url", db_url, "--work-dir", str(work)]
+    )
     assert result.exit_code == 0
     assert "FLAGGED LATIN SCRIPT WORDS" in result.stdout
     assert "Brent" in result.stdout

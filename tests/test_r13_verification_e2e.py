@@ -14,16 +14,14 @@ Requirements:
 from __future__ import annotations
 
 import json
-from pathlib import Path
-from typing import Any
 import re
+from pathlib import Path
 
 import httpx
 import pytest
 from typer.testing import CliRunner
 
 from vp.cli import app
-from vp.hashing import sha256_hex
 
 
 def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -53,6 +51,7 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
     }
     brief_file = tmp_path / "brief.yaml"
     import yaml
+
     brief_file.write_text(yaml.safe_dump(brief_data), encoding="utf-8")
 
     runner = CliRunner()
@@ -66,13 +65,18 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
     approvals_dir = tmp_path / "run_approvals"
     approvals_dir.mkdir(parents=True, exist_ok=True)
     appr_file = approvals_dir / f"{job_id}.json"
-    appr_file.write_text(json.dumps({
-        "provider": "ollama_cloud_elevenlabs_pixabay",
-        "max_budget_minor": 1000,
-        "currency": "USD",
-        "approved_by": "owner",
-        "purpose": "Task 13 E2E verification run",
-    }), encoding="utf-8")
+    appr_file.write_text(
+        json.dumps(
+            {
+                "provider": "ollama_cloud_elevenlabs_pixabay",
+                "max_budget_minor": 1000,
+                "currency": "USD",
+                "approved_by": "owner",
+                "purpose": "Task 13 E2E verification run",
+            }
+        ),
+        encoding="utf-8",
+    )
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
 
     # Counters to track test conditions
@@ -140,34 +144,42 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
 
         if "/api/web_search" in url_str:
             call_counts["web_search"] += 1
-            query = body.get("query", "")
+            body.get("query", "")
             # Return search result where the snippet does NOT contain $85 price
             # (proving price is supported ONLY by article content fetched via web_fetch)
-            return httpx.Response(200, json={
-                "results": [
-                    {
-                        "url": "https://example.com/brent_crude_oil",
-                        "title": "Global Oil Markets Report 2026",
-                        "content": "A general industry report on crude petroleum production quotas and market outlook.",
-                    }
-                ]
-            }, request=request)
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "url": "https://example.com/brent_crude_oil",
+                            "title": "Global Oil Markets Report 2026",
+                            "content": "A general industry report on crude petroleum production quotas and market outlook.",
+                        }
+                    ]
+                },
+                request=request,
+            )
 
         elif "/api/web_fetch" in url_str:
             call_counts["web_fetch"] += 1
             fetch_url = body.get("url", "")
             # Full article content contains the exact factual support:
-            return httpx.Response(200, json={
-                "title": "Global Oil Markets Report 2026",
-                "content": (
-                    "تفصیلی جائزہ: عالمی منڈی میں برینٹ خام تیل کی قیمت پچاسی ڈالر فی بیرل ہو گئی ہے۔ "
-                    "معاشی ماہرین کے مطابق صنعتی بحالی کے پیش نظر عالمی سطح پر تیل کی طلب میں معتدل اضافہ ہو رہا ہے۔ "
-                    "اوپیک پلس اتحاد نے پیداواری کوٹے میں استحکام برقرار رکھنے کا عندیہ دیا ہے۔ "
-                    "عالمی معیشت میں توانائی کی مستحکم فراہمی کے لیے نئے تجارتی معاہدے طے پا رہے ہیں۔"
-                ),
-                "publication_date": "2026-03-15",
-                "url": fetch_url,
-            }, request=request)
+            return httpx.Response(
+                200,
+                json={
+                    "title": "Global Oil Markets Report 2026",
+                    "content": (
+                        "تفصیلی جائزہ: عالمی منڈی میں برینٹ خام تیل کی قیمت پچاسی ڈالر فی بیرل ہو گئی ہے۔ "
+                        "معاشی ماہرین کے مطابق صنعتی بحالی کے پیش نظر عالمی سطح پر تیل کی طلب میں معتدل اضافہ ہو رہا ہے۔ "
+                        "اوپیک پلس اتحاد نے پیداواری کوٹے میں استحکام برقرار رکھنے کا عندیہ دیا ہے۔ "
+                        "عالمی معیشت میں توانائی کی مستحکم فراہمی کے لیے نئے تجارتی معاہدے طے پا رہے ہیں۔"
+                    ),
+                    "publication_date": "2026-03-15",
+                    "url": fetch_url,
+                },
+                request=request,
+            )
 
         elif "/api/chat" in url_str:
             messages = body.get("messages", [])
@@ -199,12 +211,25 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
                             },
                         ]
                     }
-                    return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}}, request=request)
+                    return httpx.Response(
+                        200,
+                        json={
+                            "message": {
+                                "role": "assistant",
+                                "content": json.dumps(payload, ensure_ascii=False),
+                            }
+                        },
+                        request=request,
+                    )
 
                 elif "latin script words detected" in all_text_lower:
                     # Latin script repair turn fired! (§B3)
                     call_counts["script_latin_repair"] += 1
-                    current_seg1 = seg1_repaired_text if call_counts["script_claim_repair"] > 0 else seg1_draft_text
+                    current_seg1 = (
+                        seg1_repaired_text
+                        if call_counts["script_claim_repair"] > 0
+                        else seg1_draft_text
+                    )
                     payload = {
                         "segments": [
                             {
@@ -223,9 +248,22 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
                             },
                         ]
                     }
-                    return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}}, request=request)
+                    return httpx.Response(
+                        200,
+                        json={
+                            "message": {
+                                "role": "assistant",
+                                "content": json.dumps(payload, ensure_ascii=False),
+                            }
+                        },
+                        request=request,
+                    )
 
-                elif "script repair instruction" in all_text_lower or "unsupported factual claim" in all_text_lower or "unsupported" in all_text_lower:
+                elif (
+                    "script repair instruction" in all_text_lower
+                    or "unsupported factual claim" in all_text_lower
+                    or "unsupported" in all_text_lower
+                ):
                     # Claim repair round fired! (§A4)
                     call_counts["script_claim_repair"] += 1
                     payload = {
@@ -246,7 +284,16 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
                             },
                         ]
                     }
-                    return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}}, request=request)
+                    return httpx.Response(
+                        200,
+                        json={
+                            "message": {
+                                "role": "assistant",
+                                "content": json.dumps(payload, ensure_ascii=False),
+                            }
+                        },
+                        request=request,
+                    )
 
                 else:
                     # First script draft: return short 1,042-character script
@@ -261,15 +308,28 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
                             }
                         ]
                     }
-                    return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}}, request=request)
+                    return httpx.Response(
+                        200,
+                        json={
+                            "message": {
+                                "role": "assistant",
+                                "content": json.dumps(payload, ensure_ascii=False),
+                            }
+                        },
+                        request=request,
+                    )
 
             # B. Evidence Review stage
-            elif "evidence" in all_text_lower or "verified sources" in all_text_lower or "factual claims" in all_text_lower:
+            elif (
+                "evidence" in all_text_lower
+                or "verified sources" in all_text_lower
+                or "factual claims" in all_text_lower
+            ):
                 found_srcs = re.findall(r"\[(src_[a-f0-9]+)\]", all_text)
                 src_id = found_srcs[0] if found_srcs else "src_1"
                 claim_matches = re.findall(r"-\s*\[(c\d+)\]\s*(.*)", all_text)
 
-                is_attempt_1 = (call_counts["script_claim_repair"] == 0)
+                is_attempt_1 = call_counts["script_claim_repair"] == 0
                 if is_attempt_1:
                     call_counts["evidence_attempt1"] += 1
                 else:
@@ -279,62 +339,93 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
                 for cid, statement_text in claim_matches:
                     stmt = statement_text.strip()
                     if cid == "c1":
-                        claims.append({
-                            "claim_id": "c1",
-                            "statement": stmt,
-                            "status": "supported",
-                            "source_ids": [src_id],
-                            "source": "https://example.com/brent_crude_oil",
-                            "publication_date": "2026-03-15",
-                            "quote": "تفصیلی جائزہ: عالمی منڈی میں برینٹ خام تیل کی قیمت پچاسی ڈالر فی بیرل ہو گئی ہے۔",
-                            "note": "Supported only by article text from web_fetch",
-                        })
-                    elif cid == "c2":
-                        if is_attempt_1:
-                            claims.append({
-                                "claim_id": "c2",
-                                "statement": stmt,
-                                "status": "unsupported",
-                                "source_ids": [],
-                                "source": "",
-                                "publication_date": "",
-                                "quote": "",
-                                "note": "No source supports total shutdown of oil production",
-                            })
-                        else:
-                            claims.append({
-                                "claim_id": "c2",
+                        claims.append(
+                            {
+                                "claim_id": "c1",
                                 "statement": stmt,
                                 "status": "supported",
                                 "source_ids": [src_id],
                                 "source": "https://example.com/brent_crude_oil",
                                 "publication_date": "2026-03-15",
-                                "quote": "معاشی ماہرین کے مطابق صنعتی بحالی کے پیش نظر عالمی سطح پر تیل کی طلب میں معتدل اضافہ ہو رہا ہے۔",
-                                "note": "Supported by article text from web_fetch",
-                            })
+                                "quote": "تفصیلی جائزہ: عالمی منڈی میں برینٹ خام تیل کی قیمت پچاسی ڈالر فی بیرل ہو گئی ہے۔",
+                                "note": "Supported only by article text from web_fetch",
+                            }
+                        )
+                    elif cid == "c2":
+                        if is_attempt_1:
+                            claims.append(
+                                {
+                                    "claim_id": "c2",
+                                    "statement": stmt,
+                                    "status": "unsupported",
+                                    "source_ids": [],
+                                    "source": "",
+                                    "publication_date": "",
+                                    "quote": "",
+                                    "note": "No source supports total shutdown of oil production",
+                                }
+                            )
+                        else:
+                            claims.append(
+                                {
+                                    "claim_id": "c2",
+                                    "statement": stmt,
+                                    "status": "supported",
+                                    "source_ids": [src_id],
+                                    "source": "https://example.com/brent_crude_oil",
+                                    "publication_date": "2026-03-15",
+                                    "quote": "معاشی ماہرین کے مطابق صنعتی بحالی کے پیش نظر عالمی سطح پر تیل کی طلب میں معتدل اضافہ ہو رہا ہے۔",
+                                    "note": "Supported by article text from web_fetch",
+                                }
+                            )
                     else:
-                        claims.append({
-                            "claim_id": cid,
-                            "statement": stmt,
-                            "status": "supported",
-                            "source_ids": [src_id],
-                            "source": "https://example.com/brent_crude_oil",
-                            "publication_date": "2026-03-15",
-                            "quote": "تفصیلی جائزہ: عالمی منڈی میں برینٹ خام تیل کی قیمت پچاسی ڈالر فی بیرل ہو گئی ہے۔",
-                            "note": "Verified market assessment from global oil report",
-                        })
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(claims, ensure_ascii=False)}}, request=request)
+                        claims.append(
+                            {
+                                "claim_id": cid,
+                                "statement": stmt,
+                                "status": "supported",
+                                "source_ids": [src_id],
+                                "source": "https://example.com/brent_crude_oil",
+                                "publication_date": "2026-03-15",
+                                "quote": "تفصیلی جائزہ: عالمی منڈی میں برینٹ خام تیل کی قیمت پچاسی ڈالر فی بیرل ہو گئی ہے۔",
+                                "note": "Verified market assessment from global oil report",
+                            }
+                        )
+                return httpx.Response(
+                    200,
+                    json={
+                        "message": {
+                            "role": "assistant",
+                            "content": json.dumps(claims, ensure_ascii=False),
+                        }
+                    },
+                    request=request,
+                )
 
             # C. Script Review stage
-            elif "editorial" in all_text_lower or "verdict" in all_text_lower or "review script" in all_text_lower:
+            elif (
+                "editorial" in all_text_lower
+                or "verdict" in all_text_lower
+                or "review script" in all_text_lower
+            ):
                 review_payload = {
                     "verdict": "approve",
-                    "reasons": ["Script is factually verified, balanced, and appropriately sourced."],
+                    "reasons": [
+                        "Script is factually verified, balanced, and appropriately sourced."
+                    ],
                 }
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(review_payload)}}, request=request)
+                return httpx.Response(
+                    200,
+                    json={"message": {"role": "assistant", "content": json.dumps(review_payload)}},
+                    request=request,
+                )
 
             # D. Shot Planning stage
-            elif "shot" in all_text_lower or "visual_source" in all_text_lower or "scenes" in all_text_lower:
+            elif (
+                "shot" in all_text_lower
+                or "visual_source" in all_text_lower
+                or "scenes" in all_text_lower
+            ):
                 shots_payload = {
                     "scenes": [
                         {
@@ -353,7 +444,11 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
                         },
                     ]
                 }
-                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(shots_payload)}}, request=request)
+                return httpx.Response(
+                    200,
+                    json={"message": {"role": "assistant", "content": json.dumps(shots_payload)}},
+                    request=request,
+                )
 
         return httpx.Response(200, json={}, request=request)
 
@@ -373,14 +468,18 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
     assert call_counts["script_latin_repair"] >= 1, "Latin script repair did not fire!"
 
     # 3. Unsupported claim triggered claim repair round
-    assert call_counts["script_claim_repair"] >= 1, f"Claim repair round did not fire! call_counts={call_counts}"
+    assert call_counts["script_claim_repair"] >= 1, (
+        f"Claim repair round did not fire! call_counts={call_counts}"
+    )
 
     # 4. Evidence review evaluated article text from web_fetch
     assert call_counts["evidence_attempt1"] >= 1 and call_counts["evidence_attempt2"] >= 1
 
     # Show approval 1 output
     res_show = runner.invoke(app, ["approvals", "show", job_id, "approval1"])
-    assert res_show.exit_code == 0, f"vp approvals show failed:\n{res_show.stdout}\n{res_show.stderr}"
+    assert res_show.exit_code == 0, (
+        f"vp approvals show failed:\n{res_show.stdout}\n{res_show.stderr}"
+    )
 
     out = res_show.stdout
     (tmp_path / "actual_out.txt").write_text(out, encoding="utf-8")

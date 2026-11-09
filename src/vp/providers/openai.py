@@ -25,11 +25,7 @@ from vp.adapters.context import AdapterRunContext
 from vp.adapters.manifest import AdapterManifest, NetworkPolicy, ProviderIdentity
 from vp.contracts.base import Capability, CostUsage
 from vp.contracts.capabilities import (
-    ClaimMapEntry,
-    ClaimStatus,
-    SceneShot,
     ScriptSegment,
-    SourceRecord,
 )
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex

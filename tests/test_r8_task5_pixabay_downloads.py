@@ -9,14 +9,12 @@ Requirements:
 
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
-from unittest.mock import MagicMock
+from typing import ClassVar
 
-import pytest
-
-from vp.adapters.manifest import AdapterManifest
-from vp.contracts.base import ArtifactRef, Capability
+from vp.contracts.base import ArtifactRef
 from vp.contracts.capabilities import StockSearchRequest
 from vp.providers.pixabay import PixabayStock
 
@@ -82,17 +80,19 @@ def test_pixabay_duplicate_clip_across_queries_downloaded_once(monkeypatch) -> N
     written_artifacts = []
 
     class FakeCtx:
-        extra = {}
+        extra: ClassVar[dict] = {}
         job_id = "job_1"
         tenant_id = "t1"
         stage_ctx = type("SC", (), {"run_id": "r_1"})()
 
-        def write_artifact(self, data, media_type=None, adapter_id=None, adapter_version=None, exact_params=None):
+        def write_artifact(
+            self, data, media_type=None, adapter_id=None, adapter_version=None, exact_params=None
+        ):
             art = ArtifactRef(
-                artifact_id=f"art_{len(written_artifacts)+1}",
+                artifact_id=f"art_{len(written_artifacts) + 1}",
                 tenant_id="t1",
-                object_key=f"t1/art_{len(written_artifacts)+1}.mp4",
-                sha256=f"hash_{len(written_artifacts)+1}",
+                object_key=f"t1/art_{len(written_artifacts) + 1}.mp4",
+                sha256=f"hash_{len(written_artifacts) + 1}",
                 media_type=media_type or "video/mp4",
                 schema_version="1",
                 size_bytes=len(data),
@@ -104,6 +104,7 @@ def test_pixabay_duplicate_clip_across_queries_downloaded_once(monkeypatch) -> N
     adapter.ctx = FakeCtx()
 
     import vp.providers.pixabay as pix_mod
+
     monkeypatch.setattr(pix_mod, "ProviderHTTPClient", FakeClient)
     orig_cache = dict(pix_mod._SEARCH_CACHE)
     pix_mod._SEARCH_CACHE.clear()
@@ -116,11 +117,13 @@ def test_pixabay_duplicate_clip_across_queries_downloaded_once(monkeypatch) -> N
             aspect_ratio="16:9",
             max_candidates=10,
         )
-        res = adapter.execute(req)
+        adapter.execute(req)
 
         # 12345 must only be downloaded ONCE
         dls_12345 = [u for u in download_urls_called if "12345" in u]
-        assert len(dls_12345) == 1, f"Expected 1 download for clip 12345, got {len(dls_12345)}: {download_urls_called}"
+        assert len(dls_12345) == 1, (
+            f"Expected 1 download for clip 12345, got {len(dls_12345)}: {download_urls_called}"
+        )
 
         # 67890 must be downloaded ONCE
         dls_67890 = [u for u in download_urls_called if "67890" in u]
@@ -135,14 +138,14 @@ def test_pixabay_duplicate_clip_across_queries_downloaded_once(monkeypatch) -> N
 
 def test_pipeline_caps_stock_downloads_at_12(tmp_path: Path) -> None:
     """When a video has 50 scenes, stock search max_candidates must be capped at 12."""
-    from vp.db.session import make_engine, session_scope
-    from vp.db.models import Base, Job
-    from vp.ids import new_id
-    from vp.adapters.registry import AdapterRegistry
     from vp.adapters.builtins import BUILTIN_ADAPTERS
+    from vp.adapters.registry import AdapterRegistry
+    from vp.db.models import Base, Job
+    from vp.db.session import make_engine, session_scope
+    from vp.ids import new_id
     from vp.pipeline import OfflinePipeline, PipelinePaths, PipelineReport
-    from vp.storage import ArtifactStore, FilesystemObjectStore
     from vp.profiles.style_profile import load_style_profile
+    from vp.storage import ArtifactStore, FilesystemObjectStore
 
     work = tmp_path / "work"
     work.mkdir(parents=True, exist_ok=True)
@@ -179,7 +182,9 @@ def test_pipeline_caps_stock_downloads_at_12(tmp_path: Path) -> None:
         script_row = art_store.put(
             tenant_id="tenant_default",
             job_id=job_id,
-            data=json.dumps({"segments": [{"segment_id": "s1", "text": "اردو متن"}]}).encode("utf-8"),
+            data=json.dumps({"segments": [{"segment_id": "s1", "text": "اردو متن"}]}).encode(
+                "utf-8"
+            ),
             media_type="application/json",
         )
         script_ref = art_store.ref_dict(script_row.artifact_id)
@@ -222,7 +227,9 @@ def test_pipeline_caps_stock_downloads_at_12(tmp_path: Path) -> None:
             "language": "ur",
             "target_duration_s": 150,
             "style_name": "fast_explainer",
-            "style_profile": load_style_profile(Path("config/style_profiles/fast_explainer.yaml")).model_dump(mode="json"),
+            "style_profile": load_style_profile(
+                Path("config/style_profiles/fast_explainer.yaml")
+            ).model_dump(mode="json"),
             "profile_hashes": {"style_profile": "hash1", "stack_profile": "hash2"},
             "stack_profile_name": "offline_fake",
             "render_shorts": False,
@@ -234,6 +241,7 @@ def test_pipeline_caps_stock_downloads_at_12(tmp_path: Path) -> None:
         )
 
         from vp.approvals import create_approval, decide
+
         apr1 = create_approval(
             session,
             tenant_id="tenant_default",
@@ -266,7 +274,7 @@ def test_pipeline_caps_stock_downloads_at_12(tmp_path: Path) -> None:
 
         pipeline._run = intercept_run
 
-        try:
+        with contextlib.suppress(StopIteration):
             pipeline._run_step5_to_7(
                 job=job,
                 report=PipelineReport(job_id=job.id, format="long_form", language="ur"),
@@ -277,19 +285,27 @@ def test_pipeline_caps_stock_downloads_at_12(tmp_path: Path) -> None:
                 language="ur",
                 fmt="long_form",
                 style=load_style_profile(Path("config/style_profiles/fast_explainer.yaml")),
-                targets=type("Targets", (), {
-                    "proxy_width": 1280, "proxy_height": 720,
-                    "long_width": 1920, "long_height": 1080, "long_fps": 30,
-                    "long_target_duration_s": 150, "shorts_target_duration_s": 20,
-                    "gen_footage_max_long_s": 30.0, "gen_footage_max_short_s": 10.0,
-                    "loudness_lufs": -14.0, "true_peak_dbtp": -1.0,
-                })(),
+                targets=type(
+                    "Targets",
+                    (),
+                    {
+                        "proxy_width": 1280,
+                        "proxy_height": 720,
+                        "long_width": 1920,
+                        "long_height": 1080,
+                        "long_fps": 30,
+                        "long_target_duration_s": 150,
+                        "shorts_target_duration_s": 20,
+                        "gen_footage_max_long_s": 30.0,
+                        "gen_footage_max_short_s": 10.0,
+                        "loudness_lufs": -14.0,
+                        "true_peak_dbtp": -1.0,
+                    },
+                )(),
                 brief=checkpoint_data["brief"],
                 owner_inserts=[],
                 t1=0.0,
             )
-        except StopIteration:
-            pass
 
     assert len(captured_requests) >= 1
     stock_req = captured_requests[0]

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import pytest
+
 import yaml
 from typer.testing import CliRunner
 
@@ -28,7 +28,9 @@ def test_news_middle_east_oil_urdu_yaml_has_synthetic_disclosure():
     assert data["synthetic_disclosure"] is True
 
 
-def test_vp_run_preserves_topic_category_and_representation_rules_and_reads_disclosure(tmp_path: Path):
+def test_vp_run_preserves_topic_category_and_representation_rules_and_reads_disclosure(
+    tmp_path: Path,
+):
     """vp run must preserve topic_category and representation_rules, and read synthetic_disclosure from file."""
     runner = CliRunner()
     brief_file = tmp_path / "custom_brief.yaml"
@@ -62,7 +64,9 @@ def test_vp_run_preserves_topic_category_and_representation_rules_and_reads_disc
 
     assert brief.get("topic_category") == "conflict_news"
     assert brief.get("representation_rules") == {"stock_must_be_representational": True}
-    assert brief.get("synthetic_disclosure") is False, "synthetic_disclosure must not be hardcoded to True"
+    assert brief.get("synthetic_disclosure") is False, (
+        "synthetic_disclosure must not be hardcoded to True"
+    )
 
 
 def test_vp_run_without_synthetic_disclosure_omits_it_from_brief(tmp_path: Path):
@@ -89,4 +93,3 @@ def test_vp_run_without_synthetic_disclosure_omits_it_from_brief(tmp_path: Path)
     assert checkpoints
     ckpt = json.loads(checkpoints[0].read_text(encoding="utf-8"))
     assert "synthetic_disclosure" not in ckpt["brief"]
-

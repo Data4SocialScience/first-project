@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 import httpx
 import pytest
@@ -24,12 +23,7 @@ from vp.adapters.context import AdapterRunContext, StageContext
 from vp.adapters.registry import AdapterRegistry
 from vp.contracts.base import ArtifactRef, Capability
 from vp.contracts.capabilities import (
-    ClaimMapEntry,
-    ClaimStatus,
     EvidenceReviewRequest,
-    EvidenceReviewResult,
-    ResearchRequest,
-    SourceRecord,
 )
 from vp.failures import FailureType, PipelineFailure
 from vp.profiles.stack_profile import (
@@ -55,6 +49,7 @@ class _Session:
 
     def get(self, model: type, pk: str) -> object | None:
         return self._objs.get((model, pk))
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -125,13 +120,15 @@ def test_ollama_cloud_evidence_review_checks_sources_and_records_dates(tmp_path:
     appr_dir = tmp_path / "approvals"
     appr_dir.mkdir(parents=True, exist_ok=True)
     (appr_dir / "job_ev1.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 10000,
-            "currency": "USD",
-            "purpose": "evidence review",
-            "approved_by": "owner",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 10000,
+                "currency": "USD",
+                "purpose": "evidence review",
+                "approved_by": "owner",
+            }
+        ),
         encoding="utf-8",
     )
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
@@ -139,26 +136,28 @@ def test_ollama_cloud_evidence_review_checks_sources_and_records_dates(tmp_path:
     # Mock Ollama chat response returning grounded claim review
     def mock_ollama_evidence(req: httpx.Request) -> httpx.Response:
         assert "/api/chat" in str(req.url)
-        content = json.dumps([
-            {
-                "claim_id": "c1",
-                "statement": "Crude oil rose 3% due to Middle East conflict.",
-                "status": "supported",
-                "source_ids": ["src_1234"],
-                "source": "https://example.org/oil-news",
-                "publication_date": "2026-10-10",
-                "note": "Verified by Reuters coverage",
-            },
-            {
-                "claim_id": "c2",
-                "statement": "Market volatility will likely persist.",
-                "status": "opinion",
-                "source_ids": [],
-                "source": None,
-                "publication_date": None,
-                "note": "Analyst opinion",
-            },
-        ])
+        content = json.dumps(
+            [
+                {
+                    "claim_id": "c1",
+                    "statement": "Crude oil rose 3% due to Middle East conflict.",
+                    "status": "supported",
+                    "source_ids": ["src_1234"],
+                    "source": "https://example.org/oil-news",
+                    "publication_date": "2026-10-10",
+                    "note": "Verified by Reuters coverage",
+                },
+                {
+                    "claim_id": "c2",
+                    "statement": "Market volatility will likely persist.",
+                    "status": "opinion",
+                    "source_ids": [],
+                    "source": None,
+                    "publication_date": None,
+                    "note": "Analyst opinion",
+                },
+            ]
+        )
         return httpx.Response(200, json={"message": {"role": "assistant", "content": content}})
 
     transport = httpx.MockTransport(mock_ollama_evidence)
@@ -234,7 +233,9 @@ def test_ollama_cloud_evidence_review_checks_sources_and_records_dates(tmp_path:
     assert c1["publication_date"] == "2026-10-10"
 
 
-def test_ollama_cloud_evidence_review_fails_closed_on_unsupported_or_conflicting_claims(tmp_path: Path, monkeypatch):
+def test_ollama_cloud_evidence_review_fails_closed_on_unsupported_or_conflicting_claims(
+    tmp_path: Path, monkeypatch
+):
     """Unsupported or conflicting factual claims must fail closed as brief §5.9 requires."""
     monkeypatch.setenv("OLLAMA_API_KEY", "test_ollama_key_123")
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
@@ -242,30 +243,34 @@ def test_ollama_cloud_evidence_review_fails_closed_on_unsupported_or_conflicting
     appr_dir = tmp_path / "approvals"
     appr_dir.mkdir(parents=True, exist_ok=True)
     (appr_dir / "job_ev2.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 10000,
-            "currency": "USD",
-            "purpose": "evidence review",
-            "approved_by": "owner",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 10000,
+                "currency": "USD",
+                "purpose": "evidence review",
+                "approved_by": "owner",
+            }
+        ),
         encoding="utf-8",
     )
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
 
     # Mock Ollama returning an unsupported claim
     def mock_ollama_unsupported(req: httpx.Request) -> httpx.Response:
-        content = json.dumps([
-            {
-                "claim_id": "c1",
-                "statement": "Oil production completely stopped worldwide.",
-                "status": "unsupported",
-                "source_ids": [],
-                "source": None,
-                "publication_date": None,
-                "note": "No source supports total halt",
-            }
-        ])
+        content = json.dumps(
+            [
+                {
+                    "claim_id": "c1",
+                    "statement": "Oil production completely stopped worldwide.",
+                    "status": "unsupported",
+                    "source_ids": [],
+                    "source": None,
+                    "publication_date": None,
+                    "note": "No source supports total halt",
+                }
+            ]
+        )
         return httpx.Response(200, json={"message": {"role": "assistant", "content": content}})
 
     transport = httpx.MockTransport(mock_ollama_unsupported)
@@ -311,7 +316,10 @@ def test_ollama_cloud_evidence_review_fails_closed_on_unsupported_or_conflicting
             )
         )
     assert exc_info.value.failure_type == FailureType.POLICY_BLOCKED
-    assert "unsupported" in exc_info.value.message.lower() or "claims" in exc_info.value.message.lower()
+    assert (
+        "unsupported" in exc_info.value.message.lower()
+        or "claims" in exc_info.value.message.lower()
+    )
 
 
 def test_ollama_cloud_elevenlabs_pixabay_profile_validates_cleanly():
@@ -325,7 +333,14 @@ def test_ollama_cloud_elevenlabs_pixabay_profile_validates_cleanly():
     assert doc.bindings["evidence_review"].adapter == "ollama_cloud_evidence_review"
 
     # Fixture media must be declared not_used
-    expected_disabled = {"video_generation", "image_generation", "avatar", "music", "sfx", "graphics"}
+    expected_disabled = {
+        "video_generation",
+        "image_generation",
+        "avatar",
+        "music",
+        "sfx",
+        "graphics",
+    }
     for cap in expected_disabled:
         assert cap in doc.not_used, f"{cap} must be declared in not_used in production profile"
 

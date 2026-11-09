@@ -7,9 +7,6 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-import pytest
 from typer.testing import CliRunner
 
 from vp.cli import ROOT, app
@@ -40,7 +37,13 @@ def test_ollama_cloud_elevenlabs_pixabay_profile():
 
     bindings = doc.bindings
     # Text capabilities bound to Ollama Cloud with Gemma
-    for cap in ("research", "script_writing", "script_review", "shot_planning", "metadata_thumbnail"):
+    for cap in (
+        "research",
+        "script_writing",
+        "script_review",
+        "shot_planning",
+        "metadata_thumbnail",
+    ):
         assert cap in bindings
         assert "ollama_cloud" in bindings[cap].adapter
         assert bindings[cap].model == "gemma4:31b"

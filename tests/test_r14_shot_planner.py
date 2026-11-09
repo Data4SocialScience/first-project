@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
-import re
 
 import httpx
 import pytest
@@ -34,7 +33,9 @@ class _Session:
         return self._objs.get((model, pk))
 
 
-def test_shot_planner_sends_script_segments_and_brief_to_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_shot_planner_sends_script_segments_and_brief_to_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_key")
@@ -43,12 +44,14 @@ def test_shot_planner_sends_script_segments_and_brief_to_model(tmp_path: Path, m
     approvals_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
     (approvals_dir / "run_shots.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 100000,
-            "currency": "USD",
-            "approved_by": "test",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 100000,
+                "currency": "USD",
+                "approved_by": "test",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -115,7 +118,11 @@ def test_shot_planner_sends_script_segments_and_brief_to_model(tmp_path: Path, m
                 },
             ]
         }
-        return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(resp_data)}}, request=request)
+        return httpx.Response(
+            200,
+            json={"message": {"role": "assistant", "content": json.dumps(resp_data)}},
+            request=request,
+        )
 
     monkeypatch.setattr(httpx.Client, "send", mock_send)
 
@@ -146,8 +153,12 @@ def test_shot_planner_sends_script_segments_and_brief_to_model(tmp_path: Path, m
     prompt_text = " ".join(m.get("content", "") for m in messages)
 
     # The prompt MUST contain the script segment text, topic, language, and category
-    assert "عالمی منڈی میں خام تیل کی قیمتیں مستحکم ہو رہی ہیں۔" in prompt_text, "Segment 1 text missing from prompt!"
-    assert "اوپیک ممالک پیداواری کوٹے پر متفق ہو گئے ہیں۔" in prompt_text, "Segment 2 text missing from prompt!"
+    assert "عالمی منڈی میں خام تیل کی قیمتیں مستحکم ہو رہی ہیں۔" in prompt_text, (
+        "Segment 1 text missing from prompt!"
+    )
+    assert "اوپیک ممالک پیداواری کوٹے پر متفق ہو گئے ہیں۔" in prompt_text, (
+        "Segment 2 text missing from prompt!"
+    )
     assert "seg_1" in prompt_text
     assert "seg_2" in prompt_text
     assert "Global Oil Markets 2026" in prompt_text
@@ -155,7 +166,9 @@ def test_shot_planner_sends_script_segments_and_brief_to_model(tmp_path: Path, m
     assert sent_requests[0].get("format") == "json"
 
 
-def test_shot_planner_retry_on_prose_reply_passes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_shot_planner_retry_on_prose_reply_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_key")
@@ -164,12 +177,14 @@ def test_shot_planner_retry_on_prose_reply_passes(tmp_path: Path, monkeypatch: p
     approvals_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
     (approvals_dir / "run_shots_retry.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 100000,
-            "currency": "USD",
-            "approved_by": "test",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 100000,
+                "currency": "USD",
+                "approved_by": "test",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -212,11 +227,22 @@ def test_shot_planner_retry_on_prose_reply_passes(tmp_path: Path, monkeypatch: p
         messages = body.get("messages", [])
         prompt_text = " ".join(m.get("content", "") for m in messages)
         # Mock fails if script text is missing from prompt (§3)
-        assert "خام تیل کی قیمتیں مستحکم ہیں۔" in prompt_text, "Script text missing from model prompt!"
+        assert "خام تیل کی قیمتیں مستحکم ہیں۔" in prompt_text, (
+            "Script text missing from model prompt!"
+        )
 
         if call_count == 1:
             # First reply is invalid JSON prose
-            return httpx.Response(200, json={"message": {"role": "assistant", "content": "I am planning scenes for this script. Here is what I think."}}, request=request)
+            return httpx.Response(
+                200,
+                json={
+                    "message": {
+                        "role": "assistant",
+                        "content": "I am planning scenes for this script. Here is what I think.",
+                    }
+                },
+                request=request,
+            )
         else:
             # Second reply is valid JSON
             resp_data = {
@@ -230,7 +256,11 @@ def test_shot_planner_retry_on_prose_reply_passes(tmp_path: Path, monkeypatch: p
                     }
                 ]
             }
-            return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(resp_data)}}, request=request)
+            return httpx.Response(
+                200,
+                json={"message": {"role": "assistant", "content": json.dumps(resp_data)}},
+                request=request,
+            )
 
     monkeypatch.setattr(httpx.Client, "send", mock_send)
 
@@ -258,7 +288,9 @@ def test_shot_planner_retry_on_prose_reply_passes(tmp_path: Path, monkeypatch: p
     assert len(res["scenes"]) == 1
 
 
-def test_shot_planner_two_prose_replies_fails_with_typed_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_shot_planner_two_prose_replies_fails_with_typed_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_key")
@@ -267,12 +299,14 @@ def test_shot_planner_two_prose_replies_fails_with_typed_error(tmp_path: Path, m
     approvals_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
     (approvals_dir / "run_shots_fail.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 100000,
-            "currency": "USD",
-            "approved_by": "test",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 100000,
+                "currency": "USD",
+                "approved_by": "test",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -315,9 +349,15 @@ def test_shot_planner_two_prose_replies_fails_with_typed_error(tmp_path: Path, m
         messages = body.get("messages", [])
         prompt_text = " ".join(m.get("content", "") for m in messages)
         # Mock fails if script text is missing from prompt (§3)
-        assert "خام تیل کی قیمتیں مستحکم ہیں۔" in prompt_text, "Script text missing from model prompt!"
+        assert "خام تیل کی قیمتیں مستحکم ہیں۔" in prompt_text, (
+            "Script text missing from model prompt!"
+        )
 
-        return httpx.Response(200, json={"message": {"role": "assistant", "content": "I am not returning JSON."}}, request=request)
+        return httpx.Response(
+            200,
+            json={"message": {"role": "assistant", "content": "I am not returning JSON."}},
+            request=request,
+        )
 
     monkeypatch.setattr(httpx.Client, "send", mock_send)
 
@@ -346,7 +386,9 @@ def test_shot_planner_two_prose_replies_fails_with_typed_error(tmp_path: Path, m
     assert call_count == 2, "Expected 1 initial call + 1 retry call on parse failure!"
 
 
-def test_shot_planner_uncovered_segment_fails_with_typed_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_shot_planner_uncovered_segment_fails_with_typed_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_key")
@@ -355,12 +397,14 @@ def test_shot_planner_uncovered_segment_fails_with_typed_error(tmp_path: Path, m
     approvals_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
     (approvals_dir / "run_shots_uncovered.json").write_text(
-        json.dumps({
-            "provider": "ollama_cloud",
-            "max_budget_minor": 100000,
-            "currency": "USD",
-            "approved_by": "test",
-        }),
+        json.dumps(
+            {
+                "provider": "ollama_cloud",
+                "max_budget_minor": 100000,
+                "currency": "USD",
+                "approved_by": "test",
+            }
+        ),
         encoding="utf-8",
     )
 
@@ -412,7 +456,11 @@ def test_shot_planner_uncovered_segment_fails_with_typed_error(tmp_path: Path, m
                 }
             ]
         }
-        return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(resp_data)}}, request=request)
+        return httpx.Response(
+            200,
+            json={"message": {"role": "assistant", "content": json.dumps(resp_data)}},
+            request=request,
+        )
 
     monkeypatch.setattr(httpx.Client, "send", mock_send)
 
@@ -439,4 +487,3 @@ def test_shot_planner_uncovered_segment_fails_with_typed_error(tmp_path: Path, m
 
     assert exc_info.value.failure_type == FailureType.INTEGRITY_FAILED
     assert "seg_2" in str(exc_info.value)
-

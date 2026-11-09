@@ -41,7 +41,9 @@ MAX_TOTAL_RESEARCH_EXCERPT_CHARS: int = 8000
 SCRIPT_PROMPT_VERSION = "urdu_outline_v1"
 
 
-def research_queries(topic: str, language: str, audience_region: str, time_sensitive: bool) -> list[str]:
+def research_queries(
+    topic: str, language: str, audience_region: str, time_sensitive: bool
+) -> list[str]:
     latest = f"{topic} latest news" if time_sensitive else f"{topic} recent developments"
     local = f"{topic} impact on {audience_region}" if audience_region else f"{topic} local impact"
     vernacular = f"{topic} تازہ خبریں" if language == "ur" else f"{topic} latest analysis"
@@ -78,7 +80,9 @@ def clean_narration_citations(text: str) -> tuple[str, list[str]]:
     return cleaned, extracted
 
 
-def validate_script_citations(script_data: dict[str, Any], valid_source_ids: set[str]) -> dict[str, Any]:
+def validate_script_citations(
+    script_data: dict[str, Any], valid_source_ids: set[str]
+) -> dict[str, Any]:
     """Deterministically check citations in script data:
     - every cited ID must exist in valid_source_ids;
     - a factual sentence with no citation is flagged."""
@@ -89,7 +93,7 @@ def validate_script_citations(script_data: dict[str, Any], valid_source_ids: set
     for seg_idx, seg in enumerate(segments):
         if not isinstance(seg, dict):
             continue
-        seg_id = seg.get("segment_id") or f"seg_{seg_idx+1}"
+        seg_id = seg.get("segment_id") or f"seg_{seg_idx + 1}"
         seg_source_ids = list(seg.get("source_ids") or [])
         seg_opinion = bool(seg.get("is_opinion", False))
 
@@ -105,21 +109,25 @@ def validate_script_citations(script_data: dict[str, Any], valid_source_ids: set
                     if sid not in valid_source_ids:
                         invalid_ids.add(sid)
                 if not s_opinion and len(s_sources) == 0:
-                    uncited.append({
-                        "segment_id": seg_id,
-                        "sentence_idx": s_idx,
-                        "sentence": s_text,
-                    })
+                    uncited.append(
+                        {
+                            "segment_id": seg_id,
+                            "sentence_idx": s_idx,
+                            "sentence": s_text,
+                        }
+                    )
         else:
             for sid in seg_source_ids:
                 if sid not in valid_source_ids:
                     invalid_ids.add(sid)
             if not seg_opinion and len(seg_source_ids) == 0:
-                uncited.append({
-                    "segment_id": seg_id,
-                    "sentence_idx": 0,
-                    "sentence": seg.get("text", ""),
-                })
+                uncited.append(
+                    {
+                        "segment_id": seg_id,
+                        "sentence_idx": 0,
+                        "sentence": seg.get("text", ""),
+                    }
+                )
 
     return {
         "all_valid": len(invalid_ids) == 0 and len(uncited) == 0,
@@ -145,7 +153,12 @@ def split_sentence_into_clauses(sentence_text: str) -> list[str]:
     clauses: list[str] = []
     for part in parts:
         cleaned = part.strip()
-        cleaned = re.sub(r"^(?:اور|جبکہ|تاہم|لیکن|and|while|whereas|however|but)\s+", "", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(
+            r"^(?:اور|جبکہ|تاہم|لیکن|and|while|whereas|however|but)\s+",
+            "",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
         cleaned = re.sub(r"[۔،?!.,;]+$", "", cleaned).strip()
         if len(cleaned.split()) >= 3:
             clauses.append(cleaned)
@@ -171,7 +184,7 @@ def extract_atomic_claims(script_data: dict[str, Any]) -> list[dict[str, Any]]:
     for seg_idx, seg in enumerate(segments):
         if not isinstance(seg, dict):
             continue
-        seg_id = seg.get("segment_id") or f"seg_{seg_idx+1}"
+        seg_id = seg.get("segment_id") or f"seg_{seg_idx + 1}"
         seg_sources = list(seg.get("source_ids") or [])
         seg_opinion = bool(seg.get("is_opinion", False))
 
@@ -183,15 +196,17 @@ def extract_atomic_claims(script_data: dict[str, Any]) -> list[dict[str, Any]]:
                     c_sent = c.get("sentence") or seg.get("text", "")
                     c_sids = list(c.get("source_ids") or seg_sources)
                     c_op = bool(c.get("is_opinion", seg_opinion))
-                    claims.append({
-                        "claim_id": str(c_id),
-                        "segment_id": seg_id,
-                        "sentence_idx": int(c.get("sentence_idx", 0)),
-                        "sentence": c_sent,
-                        "statement": c_stmt,
-                        "is_opinion": c_op,
-                        "source_ids": c_sids,
-                    })
+                    claims.append(
+                        {
+                            "claim_id": str(c_id),
+                            "segment_id": seg_id,
+                            "sentence_idx": int(c.get("sentence_idx", 0)),
+                            "sentence": c_sent,
+                            "statement": c_stmt,
+                            "is_opinion": c_op,
+                            "source_ids": c_sids,
+                        }
+                    )
                     claim_counter += 1
             continue
 
@@ -204,31 +219,50 @@ def extract_atomic_claims(script_data: dict[str, Any]) -> list[dict[str, Any]]:
                 s_sids = list(s.get("source_ids") or seg_sources)
                 s_op = bool(s.get("is_opinion", seg_opinion))
                 if s_txt.strip():
-                    sentences_list.append({"idx": s_idx, "text": s_txt.strip(), "source_ids": s_sids, "is_opinion": s_op})
+                    sentences_list.append(
+                        {
+                            "idx": s_idx,
+                            "text": s_txt.strip(),
+                            "source_ids": s_sids,
+                            "is_opinion": s_op,
+                        }
+                    )
         else:
             raw_text = seg.get("text", "")
             raw_sentences = re.split(r"(?<=[۔!؟\.\?])\s+|\n+", raw_text)
             for s_idx, s_txt in enumerate(raw_sentences):
                 s_clean = s_txt.strip()
                 if s_clean:
-                    sentences_list.append({"idx": s_idx, "text": s_clean, "source_ids": seg_sources, "is_opinion": seg_opinion})
+                    sentences_list.append(
+                        {
+                            "idx": s_idx,
+                            "text": s_clean,
+                            "source_ids": seg_sources,
+                            "is_opinion": seg_opinion,
+                        }
+                    )
 
         for s_info in sentences_list:
             full_sentence = s_info["text"]
             clauses = split_sentence_into_clauses(full_sentence)
             for clause in clauses:
-                claims.append({
-                    "claim_id": f"c{claim_counter}",
-                    "segment_id": seg_id,
-                    "sentence_idx": s_info["idx"],
-                    "sentence": full_sentence,
-                    "statement": clause,
-                    "is_opinion": s_info["is_opinion"],
-                    "source_ids": s_info["source_ids"],
-                })
+                claims.append(
+                    {
+                        "claim_id": f"c{claim_counter}",
+                        "segment_id": seg_id,
+                        "sentence_idx": s_info["idx"],
+                        "sentence": full_sentence,
+                        "statement": clause,
+                        "is_opinion": s_info["is_opinion"],
+                        "source_ids": s_info["source_ids"],
+                    }
+                )
                 claim_counter += 1
 
     return claims
+
+
+import contextlib
 
 from vp.adapters.builtins.text_adapters import LIC_MIT, _need_ctx, _result
 from vp.adapters.context import AdapterRunContext
@@ -240,7 +274,6 @@ from vp.contracts.capabilities import (
     SceneShot,
     ScriptSegment,
     SourceRecord,
-    WordTiming,
 )
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
@@ -367,7 +400,7 @@ def _call_ollama_chat(
     msg = resp_json.get("message")
     if isinstance(msg, dict) and "content" in msg:
         content = msg["content"]
-    elif "choices" in resp_json and resp_json["choices"]:
+    elif resp_json.get("choices"):
         content = resp_json["choices"][0].get("message", {}).get("content", "")
     else:
         content = resp_json.get("response", "")
@@ -383,7 +416,7 @@ class OllamaCloudBase:
     @classmethod
     def manifest(cls) -> AdapterManifest:
         cfg = get_provider_config("ollama_cloud")
-        lic_info = MODEL_LICENCES.get(cls.default_model, {})
+        MODEL_LICENCES.get(cls.default_model, {})
         return AdapterManifest(
             adapter_id=cls.adapter_id,
             version=cls.version,
@@ -532,7 +565,8 @@ class OllamaCloudResearch(OllamaCloudBase):
                             title=fetch_data.get("title") or title,
                             publisher="ollama_web_search",
                             content_sha256="",
-                            publication_date=fetch_data.get("publication_date") or fetch_data.get("published_date"),
+                            publication_date=fetch_data.get("publication_date")
+                            or fetch_data.get("published_date"),
                             inferred_publication_date=url_inferred_date(url),
                             excerpt_ref=None,
                             status="unverified",
@@ -543,7 +577,9 @@ class OllamaCloudResearch(OllamaCloudBase):
 
                 content_bytes = content.encode("utf-8")
                 sha = sha256_hex(content_bytes)
-                copy_key = sha256_hex(re.sub(r"\s+", " ", content).strip().lower()[:1500].encode("utf-8"))
+                copy_key = sha256_hex(
+                    re.sub(r"\s+", " ", content).strip().lower()[:1500].encode("utf-8")
+                )
                 if copy_key in seen_copy_keys:
                     continue
                 seen_copy_keys.add(copy_key)
@@ -562,7 +598,8 @@ class OllamaCloudResearch(OllamaCloudBase):
                     title=fetch_data.get("title") or title,
                     publisher="ollama_web_fetch",
                     content_sha256=sha,
-                    publication_date=fetch_data.get("publication_date") or fetch_data.get("published_date"),
+                    publication_date=fetch_data.get("publication_date")
+                    or fetch_data.get("published_date"),
                     inferred_publication_date=url_inferred_date(url),
                     excerpt_ref=ArtifactRef.model_validate(art_dict),
                     status="verified",
@@ -690,16 +727,17 @@ class OllamaCloudScript(OllamaCloudBase):
                 audience_region = str(bdata.get("audience_region") or "")
             except Exception:
                 pass
-        if hasattr(request, "params") and isinstance(request.params, dict) and "strict_checks" in request.params:
+        if (
+            hasattr(request, "params")
+            and isinstance(request.params, dict)
+            and "strict_checks" in request.params
+        ):
             strict_checks = bool(request.params["strict_checks"])
         if not topic:
             topic = "video script"
         if not lang:
             lang = "ur"
-        if target_s is None:
-            target_s = 150.0
-        else:
-            target_s = float(target_s)
+        target_s = 150.0 if target_s is None else float(target_s)
 
         # Extract verified sources and bounded article excerpts if research_ref is present (§A1)
         valid_source_ids: set[str] = set()
@@ -716,7 +754,9 @@ class OllamaCloudScript(OllamaCloudBase):
                         continue
                     sid = s.get("identifier") or s.get("source_id") or s.get("id")
                     if not sid or sid == "src_unknown":
-                        source_key = s.get("url") or s.get("title") or str(len(valid_source_ids) + 1)
+                        source_key = (
+                            s.get("url") or s.get("title") or str(len(valid_source_ids) + 1)
+                        )
                         sid = f"src_{sha256_hex(source_key.encode('utf-8'))[:8]}"
                     s["identifier"] = sid
                     valid_source_ids.add(sid)
@@ -728,10 +768,10 @@ class OllamaCloudScript(OllamaCloudBase):
                     if s.get("excerpt_ref") and isinstance(s["excerpt_ref"], dict):
                         aid = s["excerpt_ref"].get("artifact_id")
                         if aid:
-                            try:
-                                excerpt_str = ctx.read_bytes(aid).decode("utf-8", errors="replace").strip()
-                            except Exception:
-                                pass
+                            with contextlib.suppress(Exception):
+                                excerpt_str = (
+                                    ctx.read_bytes(aid).decode("utf-8", errors="replace").strip()
+                                )
                     elif s.get("content"):
                         excerpt_str = str(s["content"]).strip()
                     elif s.get("excerpt"):
@@ -749,7 +789,7 @@ class OllamaCloudScript(OllamaCloudBase):
                         f"- [{sid}] '{stitle}'\n"
                         f"  URL: {surl}\n"
                         f"  Publication Date: {spub}\n"
-                        f"  Article Excerpt:\n  \"\"\"\n  {excerpt_str}\n  \"\"\""
+                        f'  Article Excerpt:\n  """\n  {excerpt_str}\n  """'
                     )
 
                 if source_blocks:
@@ -772,8 +812,16 @@ class OllamaCloudScript(OllamaCloudBase):
         max_chars_hint = round(target_chars * (1 + tolerance_hint))
         outline: dict[str, Any] | None = None
         if audience_region and sources_context_str:
-            section_weights = {"hook": .08, "context": .15, "each_key_point": .18, "audience_impact": .14, "close": .09}
-            section_chars = {name: round(target_chars * weight) for name, weight in section_weights.items()}
+            section_weights = {
+                "hook": 0.08,
+                "context": 0.15,
+                "each_key_point": 0.18,
+                "audience_impact": 0.14,
+                "close": 0.09,
+            }
+            section_chars = {
+                name: round(target_chars * weight) for name, weight in section_weights.items()
+            }
             outline_system = (
                 "Build a source-grounded news-video outline. Return strict JSON with hook, context, "
                 "key_points (exactly 3), audience_impact, close. Each key point must have source_ids "
@@ -787,19 +835,34 @@ class OllamaCloudScript(OllamaCloudBase):
                 f"{sources_context_str}\nReturn the JSON outline only."
             )
             outline_text, _ = _call_ollama_chat(
-                client, base_url, key, outline_system, outline_user, model,
+                client,
+                base_url,
+                key,
+                outline_system,
+                outline_user,
+                model,
                 idempotency_key=f"ollama_outline:{sha256_hex((prompt_version + outline_user).encode('utf-8'))[:24]}",
                 format="json",
             )
             try:
-                outline = json.loads(outline_text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip())
+                outline = json.loads(
+                    outline_text.strip()
+                    .removeprefix("```json")
+                    .removeprefix("```")
+                    .removesuffix("```")
+                    .strip()
+                )
             except (ValueError, TypeError):
                 outline = None
             points = outline.get("key_points") if isinstance(outline, dict) else None
-            if not isinstance(points, list) or len(points) != 3 or any(
-                not isinstance(point, dict)
-                or not set(point.get("source_ids") or ()).intersection(valid_source_ids)
-                for point in points
+            if (
+                not isinstance(points, list)
+                or len(points) != 3
+                or any(
+                    not isinstance(point, dict)
+                    or not set(point.get("source_ids") or ()).intersection(valid_source_ids)
+                    for point in points
+                )
             ):
                 raise PipelineFailure(
                     FailureType.INTEGRITY_FAILED,
@@ -859,21 +922,25 @@ class OllamaCloudScript(OllamaCloudBase):
                 clean = "\n".join(lines).strip()
             try:
                 parsed = json.loads(clean)
-                if isinstance(parsed, dict) and "segments" in parsed and isinstance(parsed["segments"], list):
+                if (
+                    isinstance(parsed, dict)
+                    and "segments" in parsed
+                    and isinstance(parsed["segments"], list)
+                ):
                     segs: list[ScriptSegment] = []
                     for idx, s in enumerate(parsed["segments"]):
                         if isinstance(s, dict):
                             raw_t = s.get("text", "")
                             dur = s.get("target_duration_s")
                             dur_val = float(dur) if dur is not None else None
-                            seg_id = s.get("segment_id") or f"seg_{idx+1}"
+                            seg_id = s.get("segment_id") or f"seg_{idx + 1}"
                             s_ids = list(s.get("source_ids") or [])
                             is_op = bool(s.get("is_opinion", False))
                             sentences_raw = s.get("sentences") or []
                         else:
                             raw_t = str(s)
                             dur_val = None
-                            seg_id = f"seg_{idx+1}"
+                            seg_id = f"seg_{idx + 1}"
                             s_ids = []
                             is_op = False
                             sentences_raw = []
@@ -889,12 +956,16 @@ class OllamaCloudScript(OllamaCloudBase):
                                 if isinstance(s_item, dict):
                                     stext = s_item.get("sentence") or s_item.get("text") or ""
                                     c_stext, ext_sids = clean_narration_citations(stext)
-                                    s_item_sids = sorted(list(set(list(s_item.get("source_ids") or []) + ext_sids)))
-                                    cleaned_sentences.append({
-                                        "sentence": c_stext,
-                                        "source_ids": s_item_sids,
-                                        "is_opinion": bool(s_item.get("is_opinion", is_op)),
-                                    })
+                                    s_item_sids = sorted(
+                                        list(set(list(s_item.get("source_ids") or []) + ext_sids))
+                                    )
+                                    cleaned_sentences.append(
+                                        {
+                                            "sentence": c_stext,
+                                            "source_ids": s_item_sids,
+                                            "is_opinion": bool(s_item.get("is_opinion", is_op)),
+                                        }
+                                    )
 
                         segs.append(
                             ScriptSegment(
@@ -965,6 +1036,7 @@ class OllamaCloudScript(OllamaCloudBase):
         if rate is None or tol_pct is None:
             try:
                 from vp.profiles.targets import load_targets_document
+
                 cfg_path = Path(__file__).resolve().parents[3] / "config" / "targets.yaml"
                 if cfg_path.exists():
                     tdoc = load_targets_document(cfg_path)
@@ -974,23 +1046,17 @@ class OllamaCloudScript(OllamaCloudBase):
                         tol_pct = float(tdoc.defaults.get("spoken_duration_tolerance_pct", 0.15))
             except Exception:
                 pass
-        if rate is None or float(rate) <= 0:
-            rate = 12.0
-        else:
-            rate = float(rate)
-        if tol_pct is None or float(tol_pct) <= 0:
-            tol_pct = 0.15
-        else:
-            tol_pct = float(tol_pct)
+        rate = 12.0 if rate is None or float(rate) <= 0 else float(rate)
+        tol_pct = 0.15 if tol_pct is None or float(tol_pct) <= 0 else float(tol_pct)
 
         char_count = sum(len(s.text) for s in segments)
         est_duration = round(char_count / rate, 1) if rate > 0 else 0.0
-        allowed_margin_s = tol_pct * target_s
+        tol_pct * target_s
         min_allowed_s = target_s * (1.0 - tol_pct)
         max_allowed_s = target_s * (1.0 + tol_pct)
-        min_chars = int(round(min_allowed_s * rate))
-        max_chars = int(round(max_allowed_s * rate))
-        needed_chars = int(round(target_s * rate))
+        min_chars = round(min_allowed_s * rate)
+        max_chars = round(max_allowed_s * rate)
+        needed_chars = round(target_s * rate)
 
         script_warnings: list[str] = []
         if est_duration < min_allowed_s or est_duration > max_allowed_s:
@@ -1037,19 +1103,35 @@ class OllamaCloudScript(OllamaCloudBase):
                     media_type="application/json; charset=utf-8",
                     adapter_id=self.adapter_id,
                     adapter_version=self.version,
-                    exact_params={"model_id": model, "attempt": 1, "provider_request_id": first_call.provider_request_id},
+                    exact_params={
+                        "model_id": model,
+                        "attempt": 1,
+                        "provider_request_id": first_call.provider_request_id,
+                    },
                 )
                 art2 = ctx.write_artifact(
                     text2.encode("utf-8"),
                     media_type="application/json; charset=utf-8",
                     adapter_id=self.adapter_id,
                     adapter_version=self.version,
-                    exact_params={"model_id": model, "attempt": 2, "provider_request_id": call2.provider_request_id},
+                    exact_params={
+                        "model_id": model,
+                        "attempt": 2,
+                        "provider_request_id": call2.provider_request_id,
+                    },
                 )
-                art1_id = getattr(art1, "artifact_id", None) or (art1["artifact_id"] if isinstance(art1, dict) else str(art1))
-                art2_id = getattr(art2, "artifact_id", None) or (art2["artifact_id"] if isinstance(art2, dict) else str(art2))
+                art1_id = getattr(art1, "artifact_id", None) or (
+                    art1["artifact_id"] if isinstance(art1, dict) else str(art1)
+                )
+                art2_id = getattr(art2, "artifact_id", None) or (
+                    art2["artifact_id"] if isinstance(art2, dict) else str(art2)
+                )
 
-                actual2_str = f"{est_duration2:.1f}s ({char_count2} characters)" if segments2 else "invalid JSON"
+                actual2_str = (
+                    f"{est_duration2:.1f}s ({char_count2} characters)"
+                    if segments2
+                    else "invalid JSON"
+                )
                 b1_warn = (
                     f"Script length check (B1): estimated duration {est_duration2 if segments2 else first_duration:.1f}s "
                     f"({char_count2 if segments2 else first_chars} characters) misses target {target_s:.1f}s "
@@ -1086,13 +1168,17 @@ class OllamaCloudScript(OllamaCloudBase):
                         call = call2
 
         # Latin script words detection and allowlist (§B3)
-        allowlist = getattr(request, "latin_script_allowlist", None) or getattr(request, "allowlist", None)
-        if hasattr(request, "params") and isinstance(request.params, dict):
-            if allowlist is None:
-                allowlist = request.params.get("latin_script_allowlist") or request.params.get("allowlist")
+        allowlist = getattr(request, "latin_script_allowlist", None) or getattr(
+            request, "allowlist", None
+        )
+        if allowlist is None and hasattr(request, "params") and isinstance(request.params, dict):
+            allowlist = request.params.get("latin_script_allowlist") or request.params.get(
+                "allowlist"
+            )
         if allowlist is None:
             try:
                 from vp.profiles.targets import load_targets_document
+
                 cfg_path = Path(__file__).resolve().parents[3] / "config" / "targets.yaml"
                 if cfg_path.exists():
                     tdoc = load_targets_document(cfg_path)
@@ -1109,9 +1195,12 @@ class OllamaCloudScript(OllamaCloudBase):
             for s in segs:
                 words = re.findall(r"\b[A-Za-z]+(?:\.[A-Za-z]+)*\b", s.text)
                 for w in words:
-                    if w not in allowlist_set and w.lower() not in allowlist_norm and w.upper() not in allowlist_norm:
-                        if w not in flagged:
-                            flagged.append(w)
+                    if (
+                        w not in allowlist_set
+                        and w.lower() not in allowlist_norm
+                        and w.upper() not in allowlist_norm
+                    ) and w not in flagged:
+                        flagged.append(w)
             return flagged
 
         flagged_latin = _get_flagged_latin(segments) if lang == "ur" else []
@@ -1217,14 +1306,14 @@ class OllamaCloudScriptReview(OllamaCloudBase):
             if isinstance(s_data, dict) and "segments" in s_data:
                 segs = s_data["segments"]
                 script_text = "\n".join(
-                    f"[{s.get('segment_id', f'seg_{idx+1}')}] {s.get('text', '')}"
+                    f"[{s.get('segment_id', f'seg_{idx + 1}')}] {s.get('text', '')}"
                     if isinstance(s, dict)
                     else str(s)
                     for idx, s in enumerate(segs)
                 )
             elif isinstance(s_data, list):
                 script_text = "\n".join(
-                    f"[{s.get('segment_id', f'seg_{idx+1}')}] {s.get('text', '')}"
+                    f"[{s.get('segment_id', f'seg_{idx + 1}')}] {s.get('text', '')}"
                     if isinstance(s, dict)
                     else str(s)
                     for idx, s in enumerate(s_data)
@@ -1252,7 +1341,9 @@ class OllamaCloudScriptReview(OllamaCloudBase):
                         status = c.get("status", "")
                         src = c.get("source") or c.get("source_ids") or ""
                         note = c.get("note", "")
-                        formatted_claims.append(f"- [{cid}] (Status: {status}) {stmt} (Source: {src}; Note: {note})")
+                        formatted_claims.append(
+                            f"- [{cid}] (Status: {status}) {stmt} (Source: {src}; Note: {note})"
+                        )
                     claim_map_text = "\n".join(formatted_claims)
             except Exception:
                 pass
@@ -1295,10 +1386,8 @@ class OllamaCloudScriptReview(OllamaCloudBase):
             clean = "\n".join(lines).strip()
 
         parsed = None
-        try:
+        with contextlib.suppress(Exception):
             parsed = json.loads(clean)
-        except Exception:
-            pass
 
         if not isinstance(parsed, dict):
             raise PipelineFailure(
@@ -1338,14 +1427,16 @@ class OllamaCloudScriptReview(OllamaCloudBase):
         else:
             reasons_list = [str(reasons_raw)]
 
-        is_approved = (verdict_norm == "approve")
+        is_approved = verdict_norm == "approve"
         required_scores = ("hook", "clarity", "spoken_naturalness", "neutrality", "structure")
         raw_scores = parsed.get("scores") or {}
         try:
             rubric_scores = {name: float(raw_scores[name]) for name in required_scores}
         except (KeyError, TypeError, ValueError):
             rubric_scores = {}
-        if require_rubric and (len(rubric_scores) != 5 or any(not 0 <= value <= 10 for value in rubric_scores.values())):
+        if require_rubric and (
+            len(rubric_scores) != 5 or any(not 0 <= value <= 10 for value in rubric_scores.values())
+        ):
             raise PipelineFailure(
                 FailureType.INTEGRITY_FAILED,
                 "Editorial review omitted valid 0-10 rubric scores",
@@ -1419,7 +1510,9 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
         if topic_category:
             extra_instructions += f" Topic category is {topic_category}."
         if rep_rules:
-            extra_instructions += f" Specific representation rules: {json.dumps(rep_rules, ensure_ascii=False)}."
+            extra_instructions += (
+                f" Specific representation rules: {json.dumps(rep_rules, ensure_ascii=False)}."
+            )
 
         # Read script segments (§1)
         script_data: dict[str, Any] = {}
@@ -1432,7 +1525,7 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
 
         segments = script_data.get("segments") or []
         expected_segment_ids: list[str] = [
-            str(s.get("segment_id") or f"seg_{idx+1}")
+            str(s.get("segment_id") or f"seg_{idx + 1}")
             for idx, s in enumerate(segments)
             if isinstance(s, dict)
         ]
@@ -1440,10 +1533,12 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
         segments_lines: list[str] = []
         for idx, s in enumerate(segments):
             if isinstance(s, dict):
-                sid = str(s.get("segment_id") or f"seg_{idx+1}")
+                sid = str(s.get("segment_id") or f"seg_{idx + 1}")
                 stext = str(s.get("text", "")).strip()
                 segments_lines.append(f"- [{sid}] {stext}")
-        segments_text = "\n".join(segments_lines) if segments_lines else "(No script segments provided)"
+        segments_text = (
+            "\n".join(segments_lines) if segments_lines else "(No script segments provided)"
+        )
 
         # Conflict topics rule (§4, NF05, Task 5):
         # "For conflict topics, the shot plan must not request AI-generated footage depicting
@@ -1463,12 +1558,16 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
 
         if stock_examples:
             ex_str = ", ".join(f"'{q}'" for q in stock_examples[:4])
-            stock_directive = f"Use representational stock footage relevant to the topic (e.g. {ex_str})."
+            stock_directive = (
+                f"Use representational stock footage relevant to the topic (e.g. {ex_str})."
+            )
             query_hint = f"short English visual search query (e.g. '{stock_examples[0]}')"
             if require_subject_queries:
                 stock_directive += f" Choose main_subject exactly from these operator-approved representative subjects: {ex_str}."
         else:
-            stock_directive = "Use topic-relevant representational stock footage matching each script segment."
+            stock_directive = (
+                "Use topic-relevant representational stock footage matching each script segment."
+            )
             query_hint = "short English visual search query describing the scene"
 
         system = (
@@ -1480,7 +1579,7 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             "Return ONLY a JSON object matching this schema:\n"
             "{\n"
             '  "scenes": [\n'
-            '    {\n'
+            "    {\n"
             '      "scene_id": "scene_1",\n'
             '      "script_segment_ids": ["seg_1"],\n'
             '      "visual_source": "stock",\n'
@@ -1489,8 +1588,8 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             '      "visual_queries": ["oil tanker at sea", "crude tanker ship", "oil tanker port"],\n'
             '      "reason": "explanation for visual choice",\n'
             '      "continuity_group": "main"\n'
-            '    }\n'
-            '  ]\n'
+            "    }\n"
+            "  ]\n"
             "}\n"
             "Rules:\n"
             "- Plan one scene per segment or per group of segments.\n"
@@ -1516,7 +1615,9 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
         if rep_rules:
             user_parts.append(f"Representation Rules: {json.dumps(rep_rules, ensure_ascii=False)}")
         user_parts.append(f"\nScript Segments:\n{segments_text}")
-        user_parts.append("\nPlan scenes covering every script segment above. Return ONLY strict JSON.")
+        user_parts.append(
+            "\nPlan scenes covering every script segment above. Return ONLY strict JSON."
+        )
         user = "\n".join(user_parts)
         visual_guide = (getattr(request, "params", {}) or {}).get("visual_news_guide", "")
         if visual_guide:
@@ -1526,7 +1627,9 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             user += "\nTypical style maximum is 4 seconds: plan wide 4s, medium 3-4s, close 2-3s."
             user += "\nEvery scene needs visual_query (equal to first visual_queries entry), main_subject, sentence, context, shot_size, exclude_terms, beat_id, section_id. Optional card_kind and card_text."
             user += "\nStyle pacing limits: " + json.dumps((request.params or {}).get("pacing", {}))
-            user += "\nScript outline (use these section changes): " + json.dumps(script_data.get("outline"), ensure_ascii=False)
+            user += "\nScript outline (use these section changes): " + json.dumps(
+                script_data.get("outline"), ensure_ascii=False
+            )
 
         def _try_parse_scenes(raw_text: str) -> list[SceneShot] | None:
             try:
@@ -1538,21 +1641,33 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                 if cleaned.endswith("```"):
                     cleaned = cleaned[:-3]
                 parsed = json.loads(cleaned.strip())
-                if isinstance(parsed, dict) and "scenes" in parsed and isinstance(parsed["scenes"], list):
+                if (
+                    isinstance(parsed, dict)
+                    and "scenes" in parsed
+                    and isinstance(parsed["scenes"], list)
+                ):
                     parsed_scenes: list[SceneShot] = []
                     for sc in parsed["scenes"]:
                         if not isinstance(sc, dict):
                             continue
-                        queries = tuple(str(q).strip() for q in (sc.get("visual_queries") or ()) if str(q).strip())
+                        queries = tuple(
+                            str(q).strip()
+                            for q in (sc.get("visual_queries") or ())
+                            if str(q).strip()
+                        )
                         subject = str(sc.get("main_subject") or "").strip()
                         if require_subject_queries and (not subject or not 2 <= len(queries) <= 3):
                             return None
                         parsed_scenes.append(
                             SceneShot(
-                                scene_id=str(sc.get("scene_id", f"scene_{len(parsed_scenes)+1}")),
-                                script_segment_ids=tuple(str(x) for x in sc.get("script_segment_ids", ())),
+                                scene_id=str(sc.get("scene_id", f"scene_{len(parsed_scenes) + 1}")),
+                                script_segment_ids=tuple(
+                                    str(x) for x in sc.get("script_segment_ids", ())
+                                ),
                                 visual_source=str(sc.get("visual_source", "stock")),
-                                visual_query=queries[0] if require_subject_queries else str(sc.get("visual_query") or sc.get("query", "")),
+                                visual_query=queries[0]
+                                if require_subject_queries
+                                else str(sc.get("visual_query") or sc.get("query", "")),
                                 main_subject=subject,
                                 sentence=str(sc.get("sentence") or ""),
                                 context=str(sc.get("context") or ""),
@@ -1570,7 +1685,10 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                     if parsed_scenes:
                         if visual_guide:
                             from vp.visual_story import validate_intents
-                            validate_intents([s.model_dump(mode="json") for s in parsed_scenes], script_data)
+
+                            validate_intents(
+                                [s.model_dump(mode="json") for s in parsed_scenes], script_data
+                            )
                         return parsed_scenes
             except Exception:
                 pass
@@ -1596,7 +1714,9 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                 f"You must output valid JSON only, matching format: "
                 f'{{"scenes": [{{"scene_id": "scene_1", "script_segment_ids": ["seg_1"], "visual_source": "stock", "visual_query": "oil tanker at sea", "main_subject": "oil tanker", "visual_queries": ["oil tanker at sea", "crude tanker ship"], "reason": "...", "continuity_group": "main"}}]}}'
             )
-            retry_idemp = f"ollama_shots_r:{sha256_hex((request.job_id + retry_user).encode('utf-8'))[:24]}"
+            retry_idemp = (
+                f"ollama_shots_r:{sha256_hex((request.job_id + retry_user).encode('utf-8'))[:24]}"
+            )
             retry_text, retry_call = _call_ollama_chat(
                 client,
                 base_url,
@@ -1700,11 +1820,7 @@ class OllamaCloudMetadata(OllamaCloudBase):
                 pass
 
         lang_val = getattr(request, "language", None)
-        lang_str = (
-            lang_val.value
-            if hasattr(lang_val, "value")
-            else str(lang_val or "ur")
-        )
+        lang_str = lang_val.value if hasattr(lang_val, "value") else str(lang_val or "ur")
 
         system = (
             "You are a professional YouTube video metadata optimizer. "
@@ -1725,7 +1841,9 @@ class OllamaCloudMetadata(OllamaCloudBase):
             user_parts.append(f"Topic: {topic}")
         user_parts.append(f"Language: {lang_str}")
         user_parts.append(f"\nApproved Script Text:\n{script_text or '(No script text provided)'}")
-        user_parts.append(f"\nGenerate optimized title, description, and tags in {lang_str}. Return ONLY strict JSON.")
+        user_parts.append(
+            f"\nGenerate optimized title, description, and tags in {lang_str}. Return ONLY strict JSON."
+        )
         user = "\n".join(user_parts)
 
         def _try_parse_meta(raw_text: str) -> dict[str, Any] | None:
@@ -1771,7 +1889,9 @@ class OllamaCloudMetadata(OllamaCloudBase):
                 f"You must output valid JSON only, matching format: "
                 f'{{"title": "...", "description": "...", "tags": ["tag1", "tag2"]}}'
             )
-            retry_idemp = f"ollama_meta_r:{sha256_hex((request.job_id + retry_user).encode('utf-8'))[:24]}"
+            retry_idemp = (
+                f"ollama_meta_r:{sha256_hex((request.job_id + retry_user).encode('utf-8'))[:24]}"
+            )
             retry_text, retry_call = _call_ollama_chat(
                 client,
                 base_url,
@@ -1855,7 +1975,9 @@ def compute_evidence_request_key(
             c_sha = sha256_hex(content.encode("utf-8"))
         src_keys.append(f"{ident}:{c_sha}")
     src_keys_str = ";".join(sorted(src_keys))
-    claims_str = ";".join(str(c.get("statement") or c.get("text") or c.get("claim_id") or "") for c in claims)
+    claims_str = ";".join(
+        str(c.get("statement") or c.get("text") or c.get("claim_id") or "") for c in claims
+    )
     ev_key_str = f"{claims_str}|{src_keys_str}|attempt={repair_attempt}|v={schema_version}"
     idempotency_key = f"ollama_ev:{sha256_hex(ev_key_str.encode('utf-8'))[:24]}"
     return ev_key_str, idempotency_key
@@ -1909,21 +2031,35 @@ class OllamaCloudEvidenceReview:
         # 2. Inspect atomic claims from claims_ref (§A2)
         claims_data = json.loads(ctx.read_bytes(request.claims_ref.artifact_id).decode("utf-8"))
         claims_to_check: list[dict[str, Any]] = []
-        if "claims" in claims_data and isinstance(claims_data["claims"], list) and claims_data["claims"]:
+        if (
+            "claims" in claims_data
+            and isinstance(claims_data["claims"], list)
+            and claims_data["claims"]
+        ):
             claims_to_check = list(claims_data["claims"])
         elif "segments" in claims_data:
             claims_to_check = extract_atomic_claims(claims_data)
         elif "claim_map" in claims_data:
             for c in claims_data["claim_map"]:
-                claims_to_check.append({
-                    "claim_id": str(c.get("claim_id", f"c{len(claims_to_check)+1}")),
-                    "statement": str(c.get("statement") or c.get("note") or f"Claim {c.get('claim_id')}"),
-                    "segment_id": c.get("segment_id"),
-                    "sentence": c.get("sentence"),
-                    "source_ids": list(c.get("source_ids") or []),
-                })
+                claims_to_check.append(
+                    {
+                        "claim_id": str(c.get("claim_id", f"c{len(claims_to_check) + 1}")),
+                        "statement": str(
+                            c.get("statement") or c.get("note") or f"Claim {c.get('claim_id')}"
+                        ),
+                        "segment_id": c.get("segment_id"),
+                        "sentence": c.get("sentence"),
+                        "source_ids": list(c.get("source_ids") or []),
+                    }
+                )
         elif isinstance(claims_data.get("raw"), str):
-            claims_to_check.append({"claim_id": "c1", "statement": claims_data["raw"][:200], "sentence": claims_data["raw"][:200]})
+            claims_to_check.append(
+                {
+                    "claim_id": "c1",
+                    "statement": claims_data["raw"][:200],
+                    "sentence": claims_data["raw"][:200],
+                }
+            )
 
         if not claims_to_check:
             claims_to_check.append({"claim_id": "c1", "statement": "Factual topic coverage"})
@@ -1952,14 +2088,20 @@ class OllamaCloudEvidenceReview:
             source_content = ""
             if s.get("excerpt_ref"):
                 excerpt_ref_val = s["excerpt_ref"]
-                art_id = excerpt_ref_val.get("artifact_id") if isinstance(excerpt_ref_val, dict) else getattr(excerpt_ref_val, "artifact_id", None)
+                art_id = (
+                    excerpt_ref_val.get("artifact_id")
+                    if isinstance(excerpt_ref_val, dict)
+                    else getattr(excerpt_ref_val, "artifact_id", None)
+                )
                 if art_id:
                     try:
                         source_content = ctx.read_bytes(art_id).decode("utf-8", errors="replace")
                     except Exception:
                         source_content = ""
             if not source_content:
-                source_content = s.get("content") or s.get("excerpt") or s.get("text") or s.get("snippet") or ""
+                source_content = (
+                    s.get("content") or s.get("excerpt") or s.get("text") or s.get("snippet") or ""
+                )
 
             if source_content:
                 s["content_sha256"] = sha256_hex(source_content.encode("utf-8"))
@@ -1969,14 +2111,14 @@ class OllamaCloudEvidenceReview:
                     f"- [{ident}] '{title}'\n"
                     f"  URL: {url}\n"
                     f"  Publication Date: {pub_date}\n"
-                    f"  Source Excerpt:\n  \"\"\"\n  {source_content.strip()}\n  \"\"\""
+                    f'  Source Excerpt:\n  """\n  {source_content.strip()}\n  """'
                 )
             else:
-                sources_summary.append(f"- [{ident}] '{title}' (URL: {url}, Publication Date: {pub_date})")
+                sources_summary.append(
+                    f"- [{ident}] '{title}' (URL: {url}, Publication Date: {pub_date})"
+                )
 
-        claims_summary = "\n".join(
-            f"- [{c['claim_id']}] {c['statement']}" for c in claims_to_check
-        )
+        claims_summary = "\n".join(f"- [{c['claim_id']}] {c['statement']}" for c in claims_to_check)
 
         system_prompt = (
             "You are an expert news evidence and claims reviewer. Evaluate each factual claim "
@@ -1992,12 +2134,16 @@ class OllamaCloudEvidenceReview:
             "- note: brief explanation of finding"
         )
         user_prompt = (
-            f"Verified Sources:\n" + "\n".join(sources_summary) + "\n\n"
+            "Verified Sources:\n" + "\n".join(sources_summary) + "\n\n"
             f"Factual Claims:\n{claims_summary}\n\n"
             "Evaluate each claim and return the JSON array:"
         )
 
-        model = getattr(request, "exact_params", {}).get("model") if getattr(request, "exact_params", None) else None
+        model = (
+            getattr(request, "exact_params", {}).get("model")
+            if getattr(request, "exact_params", None)
+            else None
+        )
         if not model:
             model = "gemma4:31b"
 
@@ -2040,8 +2186,7 @@ class OllamaCloudEvidenceReview:
         if parsed_claims is None:
             # 1. One retry allowed on unparseable output
             retry_prompt = (
-                user_prompt
-                + "\n\nCRITICAL: Your previous response was not a valid JSON array. "
+                user_prompt + "\n\nCRITICAL: Your previous response was not a valid JSON array. "
                 "Respond ONLY with a valid JSON array of objects with keys: "
                 "claim_id, statement, status, source_ids, note. Do not return prose or markdown formatting."
             )
@@ -2074,7 +2219,11 @@ class OllamaCloudEvidenceReview:
             raise PipelineFailure(
                 FailureType.INTEGRITY_FAILED,
                 f"Evidence review response missing claims or duplicated: expected {sorted(expected_ids)}, received {sorted(returned_ids)}",
-                {"expected": list(expected_ids), "received": returned_ids, "missing": list(missing_ids)},
+                {
+                    "expected": list(expected_ids),
+                    "received": returned_ids,
+                    "missing": list(missing_ids),
+                },
             )
 
         # 3. Check sources and dates:
@@ -2141,10 +2290,14 @@ class OllamaCloudEvidenceReview:
 
             if st == ClaimStatus.UNSUPPORTED:
                 unsupported_count += 1
-                unresolved_risks.append(f"Claim {entry.claim_id} is unsupported: {entry.note or entry.statement}")
+                unresolved_risks.append(
+                    f"Claim {entry.claim_id} is unsupported: {entry.note or entry.statement}"
+                )
             elif st == ClaimStatus.CONFLICTING:
                 conflicting_count += 1
-                unresolved_risks.append(f"Claim {entry.claim_id} is conflicting: {entry.note or entry.statement}")
+                unresolved_risks.append(
+                    f"Claim {entry.claim_id} is conflicting: {entry.note or entry.statement}"
+                )
 
         payload = {
             "claim_map": [c.model_dump(mode="json") for c in claim_map_entries],

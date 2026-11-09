@@ -36,7 +36,9 @@ install_redacting_filter()
 from vp.failures import FailureType, PipelineFailure
 from vp.ids import new_id
 from vp.providers.secrets import (
-    _SENSITIVE_HEADER_PATTERN as _REDACT_KEYS,
+    _SENSITIVE_HEADER_PATTERN as _REDACT_KEYS,  # noqa: F401 — compatibility export used by callers/tests
+)
+from vp.providers.secrets import (
     redact_headers,
     redact_text,
     redact_url,
@@ -240,7 +242,6 @@ def extract_actual_usage_cost(
     if "googleapis.com" in url_str or "youtube" in provider_id_str:
         return 0, "included usage (from youtube data api quota)"
 
-
     # 4. OpenAI-compatible usage reporting (§5.11, Requirement 6)
     if json_data and "usage" in json_data and isinstance(json_data["usage"], dict):
         usage = json_data["usage"]
@@ -274,7 +275,10 @@ def extract_actual_usage_cost(
                 actual_minor = round(chars * 0.03)
                 if chars > 0 and actual_minor == 0:
                     actual_minor = 1
-                return actual_minor, f"elevenlabs characters billed: characters={chars} (from header '{h}')"
+                return (
+                    actual_minor,
+                    f"elevenlabs characters billed: characters={chars} (from header '{h}')",
+                )
 
     if json_data:
         if "character_cost" in json_data:
@@ -283,14 +287,24 @@ def extract_actual_usage_cost(
                 actual_minor = round(chars * 0.03)
                 if chars > 0 and actual_minor == 0:
                     actual_minor = 1
-                return actual_minor, f"elevenlabs characters billed: characters={chars} (from response body 'character_cost')"
+                return (
+                    actual_minor,
+                    f"elevenlabs characters billed: characters={chars} (from response body 'character_cost')",
+                )
         alignment = json_data.get("alignment")
-        if isinstance(alignment, dict) and "characters" in alignment and isinstance(alignment["characters"], list):
+        if (
+            isinstance(alignment, dict)
+            and "characters" in alignment
+            and isinstance(alignment["characters"], list)
+        ):
             chars = len(alignment["characters"])
             actual_minor = round(chars * 0.03)
             if chars > 0 and actual_minor == 0:
                 actual_minor = 1
-            return actual_minor, f"elevenlabs characters billed: characters={chars} (from response body alignment.characters)"
+            return (
+                actual_minor,
+                f"elevenlabs characters billed: characters={chars} (from response body alignment.characters)",
+            )
 
     if ("/text-to-speech/" in url_str or "/tts" in url_str) and request_body:
         with contextlib.suppress(Exception):
@@ -300,7 +314,10 @@ def extract_actual_usage_cost(
                 actual_minor = round(chars * 0.03)
                 if chars > 0 and actual_minor == 0:
                     actual_minor = 1
-                return actual_minor, f"elevenlabs characters billed: characters={chars} (from request payload text)"
+                return (
+                    actual_minor,
+                    f"elevenlabs characters billed: characters={chars} (from request payload text)",
+                )
 
     # 4. GPU seconds / predict_time (Modal, Replicate, RunPod)
     if json_data:
@@ -472,7 +489,7 @@ class ProviderHTTPClient:
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED,
                 f"unparseable run approval record for run {self.run_id!r} (§4.2): {e}",
-            )
+            ) from e
         if not isinstance(d, dict):
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED,
@@ -583,10 +600,11 @@ class ProviderHTTPClient:
         if (
             body is not None
             and len(body) > MAX_REQUEST_BYTES
-            and not ("upload/youtube" in url or "uploadType=resumable" in url or "upload_id=" in url)
+            and not (
+                "upload/youtube" in url or "uploadType=resumable" in url or "upload_id=" in url
+            )
         ):
             raise PipelineFailure(FailureType.POLICY_BLOCKED, "request body exceeds size limit")
-
 
         # Reserve before sending in ledger and enforce approval budget amount (§4.2, §5.11, F02, Task 11 Item 2)
         base_idem = idempotency_key or f"{self.run_id}:{new_id('call')}"
@@ -605,8 +623,9 @@ class ProviderHTTPClient:
         job_id = self.job_id or self.run_id
 
         if ledger and self.run_id:
-            from vp.db.models import LedgerEntry
             from sqlalchemy import select
+
+            from vp.db.models import LedgerEntry
 
             # Check for existing ledger entries for this idempotency key
             existing_entries = (
@@ -623,9 +642,9 @@ class ProviderHTTPClient:
                 .all()
             )
             latest_entry = existing_entries[0] if existing_entries else None
-            is_paid = (
-                estimated_minor > 0
-                or (latest_entry is not None and (latest_entry.estimated_minor > 0 or latest_entry.settled_minor > 0))
+            is_paid = estimated_minor > 0 or (
+                latest_entry is not None
+                and (latest_entry.estimated_minor > 0 or latest_entry.settled_minor > 0)
             )
 
             if latest_entry is not None:
@@ -639,14 +658,22 @@ class ProviderHTTPClient:
                         raise PipelineFailure(
                             FailureType.FATAL,
                             f"Idempotency key {base_idem!r} has already SETTLED in ledger entry {latest_entry.id!r}, but no stored result is available to reuse.",
-                            {"idempotency_key": base_idem, "ledger_entry_id": latest_entry.id, "state": state},
+                            {
+                                "idempotency_key": base_idem,
+                                "ledger_entry_id": latest_entry.id,
+                                "state": state,
+                            },
                         )
                     elif state in ("RECONCILING", "UNKNOWN"):
                         # previous attempt RECONCILING or UNKNOWN: do not send. Fail with UNKNOWN_OUTCOME until reconciled
                         raise PipelineFailure(
                             FailureType.UNKNOWN_OUTCOME,
                             f"Previous attempt for idempotency key {base_idem!r} is in state {state}; refusing to resend until outcome is reconciled.",
-                            {"idempotency_key": base_idem, "ledger_entry_id": latest_entry.id, "state": state},
+                            {
+                                "idempotency_key": base_idem,
+                                "ledger_entry_id": latest_entry.id,
+                                "state": state,
+                            },
                         )
                     elif state == "SUBMITTED":
                         if (self.tenant_id, base_idem) in _SUBMITTED_CALLS:
@@ -654,7 +681,11 @@ class ProviderHTTPClient:
                             raise PipelineFailure(
                                 FailureType.UNKNOWN_OUTCOME,
                                 f"Previous attempt for idempotency key {base_idem!r} is in state SUBMITTED; refusing to resend until outcome is reconciled.",
-                                {"idempotency_key": base_idem, "ledger_entry_id": latest_entry.id, "state": state},
+                                {
+                                    "idempotency_key": base_idem,
+                                    "ledger_entry_id": latest_entry.id,
+                                    "state": state,
+                                },
                             )
                     elif state in ("FAILED", "RELEASED"):
                         # previous attempt FAILED or RELEASED: a new attempt is allowed, as a new ledger entry, counted against budget
@@ -783,7 +814,9 @@ class ProviderHTTPClient:
                             f"redirect to non-allowlisted host {target.host!r} refused",
                             {"url": redact_url(url), "target": redact_url(str(target))},
                         )
-                    resp = client.request(method, str(target), content=body, headers=outbound_headers)
+                    resp = client.request(
+                        method, str(target), content=body, headers=outbound_headers
+                    )
             except httpx.HTTPError as exc:
                 exc_msg = redact_text(repr(exc))
                 if ledger and ledger_entry:
