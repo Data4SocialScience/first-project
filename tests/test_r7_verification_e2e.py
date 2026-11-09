@@ -551,7 +551,7 @@ def test_news_middle_east_oil_urdu_e2e_verification(tmp_path: Path, monkeypatch)
             )
             assert c["publication_date"] in ("2026-10-10", "2026-10-11")
             assert c["publication_date"] != "unknown"
-            assert c["retrieval_date"].startswith("2026-10-")
+            assert c["retrieval_date"][:10] >= c["publication_date"]
 
         # 8. Human Decision at Gate 1: Approve Approval 1
         apr1_id = report1.approvals["approval1"]

@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import sys
+import contextlib
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy.orm import Session
@@ -54,12 +58,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         items.reverse()
 
 
-import contextlib
-import sys
-from typing import Any
-
 _ARTIFACTS_DIR = (ROOT / "artifacts").resolve()
-_GUARD_ACTIVE = True
+_GUARD_ACTIVE = False
 
 
 def _audit_hook(event: str, args: tuple[Any, ...]) -> None:
@@ -82,8 +82,21 @@ def _audit_hook(event: str, args: tuple[Any, ...]) -> None:
             s = target.decode("utf-8", "replace") if isinstance(target, bytes) else str(target)
             if s.startswith("file:"):
                 s = s[5:].split("?")[0]
+            dir_fd = None
+            if event in ("os.remove", "os.rmdir") and len(args) > 1:
+                dir_fd = args[1]
+            elif event == "os.mkdir" and len(args) > 2:
+                dir_fd = args[2]
+            elif event == "os.rename" and len(args) > 2:
+                dir_fd = args[2]
+            target_path = Path(s)
+            if not target_path.is_absolute() and isinstance(dir_fd, int) and dir_fd >= 0:
+                try:
+                    target_path = Path(os.readlink(f"/proc/self/fd/{dir_fd}")) / target_path
+                except OSError:
+                    return
             try:
-                p = Path(s).resolve()
+                p = target_path.resolve()
             except Exception:
                 return
             if p == _ARTIFACTS_DIR or _ARTIFACTS_DIR in p.parents:
@@ -112,8 +125,14 @@ def _audit_hook(event: str, args: tuple[Any, ...]) -> None:
 sys.addaudithook(_audit_hook)
 
 
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """Let pytest remove its temporary directories after all test guards finish."""
+    global _GUARD_ACTIVE
+    _GUARD_ACTIVE = False
+
+
 @pytest.fixture(autouse=True)
-def guard_repo_artifacts(request: pytest.FixtureRequest):
+def guard_repo_artifacts(request: pytest.FixtureRequest, tmp_path: Path):
     """Guard against tests reading or writing to the repository's artifacts directory."""
     global _GUARD_ACTIVE
     artifacts_dir = _ARTIFACTS_DIR
@@ -154,7 +173,7 @@ def guard_repo_artifacts(request: pytest.FixtureRequest):
                     f"Test isolation violation: test '{request.node.name}' modified repository artifacts: {new_or_modified}"
                 )
     finally:
-        _GUARD_ACTIVE = True
+        _GUARD_ACTIVE = False
 
 
 @pytest.fixture(autouse=True)

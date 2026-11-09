@@ -6,7 +6,7 @@ from unittest.mock import Mock
 from vp.adapters.builtins.edit_adapters import EditPlanCompiler
 from vp.contracts.base import ArtifactRef
 from vp.domain.timeline import Timeline
-from vp.media.ffmpeg import run_ffmpeg
+from vp.media.ffmpeg import ffmpeg_bin, run_ffmpeg
 from vp.media.renderer import build_render_plan, execute_plan
 
 TENANT = "tenant_test"
@@ -167,7 +167,7 @@ def test_owner_clip_audio_included_in_rendered_mix(tmp_path: Path):
 
     # Verify 660Hz tone is audible in the rendered audio during insert window (0.0 to 2.0s)
     # Bandpass filter around 660Hz with volumedetect
-    ff_bin = r"C:\Users\L14\tools\content-engine-stack\ffmpeg\bin\ffmpeg.exe"
+    ff_bin = ffmpeg_bin()
     import subprocess
 
     cmd = [

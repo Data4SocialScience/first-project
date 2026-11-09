@@ -2,6 +2,8 @@ import os
 import subprocess
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 def test_gate1_report_language(tmp_path: Path):
     work_dir = tmp_path / "work"
@@ -24,7 +26,7 @@ def test_gate1_report_language(tmp_path: Path):
             "--work-dir",
             str(work_dir),
         ],
-        cwd="c:/Users/L14/Documents/content-engine-full-pipeline/video_pipeline",
+        cwd=ROOT,
         env=env,
         capture_output=True,
         text=True,

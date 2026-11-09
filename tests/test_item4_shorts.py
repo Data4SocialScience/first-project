@@ -2,11 +2,14 @@ import json
 import os
 import re
 import subprocess
+from pathlib import Path
 
 from sqlalchemy import select
 
 from vp.db.models import ArtifactRow, StageRun
 from vp.db.session import make_engine, session_scope
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_shorts_captions_layout(tmp_path):
@@ -27,7 +30,7 @@ def test_shorts_captions_layout(tmp_path):
             "--work-dir",
             str(work_dir),
         ],
-        cwd="c:/Users/L14/Documents/content-engine-full-pipeline/video_pipeline",
+        cwd=ROOT,
         env=env,
         capture_output=True,
         text=True,

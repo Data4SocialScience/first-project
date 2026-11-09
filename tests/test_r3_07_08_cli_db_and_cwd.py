@@ -19,7 +19,7 @@ def test_r3_08_alembic_upgrade_from_outside_repo_root(tmp_path: Path):
 
     # Run `vp db upgrade` with cwd set to a temporary folder outside the repo root
     res = subprocess.run(
-        ["uv", "run", "vp", "db", "upgrade"],
+        ["uv", "run", "--project", str(ROOT), "vp", "db", "upgrade"],
         cwd=str(tmp_path),
         env=env,
         capture_output=True,
