@@ -1231,6 +1231,10 @@ def run_job(
                 "time_sensitive": time_sensitive,
                 "strict_checks": strict_checks,
             }
+            if "supplied_narration" in data:
+                if not isinstance(data["supplied_narration"], dict):
+                    raise typer.BadParameter("supplied_narration must be a mapping")
+                brief_payload["supplied_narration"] = data["supplied_narration"]
             if audience_region:
                 brief_payload["audience_region"] = audience_region
             if target_overrides:
@@ -1294,6 +1298,7 @@ def run_job(
 
 @demo_app.command("offline-e2e")
 def demo_offline_e2e(
+    supplied_narration: Path | None = typer.Option(None, "--supplied-narration", help="JSON supplied narration specification; replaces demo script/voice"),
     topic: str = typer.Option("the physics of paper planes", "--topic"),
     language: str = typer.Option("en", "--language", help="en | ur"),
     fmt: str = typer.Option("long_form", "--format", help="long_form | shorts"),
@@ -1443,6 +1448,9 @@ def demo_offline_e2e(
         else:
             typer.echo("WAIT-APPROVALS ACTIVE: pipeline will pause at approval gates for human review.")
 
+        supplied = json.loads(supplied_narration.read_text(encoding="utf-8")) if supplied_narration else None
+        if supplied is not None and not isinstance(supplied, dict):
+            raise typer.BadParameter("Supplied narration JSON must contain an object")
         report = pipeline.run(
             brief={
                 "topic": topic,
@@ -1451,8 +1459,9 @@ def demo_offline_e2e(
                 "target_duration_s": duration,
                 "style_profile": style,
                 "synthetic_disclosure": True,
+                **({"supplied_narration": supplied} if supplied is not None else {}),
             },
-            owner_inserts=inserts,
+            owner_inserts=[] if supplied is not None else inserts,
             style=style_profile,
             auto_approve=auto_approve,
             render_shorts=render_shorts_variant,
