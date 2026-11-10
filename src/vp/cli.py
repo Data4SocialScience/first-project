@@ -174,6 +174,23 @@ def adapters_list() -> None:
         )
 
 
+@app.command("avatar-scene")
+def avatar_scene_cmd(
+    spec: Path = typer.Option(..., "--spec", help="Supplied-media scene specification"),
+    workdir: Path = typer.Option(..., "--workdir", help="Private pipeline work directory"),
+    action: str = typer.Option("render", "--action", help="render | resume | cancel"),
+) -> None:
+    """Run one supplied-media avatar scene through the registered adapter."""
+    if action not in {"render", "resume", "cancel"}:
+        raise typer.BadParameter("action must be render, resume or cancel")
+    from vp.avatar_scene import run_scene
+
+    result = run_scene(spec, workdir, action)
+    typer.echo(json.dumps(result, indent=2))
+    if result["status"] != "SUCCESS":
+        raise typer.Exit(1)
+
+
 @app.command("targets")
 def targets_show(
     fmt: str = typer.Option("long_form", "--format", help="long_form | shorts"),
