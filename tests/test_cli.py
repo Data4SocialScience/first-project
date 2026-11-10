@@ -37,6 +37,12 @@ def test_adapters_list_reports_empty_registry_cleanly() -> None:
     assert result.exit_code == 0
 
 
+def test_avatar_scene_command_help_is_available() -> None:
+    result = runner.invoke(app, ["avatar-scene", "--help"])
+    assert result.exit_code == 0, result.output
+    assert "--spec" in result.output and "--workdir" in result.output
+
+
 def test_engine_info_is_secret_free() -> None:
     result = runner.invoke(app, ["engine-info"])
     assert result.exit_code == 0
