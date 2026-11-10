@@ -59,28 +59,63 @@ def _text(value: str) -> str:
 
 def snapshot(store: ArtifactStore, tenant: str, job: str, spec: dict[str, Any]) -> dict[str, Any]:
     """Validate explicit local inputs before research and bind immutable copies."""
-    blobs = {}
+    if not isinstance(spec, dict):
+        _fail("Supplied narration specification must be an object")
+    required_fields = (
+        "audio_path",
+        "audio_sha256",
+        "transcript_path",
+        "transcript_sha256",
+        "timings_path",
+        "timings_sha256",
+        "synthetic",
+    )
+    missing_fields = [field for field in required_fields if field not in spec]
+    if missing_fields:
+        _fail(f"Supplied narration is missing required field(s): {', '.join(missing_fields)}")
+
+    blobs: dict[str, bytes] = {}
     for name in ("audio", "transcript", "timings"):
         raw = Path(spec[f"{name}_path"]).read_bytes()
         if sha256_hex(raw) != spec[f"{name}_sha256"]:
             _fail(f"Supplied narration {name} hash mismatch")
         blobs[name] = raw
-    with wave.open(io.BytesIO(blobs["audio"]), "rb") as wav:
-        if wav.getcomptype() != "NONE" or wav.getsampwidth() != 2 or wav.getnframes() == 0:
-            _fail("Supplied narration requires nonempty PCM16 WAV")
-        duration = wav.getnframes() / wav.getframerate()
-        if len(wav.readframes(wav.getnframes())) != wav.getnframes() * wav.getnchannels() * 2:
-            _fail("Supplied narration WAV is truncated")
+    try:
+        with wave.open(io.BytesIO(blobs["audio"]), "rb") as wav:
+            if wav.getcomptype() != "NONE" or wav.getsampwidth() != 2 or wav.getnframes() == 0:
+                _fail("Supplied narration requires nonempty PCM16 WAV")
+            frame_count = wav.getnframes()
+            channels = wav.getnchannels()
+            sample_rate = wav.getframerate()
+            if channels < 1 or sample_rate < 1:
+                _fail("Supplied narration WAV has invalid audio format metadata")
+            duration = frame_count / sample_rate
+            audio_frames = wav.readframes(frame_count)
+            if len(audio_frames) != frame_count * channels * 2:
+                _fail("Supplied narration WAV is truncated")
+    except (wave.Error, EOFError, OSError):
+        _fail("Supplied narration WAV is malformed or truncated")
+
     text = blobs["transcript"].decode("utf-8").strip()
-    timings = json.loads(blobs["timings"])["word_timings"]
+    try:
+        timing_data = json.loads(blobs["timings"])
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        _fail("Supplied narration timings must be valid UTF-8 JSON")
+    timings = timing_data.get("word_timings") if isinstance(timing_data, dict) else None
+    if not isinstance(timings, list):
+        _fail("Supplied narration timings must contain a word_timings list")
     if not text or not timings:
         _fail("Supplied narration requires transcript and word timings")
     previous = 0.0
     for word in timings:
+        if not isinstance(word, dict) or not {"word", "start_s", "end_s"}.issubset(word):
+            _fail("Supplied narration contains invalid word timing fields")
         start, end = word["start_s"], word["end_s"]
         if not (
             isinstance(start, (int, float))
+            and not isinstance(start, bool)
             and isinstance(end, (int, float))
+            and not isinstance(end, bool)
             and math.isfinite(start)
             and math.isfinite(end)
             and previous <= start < end <= duration
