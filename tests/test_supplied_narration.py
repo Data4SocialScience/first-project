@@ -155,6 +155,52 @@ def test_changed_hash_or_mismatched_transcript_rejected(session, tmp_path):
         snapshot(store, "tenant_test", "job_test", spec)
 
 
+def test_missing_supplied_narration_field_is_a_pipeline_error(session, tmp_path):
+    spec = inputs(tmp_path)
+    del spec["audio_path"]
+    store = ArtifactStore(session, FilesystemObjectStore(tmp_path / "objects"))
+
+    with pytest.raises(PipelineFailure, match=r"missing required field.*audio_path"):
+        snapshot(store, "tenant_test", "job_test", spec)
+
+
+def test_truncated_supplied_wav_is_rejected(session, tmp_path):
+    spec = inputs(tmp_path)
+    audio_path = Path(spec["audio_path"])
+    audio_path.write_bytes(audio_path.read_bytes()[:-100])
+    spec["audio_sha256"] = hashlib.sha256(audio_path.read_bytes()).hexdigest()
+    store = ArtifactStore(session, FilesystemObjectStore(tmp_path / "objects"))
+
+    with pytest.raises(PipelineFailure, match=r"WAV is truncated|malformed or truncated"):
+        snapshot(store, "tenant_test", "job_test", spec)
+
+
+@pytest.mark.parametrize(
+    ("timing_index", "field", "value", "message"),
+    [
+        (0, "end_s", None, "invalid word timing fields"),
+        (1, "start_s", 1.0, "invalid or overlapping word timings"),
+        (0, "start_s", "zero", "invalid or overlapping word timings"),
+    ],
+)
+def test_invalid_supplied_word_timings_are_rejected(
+    session, tmp_path, timing_index, field, value, message
+):
+    spec = inputs(tmp_path)
+    timings_path = Path(spec["timings_path"])
+    timing_data = json.loads(timings_path.read_text())
+    if value is None:
+        del timing_data["word_timings"][timing_index][field]
+    else:
+        timing_data["word_timings"][timing_index][field] = value
+    timings_path.write_text(json.dumps(timing_data))
+    spec["timings_sha256"] = hashlib.sha256(timings_path.read_bytes()).hexdigest()
+    store = ArtifactStore(session, FilesystemObjectStore(tmp_path / "objects"))
+
+    with pytest.raises(PipelineFailure, match=message):
+        snapshot(store, "tenant_test", "job_test", spec)
+
+
 def test_empty_supplied_input_fails_before_research(session, tmp_path, monkeypatch):
     registry = AdapterRegistry()
     for cls in BUILTIN_ADAPTERS.values():
