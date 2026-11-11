@@ -3,7 +3,8 @@
 M2 baseline covering: hard cuts across video/still tracks, full-frame and
 picture-in-picture owner inserts, cover/contain/blur-fill fitting, still
 pan-and-zoom, karaoke word-highlight captions via libass (explicit fontsdir),
-music/SFX mix with ducking levels and fades, loudness normalization, proxy
+music/SFX mix with ducking levels and fades, loudness normalization and peak
+limiting, proxy
 and master presets from the SAME frozen timeline.
 
 The plan builder is pure: it produces the exact ffmpeg argv and filter graph,
@@ -323,6 +324,12 @@ def build_render_plan(
             f"atrim=duration={timeline.duration_s:.6f}[aout]"
         )
     else:
+        # Leave headroom for AAC true-peak overshoot after encoding. The QC
+        # target is measured on the encoded output, so a sample limiter at the
+        # loudnorm target alone is not sufficient.
+        limiter_ceiling_db = min(true_peak_dbtp - 2.0, -3.0)
+        limiter_ceiling = 10 ** (limiter_ceiling_db / 20.0)
+        limiter_rate = timeline.audio_sample_rate * 4
         parts: list[str] = []
         for n, (alabel, aclip) in enumerate(audio_specs):
             gain = aclip.gain_db + (music_ducking_db if aclip.duck_under_speech else 0.0)
@@ -342,6 +349,8 @@ def build_render_plan(
         audio_filters.append(
             f"{mix_in}amix=inputs={len(audio_specs)}:duration=longest:normalize=0,"
             f"loudnorm=I={loudness_lufs:g}:TP={true_peak_dbtp:g}:LRA=11,"
+            f"aresample={limiter_rate},"
+            f"alimiter=limit={limiter_ceiling:.8f}:attack=5:release=50:level=false:latency=true,"
             f"aresample={timeline.audio_sample_rate}[aout]"
         )
 
