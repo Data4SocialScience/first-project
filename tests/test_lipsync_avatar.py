@@ -1,4 +1,4 @@
-"""Offline adapter dispatch using the actual package's explicitly fake backend."""
+"""Offline adapter dispatch with a deterministic fake bridge response."""
 
 from __future__ import annotations
 
@@ -12,7 +12,11 @@ from typing import Any
 
 import pytest
 
-from vp.adapters.lipsync_avatar import LipsyncAvatarAdapter, verify_post_run_evidence
+from vp.adapters.lipsync_avatar import (
+    LipsyncAvatarAdapter,
+    verify_delivery_evidence,
+    verify_post_run_evidence,
+)
 from vp.adapters.registry import AdapterRegistry
 from vp.avatar_scene import run_scene
 from vp.contracts.base import Capability
@@ -129,12 +133,22 @@ def scene_spec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, d
                                 "width": 1920,
                                 "height": 1080,
                                 "codec_name": "h264",
+                                "pix_fmt": "yuv420p",
+                                "avg_frame_rate": "25/1",
+                                "r_frame_rate": "25/1",
                                 "start_time": "0.000000",
                             },
                             {"codec_type": "audio", "start_time": "0.000000"},
                         ]
                     },
-                    "mechanical_validation": {"passed": True},
+                    "mechanical_validation": {
+                        "technical_status": "SUCCESS",
+                        "verification": {
+                            "full_decode": True,
+                            "audio_present": True,
+                            "pts_exact_25fps_grid": True,
+                        },
+                    },
                     "job": {"job_id": "1" * 24},
                 }
             )
@@ -196,6 +210,67 @@ def test_completed_provider_without_bound_service_proof_fails_closed(bad: str) -
         ] = "other"
     with pytest.raises(PipelineFailure, match="storage-service"):
         verify_post_run_evidence(data, "content", "attempt")
+
+
+def _valid_delivery_evidence() -> dict[str, Any]:
+    return {
+        "mechanical_validation": {
+            "technical_status": "SUCCESS",
+            "verification": {
+                "full_decode": True,
+                "audio_present": True,
+                "pts_exact_25fps_grid": True,
+            },
+        },
+        "probe": {
+            "streams": [
+                {
+                    "codec_type": "video",
+                    "width": 1920,
+                    "height": 1080,
+                    "codec_name": "h264",
+                    "pix_fmt": "yuv420p",
+                    "avg_frame_rate": "25/1",
+                    "r_frame_rate": "25/1",
+                },
+                {"codec_type": "audio"},
+            ]
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda data: data["probe"]["streams"][0].update(width=1280), "1080p25 H.264"),
+        (lambda data: data["probe"]["streams"][0].update(avg_frame_rate="30/1"), "1080p25 H.264"),
+        (lambda data: data["probe"]["streams"].pop(), "stream layout"),
+        (
+            lambda data: data["mechanical_validation"].update(technical_status="UNKNOWN"),
+            "delivery validation",
+        ),
+        (
+            lambda data: data["mechanical_validation"]["verification"].update(full_decode=False),
+            "delivery validation",
+        ),
+        (lambda data: data.update(probe=None), "stream probe"),
+        (
+            lambda data: data["mechanical_validation"].update(verification=None),
+            "delivery validation",
+        ),
+    ],
+)
+def test_invalid_delivery_probe_or_validation_fails_closed(change, message: str) -> None:
+    data = _valid_delivery_evidence()
+    change(data)
+    with pytest.raises(PipelineFailure, match=message):
+        verify_delivery_evidence(data)
+
+
+def test_delivery_probe_reports_verified_25fps_stream() -> None:
+    video, audio = verify_delivery_evidence(_valid_delivery_evidence())
+    assert video["avg_frame_rate"] == "25/1"
+    assert audio is not None and audio["codec_type"] == "audio"
 
 
 def test_normal_dispatch_real_fake_package_and_artifacts(
