@@ -24,6 +24,9 @@ photo animation are outside this adapter's scope.
 - The adapter imports output bytes only after checking the bridge identity and
   output hash. The video artifact retains source, narration and timing inputs as
   parents; the bridge record is retained as evidence.
+- Before importing a successful result, it also requires the package's full
+  decode/audio validation and verifies one 1920×1080 H.264/yuv420p video stream
+  on the exact 25 fps timestamp grid, plus one audio stream.
 - `audio_alignment_offset_s` is `null` when mouth-to-speech alignment was not
   measured. Container stream start offset is reported separately and must not be
   presented as lip-sync quality.

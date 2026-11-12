@@ -6,6 +6,7 @@ import json
 import math
 import re
 import subprocess
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,57 @@ from vp.hashing import sha256_hex
 from vp.ledger.service import LedgerService
 from vp.providers.http import consume_run_approval, network_policy, run_approval
 from vp.providers.secrets import redact_text
+
+
+def verify_delivery_evidence(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Require the package's technical gate and the documented delivery format."""
+    validation = data.get("mechanical_validation", {})
+    if not isinstance(validation, dict):
+        raise PipelineFailure(
+            FailureType.INTEGRITY_FAILED, "Missing successful delivery validation"
+        )
+    verification = validation.get("verification", {})
+    if not isinstance(verification, dict):
+        raise PipelineFailure(
+            FailureType.INTEGRITY_FAILED, "Missing successful delivery validation"
+        )
+    if (
+        validation.get("technical_status") != "SUCCESS"
+        or verification.get("full_decode") is not True
+        or verification.get("audio_present") is not True
+    ):
+        raise PipelineFailure(
+            FailureType.INTEGRITY_FAILED, "Missing successful delivery validation"
+        )
+
+    probe = data.get("probe")
+    streams = probe.get("streams") if isinstance(probe, dict) else None
+    if not isinstance(streams, list) or any(not isinstance(stream, dict) for stream in streams):
+        raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Missing delivery stream probe")
+    videos = [stream for stream in streams if stream.get("codec_type") == "video"]
+    audios = [stream for stream in streams if stream.get("codec_type") == "audio"]
+    if len(streams) != 2 or len(videos) != 1 or len(audios) != 1:
+        raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Unexpected delivery stream layout")
+    video = videos[0]
+    try:
+        rate = Fraction(video["avg_frame_rate"])
+        nominal_rate = Fraction(video["r_frame_rate"])
+    except (KeyError, TypeError, ValueError, ZeroDivisionError) as exc:
+        raise PipelineFailure(
+            FailureType.INTEGRITY_FAILED, "Missing valid delivery frame rate"
+        ) from exc
+    if (
+        (video.get("width"), video.get("height")) != (1920, 1080)
+        or video.get("codec_name") != "h264"
+        or video.get("pix_fmt") != "yuv420p"
+        or rate != 25
+        or nominal_rate != 25
+        or verification.get("pts_exact_25fps_grid") is not True
+    ):
+        raise PipelineFailure(
+            FailureType.INTEGRITY_FAILED, "Delivery video violates the 1080p25 H.264 contract"
+        )
+    return video, audios[0]
 
 
 def verify_post_run_evidence(data: dict[str, Any], identity: str, attempt: str) -> None:
@@ -231,6 +283,7 @@ class LipsyncAvatarAdapter:
             )
         if config.get("protocol_version") == "post-run-v2":
             verify_post_run_evidence(data, opts["identity"], attempt)
+        stream, audio_stream = verify_delivery_evidence(data)
         output = Path(data["output_path"])
         video_bytes = output.read_bytes()
         if sha256_hex(video_bytes) != data["output_sha256"]:
@@ -268,10 +321,6 @@ class LipsyncAvatarAdapter:
                 exact_params=params,
             )
         )
-        stream = next(s for s in data["probe"]["streams"] if s["codec_type"] == "video")
-        audio_stream = next(
-            (s for s in data["probe"]["streams"] if s["codec_type"] == "audio"), None
-        )
         stream_offset = (
             float(audio_stream["start_time"]) - float(stream["start_time"])
             if audio_stream and "start_time" in audio_stream and "start_time" in stream
@@ -286,7 +335,7 @@ class LipsyncAvatarAdapter:
             returned_audio=req.narration_ref,
             native_width=stream["width"],
             native_height=stream["height"],
-            native_fps=25.0,
+            native_fps=float(Fraction(stream["avg_frame_rate"])),
             codec=stream["codec_name"],
             audio_alignment_offset_s=None,
             provider_request_id=data.get("job", {}).get("job_id"),
