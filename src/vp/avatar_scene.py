@@ -23,6 +23,7 @@ from vp.db.session import make_engine, session_scope
 from vp.failures import PipelineFailure
 from vp.hashing import sha256_hex
 from vp.ledger.service import LedgerService
+from vp.media.ffmpeg import ffprobe
 from vp.profiles.targets import load_targets_document, resolve_targets
 from vp.stages import StageRunner
 from vp.storage import ArtifactStore, FilesystemObjectStore
@@ -94,6 +95,16 @@ def run_scene(spec_path: Path, workdir: Path, action: str = "render") -> dict[st
 
                 source = import_file(spec["source"], spec["source_sha256"], "video/mp4")
                 audio = import_file(spec["audio"], spec["audio_sha256"], "audio/wav")
+                source_probe = ffprobe(spec["source"])
+                aspect_ratio = (
+                    "16:9"
+                    if source_probe.width == 1920 and source_probe.height == 1080
+                    else "9:16"
+                    if source_probe.width == 1080 and source_probe.height == 1920
+                    else None
+                )
+                if aspect_ratio is None:
+                    raise ValueError("SOURCE_MUST_BE_1080P_LANDSCAPE_OR_PORTRAIT")
                 timing = store.put(
                     tenant_id=job.tenant_id,
                     job_id=job.id,
@@ -115,7 +126,7 @@ def run_scene(spec_path: Path, workdir: Path, action: str = "render") -> dict[st
                     timing_map_ref=ArtifactRef.model_validate(store.ref_dict(timing.artifact_id)),
                     language=Lang.URDU,
                     duration_s=spec["duration_s"],
-                    aspect_ratio="16:9",
+                    aspect_ratio=aspect_ratio,
                     continuity_group="canary-A",
                     params={"lipsync": spec["lipsync"]},
                 )
