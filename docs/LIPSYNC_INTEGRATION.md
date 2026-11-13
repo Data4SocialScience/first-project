@@ -92,3 +92,5 @@ same recorded attempt and does not guarantee that a provider charge is avoided.
 For a completed result, inspect `pipeline_result.json` and the delivered video;
 the adapter's technical checks establish file integrity and format, not
 perceptual lip-sync quality. A human visual review is still required.
+Record the run using [the private A100 test record template](LIPSYNC_TEST_RECORD_TEMPLATE.md);
+keep the completed record and linked evidence in the access-controlled run area.
