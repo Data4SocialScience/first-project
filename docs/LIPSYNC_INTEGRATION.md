@@ -41,3 +41,54 @@ request, backend configuration, durable store and bridge record. Those paths
 and provider settings are machine-specific configuration; they are not vendored
 or inferred by this repository. The offline integration test mocks the bridge
 process and does not make provider calls.
+
+## Reviewer runbook
+
+Use a private working directory and the owner-approved scene specification.
+Keep the specification, source clip, narration WAV, backend configuration,
+bridge record and generated media outside Git. Do not put tokens in the
+specification or approval file; provider credentials belong in the environment
+used by the avatar package.
+
+First run the offline checks from the pipeline checkout:
+
+```sh
+uv run pytest -q tests/test_lipsync_avatar.py tests/test_cli.py
+```
+
+The automated tests stub the bridge subprocess. A separate smoke check can use
+the avatar package's explicit `fake` backend to exercise the real local bridge
+without a GPU job. A fake result only proves the bridge and artifact handoff;
+it does not assess visual lip-sync quality.
+
+For a real scene, ensure the pipeline environment can discover the registered
+adapter and that the private spec points to the avatar package, its Python
+environment, request, backend configuration, store and bridge record. Then run:
+
+```sh
+uv run vp avatar-scene --spec "$LIPSYNC_SPEC" --workdir "$LIPSYNC_WORKDIR"
+```
+
+Before a paid `hf-jobs` run, the owner must verify private runtime and storage
+access, available Hugging Face credits, approved media and the intended
+one-scene request. The pipeline also requires
+`VP_NETWORK_POLICY=allow_listed`, `VP_ALLOW_OWNER_MEDIA_EGRESS=1`, and a run
+approval at `$VP_RUN_APPROVALS_DIR/<job_id>.json` (or
+`run_approvals/<job_id>.json`). The approval must bind the exact private package
+identity and execution attempt, allow one paid job, and set the approved USD
+ceiling to 180 cents. Do not create or reuse this approval until the owner has
+explicitly authorized the spend.
+
+If the command returns `UNKNOWN` or is interrupted after submission, preserve
+the work directory and use the same spec and workdir to recover the recorded
+attempt:
+
+```sh
+uv run vp avatar-scene --spec "$LIPSYNC_SPEC" --workdir "$LIPSYNC_WORKDIR" --action resume
+```
+
+Do not start a new render to replace an unknown attempt. `cancel` targets the
+same recorded attempt and does not guarantee that a provider charge is avoided.
+For a completed result, inspect `pipeline_result.json` and the delivered video;
+the adapter's technical checks establish file integrity and format, not
+perceptual lip-sync quality. A human visual review is still required.
