@@ -23,7 +23,7 @@ from vp.contracts.base import Capability
 from vp.contracts.capabilities import AvatarResult
 from vp.failures import PipelineFailure
 from vp.hashing import sha256_hex
-from vp.media.ffmpeg import run_ffmpeg
+from vp.media.ffmpeg import ffprobe, run_ffmpeg
 
 
 @pytest.fixture
@@ -32,6 +32,7 @@ def scene_spec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, d
     monkeypatch.setenv(
         "VP_ALLOW_OWNER_MEDIA_EGRESS", "1"
     )  # potential egress; explicit fake remains local
+    original_subprocess_run = subprocess.run
     video = tmp_path / "source.mp4"
     run_ffmpeg(
         [
@@ -114,6 +115,9 @@ def scene_spec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, d
     path.write_text(json.dumps(spec))
 
     def fake_bridge(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+        if "-m" not in command:
+            return original_subprocess_run(command, **kwargs)
+        source_probe = ffprobe(video)
         output = tmp_path / "fake-output.mp4"
         output.write_bytes(b"offline fake bridge video bytes")
         record_path = Path(command[command.index("--record") + 1])
@@ -130,8 +134,8 @@ def scene_spec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, d
                         "streams": [
                             {
                                 "codec_type": "video",
-                                "width": 1920,
-                                "height": 1080,
+                                "width": source_probe.width,
+                                "height": source_probe.height,
                                 "codec_name": "h264",
                                 "pix_fmt": "yuv420p",
                                 "avg_frame_rate": "25/1",
@@ -179,7 +183,7 @@ def test_registered_real_footage_adapter_does_not_remove_photo_routes() -> None:
     assert registry.get("lipsync_avatar").capability is Capability.AVATAR
     assert registry.get("mock_external_avatar") and registry.get("placeholder_avatar")
     m = LipsyncAvatarAdapter.manifest()
-    assert m.aspect_ratios == ("16:9",) and m.retry["max_attempts"] == 1
+    assert m.aspect_ratios == ("16:9", "9:16") and m.retry["max_attempts"] == 1
     assert (
         m.network.owner_media_leaves_machine and m.licences.commercial_use_status == "not_cleared"
     )
@@ -212,7 +216,7 @@ def test_completed_provider_without_bound_service_proof_fails_closed(bad: str) -
         verify_post_run_evidence(data, "content", "attempt")
 
 
-def _valid_delivery_evidence() -> dict[str, Any]:
+def _valid_delivery_evidence(width: int = 1920, height: int = 1080) -> dict[str, Any]:
     return {
         "mechanical_validation": {
             "technical_status": "SUCCESS",
@@ -226,8 +230,8 @@ def _valid_delivery_evidence() -> dict[str, Any]:
             "streams": [
                 {
                     "codec_type": "video",
-                    "width": 1920,
-                    "height": 1080,
+                    "width": width,
+                    "height": height,
                     "codec_name": "h264",
                     "pix_fmt": "yuv420p",
                     "avg_frame_rate": "25/1",
@@ -273,6 +277,13 @@ def test_delivery_probe_reports_verified_25fps_stream() -> None:
     assert audio is not None and audio["codec_type"] == "audio"
 
 
+def test_portrait_delivery_evidence_requires_native_9_16_canvas() -> None:
+    video, _ = verify_delivery_evidence(_valid_delivery_evidence(1080, 1920), "9:16")
+    assert (video["width"], video["height"]) == (1080, 1920)
+    with pytest.raises(PipelineFailure, match="1080p25 H.264"):
+        verify_delivery_evidence(_valid_delivery_evidence(), "9:16")
+
+
 def test_normal_dispatch_real_fake_package_and_artifacts(
     scene_spec: tuple[Path, dict[str, Any]], tmp_path: Path
 ) -> None:
@@ -301,6 +312,42 @@ def test_normal_dispatch_real_fake_package_and_artifacts(
     assert before["job"]["job_id"] == after["job"]["job_id"]
     assert after["operation"] == "resume"
     assert recovered["result"]["video"]["sha256"] == result.video.sha256
+
+
+def test_normal_dispatch_accepts_portrait_source_and_keeps_portrait_canvas(
+    scene_spec: tuple[Path, dict[str, Any]], tmp_path: Path
+) -> None:
+    path, spec = scene_spec
+    video = Path(spec["source"])
+    portrait = tmp_path / "portrait.mp4"
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=1080x1920:r=25:d=1",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            str(portrait),
+        ]
+    )
+    video.write_bytes(portrait.read_bytes())
+    digest = sha256_hex(video.read_bytes())
+    request_path = Path(spec["lipsync"]["request_path"])
+    request = json.loads(request_path.read_text())
+    request["scenes"][0]["source_sha256"] = digest
+    request_path.write_text(json.dumps(request))
+    spec["source_sha256"] = digest
+    path.write_text(json.dumps(spec))
+    outcome = run_scene(path, tmp_path / "portrait-pipeline")
+    assert outcome["status"] == "SUCCESS", outcome
+    result = AvatarResult.model_validate(outcome["result"])
+    assert result.video and (result.native_width, result.native_height) == (1080, 1920)
 
 
 def test_hf_cannot_run_under_default_deny(

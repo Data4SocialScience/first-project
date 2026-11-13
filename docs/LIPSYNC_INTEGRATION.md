@@ -7,7 +7,7 @@ artifact lineage. The avatar repository owns its model setup, inference,
 provider job recovery and output validation. The two repositories remain
 independently installable.
 
-The `vp avatar-scene` command runs a single supplied 16:9 scene. It imports the
+The `vp avatar-scene` command runs a single supplied 16:9 or 9:16 scene. It imports the
 source video and narration into the pipeline artifact store, checks their hashes,
 then dispatches the avatar stage. It does not generate a script or narration,
 run the full editorial pipeline, or publish a video. Multi-scene batching and
@@ -25,8 +25,9 @@ photo animation are outside this adapter's scope.
   output hash. The video artifact retains source, narration and timing inputs as
   parents; the bridge record is retained as evidence.
 - Before importing a successful result, it also requires the package's full
-  decode/audio validation and verifies one 1920×1080 H.264/yuv420p video stream
-  on the exact 25 fps timestamp grid, plus one audio stream.
+  decode/audio validation and verifies the native 1920×1080 landscape or
+  1080×1920 portrait H.264/yuv420p canvas on the exact 25 fps timestamp grid,
+  plus one audio stream.
 - `audio_alignment_offset_s` is `null` when mouth-to-speech alignment was not
   measured. Container stream start offset is reported separately and must not be
   presented as lip-sync quality.

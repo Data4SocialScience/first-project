@@ -1,4 +1,4 @@
-"""Thin 16:9 real-footage lip-sync adapter; package owns HF execution/recovery."""
+"""Thin real-footage lip-sync adapter; package owns HF execution/recovery."""
 
 from __future__ import annotations
 
@@ -21,7 +21,9 @@ from vp.providers.http import consume_run_approval, network_policy, run_approval
 from vp.providers.secrets import redact_text
 
 
-def verify_delivery_evidence(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+def verify_delivery_evidence(
+    data: dict[str, Any], aspect_ratio: str = "16:9"
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Require the package's technical gate and the documented delivery format."""
     validation = data.get("mechanical_validation", {})
     if not isinstance(validation, dict):
@@ -58,8 +60,11 @@ def verify_delivery_evidence(data: dict[str, Any]) -> tuple[dict[str, Any], dict
         raise PipelineFailure(
             FailureType.INTEGRITY_FAILED, "Missing valid delivery frame rate"
         ) from exc
+    expected_dimensions = {"16:9": (1920, 1080), "9:16": (1080, 1920)}.get(aspect_ratio)
+    if expected_dimensions is None:
+        raise PipelineFailure(FailureType.NOT_SUPPORTED, "Lip-sync supports 16:9 and 9:16 video")
     if (
-        (video.get("width"), video.get("height")) != (1920, 1080)
+        (video.get("width"), video.get("height")) != expected_dimensions
         or video.get("codec_name") != "h264"
         or video.get("pix_fmt") != "yuv420p"
         or rate != 25
@@ -106,7 +111,7 @@ class LipsyncAvatarAdapter:
             retry={"max_attempts": 1},
             timeout_s=5400,
             languages=("ur", "en"),
-            aspect_ratios=("16:9",),
+            aspect_ratios=("16:9", "9:16"),
             min_duration_s=0.04,
             max_duration_s=45,
             codecs=("h264",),
@@ -135,7 +140,7 @@ class LipsyncAvatarAdapter:
                 "idempotency_supported": True,
                 "method": "package timeout bound; actual charge UNKNOWN",
             },
-            limitations="One continuous 1080p scene; no photo animation. OCI digest UNKNOWN; mouth-to-speech alignment NOT_EVALUATED. HTTP guard cannot govern CLI subprocess traffic; package command/destination allowlists apply.",
+            limitations="One continuous 1080p landscape or portrait scene; no photo animation. OCI digest UNKNOWN; mouth-to-speech alignment NOT_EVALUATED. HTTP guard cannot govern CLI subprocess traffic; package command/destination allowlists apply.",
         )
 
     def execute(self, request: Any) -> dict[str, Any]:
@@ -145,9 +150,10 @@ class LipsyncAvatarAdapter:
         req = (
             request if isinstance(request, AvatarRequest) else AvatarRequest.model_validate(request)
         )
-        if req.aspect_ratio != "16:9" or not 0 < req.duration_s <= 45:
+        if req.aspect_ratio not in ("16:9", "9:16") or not 0 < req.duration_s <= 45:
             raise PipelineFailure(
-                FailureType.NOT_SUPPORTED, "Lip-sync requires one 16:9 scene of at most 45 seconds"
+                FailureType.NOT_SUPPORTED,
+                "Lip-sync requires one 16:9 or 9:16 scene of at most 45 seconds",
             )
         opts = req.params["lipsync"]
         package_root = Path(opts["package_root"]).resolve()
@@ -156,6 +162,21 @@ class LipsyncAvatarAdapter:
         if len(local["scenes"]) != 1:
             raise PipelineFailure(FailureType.NOT_SUPPORTED, "Exactly one scene per Job")
         scene = local["scenes"][0]
+        from vp.media.ffmpeg import ffprobe
+
+        source_probe = ffprobe(scene["source"])
+        source_ratio = (
+            "16:9"
+            if source_probe.width == 1920 and source_probe.height == 1080
+            else "9:16"
+            if source_probe.width == 1080 and source_probe.height == 1920
+            else None
+        )
+        if source_ratio != req.aspect_ratio:
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                "Source canvas does not match the requested supported aspect ratio",
+            )
         if len(req.identity_refs) != 1 or req.identity_refs[0].sha256 != scene["source_sha256"]:
             raise PipelineFailure(
                 FailureType.INTEGRITY_FAILED, "Source artifact does not match package request"
@@ -283,7 +304,7 @@ class LipsyncAvatarAdapter:
             )
         if config.get("protocol_version") == "post-run-v2":
             verify_post_run_evidence(data, opts["identity"], attempt)
-        stream, audio_stream = verify_delivery_evidence(data)
+        stream, audio_stream = verify_delivery_evidence(data, req.aspect_ratio)
         output = Path(data["output_path"])
         video_bytes = output.read_bytes()
         if sha256_hex(video_bytes) != data["output_sha256"]:
