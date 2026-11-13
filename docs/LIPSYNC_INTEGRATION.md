@@ -69,6 +69,14 @@ environment, request, backend configuration, store and bridge record. Then run:
 uv run vp avatar-scene --spec "$LIPSYNC_SPEC" --workdir "$LIPSYNC_WORKDIR"
 ```
 
+On a native Linux host, set the private backend's `hf_executable` to the
+absolute path returned by `command -v hf`; the current package already accepts an
+explicit executable path. The separate `fix/linux-hf-cli-resolution` branch in
+`talking-avatar-engine` also lets the config use the bare name `hf`. Set
+`package_python` to the avatar checkout's Linux Python interpreter and use the
+absolute paths returned by `command -v ffmpeg` and `command -v ffprobe`. Keep
+these machine-specific paths in ignored private configuration, not in this repo.
+
 Before a paid `hf-jobs` run, the owner must verify private runtime and storage
 access, available Hugging Face credits, approved media and the intended
 one-scene request. The pipeline also requires
