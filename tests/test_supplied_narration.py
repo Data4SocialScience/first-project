@@ -278,6 +278,7 @@ def test_main_pipeline_binds_presenter_to_canonical_supplied_audio(
         )
     }
     opts["request_path"] = str(request_path)
+    Path(opts["backend_config"]).write_text(json.dumps({"kind": "fake"}))
     registry = AdapterRegistry()
     for cls in BUILTIN_ADAPTERS.values():
         registry.register(cls.manifest(), cls)
@@ -335,6 +336,9 @@ def test_main_pipeline_binds_presenter_to_canonical_supplied_audio(
             )
             pipe.resume(report.job_id, auto_approve=False)
     assert len(captured) == 1
-    assert captured[0].params["lipsync"] == opts
+    assert captured[0].params["lipsync"] == {
+        **opts,
+        "backend_sha256": hashlib.sha256(Path(opts["backend_config"]).read_bytes()).hexdigest(),
+    }
     assert captured[0].identity_refs[0].sha256 == local["scenes"][0]["source_sha256"]
     assert captured[0].narration_ref.sha256 == spec["audio_sha256"]

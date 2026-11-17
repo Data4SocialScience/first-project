@@ -374,3 +374,83 @@ def test_cross_attempt_backend_rejected_before_bridge(
     assert result["status"] == "FAILURE"
     assert result["error"]["failure_type"] == "INTEGRITY_FAILED"
     assert not Path(spec["lipsync"]["bridge_record"]).exists()
+
+
+def test_missing_presenter_review_blocks_before_consuming_paid_approval(
+    scene_spec, tmp_path, monkeypatch
+):
+    from unittest.mock import Mock
+
+    import vp.adapters.lipsync_avatar as module
+
+    path, spec = scene_spec
+    backend = Path(spec["lipsync"]["backend_config"])
+    backend.write_text(json.dumps({"kind": "hf-jobs"}))
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setattr(
+        module,
+        "run_approval",
+        lambda *a, **kw: {
+            "provider": "huggingface_jobs",
+            "currency": "USD",
+            "max_budget_minor": 180,
+            "package_identity": spec["lipsync"]["identity"],
+            "maximum_paid_jobs": 1,
+        },
+    )
+    consumed = Mock(side_effect=AssertionError("Approval must remain unconsumed"))
+    monkeypatch.setattr(module, "consume_run_approval", consumed)
+    result = run_scene(path, tmp_path / "pipeline")
+    assert result["status"] == "FAILURE"
+    assert result["error"]["failure_type"] == "POLICY_BLOCKED"
+    consumed.assert_not_called()
+    assert not Path(spec["lipsync"]["bridge_record"]).exists()
+
+
+def test_scoped_avatar_approval_does_not_consume_production_approval(
+    scene_spec, tmp_path, monkeypatch
+):
+    from unittest.mock import Mock
+    import vp.adapters.lipsync_avatar as module
+
+    path, spec = scene_spec
+    spec["lipsync"]["approval_id"] = "offline_lipsync__avatar__scoped"
+    path.write_text(json.dumps(spec))
+    Path(spec["lipsync"]["backend_config"]).write_text(json.dumps({"kind": "hf-jobs"}))
+    approvals = tmp_path / "approvals"
+    approvals.mkdir()
+    general = approvals / (spec["job_id"] + ".json")
+    general.write_text(
+        json.dumps(
+            {
+                "provider": "production_profile",
+                "max_budget_minor": 500,
+                "currency": "USD",
+                "purpose": "fixture only",
+                "approved_by": "test reviewer",
+            }
+        )
+    )
+    before = general.read_bytes()
+    monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals))
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    lookup = Mock(wraps=module.run_approval)
+    monkeypatch.setattr(module, "run_approval", lookup)
+    outcome = run_scene(path, tmp_path / "pipeline")
+    assert outcome["status"] == "FAILURE"
+    lookup.assert_called_once_with(spec["lipsync"]["approval_id"], for_run=spec["job_id"])
+    assert general.read_bytes() == before
+    assert not Path(spec["lipsync"]["bridge_record"]).exists()
+
+
+def test_backend_change_cannot_reuse_simulated_cache(scene_spec, tmp_path):
+    path, spec = scene_spec
+    first = run_scene(path, tmp_path / "pipeline")
+    assert first["status"] == "SUCCESS"
+    record = Path(spec["lipsync"]["bridge_record"])
+    before = record.read_bytes()
+    Path(spec["lipsync"]["backend_config"]).write_text(json.dumps({"kind": "hf-jobs"}))
+    changed = run_scene(path, tmp_path / "pipeline")
+    assert changed["status"] == "FAILURE"
+    assert changed["error"]["failure_type"] == "POLICY_BLOCKED"
+    assert record.read_bytes() == before

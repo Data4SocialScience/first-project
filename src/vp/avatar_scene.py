@@ -140,6 +140,9 @@ def run_scene(spec_path: Path, workdir: Path, action: str = "render") -> dict[st
                 job_overrides={"cost_cap_long_minor": 180, "daily_spend_cap_minor": 180},
             )
             LedgerService(session, targets, job.id)
+            from vp.adapters.lipsync_inputs import bind_backend_config
+            req = req.model_copy(update={"params": {**req.params,
+                "lipsync": bind_backend_config(req.params["lipsync"])}})
             context = StageContext(job.tenant_id, job.id, "avatar", store, {}, run_id=job.id)
             try:
                 run, result = StageRunner(registry, store).execute(

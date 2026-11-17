@@ -2440,6 +2440,8 @@ class OfflinePipeline:
                 return result
             except Exception as exc:
                 last_error = exc
+                if isinstance(exc, PipelineFailure) and exc.failure_type == FailureType.UNKNOWN_OUTCOME:
+                    raise  # recover the same paid attempt; a fallback may duplicate spend
                 if attempt_idx < len(candidates) - 1 and attempt_idx < max_repairs:
                     continue
                 raise

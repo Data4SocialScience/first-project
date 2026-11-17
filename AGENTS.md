@@ -88,3 +88,14 @@ uses explicit source/hash, work directory, package paths and limits. It snapshot
 canonical WAV bytes and invokes only local `create-request`; no remote authority
 is generated. The selected package interpreter must contain the matching CLI.
 Cross-repo tests exercise both explicit and automatic modes with fake backends.
+
+Paid `lipsync_avatar` dispatch requires a hash-bound accepted `presenter_review`
+covering the effective source interval before approval consumption or bridge
+execution. Never generate an owner acceptance. Explicit fake runs stay local and
+exempt. Adapter v1.2.0 prevents reuse of pre-gate cache entries. Regression proof:
+`tests/test_presenter_review_gate.py` and `tests/test_lipsync_avatar.py`.
+Automatic avatar approvals use a separate job/attempt-scoped identifier, never
+silently consume the research/TTS approval, and retain existing budget controls.
+Mutable backend bytes participate in stage cache identity; changing fake/real
+configuration invalidates that cache. UNKNOWN_OUTCOME must not select a fallback
+or replacement provider. Resume the recorded identity and attempt instead.

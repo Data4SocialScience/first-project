@@ -114,4 +114,10 @@ def prepare_lipsync_options(request: AvatarRequest, options: dict[str, Any], sto
         "identity": result["identity"],
         "bridge_record": str(work / "bridge.json"),
         "intake_record": str(intake_path),
+        "approval_id": options.get("approval_id")
+        or (
+            request.job_id
+            + "__avatar__"
+            + str(backend.get("execution_attempt_id") or result["identity"])
+        ),
     }

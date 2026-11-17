@@ -10,6 +10,20 @@ from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
 
 
+def bind_backend_config(options: dict[str, Any]) -> dict[str, Any]:
+    """Make mutable backend configuration part of the stage cache identity."""
+    try:
+        raw = Path(options["backend_config"]).read_bytes()
+        config = json.loads(raw)
+        if not isinstance(config, dict) or config.get("kind") not in ("fake", "hf-jobs"):
+            raise ValueError("Unsupported backend")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise PipelineFailure(
+            FailureType.USER_INPUT, "Invalid lip-sync backend configuration"
+        ) from exc
+    return {**options, "backend_sha256": sha256_hex(raw)}
+
+
 def bind_lipsync_inputs(request: AvatarRequest, options: Any, store: Any) -> AvatarRequest:
     """Import the presenter only after checking the canonical narration binding.
 
@@ -63,6 +77,7 @@ def bind_lipsync_inputs(request: AvatarRequest, options: Any, store: Any) -> Ava
         raise PipelineFailure(
             FailureType.USER_INPUT, "Invalid or unreadable lip-sync scene inputs"
         ) from exc
+    options = bind_backend_config(options)
     row = store.put(
         tenant_id=request.tenant_id,
         job_id=request.job_id,
