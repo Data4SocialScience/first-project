@@ -96,7 +96,8 @@ def verify_post_run_evidence(data: dict[str, Any], identity: str, attempt: str) 
 
 class LipsyncAvatarAdapter:
     adapter_id = "lipsync_avatar"
-    version = "1.0.0"
+    # Provenance metadata participates in rights QC; do not reuse older cache entries.
+    version = "1.1.0"
 
     def __init__(self, ctx: AdapterRunContext | None = None) -> None:
         self.ctx = ctx
