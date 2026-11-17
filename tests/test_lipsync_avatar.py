@@ -411,6 +411,7 @@ def test_scoped_avatar_approval_does_not_consume_production_approval(
     scene_spec, tmp_path, monkeypatch
 ):
     from unittest.mock import Mock
+
     import vp.adapters.lipsync_avatar as module
 
     path, spec = scene_spec
