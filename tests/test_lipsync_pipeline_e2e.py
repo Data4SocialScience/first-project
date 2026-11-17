@@ -25,7 +25,7 @@ from vp.storage import ArtifactStore, FilesystemObjectStore
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize("request_mode", ["explicit", "automatic"])
+@pytest.mark.parametrize("request_mode", ["explicit", "automatic", "automatic_lost_ack"])
 def test_real_local_bridge_through_both_pipeline_approvals(
     session, tmp_path, monkeypatch, request_mode
 ):
@@ -44,7 +44,7 @@ def test_real_local_bridge_through_both_pipeline_approvals(
             "-f",
             "lavfi",
             "-i",
-            "testsrc2=size=1920x1080:rate=25:duration=6",
+            "testsrc2=size=1920x1080:rate=25:duration=10",
             "-an",
             "-c:v",
             "libx264",
@@ -58,7 +58,8 @@ def test_real_local_bridge_through_both_pipeline_approvals(
         w.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
         w.writeframes(
             array(
-                "h", (int(5000 * math.sin(2 * math.pi * 196 * i / 48000)) for i in range(6 * 48000))
+                "h",
+                (int(5000 * math.sin(2 * math.pi * 196 * i / 48000)) for i in range(10 * 48000)),
             ).tobytes()
         )
     text = "پہلے پوری بات سنیں، پھر فیصلہ کریں۔ یہی انصاف کی طرف پہلا قدم ہے۔"  # noqa: RUF001 — Urdu punctuation
@@ -93,7 +94,7 @@ def test_real_local_bridge_through_both_pipeline_approvals(
                 "source": str(source),
                 "source_sha256": digest(source),
                 "source_start_seconds": "0",
-                "source_end_seconds": "6",
+                "source_end_seconds": "10",
                 "delivery_audio": str(audio),
                 "audio_sha256": digest(audio),
             }
@@ -134,7 +135,7 @@ def test_real_local_bridge_through_both_pipeline_approvals(
         "bridge_record": str(tmp_path / "bridge.json"),
         "identity": identity,
     }
-    if request_mode == "automatic":
+    if request_mode.startswith("automatic"):
         request_path.unlink()  # the application must create its own request
         opts = {
             "package_root": package_root,
@@ -153,6 +154,22 @@ def test_real_local_bridge_through_both_pipeline_approvals(
                 "cancel_reserve_seconds": 90,
             },
         }
+    lost_ack = {"raised": False}
+    if request_mode == "automatic_lost_ack":
+        original_run = subprocess.run
+
+        def drop_completed_bridge_reply(command, *args, **kwargs):
+            completed = original_run(command, *args, **kwargs)
+            if (
+                "lipsync.pipeline_bridge" in command
+                and completed.returncode == 0
+                and not lost_ack["raised"]
+            ):
+                lost_ack["raised"] = True
+                raise subprocess.TimeoutExpired(command, timeout=5400)
+            return completed
+
+        monkeypatch.setattr(subprocess, "run", drop_completed_bridge_reply)
     registry = AdapterRegistry()
     for cls in BUILTIN_ADAPTERS.values():
         registry.register(cls.manifest(), cls)
@@ -175,7 +192,7 @@ def test_real_local_bridge_through_both_pipeline_approvals(
             "topic": "justice",
             "language": "ur",
             "format": "long_form",
-            "target_duration_s": 6,
+            "target_duration_s": 10,
             "supplied_narration": supplied,
             "lipsync": opts,
             "synthetic_disclosure": True,
@@ -197,9 +214,16 @@ def test_real_local_bridge_through_both_pipeline_approvals(
             notes="Synthetic fixture only",
             bundle_hash=approval.required_config_hash,
         )
+        if kind == "approval1" and request_mode == "automatic_lost_ack":
+            from vp.failures import FailureType, PipelineFailure
+
+            with pytest.raises(PipelineFailure) as failure:
+                pipe.resume(report.job_id, auto_approve=False)
+            assert failure.value.failure_type == FailureType.UNKNOWN_OUTCOME
+            assert lost_ack["raised"]
         report = pipe.resume(report.job_id, auto_approve=False)
     assert report.status == "completed", report.to_json()
-    if request_mode == "automatic":
+    if request_mode.startswith("automatic"):
         work = tmp_path / "scene-work" / report.job_id
         assert (work / "request.json").is_file()
         assert not request_path.exists()
@@ -214,10 +238,13 @@ def test_real_local_bridge_through_both_pipeline_approvals(
         (tmp_path / "fake-provider" / ("fake-" + identity) / "job.json").read_text()
     )
     assert fake_job["submit_count"] == 1
-    assert (
-        session.query(StageRun).filter_by(job_id=report.job_id, adapter_id="lipsync_avatar").count()
-        == 1
+    avatar_runs = (
+        session.query(StageRun).filter_by(job_id=report.job_id, adapter_id="lipsync_avatar").all()
     )
+    if request_mode == "automatic_lost_ack":
+        assert sorted(run.status for run in avatar_runs) == ["failed", "succeeded"]
+    else:
+        assert len(avatar_runs) == 1
     for key, dimensions in (("master", (1920, 1080)), ("vertical", (1080, 1920))):
         probe = ffprobe(report.outputs[key])
         assert (probe.width, probe.height) == dimensions
@@ -230,6 +257,26 @@ def test_real_local_bridge_through_both_pipeline_approvals(
     )
     assert any(
         clip["artifact"]["sha256"] == bridge["output_sha256"] for clip in timeline["video_clips"]
+    )
+    appearances = [
+        clip
+        for clip in timeline["video_clips"]
+        if clip["artifact"]["sha256"] == bridge["output_sha256"]
+    ]
+    assert len(appearances) >= 2
+    assert all(abs(clip["source_in_s"] - clip["timeline_start_s"]) < 1e-6 for clip in appearances)
+    from vp.db.models import ArtifactRow
+
+    reframed = (
+        session.query(ArtifactRow)
+        .filter_by(job_id=report.job_id, adapter_id="fake_reframing")
+        .one()
+    )
+    portrait_timeline = json.loads(store.get_bytes(reframed.artifact_id))
+    assert all(
+        c["crop_fit"]["mode"] == "blur_fill"
+        for c in portrait_timeline["video_clips"]
+        if c["visual_intent"].get("narration_aligned")
     )
     assert timeline["caption_clips"]
     assert any("پہلے" in str(clip) for clip in timeline["caption_clips"])

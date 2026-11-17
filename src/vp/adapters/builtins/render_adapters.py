@@ -437,6 +437,18 @@ class EditQCChecker:
             key=lambda c: c.timeline_start_s,
         )
 
+        for clip in timeline.video_clips:
+            if clip.visual_intent.get("narration_aligned") is True:
+                master_duration = clip.visual_intent.get("narration_master_duration_s")
+                valid_master = type(master_duration) in (int, float) and 0 < master_duration < float("inf")
+                check(
+                    f"presenter_clock:{clip.clip_id}",
+                    abs(clip.source_in_s - clip.timeline_start_s) <= 1e-6
+                    and clip.speed == 1.0 and getattr(clip, "freeze", None) is None
+                    and valid_master and clip.source_out_s <= master_duration + 1e-6,
+                    "Presenter must retain canonical narration timing without speed/freeze edits",
+                )
+
         # Every pinned insert present exactly once, at its anchor span, with declared treatment (§5.8, §5.12).
         from vp.visual_story import visual_story_rows
         rows, unique = visual_story_rows(timeline.model_dump(mode="json"))
@@ -572,6 +584,8 @@ class EditQCChecker:
         min_distance = float(params.get("min_reuse_distance_s", 45.0))
         uses: dict[str, list[float]] = {}
         for c in timeline.video_clips:
+            if c.visual_intent.get("narration_aligned") is True:
+                continue  # distinct intervals of one canonical speaking master
             uses.setdefault(c.artifact.artifact_id, []).append(c.timeline_start_s)
         reuse = [
             (aid, starts)

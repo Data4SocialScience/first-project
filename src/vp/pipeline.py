@@ -1237,6 +1237,11 @@ class OfflinePipeline:
                 "duration_s": narration_duration,
                 "kind": "video",
             }
+            if binding is not None and binding.adapter == "lipsync_avatar":
+                media_meta[avatar_ref.artifact_id]["narration_aligned"] = True
+                media_meta[avatar_ref.artifact_id]["duration_s"] = max(
+                    narration_duration, math.ceil(narration_duration * 25 - 1e-9) / 25,
+                )
             synthetic_components.append(getattr(avatar_res, "adapter_id", "avatar"))
 
         if not is_not_used("video_generation"):

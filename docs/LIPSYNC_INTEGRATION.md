@@ -269,3 +269,13 @@ identity and attempt and resume that work. The offline cross-repo recovery case
 simulates losing a completed bridge reply, resumes the pipeline, verifies one
 simulator submission, and completes both final outputs. This proves control flow,
 not provider billing or a fresh real GPU execution.
+
+## Repeated presenter appearances
+
+For the current automatic path, one canonical narration master (at most 45 seconds)
+is lip-synced once. Every planned presenter appearance reads its corresponding
+narration-clock interval from that master, including after edit transitions.
+The compiler rejects intervals outside the master; edit QC checks source clock,
+speed and bounds. Portrait reframing uses blur fill for these presenter clips
+to preserve the full foreground frame. Longer automatic narration needs a
+separate multi-request orchestration extension.
