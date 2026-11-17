@@ -103,3 +103,34 @@ the adapter's technical checks establish file integrity and format, not
 perceptual lip-sync quality. A human visual review is still required.
 Record the run using [the private A100 test record template](LIPSYNC_TEST_RECORD_TEMPLATE.md);
 keep the completed record and linked evidence in the access-controlled run area.
+
+## Normal pipeline: explicit whole-narration scene
+
+The normal pipeline can now bind a supplied presenter to `lipsync_avatar` when
+that adapter is selected by the stack profile. Pass the existing scene spec's
+`lipsync` object as `brief["lipsync"]` to `OfflinePipeline.run`, alongside
+`brief["supplied_narration"]`. The object requires `package_root`,
+`package_python`, `request_path`, `backend_config`, `store_root`, `bridge_record`
+and `identity`; optional bridge operations retain their existing meaning.
+
+The package request must contain exactly one presenter scene whose delivery WAV
+has the same SHA256 as the pipeline's canonical narration. Local intake checks
+the source and audio file hashes, imports the presenter into the artifact store,
+and supplies its identity reference and bridge parameters to the normal avatar
+stage. Missing configuration, changed media or mismatched narration fails before
+presenter import. Existing adapter checks still enforce canvas, private provider
+approval, budget, package identity and output evidence. This does not authorize
+remote execution or change the adapter's current fixed $1.80 paid approval policy.
+
+This first path uses an explicitly prepared whole-narration scene of at most
+45 seconds. It does not automatically select footage, slice narration into
+multiple speaking scenes, or enforce presenter visual-review records. Keep
+private source/request/backend files unchanged until execution; intake and the
+adapter recheck hashes. Configuration survives the normal approval-1 checkpoint
+and resume. Default non-lip-sync avatar bindings retain their existing behavior.
+
+Offline proof exercises the normal pipeline through supplied narration and
+presenter binding, including approval/resume, then deliberately stops at avatar
+dispatch before any bridge/provider call. Separate adapter tests exercise the
+fake bridge and output checks. A complete final render through this newly wired
+path remains to be demonstrated under the normal approval gates.

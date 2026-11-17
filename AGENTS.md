@@ -62,3 +62,12 @@ Postgres `127.0.0.1:5432`, SeaweedFS S3 `127.0.0.1:9000`, Temporal
 `127.0.0.1:7233` (UI `:8233`), FFmpeg `…\content-engine-stack\ffmpeg\bin`.
 Always `127.0.0.1`, never `localhost`. Credentials come from the stack's own
 init; reference them via env/secret refs, never hardcode.
+
+## Explicit lip-sync pipeline inputs
+
+When the stack binds `avatar` to `lipsync_avatar`, the normal pipeline requires
+`brief.lipsync` with the existing explicit scene bridge configuration. Local
+intake binds the presenter to the canonical narration SHA256 before dispatch.
+This is a single whole-narration scene (<=45 seconds), not automatic multi-scene
+planning. Preserve the adapter's independent approval/budget/output checks.
+Focused proof: `uv run pytest -q tests/test_lipsync_inputs.py tests/test_supplied_narration.py tests/test_lipsync_avatar.py`.

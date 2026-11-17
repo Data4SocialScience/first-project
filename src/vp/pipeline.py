@@ -1211,18 +1211,24 @@ class OfflinePipeline:
         synthetic_components: list[str] = []
 
         if "avatar" in scene_sources.values():
+            avatar_request = AvatarRequest(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                narration_ref=narration_ref,
+                timing_map_ref=timings_ref,
+                language=Lang(language),
+                duration_s=narration_duration,
+                aspect_ratio="16:9" if fmt == "long_form" else "9:16",
+                continuity_group="cg_main",
+            )
+            binding = self.current_stack_profile.bindings.get("avatar")
+            if binding is not None and binding.adapter == "lipsync_avatar":
+                from vp.adapters.lipsync_inputs import bind_lipsync_inputs
+
+                avatar_request = bind_lipsync_inputs(avatar_request, brief.get("lipsync"), self.store)
             avatar_res = self._run(
                 C("avatar"),
-                request=AvatarRequest(
-                    tenant_id=tenant_id,
-                    job_id=job.id,
-                    narration_ref=narration_ref,
-                    timing_map_ref=timings_ref,
-                    language=Lang(language),
-                    duration_s=narration_duration,
-                    aspect_ratio="16:9" if fmt == "long_form" else "9:16",
-                    continuity_group="cg_main",
-                ),
+                request=avatar_request,
                 result_type=AvatarResult,
             )
             avatar_ref = _as_ref(self.store.ref_dict(avatar_res.artifacts[0].artifact_id))

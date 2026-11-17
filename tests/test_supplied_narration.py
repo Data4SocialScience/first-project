@@ -228,3 +228,113 @@ def test_empty_supplied_input_fails_before_research(session, tmp_path, monkeypat
             owner_inserts=[],
             style=load_style_profile(ROOT / "config/style_profiles/fast_explainer.yaml"),
         )
+
+
+@pytest.mark.parametrize("resume_after_approval", [False, True])
+def test_main_pipeline_binds_presenter_to_canonical_supplied_audio(
+    session, tmp_path, monkeypatch, resume_after_approval
+):
+    from vp.adapters.lipsync_avatar import LipsyncAvatarAdapter
+    from vp.media.ffmpeg import run_ffmpeg
+    from vp.profiles.stack_profile import CapabilityBinding, load_stack_profile
+
+    spec = inputs(tmp_path)
+    source = tmp_path / "presenter.mp4"
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=blue:s=1920x1080:r=25:d=20",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            str(source),
+        ]
+    )
+    local = {
+        "scenes": [
+            {
+                "source": str(source),
+                "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+                "delivery_audio": spec["audio_path"],
+                "audio_sha256": spec["audio_sha256"],
+            }
+        ]
+    }
+    request_path = tmp_path / "scene.json"
+    request_path.write_text(json.dumps(local))
+    opts = {
+        key: str(tmp_path / key)
+        for key in (
+            "package_root",
+            "package_python",
+            "backend_config",
+            "store_root",
+            "bridge_record",
+            "identity",
+        )
+    }
+    opts["request_path"] = str(request_path)
+    registry = AdapterRegistry()
+    for cls in BUILTIN_ADAPTERS.values():
+        registry.register(cls.manifest(), cls)
+    registry.register(LipsyncAvatarAdapter.manifest(), LipsyncAvatarAdapter)
+    profile = load_stack_profile(ROOT / "config/profiles/offline_fake.yaml")
+    profile = profile.model_copy(
+        update={
+            "bindings": {**profile.bindings, "avatar": CapabilityBinding(adapter="lipsync_avatar")}
+        }
+    )
+    pipe = OfflinePipeline(
+        session,
+        registry,
+        FilesystemObjectStore(tmp_path / "objects"),
+        PipelinePaths(work_dir=tmp_path, font_dir=ROOT / "config/fonts"),
+    )
+    captured = []
+    original = pipe._run
+
+    def intercept(ctx, *, request, **kwargs):
+        if ctx.stage == "avatar":
+            captured.append(request)
+            raise RuntimeError("Intentional test stop before any bridge or paid work")
+        return original(ctx, request=request, **kwargs)
+
+    monkeypatch.setattr(pipe, "_run", intercept)
+    with pytest.raises(RuntimeError, match="Intentional test stop"):
+        report = pipe.run(
+            brief={
+                "topic": "supplied narration",
+                "language": "en",
+                "format": "long_form",
+                "target_duration_s": 20,
+                "supplied_narration": spec,
+                "lipsync": opts,
+                "synthetic_disclosure": True,
+            },
+            owner_inserts=[],
+            style=load_style_profile(ROOT / "config/style_profiles/fast_explainer.yaml"),
+            stack_profile=profile,
+            auto_approve=not resume_after_approval,
+        )
+        if resume_after_approval:
+            from vp.approvals import decide, latest
+
+            assert report.status == "waiting_approval"
+            approval = latest(session, job_id=report.job_id, kind="approval1")
+            decide(
+                session,
+                approval_id=approval.id,
+                decision="approved",
+                decided_by="test",
+                notes="Offline test",
+                bundle_hash=approval.required_config_hash,
+            )
+            pipe.resume(report.job_id, auto_approve=False)
+    assert len(captured) == 1
+    assert captured[0].params["lipsync"] == opts
+    assert captured[0].identity_refs[0].sha256 == local["scenes"][0]["source_sha256"]
+    assert captured[0].narration_ref.sha256 == spec["audio_sha256"]
