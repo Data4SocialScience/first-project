@@ -1,0 +1,100 @@
+"""Production CLI retains private integration configuration without executing providers."""
+
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+from vp.cli import app
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_private_profile_and_lipsync_configuration_are_frozen_in_checkpoint(tmp_path, monkeypatch):
+    data = yaml.safe_load(
+        (ROOT / "config/profiles/ollama_cloud_elevenlabs_pixabay.yaml").read_text()
+    )
+    data["name"] = "private_avatar_profile"
+    data["not_used"] = [cap for cap in data.get("not_used", []) if cap != "avatar"]
+    data["bindings"]["avatar"] = {"adapter": "lipsync_avatar", "version": "*"}
+    profile = tmp_path / "private-profile.yaml"
+    profile.write_text(yaml.safe_dump(data))
+    options = {
+        "source": "private-presenter.mp4",
+        "presenter_review": {"path": "decision.json", "sha256": "a" * 64},
+    }
+    brief = tmp_path / "brief.yaml"
+    brief.write_text(
+        yaml.safe_dump({"topic": "justice", "profile": str(profile), "lipsync": options})
+    )
+    work = tmp_path / "work"
+    result = CliRunner().invoke(
+        app,
+        [
+            "run",
+            str(brief),
+            "--work-dir",
+            str(work),
+            "--db-url",
+            f"sqlite:///{tmp_path / 'test.db'}",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    checkpoint = json.loads(next((work / "objects/checkpoints").glob("*.json")).read_text())
+    assert checkpoint["brief"]["lipsync"] == options
+    assert checkpoint["stack_profile_name"] == "private_avatar_profile"
+    assert checkpoint["stack_profile_data"]["bindings"]["avatar"]["adapter"] == "lipsync_avatar"
+    assert "JOB CREATED & WAITING FOR HUMAN APPROVAL" in result.output
+    assert not (work / "outputs").exists()
+    profile.unlink()
+    from vp.adapters.registry import AdapterRegistry
+    from vp.db.session import make_engine, session_scope
+    from vp.pipeline import OfflinePipeline, PipelinePaths, PipelineReport
+    from vp.storage import FilesystemObjectStore
+
+    captured = {}
+
+    def capture(self, **kwargs):
+        captured.update(kwargs)
+        return PipelineReport(job_id=kwargs["existing_job_id"], status="waiting_approval")
+
+    monkeypatch.setattr(OfflinePipeline, "run", capture)
+    engine = make_engine(f"sqlite:///{tmp_path / 'test.db'}")
+    try:
+        with session_scope(engine) as session:
+            pipe = OfflinePipeline(
+                session,
+                AdapterRegistry(),
+                FilesystemObjectStore(work / "objects"),
+                PipelinePaths(work_dir=work),
+            )
+            job_id = next((work / "objects/checkpoints").glob("*.json")).stem
+            pipe.resume(job_id)
+    finally:
+        engine.dispose()
+    assert captured["brief"]["lipsync"] == options
+    assert captured["stack_profile"].name == "private_avatar_profile"
+    assert captured["stack_profile"].bindings["avatar"].adapter == "lipsync_avatar"
+
+
+@pytest.mark.parametrize("field", ["lipsync", "supplied_narration"])
+def test_invalid_optional_configuration_is_rejected_before_job_creation(tmp_path, field):
+    brief = tmp_path / "brief.yaml"
+    brief.write_text(yaml.safe_dump({"topic": "justice", field: []}))
+    work = tmp_path / "work"
+    result = CliRunner().invoke(
+        app,
+        [
+            "run",
+            str(brief),
+            "--work-dir",
+            str(work),
+            "--db-url",
+            f"sqlite:///{tmp_path / 'test.db'}",
+        ],
+    )
+    assert result.exit_code != 0
+    assert f"{field} must be a mapping" in result.output
+    assert not work.exists()

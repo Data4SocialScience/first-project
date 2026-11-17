@@ -1105,6 +1105,10 @@ def run_job(
         typer.echo("Error: 'target_overrides' must be a YAML mapping", err=True)
         raise typer.Exit(1)
 
+    for field in ("supplied_narration", "lipsync"):
+        if field in data and not isinstance(data[field], dict):
+            raise typer.BadParameter(f"{field} must be a mapping")
+
     topic_category = data.get("topic_category")
     representation_rules = data.get("representation_rules")
     synthetic_disclosure = data.get("synthetic_disclosure")
@@ -1131,12 +1135,17 @@ def run_job(
             "allow_reuse": stock_curation.get("allow_reuse", False),
         }
 
-    profile_path = ROOT / "config" / "profiles" / f"{profile_name}.yaml"
+    candidate_profile = Path(profile_name).expanduser()
+    if candidate_profile.is_absolute() or candidate_profile.suffix.lower() in (".yaml", ".yml"):
+        profile_path = candidate_profile
+    else:
+        profile_path = ROOT / "config" / "profiles" / f"{profile_name}.yaml"
     if not profile_path.exists():
         typer.echo(f"Error: profile {profile_name!r} not found at {profile_path}", err=True)
         raise typer.Exit(1)
 
     profile_doc = load_stack_profile(profile_path)
+    profile_name = profile_doc.name
     if not bool(getattr(profile_doc, "production", False)):
         typer.echo(
             f"Error: profile {profile_name!r} is not marked 'production: true'. "
@@ -1231,10 +1240,9 @@ def run_job(
                 "time_sensitive": time_sensitive,
                 "strict_checks": strict_checks,
             }
-            if "supplied_narration" in data:
-                if not isinstance(data["supplied_narration"], dict):
-                    raise typer.BadParameter("supplied_narration must be a mapping")
-                brief_payload["supplied_narration"] = data["supplied_narration"]
+            for field in ("supplied_narration", "lipsync"):
+                if field in data:
+                    brief_payload[field] = data[field]
             if audience_region:
                 brief_payload["audience_region"] = audience_region
             if target_overrides:
@@ -1254,6 +1262,7 @@ def run_job(
                 "target_duration_s": duration,
                 "style_name": style_name,
                 "stack_profile_name": profile_name,
+                "stack_profile_data": stack_profile.model_dump(mode="json"),
                 "render_shorts": render_short,
                 "time_sensitive": time_sensitive,
                 "topic_category": topic_category,

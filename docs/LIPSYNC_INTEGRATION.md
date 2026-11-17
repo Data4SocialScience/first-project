@@ -279,3 +279,14 @@ The compiler rejects intervals outside the master; edit QC checks source clock,
 speed and bounds. Portrait reframing uses blur fill for these presenter clips
 to preserve the full foreground frame. Longer automatic narration needs a
 separate multi-request orchestration extension.
+
+## Production CLI configuration
+
+`vp run` accepts a private YAML stack-profile path as well as a built-in profile
+name. The profile must retain `production: true`; explicitly bind its avatar
+capability to `lipsync_avatar` and remove avatar from `not_used`. Supply
+`supplied_narration` and `lipsync` mappings in the brief. The CLI validates these
+mapping types before creating work, forwards both mappings, and freezes the
+profile content in the checkpoint. Resume uses that frozen profile even if
+the original private YAML is unavailable. Credentials and owner approval files
+remain external; selecting a profile grants no spending or publishing authority.
