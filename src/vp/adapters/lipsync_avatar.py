@@ -311,6 +311,10 @@ class LipsyncAvatarAdapter:
             raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Package output hash mismatch")
         params = {
             "package_identity": data["identity"],
+            "simulated_backend": (
+                config["kind"] == "fake" and data["status"].get("simulated_backend") is True
+            ),
+            "source_sha256": scene["source_sha256"],
             "execution_attempt_id": attempt,
             "local_delivery": str(output),
             "image_digest": "UNKNOWN",

@@ -77,3 +77,8 @@ subprocess and its local simulator. Supply `VP_TEST_AVATAR_ROOT` and
 `VP_TEST_AVATAR_PYTHON` to exercise it; absent settings cause an explicit skip.
 It renders synthetic fixtures only, uses both approval checkpoints, and proves
 single submission and no duplicate narration. It grants no remote authority.
+
+Real lip-sync artifacts must not use generic fixture face rights. Policy QC
+requires evidence-backed, non-fixture presenter-hash and model rights records;
+missing simulator provenance is treated as real. Only the explicit local fake
+backend can record simulator provenance. Tests: `tests/test_lipsync_rights.py`.

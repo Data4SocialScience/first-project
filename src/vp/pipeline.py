@@ -2534,16 +2534,29 @@ class OfflinePipeline:
 
         # 5. Avatar
         if "avatar" in assets:
-            rr = rights_by_kind_subj.get("face:avatar") or rights_by_kind_subj.get("face:avatar_identity")
-            cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else False
-            lic = (rr.meta_json.get("licence_type") if (rr and rr.meta_json) else ("commercial" if cleared else "fixture (unlicensed)"))
-            components.append({
-                "kind": "face",
-                "subject": "avatar_identity",
-                "licence_type": lic,
-                "commercial_use_cleared": cleared,
-                "consent": rr.consent if rr else ("granted" if cleared else "pending"),
-            })
+            from vp.db.models import ArtifactRow
+            from vp.domain.lipsync_rights import real_lipsync_components
+
+            avatar_row = self.session.get(ArtifactRow, assets["avatar"]["artifact_id"])
+            if avatar_row and avatar_row.adapter_id == "lipsync_avatar" and (
+                avatar_row.params_json.get("simulated_backend") is not True
+            ):
+                components.extend(
+                    real_lipsync_components(
+                        tenant_id, avatar_row.params_json.get("source_sha256", ""), rows,
+                    )
+                )
+            else:
+                rr = rights_by_kind_subj.get("face:avatar") or rights_by_kind_subj.get("face:avatar_identity")
+                cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else False
+                lic = (rr.meta_json.get("licence_type") if (rr and rr.meta_json) else ("commercial" if cleared else "fixture (unlicensed)"))
+                components.append({
+                    "kind": "face",
+                    "subject": "avatar_identity",
+                    "licence_type": lic,
+                    "commercial_use_cleared": cleared,
+                    "consent": rr.consent if rr else ("granted" if cleared else "pending"),
+                })
 
         # 6. Owner inserts
         for ins in owner_inserts:

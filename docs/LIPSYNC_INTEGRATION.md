@@ -160,3 +160,21 @@ On Windows set the same environment variables to the checkout and its
 This test intentionally uses fixture rights under `offline_fake`; review and
 separate fixture/default rights from real media clearance before a real
 production workflow is declared complete.
+
+## Real-media policy clearance
+
+Real `lipsync_avatar` output artifacts now carry their source SHA256 and an
+explicit simulator flag. Missing simulator evidence is treated as real. At
+policy QC, real outputs cannot inherit default placeholder/fixture rights.
+They require two non-fixture rights records in the same tenant:
+
+- `kind=face`, `subject=presenter:<source SHA256>`, consent `granted`.
+- `kind=ai_output`, `subject=ByteDance/LatentSync-1.6`, consent `granted` or
+  `not_applicable`.
+
+Both require explicit commercial clearance and an evidence reference. Expired,
+ambiguous or missing records fail closed. These are recorded clearance decisions,
+not automatic legal determinations. No real clearances are created by tests or
+by input preparation. Explicit local simulator outputs retain the offline
+fixture policy path. This policy gate does not replace processing/spending
+approval or presenter visual review.
