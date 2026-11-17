@@ -71,3 +71,9 @@ intake binds the presenter to the canonical narration SHA256 before dispatch.
 This is a single whole-narration scene (<=45 seconds), not automatic multi-scene
 planning. Preserve the adapter's independent approval/budget/output checks.
 Focused proof: `uv run pytest -q tests/test_lipsync_inputs.py tests/test_supplied_narration.py tests/test_lipsync_avatar.py`.
+
+The optional `tests/test_lipsync_pipeline_e2e.py` uses a real external package
+subprocess and its local simulator. Supply `VP_TEST_AVATAR_ROOT` and
+`VP_TEST_AVATAR_PYTHON` to exercise it; absent settings cause an explicit skip.
+It renders synthetic fixtures only, uses both approval checkpoints, and proves
+single submission and no duplicate narration. It grants no remote authority.

@@ -134,3 +134,29 @@ presenter binding, including approval/resume, then deliberately stops at avatar
 dispatch before any bridge/provider call. Separate adapter tests exercise the
 fake bridge and output checks. A complete final render through this newly wired
 path remains to be demonstrated under the normal approval gates.
+
+## Cross-repository offline end-to-end proof
+
+An optional test runs the real avatar bridge subprocess with its explicit local
+`fake` backend, then completes the normal pipeline through both approval gates,
+proxy/master/portrait rendering and QC. It does not mock the bridge or contact
+Hugging Face. Its synthetic test card and tone do not assess facial quality or
+speech pronunciation. It also verifies one simulator submission, presenter use
+in the timeline and a single canonical narration track, without replaying the
+avatar's returned audio.
+
+Set the external checkout and interpreter explicitly; no package installation or
+GPU access is performed by this test. For example, on Linux:
+
+```sh
+VP_TEST_AVATAR_ROOT=/absolute/path/to/talking-avatar-engine \
+VP_TEST_AVATAR_PYTHON=/absolute/path/to/talking-avatar-engine/.venv/bin/python \
+uv run pytest -q tests/test_lipsync_pipeline_e2e.py
+```
+
+Without those two settings the test reports a skip, not a cross-repo success.
+On Windows set the same environment variables to the checkout and its
+`Scripts/python.exe` interpreter before running the pytest command.
+This test intentionally uses fixture rights under `offline_fake`; review and
+separate fixture/default rights from real media clearance before a real
+production workflow is declared complete.
