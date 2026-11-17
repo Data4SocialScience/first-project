@@ -25,7 +25,10 @@ from vp.storage import ArtifactStore, FilesystemObjectStore
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_real_local_bridge_through_both_pipeline_approvals(session, tmp_path, monkeypatch):
+@pytest.mark.parametrize("request_mode", ["explicit", "automatic"])
+def test_real_local_bridge_through_both_pipeline_approvals(
+    session, tmp_path, monkeypatch, request_mode
+):
     package_root = os.environ.get("VP_TEST_AVATAR_ROOT")
     package_python = os.environ.get("VP_TEST_AVATAR_PYTHON")
     if not package_root or not package_python:
@@ -131,6 +134,25 @@ def test_real_local_bridge_through_both_pipeline_approvals(session, tmp_path, mo
         "bridge_record": str(tmp_path / "bridge.json"),
         "identity": identity,
     }
+    if request_mode == "automatic":
+        request_path.unlink()  # the application must create its own request
+        opts = {
+            "package_root": package_root,
+            "package_python": package_python,
+            "backend_config": str(backend),
+            "store_root": str(tmp_path / "avatar-store"),
+            "work_dir": str(tmp_path / "scene-work"),
+            "source": str(source),
+            "source_sha256": digest(source),
+            "limits": {
+                "hourly_usd": 2.5,
+                "allowance_usd": 1.8,
+                "provider_minutes": 35,
+                "whole_seconds": 2280,
+                "queue_seconds": 600,
+                "cancel_reserve_seconds": 90,
+            },
+        }
     registry = AdapterRegistry()
     for cls in BUILTIN_ADAPTERS.values():
         registry.register(cls.manifest(), cls)
@@ -177,7 +199,15 @@ def test_real_local_bridge_through_both_pipeline_approvals(session, tmp_path, mo
         )
         report = pipe.resume(report.job_id, auto_approve=False)
     assert report.status == "completed", report.to_json()
-    bridge = json.loads((tmp_path / "bridge.json").read_text())
+    if request_mode == "automatic":
+        work = tmp_path / "scene-work" / report.job_id
+        assert (work / "request.json").is_file()
+        assert not request_path.exists()
+        assert digest(work / "narration.wav") == digest(audio)
+        bridge_path = work / "bridge.json"
+    else:
+        bridge_path = tmp_path / "bridge.json"
+    bridge = json.loads(bridge_path.read_text())
     assert bridge["status"]["simulated_backend"] is True
     assert bridge["status"]["state"] == "SUCCESS"
     fake_job = json.loads(

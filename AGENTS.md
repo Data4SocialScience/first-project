@@ -82,3 +82,9 @@ Real lip-sync artifacts must not use generic fixture face rights. Policy QC
 requires evidence-backed, non-fixture presenter-hash and model rights records;
 missing simulator provenance is treated as real. Only the explicit local fake
 backend can record simulator provenance. Tests: `tests/test_lipsync_rights.py`.
+
+Automatic lip-sync input preparation omits manual request/identity fields and
+uses explicit source/hash, work directory, package paths and limits. It snapshots
+canonical WAV bytes and invokes only local `create-request`; no remote authority
+is generated. The selected package interpreter must contain the matching CLI.
+Cross-repo tests exercise both explicit and automatic modes with fake backends.

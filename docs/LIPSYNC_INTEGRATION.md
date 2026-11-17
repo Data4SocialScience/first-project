@@ -178,3 +178,51 @@ not automatic legal determinations. No real clearances are created by tests or
 by input preparation. Explicit local simulator outputs retain the offline
 fixture policy path. This policy gate does not replace processing/spending
 approval or presenter visual review.
+
+## Automatic local preparation
+
+With the avatar package revision providing `create-request`, `brief.lipsync`
+can omit `request_path`, `identity` and `bridge_record`. Instead supply:
+
+```json
+{
+  "package_root": "/private/talking-avatar-engine",
+  "package_python": "/private/talking-avatar-engine/.venv/bin/python",
+  "backend_config": "/private/backend.json",
+  "store_root": "/private/shared-engine-records",
+  "work_dir": "/private/pipeline-scenes",
+  "source": "/private/approved-presenter.mp4",
+  "source_sha256": "REPLACE_WITH_SOURCE_SHA256",
+  "source_start_s": "0",
+  "limits": {
+    "hourly_usd": 2.5,
+    "allowance_usd": 1.8,
+    "provider_minutes": 35,
+    "whole_seconds": 2280,
+    "queue_seconds": 600,
+    "cancel_reserve_seconds": 90
+  }
+}
+```
+
+Paths are examples, not defaults. Limits do not authorize spending; the current
+paid adapter still requires its separate exact $1.80 approval and private
+engine authority. Use the explicit `fake` backend for offline proof. Use a
+consistent shared store to preserve same-job recovery.
+
+The pipeline snapshots its canonical narration bytes under `work_dir/<job_id>`,
+invokes the package's local request builder, and verifies its returned request
+hash and identity. Presenter/audio matching then uses the existing adapter
+intake and verified bridge path. `.intake.json` retains preparation evidence.
+Existing files are reused only when unchanged. Install/use the matching updated
+avatar package in the selected interpreter; `package_root` alone does not
+upgrade an installed wheel. Source-checkout tests explicitly supply the package
+source through PYTHONPATH.
+
+This mode automatically prepares one whole-narration scene up to 45 seconds;
+it does not guess sentence cuts or create a multi-scene edit. The package's
+local sample-index slicing command is available for explicit caller-selected
+intervals, including slices of a longer master. Automatic shot-plan-to-sample
+mapping and per-scene timeline orchestration remain separate work. Any paid run
+still needs fresh approvals bound to the generated identity before execution;
+local preparation never creates them.

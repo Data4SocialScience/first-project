@@ -16,6 +16,10 @@ def bind_lipsync_inputs(request: AvatarRequest, options: Any, store: Any) -> Ava
     This performs local intake only. Provider approval, budget and verified output
     checks remain owned by LipsyncAvatarAdapter and the avatar package.
     """
+    if isinstance(options, dict) and "request_path" not in options:
+        from vp.adapters.lipsync_preparation import prepare_lipsync_options
+
+        options = prepare_lipsync_options(request, options, store)
     required = (
         "package_root",
         "package_python",
