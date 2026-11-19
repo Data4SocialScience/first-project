@@ -290,3 +290,56 @@ mapping types before creating work, forwards both mappings, and freezes the
 profile content in the checkpoint. Resume uses that frozen profile even if
 the original private YAML is unavailable. Credentials and owner approval files
 remain external; selecting a profile grants no spending or publishing authority.
+
+## Automatic long-narration orchestration
+
+Automatic local options (no manual `request_path`) now route narration longer
+than 45 seconds through a batch of existing single-scene adapter executions.
+The input source must cover the whole interval; no video looping is performed.
+The existing package `create-request` command and single-scene request contract
+remain the authority for preparation. No new Avatar engine deployment is needed.
+
+With word timings, the batch selects a word-ending pause within each 45-second
+window that can be rounded to a 25fps frame without crossing the next word.
+Without timings, it looks for PCM16 pauses at or below -38 dBFS lasting at least
+200 ms, then chooses frame-aligned cuts near balanced segment lengths. This is a
+silence heuristic, not speech recognition or proof that a cut is linguistically
+safe. If no usable pause exists, preparation stops. A caller can instead provide
+reviewed `split_samples`; for the battery WAV at 44100Hz, `[1171296]` selects
+26.56s. All internal cuts lie on video-frame sample boundaries, avoiding
+cumulative frame rounding when outputs are joined.
+
+Use the existing automatic options with `source`, `source_sha256`, `work_dir`,
+package paths, backend path, store path and limits. Optional `segments` overrides
+are keyed `S1`, `S2`, etc., for segment-specific `backend_config`, `approval_id`,
+`presenter_review` and limits. Preparation stores each request/bridge under
+`<work_dir>/S<n>/<job_id>/`; each gets its own content identity and approval.
+The resulting child requests participate in the parent stage's cache identity.
+
+Before starting a paid batch, all parts must have accepted source reviews and
+matching owner approval records. The existing paid single-scene policy remains
+USD 180 cents per part; batch configuration requires `max_total_budget_minor`
+covering the sum of those allowances. This is distinct from the earlier direct
+engine battery experiment's two $1 limits: that experiment does not change the
+product adapter's spending policy. The pipeline ledger still enforces the job's
+budget, and preparation never creates paid approvals. Use the fake backend for
+zero-cost offline validation.
+
+Execution retains the original package store/identity and bridge record for each
+part. On interruption, resume the pipeline: package recovery reuses completed
+jobs rather than replacing them. UNKNOWN_OUTCOME still stops provider fallback.
+Verified videos are joined in order as a silent presenter master; the normal
+Content Engine timeline adds the original narration once, preserving its audio.
+This is lip-sync orchestration; automatic looping, fresh photo animation and
+publishing are separate capabilities.
+
+Focused offline test (requires local Avatar checkout/environment):
+
+```sh
+VP_TEST_AVATAR_ROOT=/path/to/talking-avatar-engine \
+VP_TEST_AVATAR_PYTHON=/path/to/talking-avatar-engine/.venv/bin/python \
+uv run pytest -q tests/test_lipsync_batch.py
+```
+
+This test uses synthetic video/audio and the actual package bridge with its local
+simulator. A successful test does not authorize or prove a new real GPU run.

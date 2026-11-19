@@ -97,7 +97,7 @@ def verify_post_run_evidence(data: dict[str, Any], identity: str, attempt: str) 
 class LipsyncAvatarAdapter:
     adapter_id = "lipsync_avatar"
     # Input-review and provenance gates must not reuse older cache entries.
-    version = "1.2.0"
+    version = "1.3.0"
 
     def __init__(self, ctx: AdapterRunContext | None = None) -> None:
         self.ctx = ctx
@@ -151,6 +151,10 @@ class LipsyncAvatarAdapter:
         req = (
             request if isinstance(request, AvatarRequest) else AvatarRequest.model_validate(request)
         )
+        if "batch" in req.params.get("lipsync", {}):
+            from vp.adapters.lipsync_batch import execute_batch
+
+            return execute_batch(self, req)
         if req.aspect_ratio not in ("16:9", "9:16") or not 0 < req.duration_s <= 45:
             raise PipelineFailure(
                 FailureType.NOT_SUPPORTED,
@@ -190,7 +194,9 @@ class LipsyncAvatarAdapter:
         backend_path = Path(opts["backend_config"]).resolve()
         backend_bytes = backend_path.read_bytes()
         if opts.get("backend_sha256") and sha256_hex(backend_bytes) != opts["backend_sha256"]:
-            raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Backend changed after input binding")
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED, "Backend changed after input binding"
+            )
         config = json.loads(backend_bytes)
         attempt = config.get("execution_attempt_id", opts["identity"])
         if opts.get("execution_attempt_id", opts["identity"]) != attempt:
@@ -199,8 +205,12 @@ class LipsyncAvatarAdapter:
             )
         if config["kind"] == "hf-jobs":
             approval_id = opts.get("approval_id", req.job_id)
-            if not isinstance(approval_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", approval_id):
-                raise PipelineFailure(FailureType.USER_INPUT, "Invalid lip-sync approval identifier")
+            if not isinstance(approval_id, str) or not re.fullmatch(
+                r"[A-Za-z0-9_-]{1,128}", approval_id
+            ):
+                raise PipelineFailure(
+                    FailureType.USER_INPUT, "Invalid lip-sync approval identifier"
+                )
             approval = run_approval(approval_id, for_run=req.job_id)
             if (
                 network_policy() != "allow_listed"
@@ -215,9 +225,14 @@ class LipsyncAvatarAdapter:
                 raise PipelineFailure(
                     FailureType.POLICY_BLOCKED,
                     "Explicit private HF run approval and allow_listed policy required",
-                    {"approval_id": approval_id, "package_identity": opts["identity"],
-                     "execution_attempt_id": attempt, "maximum_paid_jobs": 1,
-                     "currency": "USD", "max_budget_minor": 180},
+                    {
+                        "approval_id": approval_id,
+                        "package_identity": opts["identity"],
+                        "execution_attempt_id": attempt,
+                        "maximum_paid_jobs": 1,
+                        "currency": "USD",
+                        "max_budget_minor": 180,
+                    },
                 )
             from vp.adapters.presenter_review import require_presenter_review
 
