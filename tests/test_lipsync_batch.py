@@ -45,6 +45,35 @@ def test_long_narration_uses_silence_when_word_timings_are_missing():
     assert parts == [(0, cut), (cut, total)]
 
 
+def test_long_stereo_narration_uses_balanced_silence_cuts():
+    rate = 16000
+    samples_per_frame = rate // 25
+    total = 100 * rate
+    pcm = array("h", [1000]) * (total * 2)
+    for frame in (830, 1670):
+        start = frame * samples_per_frame * 2
+        end = (frame + 8) * samples_per_frame * 2
+        pcm[start:end] = array("h", [0]) * (end - start)
+
+    parts = segment_bounds(total, rate, [], channels=2, pcm=pcm.tobytes())
+
+    assert [end - start for start, end in parts] == [
+        33_360 * rate // 1000,
+        33_600 * rate // 1000,
+        33_040 * rate // 1000,
+    ]
+    assert all(end - start <= 45 * rate for start, end in parts)
+
+
+def test_long_narration_without_a_silence_boundary_fails_closed():
+    rate = 16000
+    total = 50 * rate
+    pcm = array("h", [1000]) * total
+
+    with pytest.raises(PipelineFailure, match="No silence boundary found"):
+        segment_bounds(total, rate, [], channels=1, pcm=pcm.tobytes())
+
+
 @pytest.mark.parametrize("duration", [2, 46])
 def test_bridge_batch_join_and_resume(session, tmp_path, monkeypatch, duration):
     package = os.environ.get("VP_TEST_AVATAR_ROOT")
