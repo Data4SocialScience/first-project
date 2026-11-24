@@ -27,7 +27,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.mark.parametrize(
     "request_mode",
-    ["explicit", "automatic", "automatic_lost_ack", "automatic_long_lost_ack", "automatic_split"],
+    [
+        "explicit",
+        "automatic",
+        "automatic_lost_ack",
+        "automatic_long_lost_ack",
+        "automatic_split",
+        "automatic_photo_long_lost_ack",
+    ],
 )
 def test_real_local_bridge_through_both_pipeline_approvals(
     session, tmp_path, monkeypatch, request_mode
@@ -41,9 +48,14 @@ def test_real_local_bridge_through_both_pipeline_approvals(
     monkeypatch.setenv("VP_NETWORK_POLICY", "deny")
     monkeypatch.setenv("VP_ALLOW_OWNER_MEDIA_EGRESS", "1")  # explicit local fake backend only
     monkeypatch.setenv("PYTHONPATH", str(Path(package_root) / "src"))
-    split_layout = request_mode == "automatic_split"
-    long_batch = request_mode == "automatic_long_lost_ack"
-    lost_reply = request_mode in ("automatic_lost_ack", "automatic_long_lost_ack")
+    split_layout = request_mode in ("automatic_split", "automatic_photo_long_lost_ack")
+    photo_mode = request_mode == "automatic_photo_long_lost_ack"
+    long_batch = request_mode in ("automatic_long_lost_ack", "automatic_photo_long_lost_ack")
+    lost_reply = request_mode in (
+        "automatic_lost_ack",
+        "automatic_long_lost_ack",
+        "automatic_photo_long_lost_ack",
+    )
     duration = 46 if long_batch else 10
     source = tmp_path / "presenter.mp4"
     run_ffmpeg(
@@ -173,6 +185,16 @@ def test_real_local_bridge_through_both_pipeline_approvals(
                 "cancel_reserve_seconds": 90,
             },
         }
+    if photo_mode:
+        photo = tmp_path / "presenter.png"
+        run_ffmpeg(
+            ["-f", "lavfi", "-i", "testsrc2=size=320x320:rate=25", "-frames:v", "1", str(photo)]
+        )
+        photo_hash = digest(photo)
+        opts.pop("source")
+        opts.pop("source_sha256")
+        opts.update(photo=str(photo), photo_sha256=photo_hash)
+        source.unlink()  # Only the photo can supply the presenter now.
     lost_ack = {"raised": False}
     if lost_reply:
         original_run = subprocess.run
@@ -272,6 +294,14 @@ def test_real_local_bridge_through_both_pipeline_approvals(
             assert lost_ack["raised"]
         report = pipe.resume(report.job_id, auto_approve=False)
     assert report.status == "completed", report.to_json()
+    if photo_mode:
+        assert digest(photo) == photo_hash
+        prepared = list((tmp_path / "scene-work" / "static-photo").glob("*/source.json"))
+        assert len(prepared) == 1
+        photo_record = json.loads(prepared[0].read_text())
+        assert photo_record["photo_sha256"] == photo_hash
+        assert digest(prepared[0].with_name("source.mp4")) == photo_record["sha256"]
+        assert photo_record["frames"] == duration * 25
     if long_batch:
         work = tmp_path / "scene-work"
         bridge_paths = [work / sid / report.job_id / "bridge.json" for sid in ("S1", "S2")]

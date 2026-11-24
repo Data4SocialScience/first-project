@@ -30,6 +30,10 @@ def bind_lipsync_inputs(request: AvatarRequest, options: Any, store: Any) -> Ava
     This performs local intake only. Provider approval, budget and verified output
     checks remain owned by LipsyncAvatarAdapter and the avatar package.
     """
+    if isinstance(options, dict) and "photo" in options:
+        from vp.adapters.lipsync_photo import bind_photo_source
+
+        options = bind_photo_source(request.duration_s, options)
     if isinstance(options, dict) and request.duration_s > 45 and "request_path" not in options:
         from vp.adapters.lipsync_batch import bind_batch
 
