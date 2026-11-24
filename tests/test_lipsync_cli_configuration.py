@@ -12,7 +12,10 @@ from vp.cli import app
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_private_profile_and_lipsync_configuration_are_frozen_in_checkpoint(tmp_path, monkeypatch):
+@pytest.mark.parametrize("presenter_kind", ["video", "photo"])
+def test_private_profile_and_lipsync_configuration_are_frozen_in_checkpoint(
+    tmp_path, monkeypatch, presenter_kind
+):
     data = yaml.safe_load(
         (ROOT / "config/profiles/ollama_cloud_elevenlabs_pixabay.yaml").read_text()
     )
@@ -25,6 +28,9 @@ def test_private_profile_and_lipsync_configuration_are_frozen_in_checkpoint(tmp_
         "source": "private-presenter.mp4",
         "presenter_review": {"path": "decision.json", "sha256": "a" * 64},
     }
+    if presenter_kind == "photo":
+        options.pop("source")
+        options.update(photo="private-presenter.png", photo_sha256="b" * 64)
     brief = tmp_path / "brief.yaml"
     brief.write_text(
         yaml.safe_dump({"topic": "justice", "profile": str(profile), "lipsync": options})
