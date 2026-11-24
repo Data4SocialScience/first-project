@@ -102,6 +102,51 @@ def test_production_profile_allows_fixture_binding_if_declared_not_used():
     assert resolved["image_generation"]["not_used"] is True
 
 
+def test_offline_fixture_rehearsal_allows_fake_bindings_under_production(monkeypatch):
+    """Private offline kits may use fixture adapters with an explicit rehearsal flag."""
+    monkeypatch.setenv("VP_NETWORK_POLICY", "deny")
+    reg = AdapterRegistry()
+    reg.discover_entry_points()
+    incomplete = StackProfileDocument(
+        name="incomplete_rehearsal",
+        production=True,
+        offline_fixture_rehearsal=True,
+        synthetic_disclosure=False,
+        bindings={"research": CapabilityBinding(adapter="fake_research")},
+    )
+    with pytest.raises(ValueError, match="offline_fixture_rehearsal"):
+        validate_profile(incomplete, reg, production=True)
+    profile = load_stack_profile(
+        ROOT / "examples" / "lipsync-operator" / "stack.offline.yaml"
+    )
+    resolved = validate_profile(profile, reg, production=True)
+    assert resolved["avatar"]["adapter"] == "lipsync_avatar"
+    assert resolved["research"]["adapter"] == "fake_research"
+
+
+def test_offline_fixture_rehearsal_rejects_real_providers(monkeypatch):
+    """Rehearsal flag must not authorize paid/network providers or live publishers."""
+    monkeypatch.setenv("VP_NETWORK_POLICY", "deny")
+    reg = AdapterRegistry()
+    reg.discover_entry_points()
+    mixed = StackProfileDocument(
+        name="mixed_rehearsal",
+        production=True,
+        offline_fixture_rehearsal=True,
+        synthetic_disclosure=True,
+        bindings={
+            "research": CapabilityBinding(adapter="fake_research"),
+            "publishing": CapabilityBinding(adapter="youtube_private"),
+        },
+    )
+    with pytest.raises(ValueError, match="non-offline adapter 'youtube_private'"):
+        validate_profile(mixed, reg, production=True)
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    offline = load_stack_profile(ROOT / "examples" / "lipsync-operator" / "stack.offline.yaml")
+    with pytest.raises(ValueError, match="VP_NETWORK_POLICY=deny"):
+        validate_profile(offline, reg, production=True)
+
+
 def test_ollama_cloud_evidence_review_registered():
     """ollama_cloud_evidence_review must be registered and implement Capability.EVIDENCE_REVIEW."""
     reg = AdapterRegistry()

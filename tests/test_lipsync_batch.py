@@ -16,6 +16,7 @@ from vp.adapters.lipsync_inputs import bind_lipsync_inputs
 from vp.contracts.base import ArtifactRef
 from vp.contracts.capabilities import AvatarRequest
 from vp.failures import FailureType, PipelineFailure
+from vp.hashing import sha256_hex
 from vp.media.ffmpeg import ffprobe, run_ffmpeg
 from vp.storage import ArtifactStore, FilesystemObjectStore
 
@@ -315,3 +316,183 @@ def test_paid_batch_preserves_aggregate_allowance(session, tmp_path, monkeypatch
         bound = bind_batch(request, options, store)
         restored = AvatarRequest.model_validate_json(bound.model_dump_json())
         assert restored.params["lipsync"]["max_total_budget_minor"] == allowance
+
+
+def test_batch_prep_interrupt_retries_without_replacing_first_part(session, tmp_path, monkeypatch):
+    """Crash after S1 bind; retry must finish S2 and keep the first child identity stable."""
+    store = ArtifactStore(session, FilesystemObjectStore(tmp_path / "objects"))
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        wav.writeframes(bytes(46 * 16000 * 2))
+
+    def put(data, media_type):
+        row = store.put(tenant_id="t", job_id="j", data=data, media_type=media_type)
+        return ArtifactRef.model_validate(store.ref_dict(row.artifact_id))
+
+    request = AvatarRequest(
+        tenant_id="t",
+        job_id="j",
+        language="ur",
+        duration_s=46,
+        narration_ref=put(buffer.getvalue(), "audio/wav"),
+        timing_map_ref=put(b'{"word_timings": []}', "application/json"),
+        aspect_ratio="16:9",
+        continuity_group="main",
+    )
+    backend = tmp_path / "fake.json"
+    backend.write_text(json.dumps({"kind": "fake"}))
+    calls: list[str] = []
+    first_identity = "1" * 64
+    second_identity = "2" * 64
+    interrupted = {"done": False}
+
+    def bind_child(child, options, _store):
+        sid = Path(options["work_dir"]).name
+        calls.append(sid)
+        if sid == "S2" and not interrupted["done"]:
+            interrupted["done"] = True
+            raise PipelineFailure(FailureType.USER_INPUT, "simulated batch prep interrupt")
+        identity = first_identity if sid == "S1" else second_identity
+        work = Path(options["work_dir"])
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "marker.txt").write_text(identity, encoding="utf-8")
+        return child.model_copy(
+            update={
+                "identity_refs": (child.narration_ref,),
+                "params": {
+                    "lipsync": {
+                        "backend_config": str(backend),
+                        "backend_sha256": sha256_hex(backend.read_bytes()),
+                        "identity": identity,
+                        "approval_id": sid,
+                        "work_dir": str(work),
+                    }
+                },
+            }
+        )
+
+    monkeypatch.setattr("vp.adapters.lipsync_inputs.bind_lipsync_inputs", bind_child)
+    options = {
+        "work_dir": str(tmp_path / "work"),
+        "split_samples": [23 * 16000],
+        "source": str(tmp_path / "unused.mp4"),
+        "source_sha256": "0" * 64,
+    }
+    with pytest.raises(PipelineFailure, match="simulated batch prep interrupt"):
+        bind_batch(request, options, store)
+    assert calls == ["S1", "S2"]
+    assert (tmp_path / "work" / "S1" / "marker.txt").read_text(encoding="utf-8") == first_identity
+    assert not (tmp_path / "work" / "S2" / "marker.txt").exists()
+
+    bound = bind_batch(request, options, store)
+    batch = bound.params["lipsync"]["batch"]
+    assert [c["segment_id"] for c in batch] == ["S1", "S2"]
+    assert batch[0]["request"]["params"]["lipsync"]["identity"] == first_identity
+    assert batch[1]["request"]["params"]["lipsync"]["identity"] == second_identity
+    assert (tmp_path / "work" / "S1" / "marker.txt").read_text(encoding="utf-8") == first_identity
+    assert (tmp_path / "work" / "S2" / "marker.txt").read_text(encoding="utf-8") == second_identity
+    assert calls.count("S1") == 2 and calls.count("S2") == 2
+
+
+def test_batch_join_interrupt_resumes_without_duplicate_submit(session, tmp_path, monkeypatch):
+    """After all parts succeed, a failed concat must resume without a second provider job."""
+    package = os.environ.get("VP_TEST_AVATAR_ROOT")
+    python = os.environ.get("VP_TEST_AVATAR_PYTHON")
+    if not package or not python:
+        pytest.skip("Set VP_TEST_AVATAR_ROOT and VP_TEST_AVATAR_PYTHON for real offline bridge")
+    monkeypatch.setenv("PYTHONPATH", str(Path(package) / "src"))
+    duration = 46
+    source = tmp_path / "source.mp4"
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            f"testsrc2=size=1920x1080:rate=25:duration={duration}",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "35",
+            str(source),
+        ]
+    )
+    buf = io.BytesIO()
+    pcm = array("h", [1000]) * (duration * 16000)
+    samples_per_frame = 16000 // 25
+    pause_start = int((duration / 2 - 0.16) * 25) * samples_per_frame
+    pause_end = int((duration / 2 + 0.16) * 25) * samples_per_frame
+    pcm[pause_start:pause_end] = array("h", [0]) * (pause_end - pause_start)
+    with wave.open(buf, "wb") as w:
+        w.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        w.writeframes(pcm.tobytes())
+    store = ArtifactStore(session, FilesystemObjectStore(tmp_path / "objects"))
+
+    def put(data, media):
+        row = store.put(tenant_id="t", job_id="j", data=data, media_type=media)
+        return ArtifactRef.model_validate(store.ref_dict(row.artifact_id))
+
+    import hashlib
+
+    audio = put(buf.getvalue(), "audio/wav")
+    timing = put(b'{"word_timings":[]}', "application/json")
+    req = AvatarRequest(
+        tenant_id="t",
+        job_id="j",
+        narration_ref=audio,
+        timing_map_ref=timing,
+        language="ur",
+        duration_s=duration,
+        aspect_ratio="16:9",
+        continuity_group="main",
+    )
+    backend = tmp_path / "backend.json"
+    backend.write_text(
+        json.dumps(
+            {
+                "kind": "fake",
+                "root": str(tmp_path / "provider"),
+                "ffmpeg": "ffmpeg",
+                "ffprobe": "ffprobe",
+            }
+        )
+    )
+    opts = {
+        "package_root": package,
+        "package_python": python,
+        "backend_config": str(backend),
+        "store_root": str(tmp_path / "engine"),
+        "work_dir": str(tmp_path / "work"),
+        "source": str(source),
+        "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+        "limits": {},
+    }
+    bound = bind_lipsync_inputs(req, opts, store)
+    batch = bound.params["lipsync"]["batch"]
+    assert len(batch) == 2
+    adapter = LipsyncAvatarAdapter(
+        AdapterRunContext(StageContext("t", "j", "avatar", store, {}), "stage")
+    )
+    real_ffmpeg = run_ffmpeg
+    interrupted = {"done": False}
+
+    def fail_first_concat(args, *a, **k):
+        if "concat" in args and not interrupted["done"]:
+            interrupted["done"] = True
+            raise PipelineFailure(FailureType.UNKNOWN_OUTCOME, "simulated join interrupt")
+        return real_ffmpeg(args, *a, **k)
+
+    monkeypatch.setattr("vp.media.ffmpeg.run_ffmpeg", fail_first_concat)
+    with pytest.raises(PipelineFailure, match="simulated join interrupt"):
+        execute_batch(adapter, bound)
+    result = adapter.execute(bound)
+    output = tmp_path / "joined.mp4"
+    output.write_bytes(store.get_bytes(result["video"]["artifact_id"]))
+    probe = ffprobe(output)
+    assert probe.has_video and not probe.has_audio and abs(probe.duration_s - duration) < 0.041
+    jobs = list((tmp_path / "provider").glob("*/job.json"))
+    assert len(jobs) == len(batch)
+    assert all(json.loads(p.read_text())["submit_count"] == 1 for p in jobs)

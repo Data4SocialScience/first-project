@@ -11,6 +11,15 @@ from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
 
 
+def package_python_executable(path: str | Path) -> str:
+    """Absolute package interpreter path without following venv symlinks.
+
+    ``Path.resolve()`` follows ``.venv/bin/python`` to the base CPython binary and
+    drops site-packages, so ``python -m lipsync`` fails with ModuleNotFoundError.
+    """
+    return str(Path(path).expanduser().absolute())
+
+
 def _snapshot(path: Path, data: bytes) -> None:
     if path.exists():
         if path.read_bytes() != data:
@@ -59,7 +68,7 @@ def prepare_lipsync_options(request: AvatarRequest, options: dict[str, Any], sto
         _snapshot(limits_path, json.dumps(options["limits"], sort_keys=True).encode())
         request_path = work / "request.json"
         command = [
-            str(Path(options["package_python"]).resolve()),
+            package_python_executable(options["package_python"]),
             "-m",
             "lipsync",
             "--ffmpeg",
@@ -88,9 +97,17 @@ def prepare_lipsync_options(request: AvatarRequest, options: dict[str, Any], sto
             command, cwd=Path(options["package_root"]).resolve(), capture_output=True, timeout=60
         )
         if completed.returncode:
+            detail = (
+                (completed.stderr or completed.stdout or b"")
+                .decode("utf-8", errors="replace")
+                .strip()
+            )
+            if len(detail) > 800:
+                detail = detail[:800] + "…"
             raise PipelineFailure(
                 FailureType.USER_INPUT,
-                "Local avatar request creation failed; inspect inputs and package version",
+                "Local avatar request creation failed; inspect inputs and package version"
+                + (f": {detail}" if detail else ""),
             )
         result = json.loads(completed.stdout)
         intake_path = Path(result["intake_record"]).resolve()

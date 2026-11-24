@@ -99,3 +99,9 @@ silently consume the research/TTS approval, and retain existing budget controls.
 Mutable backend bytes participate in stage cache identity; changing fake/real
 configuration invalidates that cache. UNKNOWN_OUTCOME must not select a fallback
 or replacement provider. Resume the recorded identity and attempt instead.
+
+Long narration with automatic options now uses `lipsync_batch`: sample/frame-aligned
+cuts, existing per-part request/bridge gates and silent ordered assembly. Preserve
+per-part approvals and aggregate budget checks; do not turn the old direct-engine
+$1 experiment into new product spending policy. Use `tests/test_lipsync_batch.py`
+with explicit local Avatar environment paths for offline cross-repo proof.

@@ -267,8 +267,10 @@ class LipsyncAvatarAdapter:
                 "Only package hf-jobs or explicit offline fake backend supported",
             )
         record = Path(opts["bridge_record"]).resolve()
+        from vp.adapters.lipsync_preparation import package_python_executable
+
         command = [
-            str(Path(opts["package_python"]).resolve()),
+            package_python_executable(opts["package_python"]),
             "-m",
             "lipsync.pipeline_bridge",
             "--request",

@@ -1,0 +1,26 @@
+# Replace every absolute path and hash before use, or generate a filled copy with:
+#   uv run python scripts/prepare_lipsync_operator_run.py --destination /absolute/private/run
+topic: "Operator offline lip-sync rehearsal"
+language: ur
+format: long_form
+target_duration_s: 46
+style: fast_explainer
+profile: /absolute/private/lipsync-operator-run/stack.yaml
+synthetic_disclosure: true
+supplied_narration:
+  audio_path: /absolute/private/lipsync-operator-run/inputs/narration.wav
+  audio_sha256: REPLACE_WITH_SHA256
+  transcript_path: /absolute/private/lipsync-operator-run/inputs/transcript.txt
+  transcript_sha256: REPLACE_WITH_SHA256
+  timings_path: /absolute/private/lipsync-operator-run/inputs/timings.json
+  timings_sha256: REPLACE_WITH_SHA256
+  synthetic: true
+lipsync:
+  package_root: /absolute/path/to/talking-avatar-engine
+  package_python: /absolute/path/to/talking-avatar-engine/.venv/bin/python
+  backend_config: /absolute/private/lipsync-operator-run/backend.json
+  store_root: /absolute/private/lipsync-operator-run/avatar-store
+  work_dir: /absolute/private/lipsync-operator-run/scene-work
+  source: /absolute/private/lipsync-operator-run/inputs/presenter.mp4
+  source_sha256: REPLACE_WITH_SHA256
+  limits: {}

@@ -63,3 +63,58 @@ def test_resume_rejects_mismatched_photo_record(tmp_path, field, value):
         bind_photo_source(1, options)
     assert source.read_bytes() == original
     assert not (source.parent / "prepare.lock").exists()
+
+
+def test_interrupted_photo_prep_rejects_incomplete_source(tmp_path, monkeypatch):
+    """Crash after writing source.mp4 but before source.json must not silently resume."""
+    from pathlib import Path
+
+    from vp.hashing import canonical_hash
+
+    photo = tmp_path / "photo.png"
+    run_ffmpeg(["-f", "lavfi", "-i", "color=blue:s=64x64", "-frames:v", "1", str(photo)])
+    options = {
+        "photo": str(photo),
+        "photo_sha256": sha256_hex(photo.read_bytes()),
+        "work_dir": str(tmp_path / "work"),
+    }
+    frames = 25
+    identity = canonical_hash({"photo": options["photo_sha256"], "frames": frames, "version": 1})
+    root = Path(options["work_dir"]) / "static-photo" / identity
+    root.mkdir(parents=True)
+    # Simulate an interrupted ffmpeg that left a partial video and no record.
+    (root / "source.mp4").write_bytes(b"partial-incomplete-video")
+    assert not (root / "source.json").exists()
+
+    def boom(*_a, **_k):
+        raise AssertionError("ffmpeg must not run over an incomplete preparation")
+
+    monkeypatch.setattr("vp.adapters.lipsync_photo.run_ffmpeg", boom)
+    with pytest.raises(PipelineFailure, match="Incomplete photo preparation"):
+        bind_photo_source(1, options)
+    assert (root / "source.mp4").read_bytes() == b"partial-incomplete-video"
+    assert not (root / "source.json").exists()
+    assert not (root / "prepare.lock").exists()
+
+
+def test_stale_photo_prepare_lock_blocks_reuse(tmp_path):
+    """A leftover prepare.lock after a crash must be inspected, not overwritten."""
+    from pathlib import Path
+
+    from vp.hashing import canonical_hash
+
+    photo = tmp_path / "photo.png"
+    run_ffmpeg(["-f", "lavfi", "-i", "color=blue:s=64x64", "-frames:v", "1", str(photo)])
+    options = {
+        "photo": str(photo),
+        "photo_sha256": sha256_hex(photo.read_bytes()),
+        "work_dir": str(tmp_path / "work"),
+    }
+    identity = canonical_hash({"photo": options["photo_sha256"], "frames": 25, "version": 1})
+    lock = Path(options["work_dir"]) / "static-photo" / identity / "prepare.lock"
+    lock.parent.mkdir(parents=True)
+    lock.mkdir()
+    with pytest.raises(PipelineFailure, match="Cannot prepare static presenter photo"):
+        bind_photo_source(1, options)
+    assert lock.is_dir()
+    assert not (lock.parent / "source.json").exists()

@@ -50,47 +50,43 @@ quality must be reviewed separately on the actual delivered output.
 
 ## 3. Prepare a private run configuration
 
-Start with the intended stack profile and change its `avatar` binding to:
+`vp run` requires a stack profile with `production: true` and
+`avatar: {adapter: lipsync_avatar, version: "*", max_repairs: 0}`. Do not point
+it at the shipped `offline_fake` profile: that file is not marked production and
+still binds `placeholder_avatar`. Offline rehearsal stacks also set
+`offline_fixture_rehearsal: true` with `synthetic_disclosure: true` so fixture
+and local-only adapters can run under `vp run`. Validation requires
+`VP_NETWORK_POLICY=deny` and rejects real publishers/providers; the flag grants
+no network or spend authority.
 
-```yaml
-avatar: {adapter: lipsync_avatar, version: "*", max_repairs: 0}
+For a reproducible offline rehearsal, scaffold a private directory (media and
+filled hashes stay outside Git):
+
+```sh
+export VP_TEST_AVATAR_ROOT=/absolute/path/to/talking-avatar-engine
+export VP_TEST_AVATAR_PYTHON=/absolute/path/to/talking-avatar-engine/.venv/bin/python
+
+uv run python scripts/prepare_lipsync_operator_run.py \
+  --destination /absolute/private/lipsync-operator-run \
+  --presenter video \
+  --duration 46
 ```
 
-For a completely local rehearsal, copy `config/profiles/offline_fake.yaml` into
-your private run directory and change that binding. Keep its fake providers and
-dry-run publisher. Do not treat fixture licensing records as real media rights.
+Use `--presenter photo` for static-photo intake. Pass `--narration` / `--source`
+/ `--photo` to reuse reviewed media instead of synthetic fixtures. Templates and
+command notes live under `examples/lipsync-operator/`.
 
-Create a UTF-8 YAML brief. This is a configuration example; replace every absolute
-path and hash before use. The backend file must already exist and follow Talking
-Avatar's backend contract. A fake backend uses `kind: fake`, a private `root`,
-and `ffmpeg`/`ffprobe` executable paths.
+The prepared directory contains `stack.yaml`, `backend.json` (`kind: fake`),
+`brief.yaml` with absolute paths and SHA-256 digests, `COMMANDS.sh`,
+`config_hashes.json`, and `run_evidence.md`. Keep its fake providers and dry-run
+publisher. Do not treat fixture licensing records as real media rights.
 
-```yaml
-topic: "The subject of your supplied narration"
-language: ur
-format: long_form
-target_duration_s: 46
-style: fast_explainer
-profile: /absolute/private/run/stack.yaml
-synthetic_disclosure: true
-supplied_narration:
-  audio_path: /absolute/private/run/narration.wav
-  audio_sha256: REPLACE_WITH_SHA256
-  transcript_path: /absolute/private/run/transcript.txt
-  transcript_sha256: REPLACE_WITH_SHA256
-  timings_path: /absolute/private/run/timings.json
-  timings_sha256: REPLACE_WITH_SHA256
-  synthetic: false
-lipsync:
-  package_root: /absolute/path/to/talking-avatar-engine
-  package_python: /absolute/path/to/talking-avatar-engine/.venv/bin/python
-  backend_config: /absolute/private/run/backend.json
-  store_root: /absolute/private/run/avatar-store
-  work_dir: /absolute/private/run/scene-work
-  source: /absolute/private/run/presenter.mp4
-  source_sha256: REPLACE_WITH_SHA256
-  limits: {}
-```
+Hand-written briefs remain valid. Replace every absolute path and hash before
+use. The backend file must already exist and follow Talking Avatar's backend
+contract. A fake backend uses `kind: fake`, a private `root`, and
+`ffmpeg`/`ffprobe` executable paths. See
+`examples/lipsync-operator/brief.video.yaml.example` and
+`brief.photo.yaml.example`.
 
 Use `synthetic: true` for TTS narration and `false` for human narration. Audio must
 be complete PCM16 WAV at 16000, 24000, 44100 or 48000 Hz, mono or stereo. The
@@ -109,18 +105,24 @@ narration timings to try to enable that fallback.
 
 ## 4. Run and review the two gates
 
-Use the same work directory and database throughout the run. For example:
+Use the same work directory and database throughout the run. Prefer the
+generated `COMMANDS.sh` from the prepare script. Equivalent outline:
 
 ```sh
-export VP_DATABASE_URL=sqlite:////absolute/private/run/pipeline.db
-uv run vp run /absolute/private/run/brief.yaml \
-  --work-dir /absolute/private/run/pipeline --wait-approvals
+export VP_NETWORK_POLICY=deny
+export VP_ALLOW_OWNER_MEDIA_EGRESS=1
+export VP_DATABASE_URL=sqlite:////absolute/private/lipsync-operator-run/pipeline.db
+export VP_RUN_APPROVALS_DIR=/absolute/private/lipsync-operator-run/run_approvals
+uv run vp run /absolute/private/lipsync-operator-run/brief.yaml \
+  --work-dir /absolute/private/lipsync-operator-run/pipeline --wait-approvals
 ```
 
-Save the printed job ID. Replace `JOB_ID` below with it. Inspect the first gate
+Save the printed job ID. Replace `JOB_ID` below with it. Offline fake providers
+do not need a spend approval file; paid HF Jobs still do. Inspect the first gate
 before an authorized reviewer approves it:
 
 ```sh
+uv run vp resume JOB_ID --wait-approvals
 uv run vp approvals show JOB_ID approval1
 uv run vp approve JOB_ID approval1 --by reviewer-name
 uv run vp resume JOB_ID --wait-approvals
@@ -134,6 +136,14 @@ uv run vp approvals show JOB_ID approval2
 uv run vp approve JOB_ID approval2 --by reviewer-name
 uv run vp resume JOB_ID --wait-approvals
 uv run vp status JOB_ID
+```
+
+Focused offline proof of this CLI path (synthetic 10 s media, both gates):
+
+```sh
+VP_TEST_AVATAR_ROOT=/path/to/talking-avatar-engine \
+VP_TEST_AVATAR_PYTHON=/path/to/talking-avatar-engine/.venv/bin/python \
+uv run pytest -q tests/test_lipsync_operator_example.py
 ```
 
 The CLI records the job's database and working directory. If that local record
@@ -157,10 +167,23 @@ continuity, pronunciation, lip motion and audio throughout. Successful technical
 checks do not establish perceptual quality. The final timeline should contain
 the canonical narration once; the batch presenter master is silent.
 
-Record repository commits, configuration/input hashes, split points, job and
-attempt IDs, component/GPU durations, billing, output hashes and reviewer decisions
-using `LIPSYNC_TEST_RECORD_TEMPLATE.md`. For simulator evidence, mark GPU time and
-paid cost as not applicable. Save generated evidence privately, outside Git.
+After the job completes, consolidate machine evidence into the private run
+directory:
+
+```sh
+uv run python scripts/consolidate_lipsync_run_evidence.py \
+  --job-id JOB_ID \
+  --work-dir /absolute/private/lipsync-operator-run/pipeline \
+  --db-url sqlite:////absolute/private/lipsync-operator-run/pipeline.db \
+  --run-dir /absolute/private/lipsync-operator-run
+```
+
+That writes `run_evidence.json` and refreshes `run_evidence.md` with input/config
+hashes, batch boundaries, component timings, provider job IDs/submit counts, QC
+summaries and final output paths/hashes. For paid A100 runs also keep
+`LIPSYNC_TEST_RECORD_TEMPLATE.md` for human review fields the pack cannot fill.
+Simulator evidence marks GPU time and paid cost as not applicable. Keep evidence
+private, outside Git.
 
 ## Static-photo presenter input
 

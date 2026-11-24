@@ -27,6 +27,25 @@ RUNNABLE_PROFILES = (
 )
 NON_RUNNABLE_TEMPLATES = ("self_hosted_gpu_template",)
 
+# Local/offline adapters permitted alongside fake_* / placeholder_* when
+# offline_fixture_rehearsal is set. Real publishers and paid providers are not.
+OFFLINE_REHEARSAL_LOCAL_ADAPTERS = frozenset(
+    {
+        "brief_normalizer",
+        "dry_run_publisher",
+        "edit_plan_compiler",
+        "edit_qc_checker",
+        "ffmpeg_renderer",
+        "ffmpeg_technical_qc",
+        "lipsync_avatar",
+        "policy_checker",
+        "retention_service",
+        "srt_captions",
+        "supplied_script",
+        "supplied_voice",
+    }
+)
+
 
 class CapabilityBinding(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -49,9 +68,14 @@ class StackProfileDocument(BaseModel):
     production: bool = False
     description: str = ""
     bindings: dict[str, CapabilityBinding] = Field(default_factory=dict)  # key = capability id
-    not_used: tuple[str, ...] = Field(default_factory=tuple)  # capabilities explicitly exempted/disabled
+    not_used: tuple[str, ...] = Field(
+        default_factory=tuple
+    )  # capabilities explicitly exempted/disabled
     secret_refs: dict[str, str] = Field(default_factory=dict)  # name → env var name (refs only!)
     synthetic_disclosure: bool = False
+    # Private offline kits only: allow fixture adapters under production: true so
+    # `vp run` can rehearse without paid providers. Never grants network/spend.
+    offline_fixture_rehearsal: bool = False
 
 
 def load_stack_profile(path: Path) -> StackProfileDocument:
@@ -68,6 +92,12 @@ def load_stack_profile(path: Path) -> StackProfileDocument:
     return doc
 
 
+def _is_offline_rehearsal_adapter(adapter_id: str) -> bool:
+    return adapter_id.startswith(("fake_", "placeholder_")) or (
+        adapter_id in OFFLINE_REHEARSAL_LOCAL_ADAPTERS
+    )
+
+
 def validate_profile(
     doc: StackProfileDocument,
     registry: AdapterRegistry,
@@ -81,13 +111,33 @@ def validate_profile(
     if not doc.runnable:
         raise ValueError(f"profile {doc.name!r} is a non-runnable template")
     is_prod_profile = bool(doc.production)
+    fixture_rehearsal = bool(
+        doc.offline_fixture_rehearsal and doc.synthetic_disclosure and is_prod_profile
+    )
+    if doc.offline_fixture_rehearsal and not fixture_rehearsal:
+        raise ValueError(
+            f"profile {doc.name!r} sets offline_fixture_rehearsal but requires "
+            "production: true and synthetic_disclosure: true"
+        )
+    if fixture_rehearsal:
+        from vp.providers.http import network_policy
+
+        if network_policy() != "deny":
+            raise ValueError(
+                f"profile {doc.name!r} offline_fixture_rehearsal requires "
+                "VP_NETWORK_POLICY=deny (verified offline execution only)"
+            )
     resolved: dict[str, Any] = {}
     for cap_name, binding in doc.bindings.items():
         capability = Capability(cap_name)
         is_cap_not_used = cap_name in doc.not_used
-        pass_prod_check = bool(production or is_prod_profile) and not is_cap_not_used
-        chosen = registry.require(binding.adapter, capability=capability, production=pass_prod_check)
-        if is_prod_profile and not is_cap_not_used:
+        pass_prod_check = (
+            bool(production or is_prod_profile) and not is_cap_not_used and not fixture_rehearsal
+        )
+        chosen = registry.require(
+            binding.adapter, capability=capability, production=pass_prod_check
+        )
+        if is_prod_profile and not is_cap_not_used and not fixture_rehearsal:
             is_fixture = (
                 chosen.manifest.synthetic_output
                 or chosen.manifest.bench_only
@@ -98,6 +148,15 @@ def validate_profile(
                     f"Production profile '{doc.name}' cannot bind fixture adapter "
                     f"'{binding.adapter}' for capability '{cap_name}' without explicit exemption in 'not_used'"
                 )
+        if (
+            fixture_rehearsal
+            and not is_cap_not_used
+            and not _is_offline_rehearsal_adapter(chosen.adapter_id)
+        ):
+            raise ValueError(
+                f"profile {doc.name!r} offline_fixture_rehearsal cannot bind "
+                f"non-offline adapter '{chosen.adapter_id}' for capability '{cap_name}'"
+            )
 
         if binding.version != "*" and chosen.version != binding.version:
             raise ValueError(
@@ -107,6 +166,11 @@ def validate_profile(
         fallbacks = []
         for fb in binding.fallbacks:
             fb_reg = registry.require(fb, capability=capability, production=pass_prod_check)
+            if fixture_rehearsal and not _is_offline_rehearsal_adapter(fb_reg.adapter_id):
+                raise ValueError(
+                    f"profile {doc.name!r} offline_fixture_rehearsal cannot use "
+                    f"non-offline fallback '{fb_reg.adapter_id}' for capability '{cap_name}'"
+                )
             fallbacks.append({"adapter": fb, "version": fb_reg.version})
         model_id = binding.model
         if model_id is None and chosen.manifest.provider:

@@ -1,0 +1,6 @@
+{
+  "kind": "fake",
+  "root": "/absolute/private/lipsync-operator-run/fake-provider",
+  "ffmpeg": "/usr/bin/ffmpeg",
+  "ffprobe": "/usr/bin/ffprobe"
+}

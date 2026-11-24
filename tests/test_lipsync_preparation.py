@@ -1,6 +1,7 @@
 """Automatic local preparation must reject changes before invoking a child."""
 
 import json
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -66,3 +67,74 @@ def test_invalid_automatic_input_never_launches_package(tmp_path, monkeypatch, f
         prepare_lipsync_options(req, opts, store)
     assert error.value.failure_type == kind
     child.assert_not_called()
+
+
+def test_prepare_keeps_venv_python_symlink(tmp_path, monkeypatch):
+    """Do not Path.resolve() package_python — that escapes the venv via symlink."""
+    import vp.adapters.lipsync_preparation as module
+
+    real_py = tmp_path / "cpython-real"
+    real_py.write_bytes(b"")
+    venv_bin = tmp_path / ".venv" / "bin"
+    venv_bin.mkdir(parents=True)
+    venv_py = venv_bin / "python"
+    venv_py.symlink_to(real_py)
+
+    source = tmp_path / "presenter.mp4"
+    source.write_bytes(b"source")
+    backend = tmp_path / "backend.json"
+    backend.write_text(json.dumps({"kind": "fake", "ffmpeg": "ffmpeg", "ffprobe": "ffprobe"}))
+    work = tmp_path / "work"
+    work.mkdir()
+    audio = b"audio-bytes"
+    identity = "a" * 64
+    request_path = work / "j" / "request.json"
+    intake = request_path.with_suffix(".intake.json")
+
+    def fake_run(command, **_kwargs):
+        assert command[0] == str(venv_py.absolute())
+        assert Path(command[0]).resolve() == real_py.resolve()
+        request_path.parent.mkdir(parents=True, exist_ok=True)
+        request_path.write_text("{}")
+        intake.write_text("{}")
+        payload = {
+            "identity": identity,
+            "request_path": str(request_path),
+            "request_sha256": sha256_hex(b"{}"),
+            "intake_record": str(intake),
+        }
+        return Mock(returncode=0, stdout=json.dumps(payload).encode(), stderr=b"")
+
+    monkeypatch.setattr(module.subprocess, "run", fake_run)
+    ref = ArtifactRef(
+        artifact_id="a",
+        tenant_id="t",
+        object_key="a",
+        sha256=sha256_hex(audio),
+        media_type="audio/wav",
+    )
+    req = AvatarRequest(
+        tenant_id="t",
+        job_id="j",
+        narration_ref=ref,
+        timing_map_ref=ref,
+        language="ur",
+        duration_s=1,
+        aspect_ratio="16:9",
+        continuity_group="main",
+    )
+    opts = {
+        "package_root": str(tmp_path),
+        "package_python": str(venv_py),
+        "store_root": str(tmp_path / "store"),
+        "work_dir": str(work),
+        "source": str(source),
+        "source_sha256": sha256_hex(b"source"),
+        "backend_config": str(backend),
+        "limits": {},
+    }
+    store = Mock()
+    store.get_bytes.return_value = audio
+    out = prepare_lipsync_options(req, opts, store)
+    assert out["request_path"] == str(request_path)
+    assert out["identity"] == identity
