@@ -21,7 +21,7 @@ from vp.storage import ArtifactStore, FilesystemObjectStore
 
 
 def test_long_narration_frame_boundaries():
-    words = [{"start_s": i * 2, "end_s": i * 2 + 1} for i in range(27)]
+    words = [{"start_s": i * 2, "end_s": i * 2 + 1} for i in range(26)]
     parts = segment_bounds(52 * 44100, 44100, words)
     assert parts == [(0, 45 * 44100), (45 * 44100, 52 * 44100)]
     assert segment_bounds(52 * 44100, 44100, [], [1171296]) == [(0, 1171296), (1171296, 52 * 44100)]
@@ -72,6 +72,46 @@ def test_long_narration_without_a_silence_boundary_fails_closed():
 
     with pytest.raises(PipelineFailure, match="No silence boundary found"):
         segment_bounds(total, rate, [], channels=1, pcm=pcm.tobytes())
+
+
+@pytest.mark.parametrize(
+    "timings",
+    [
+        None,
+        {},
+        [None],
+        [{}],
+        [{"start_s": True, "end_s": 2}],
+        [{"start_s": 0, "end_s": float("nan")}],
+        [{"start_s": 0, "end_s": 53}],
+        [{"start_s": 0, "end_s": 2}, {"start_s": 1, "end_s": 3}],
+    ],
+)
+def test_bad_timings_fail_even_with_manual_splits(timings):
+    with pytest.raises(PipelineFailure) as failure:
+        segment_bounds(52 * 16000, 16000, timings, [26 * 16000])
+    assert failure.value.failure_type == FailureType.USER_INPUT
+
+
+@pytest.mark.parametrize("audio", [b"", b"not a WAV", b"RIFF\x00\x00\x00\x00WAVE"])
+def test_invalid_batch_wav_fails_before_child_preparation(audio, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from vp.hashing import sha256_hex
+
+    child = Mock()
+    monkeypatch.setattr("vp.adapters.lipsync_inputs.bind_lipsync_inputs", child)
+    request = SimpleNamespace(
+        narration_ref=SimpleNamespace(artifact_id="audio", sha256=sha256_hex(audio))
+    )
+    store = Mock()
+    store.get_bytes.return_value = audio
+    with pytest.raises(PipelineFailure, match="valid PCM16 WAV") as failure:
+        bind_batch(request, {}, store)
+    assert failure.value.failure_type == FailureType.USER_INPUT
+    child.assert_not_called()
+    store.put.assert_not_called()
 
 
 @pytest.mark.parametrize("duration", [2, 46])
@@ -222,3 +262,56 @@ def test_missing_later_paid_approval_blocks_entire_batch(tmp_path, monkeypatch):
         execute_batch(adapter, request)
     assert failure.value.failure_type == FailureType.POLICY_BLOCKED
     adapter.execute.assert_not_called()
+
+
+@pytest.mark.parametrize("allowance", [None, 359, True, 360])
+def test_paid_batch_preserves_aggregate_allowance(session, tmp_path, monkeypatch, allowance):
+    """Preparation must retain the allowance execution checks after serialization."""
+    store = ArtifactStore(session, FilesystemObjectStore(tmp_path / "objects"))
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        wav.writeframes(bytes(46 * 16000 * 2))
+
+    def put(data, media_type):
+        row = store.put(tenant_id="t", job_id="j", data=data, media_type=media_type)
+        return ArtifactRef.model_validate(store.ref_dict(row.artifact_id))
+
+    request = AvatarRequest(
+        tenant_id="t",
+        job_id="j",
+        language="ur",
+        duration_s=46,
+        narration_ref=put(buffer.getvalue(), "audio/wav"),
+        timing_map_ref=put(b'{"word_timings": []}', "application/json"),
+        aspect_ratio="16:9",
+        continuity_group="main",
+    )
+    backend = tmp_path / "paid.json"
+    backend.write_text(json.dumps({"kind": "hf-jobs"}))
+
+    def bind_child(child, options, _store):
+        return child.model_copy(
+            update={
+                "identity_refs": (child.narration_ref,),
+                "params": {
+                    "lipsync": {
+                        "backend_config": str(backend),
+                        "approval_id": Path(options["work_dir"]).name,
+                    }
+                },
+            }
+        )
+
+    monkeypatch.setattr("vp.adapters.lipsync_inputs.bind_lipsync_inputs", bind_child)
+    options = {"work_dir": str(tmp_path / "work"), "split_samples": [23 * 16000]}
+    if allowance is not None:
+        options["max_total_budget_minor"] = allowance
+    if type(allowance) is not int or allowance < 360:
+        with pytest.raises(PipelineFailure) as failure:
+            bind_batch(request, options, store)
+        assert failure.value.failure_type == FailureType.BUDGET_BLOCKED
+    else:
+        bound = bind_batch(request, options, store)
+        restored = AvatarRequest.model_validate_json(bound.model_dump_json())
+        assert restored.params["lipsync"]["max_total_budget_minor"] == allowance

@@ -93,6 +93,24 @@ def segment_bounds(
     pcm: bytes | None = None,
 ) -> list[tuple[int, int]]:
     """Internal cuts lie on video frames, so joining adds no rounded-frame drift."""
+    if not isinstance(timings, list):
+        raise PipelineFailure(FailureType.USER_INPUT, "Word timings must be a list")
+    previous = 0.0
+    for word in timings:
+        if not isinstance(word, dict):
+            raise PipelineFailure(FailureType.USER_INPUT, "Invalid word timing fields")
+        start, end = word.get("start_s"), word.get("end_s")
+        if not (
+            isinstance(start, (int, float))
+            and not isinstance(start, bool)
+            and isinstance(end, (int, float))
+            and not isinstance(end, bool)
+            and math.isfinite(start)
+            and math.isfinite(end)
+            and previous <= start < end <= total / rate
+        ):
+            raise PipelineFailure(FailureType.USER_INPUT, "Invalid or overlapping word timings")
+        previous = end
     frame = rate // 25
     if split_samples is not None:
         cuts = list(split_samples)
@@ -138,24 +156,37 @@ def bind_batch(request: AvatarRequest, options: dict[str, Any], store: Any) -> A
     raw = store.get_bytes(request.narration_ref.artifact_id)
     if sha256_hex(raw) != request.narration_ref.sha256:
         raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Canonical narration changed")
-    with wave.open(io.BytesIO(raw)) as w:
-        rate, channels, width, total = (
-            w.getframerate(),
-            w.getnchannels(),
-            w.getsampwidth(),
-            w.getnframes(),
-        )
-        pcm = w.readframes(total)
-        if (
-            rate not in (16000, 24000, 44100, 48000)
-            or width != 2
-            or channels not in (1, 2)
-            or len(pcm) != total * width * channels
-        ):
-            raise PipelineFailure(FailureType.USER_INPUT, "Complete PCM16 narration required")
+    try:
+        with wave.open(io.BytesIO(raw)) as w:
+            rate, channels, width, total = (
+                w.getframerate(),
+                w.getnchannels(),
+                w.getsampwidth(),
+                w.getnframes(),
+            )
+            pcm = w.readframes(total)
+    except (wave.Error, EOFError) as exc:
+        raise PipelineFailure(
+            FailureType.USER_INPUT, "Narration must be a valid PCM16 WAV"
+        ) from exc
+    if (
+        rate not in (16000, 24000, 44100, 48000)
+        or width != 2
+        or channels not in (1, 2)
+        or len(pcm) != total * width * channels
+    ):
+        raise PipelineFailure(FailureType.USER_INPUT, "Complete PCM16 narration required")
     if abs(request.duration_s - total / rate) > 0.001:
         raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Narration duration differs from WAV")
-    timing_data = json.loads(store.get_bytes(request.timing_map_ref.artifact_id))
+    timing_raw = store.get_bytes(request.timing_map_ref.artifact_id)
+    if sha256_hex(timing_raw) != request.timing_map_ref.sha256:
+        raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Canonical word timings changed")
+    try:
+        timing_data = json.loads(timing_raw)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise PipelineFailure(
+            FailureType.USER_INPUT, "Word timings must be valid UTF-8 JSON"
+        ) from exc
     timings = timing_data.get("word_timings", []) if isinstance(timing_data, dict) else timing_data
     intervals = segment_bounds(
         total,
@@ -241,7 +272,12 @@ def bind_batch(request: AvatarRequest, options: dict[str, Any], store: Any) -> A
             ),
             "params": {
                 **request.params,
-                "lipsync": {"batch": children, "sample_rate": rate, "total_samples": total},
+                "lipsync": {
+                    "batch": children,
+                    "sample_rate": rate,
+                    "total_samples": total,
+                    "max_total_budget_minor": options.get("max_total_budget_minor"),
+                },
             },
         }
     )
