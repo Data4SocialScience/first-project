@@ -1,0 +1,18 @@
+schema_version: "1"
+name: portrait_presenter_top
+description: Presenter above sentence-matched footage in the portrait export.
+portrait_layout: presenter_top
+pacing:
+  min_shot_s: 1.0
+  max_shot_s: 4.0
+  broll_cadence_s: 4.0
+captions:
+  font: bundled/NotoNastaliqUrdu-VF.ttf
+  font_size_px: 58
+shorts_captions:
+  font: bundled/NotoNastaliqUrdu-VF.ttf
+  font_size_px: 96
+  position: lower_third
+  max_chars_per_line: 16
+transitions: [cut]
+zoom_policy: none

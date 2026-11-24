@@ -721,7 +721,7 @@ class FakeReframing:
     """16:9 → 9:16 derived timeline: separate crops + caption layout (§5.13)."""
 
     adapter_id = "fake_reframing"
-    version = "1.0.0"
+    version = "1.1.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -779,10 +779,20 @@ class FakeReframing:
             new_captions.append(nc)
         data["caption_clips"] = new_captions
         derived = Timeline.model_validate(data)
+        parents = [request.timeline_ref.artifact_id]
+        if style_profile.get("portrait_layout") == "presenter_top":
+            from vp.media.portrait import presenter_top
+
+            try:
+                presenter = ArtifactRef.model_validate(request.params.get("presenter_ref"))
+                derived = presenter_top(derived, presenter)
+                parents.append(presenter.artifact_id)
+            except ValueError as exc:
+                raise PipelineFailure(FailureType.USER_INPUT, str(exc)) from exc
         art = ctx.write_artifact(
             json.dumps(derived.model_dump(mode="json"), indent=2).encode("utf-8"),
             media_type="application/json",
-            parent_ids=(request.timeline_ref.artifact_id,),
+            parent_ids=tuple(parents),
             adapter_id=self.adapter_id,
             adapter_version=self.version,
         )

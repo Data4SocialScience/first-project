@@ -642,7 +642,8 @@ class OfflinePipeline:
                 script_ref=script_ref,
                 brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
                 params={"visual_news_guide": (_config_dir() / "style_guides" / "visual_news.md").read_text(encoding="utf-8"),
-                        "pacing": style.pacing.model_dump(mode="json")},
+                        "pacing": style.pacing.model_dump(mode="json"),
+                        "portrait_layout": getattr(style, "portrait_layout", "full_frame")},
             ),
             result_type=ShotPlanningResult,
         )
@@ -658,6 +659,11 @@ class OfflinePipeline:
         scenes_plan = getattr(shots_res, "scenes", ())
         for sc in scenes_plan:
             v_src = getattr(sc, "visual_source", "")
+            if getattr(style, "portrait_layout", "full_frame") == "presenter_top" and v_src != "stock":
+                raise PipelineFailure(
+                    FailureType.USER_INPUT,
+                    "Presenter-top portrait requires stock coverage for every planned scene",
+                )
             if v_src == "avatar" and is_not_used("avatar"):
                 raise PipelineFailure(
                     FailureType.POLICY_BLOCKED,
@@ -1001,7 +1007,8 @@ class OfflinePipeline:
                 or cap in getattr(self.current_stack_profile, "not_used", ())
             )
 
-        if "avatar" in scene_sources.values() and is_not_used("avatar"):
+        split_portrait = getattr(style, "portrait_layout", "full_frame") == "presenter_top"
+        if ("avatar" in scene_sources.values() or split_portrait) and is_not_used("avatar"):
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED,
                 "Shot plan requested avatar scenes, but avatar capability is disabled (not_used) in this production profile.",
@@ -1210,7 +1217,7 @@ class OfflinePipeline:
         t2 = time.monotonic()
         synthetic_components: list[str] = []
 
-        if "avatar" in scene_sources.values():
+        if "avatar" in scene_sources.values() or split_portrait:
             avatar_request = AvatarRequest(
                 tenant_id=tenant_id,
                 job_id=job.id,
@@ -1233,6 +1240,7 @@ class OfflinePipeline:
             )
             avatar_ref = _as_ref(self.store.ref_dict(avatar_res.artifacts[0].artifact_id))
             assets["avatar"] = avatar_ref.model_dump(mode="json")
+            report.artifacts["avatar"] = avatar_ref.artifact_id
             media_meta[avatar_ref.artifact_id] = {
                 "duration_s": narration_duration,
                 "kind": "video",
@@ -2004,12 +2012,34 @@ class OfflinePipeline:
             except Exception:
                 pass
 
+        portrait_preview = None
+        if getattr(style, "portrait_layout", "full_frame") == "presenter_top":
+            derived_res = self._run(
+                c_ctx("reframing"),
+                request=ReframingRequest(
+                    tenant_id=tenant_id, job_id=job.id, timeline_ref=timeline_ref,
+                    source_aspect="16:9", target_aspect="9:16",
+                    style_profile=style.model_dump(),
+                    params={"presenter_ref": assets.get("avatar")},
+                ),
+                result_type=ReframingResult,
+            )
+            portrait_ref = _as_ref(self.store.ref_dict(derived_res.artifacts[0].artifact_id))
+            report.artifacts["portrait_timeline"] = portrait_ref.artifact_id
+            preview_res = self._render(
+                c_ctx("render_portrait_proxy"), tenant_id, job.id, portrait_ref,
+                preset="proxy", fmt="shorts",
+            )
+            portrait_preview = self.store.ref_dict(preview_res.artifacts[0].artifact_id)
+            report.artifacts["portrait_proxy"] = portrait_preview["artifact_id"]
+
         approval2_bundle = {
             "kind": "approval2",
             "job_id": job.id,
             "timeline_hash": tl_hash,
             "proxy_artifact": proxy_ref.model_dump(mode="json"),
             "proxy_path": str(proxy_path),
+            "portrait_proxy_artifact": portrait_preview,
             "distinct_clips_count": distinct_clips_count,
             "scenes_matching_own_query_count": scenes_matching_own_query_count,
             "total_stock_scenes_count": total_stock_scenes_count,
@@ -2171,19 +2201,28 @@ class OfflinePipeline:
             )
 
         if render_shorts and fmt == "long_form":
-            reframing_res = self._run(
-                c_ctx("reframing"),
-                request=ReframingRequest(
-                    tenant_id=tenant_id,
-                    job_id=job.id,
-                    timeline_ref=timeline_ref,
-                    source_aspect="16:9",
-                    target_aspect="9:16",
-                    style_profile=style.model_dump() if style else None,
-                ),
-                result_type=ReframingResult,
-            )
-            v_tl_ref = _as_ref(self.store.ref_dict(reframing_res.artifacts[0].artifact_id))
+            if "portrait_timeline" in report.artifacts:
+                v_tl_ref = _as_ref(self.store.ref_dict(report.artifacts["portrait_timeline"]))
+            else:
+                reframing_res = self._run(
+                    c_ctx("reframing"),
+                    request=ReframingRequest(
+                        tenant_id=tenant_id,
+                        job_id=job.id,
+                        timeline_ref=timeline_ref,
+                        source_aspect="16:9",
+                        target_aspect="9:16",
+                        style_profile=style.model_dump() if style else None,
+                        params={
+                            "presenter_ref": (
+                                self.store.ref_dict(report.artifacts["avatar"])
+                                if "avatar" in report.artifacts else None
+                            )
+                        },
+                    ),
+                    result_type=ReframingResult,
+                )
+                v_tl_ref = _as_ref(self.store.ref_dict(reframing_res.artifacts[0].artifact_id))
             v_res = self._render(
                 c_ctx("render_vertical"), tenant_id, job.id, v_tl_ref, preset="master", fmt="shorts"
             )

@@ -729,6 +729,11 @@ def approvals_show(
                             proxy_path = "unknown"
 
                 lines.append(f"\nProxy Video Path: {proxy_path}")
+                portrait_art = bundle.get("portrait_proxy_artifact")
+                if portrait_art:
+                    portrait_path = outputs_dir / f"{job_id}_portrait_proxy.mp4"
+                    portrait_path.write_bytes(store.get(portrait_art["object_key"]))
+                    lines.append(f"Portrait Proxy Video Path: {portrait_path}")
 
                 # 2. Distinct clips count & Scene matching count
                 distinct_count = bundle.get("distinct_clips_count", ckpt.get("distinct_clips_count", 0))

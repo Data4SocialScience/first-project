@@ -25,7 +25,10 @@ from vp.storage import ArtifactStore, FilesystemObjectStore
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize("request_mode", ["explicit", "automatic", "automatic_lost_ack"])
+@pytest.mark.parametrize(
+    "request_mode",
+    ["explicit", "automatic", "automatic_lost_ack", "automatic_long_lost_ack", "automatic_split"],
+)
 def test_real_local_bridge_through_both_pipeline_approvals(
     session, tmp_path, monkeypatch, request_mode
 ):
@@ -38,18 +41,24 @@ def test_real_local_bridge_through_both_pipeline_approvals(
     monkeypatch.setenv("VP_NETWORK_POLICY", "deny")
     monkeypatch.setenv("VP_ALLOW_OWNER_MEDIA_EGRESS", "1")  # explicit local fake backend only
     monkeypatch.setenv("PYTHONPATH", str(Path(package_root) / "src"))
+    split_layout = request_mode == "automatic_split"
+    long_batch = request_mode == "automatic_long_lost_ack"
+    lost_reply = request_mode in ("automatic_lost_ack", "automatic_long_lost_ack")
+    duration = 46 if long_batch else 10
     source = tmp_path / "presenter.mp4"
     run_ffmpeg(
         [
             "-f",
             "lavfi",
             "-i",
-            "testsrc2=size=1920x1080:rate=25:duration=10",
+            f"testsrc2=size=1920x1080:rate=25:duration={duration}",
             "-an",
             "-c:v",
             "libx264",
             "-preset",
             "ultrafast",
+            "-crf",
+            "35",
             str(source),
         ]
     )
@@ -59,10 +68,16 @@ def test_real_local_bridge_through_both_pipeline_approvals(
         w.writeframes(
             array(
                 "h",
-                (int(5000 * math.sin(2 * math.pi * 196 * i / 48000)) for i in range(10 * 48000)),
+                (
+                    int(5000 * math.sin(2 * math.pi * 196 * i / 48000))
+                    for i in range(duration * 48000)
+                ),
             ).tobytes()
         )
     text = "پہلے پوری بات سنیں، پھر فیصلہ کریں۔ یہی انصاف کی طرف پہلا قدم ہے۔"  # noqa: RUF001 — Urdu punctuation
+    if long_batch:
+        text = " ".join([text] * 5)
+    spacing = (duration - 0.5) / len(text.split()) if long_batch else 0.35
     transcript = tmp_path / "transcript.txt"
     transcript.write_text(text, encoding="utf-8")
     timings = tmp_path / "timings.json"
@@ -70,7 +85,11 @@ def test_real_local_bridge_through_both_pipeline_approvals(
         json.dumps(
             {
                 "word_timings": [
-                    {"word": word, "start_s": i * 0.35, "end_s": i * 0.35 + 0.25}
+                    {
+                        "word": word,
+                        "start_s": i * spacing,
+                        "end_s": i * spacing + min(0.25, spacing * 0.7),
+                    }
                     for i, word in enumerate(text.split())
                 ]
             },
@@ -155,7 +174,7 @@ def test_real_local_bridge_through_both_pipeline_approvals(
             },
         }
     lost_ack = {"raised": False}
-    if request_mode == "automatic_lost_ack":
+    if lost_reply:
         original_run = subprocess.run
 
         def drop_completed_bridge_reply(command, *args, **kwargs):
@@ -187,18 +206,21 @@ def test_real_local_bridge_through_both_pipeline_approvals(
     pipe = OfflinePipeline(
         session, registry, objects, PipelinePaths(work_dir=tmp_path, font_dir=ROOT / "config/fonts")
     )
+    style = load_style_profile(ROOT / "config/style_profiles/fast_explainer.yaml")
+    if split_layout:
+        style = style.model_copy(update={"portrait_layout": "presenter_top"})
     report = pipe.run(
         brief={
             "topic": "justice",
             "language": "ur",
             "format": "long_form",
-            "target_duration_s": 10,
+            "target_duration_s": duration,
             "supplied_narration": supplied,
             "lipsync": opts,
             "synthetic_disclosure": True,
         },
         owner_inserts=[],
-        style=load_style_profile(ROOT / "config/style_profiles/fast_explainer.yaml"),
+        style=style,
         stack_profile=profile,
         auto_approve=False,
     )
@@ -206,6 +228,33 @@ def test_real_local_bridge_through_both_pipeline_approvals(
         assert report.status == "waiting_approval", report.to_json()
         approval = latest(session, job_id=report.job_id, kind=kind)
         assert approval is not None
+        if split_layout and kind == "approval2":
+            from typer.testing import CliRunner
+
+            from vp.cli import app
+
+            preview_store = ArtifactStore(session, objects)
+            portrait_preview = tmp_path / "approval2-portrait.mp4"
+            portrait_preview.write_bytes(
+                preview_store.get_bytes(report.artifacts["portrait_proxy"])
+            )
+            preview_probe = ffprobe(portrait_preview)
+            assert (preview_probe.width, preview_probe.height) == (540, 960)
+            shown = CliRunner().invoke(
+                app,
+                [
+                    "approvals",
+                    "show",
+                    report.job_id,
+                    "approval2",
+                    "--db-url",
+                    str(session.bind.url),
+                    "--work-dir",
+                    str(tmp_path),
+                ],
+            )
+            assert shown.exit_code == 0, shown.output
+            assert "Portrait Proxy Video Path:" in shown.output
         decide(
             session,
             approval_id=approval.id,
@@ -214,7 +263,7 @@ def test_real_local_bridge_through_both_pipeline_approvals(
             notes="Synthetic fixture only",
             bundle_hash=approval.required_config_hash,
         )
-        if kind == "approval1" and request_mode == "automatic_lost_ack":
+        if kind == "approval1" and lost_reply:
             from vp.failures import FailureType, PipelineFailure
 
             with pytest.raises(PipelineFailure) as failure:
@@ -223,25 +272,30 @@ def test_real_local_bridge_through_both_pipeline_approvals(
             assert lost_ack["raised"]
         report = pipe.resume(report.job_id, auto_approve=False)
     assert report.status == "completed", report.to_json()
-    if request_mode.startswith("automatic"):
+    if long_batch:
+        work = tmp_path / "scene-work"
+        bridge_paths = [work / sid / report.job_id / "bridge.json" for sid in ("S1", "S2")]
+        assert not request_path.exists()
+        assert all(path.is_file() for path in bridge_paths)
+    elif request_mode.startswith("automatic"):
         work = tmp_path / "scene-work" / report.job_id
         assert (work / "request.json").is_file()
         assert not request_path.exists()
         assert digest(work / "narration.wav") == digest(audio)
-        bridge_path = work / "bridge.json"
+        bridge_paths = [work / "bridge.json"]
     else:
-        bridge_path = tmp_path / "bridge.json"
-    bridge = json.loads(bridge_path.read_text())
-    assert bridge["status"]["simulated_backend"] is True
-    assert bridge["status"]["state"] == "SUCCESS"
-    fake_job = json.loads(
-        (tmp_path / "fake-provider" / ("fake-" + identity) / "job.json").read_text()
-    )
-    assert fake_job["submit_count"] == 1
+        bridge_paths = [tmp_path / "bridge.json"]
+    bridges = [json.loads(path.read_text()) for path in bridge_paths]
+    for bridge in bridges:
+        assert bridge["status"]["simulated_backend"] is True
+        assert bridge["status"]["state"] == "SUCCESS"
+    jobs = list((tmp_path / "fake-provider").glob("*/job.json"))
+    assert len(jobs) == (2 if long_batch else 1)
+    assert all(json.loads(path.read_text())["submit_count"] == 1 for path in jobs)
     avatar_runs = (
         session.query(StageRun).filter_by(job_id=report.job_id, adapter_id="lipsync_avatar").all()
     )
-    if request_mode == "automatic_lost_ack":
+    if lost_reply:
         assert sorted(run.status for run in avatar_runs) == ["failed", "succeeded"]
     else:
         assert len(avatar_runs) == 1
@@ -249,21 +303,45 @@ def test_real_local_bridge_through_both_pipeline_approvals(
         probe = ffprobe(report.outputs[key])
         assert (probe.width, probe.height) == dimensions
         assert probe.has_audio and probe.has_video
+        assert abs(probe.duration_s - duration) < 0.1
     store = ArtifactStore(session, objects)
-    timeline = json.loads(store.get_bytes(report.artifacts["timeline"]))
-    assert sum(clip["artifact"]["sha256"] == digest(audio) for clip in timeline["audio_clips"]) == 1
-    assert all(
-        clip["artifact"]["sha256"] != bridge["output_sha256"] for clip in timeline["audio_clips"]
+    from vp.db.models import ArtifactRow
+
+    avatars = (
+        session.query(ArtifactRow)
+        .filter_by(job_id=report.job_id, adapter_id="lipsync_avatar", media_type="video/mp4")
+        .all()
     )
-    assert any(
-        clip["artifact"]["sha256"] == bridge["output_sha256"] for clip in timeline["video_clips"]
-    )
-    appearances = [
-        clip
-        for clip in timeline["video_clips"]
-        if clip["artifact"]["sha256"] == bridge["output_sha256"]
+    masters = [
+        row for row in avatars if row.params_json.get("processing", "").startswith("ordered batch")
     ]
-    assert len(appearances) >= 2
+    presenter = masters[0] if long_batch else avatars[0]
+    presenter_sha = presenter.sha256
+    if long_batch:
+        assert len(masters) == 1
+        master_path = tmp_path / "silent-presenter.mp4"
+        master_path.write_bytes(store.get_bytes(presenter.artifact_id))
+        master_probe = ffprobe(master_path)
+        assert not master_probe.has_audio
+        assert abs(master_probe.duration_s - duration) < 0.041
+    timeline = json.loads(store.get_bytes(report.artifacts["timeline"]))
+    if split_layout:
+        portrait_row = (
+            session.query(ArtifactRow)
+            .filter_by(job_id=report.job_id, adapter_id="fake_reframing")
+            .one()
+        )
+        timeline = json.loads(store.get_bytes(portrait_row.artifact_id))
+        assert sum(c["panel"] == "top" for c in timeline["video_clips"]) == 1
+        assert any(c["panel"] == "bottom" for c in timeline["video_clips"])
+        assert all(c["font_size_px"] >= 96 for c in timeline["caption_clips"])
+    assert sum(clip["artifact"]["sha256"] == digest(audio) for clip in timeline["audio_clips"]) == 1
+    assert all(clip["artifact"]["sha256"] != presenter_sha for clip in timeline["audio_clips"])
+    assert any(clip["artifact"]["sha256"] == presenter_sha for clip in timeline["video_clips"])
+    appearances = [
+        clip for clip in timeline["video_clips"] if clip["artifact"]["sha256"] == presenter_sha
+    ]
+    assert len(appearances) == 1 if split_layout else len(appearances) >= 2
     assert all(abs(clip["source_in_s"] - clip["timeline_start_s"]) < 1e-6 for clip in appearances)
     from vp.db.models import ArtifactRow
 
@@ -274,7 +352,7 @@ def test_real_local_bridge_through_both_pipeline_approvals(
     )
     portrait_timeline = json.loads(store.get_bytes(reframed.artifact_id))
     assert all(
-        c["crop_fit"]["mode"] == "blur_fill"
+        c["crop_fit"]["mode"] == ("contain" if split_layout else "blur_fill")
         for c in portrait_timeline["video_clips"]
         if c["visual_intent"].get("narration_aligned")
     )

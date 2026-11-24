@@ -183,8 +183,10 @@ def build_render_plan(
         else:
             src_dur = clip.source_out_s - clip.source_in_s
             chain = [
-                f"movie=filename='{path_str}':seek_point={clip.source_in_s:.6f}",
-                f"trim=duration={src_dur:.6f}",
+                f"movie=filename='{path_str}'",
+                # Demuxer seeks can land on an earlier keyframe. Decode then trim
+                # on the source clock so reused sections start at the exact frame.
+                f"trim=start={clip.source_in_s:.6f}:duration={src_dur:.6f}",
             ]
         if shift:
             chain.append(f"setpts=PTS-STARTPTS+{clip.timeline_start_s:.6f}/TB")
@@ -193,7 +195,13 @@ def build_render_plan(
         chain.append(f"fps={fps:g}")
         chain.append("setsar=1")
         pos = "0:0"
-        if placement == "pip":
+        if clip.panel != "full":
+            if timeline.aspect_ratio != "9:16" or placement != "full_frame":
+                raise RenderPlanError("Panel layout requires portrait full-frame clips")
+            panel_h = (H // 4) * 2
+            chain += _fit_filters(fit, W, panel_h)
+            pos = "0:0" if clip.panel == "top" else f"0:{panel_h}"
+        elif placement == "pip":
             pw, ph = int(W * 0.35) // 2 * 2, int(H * 0.35) // 2 * 2
             chain += _fit_filters("contain" if fit == "blur_fill" else fit, pw, ph)
             pos = f"{W - pw - int(W * 0.05)}:{int(H * 0.06)}"
@@ -258,7 +266,9 @@ def build_render_plan(
             acc = acc + member.timeline_duration_s - d
         start = members[0].timeline_start_s
         video_filters.append(f"[{prev_label}]setpts=PTS-STARTPTS+{start:.6f}/TB[vg{gid}]")
-        elements.append((f"vg{gid}", "full_frame", "0:0", start, start + acc))
+        if len({clip_by_id[cid].panel for cid in member_ids}) != 1:
+            raise RenderPlanError("Transitions cannot cross portrait panels")
+        elements.append((f"vg{gid}", "full_frame", _pos_j, start, start + acc))
 
     # A full-duration clock is required: a short first shot otherwise stops
     # driving framesync, holding frames through later independent hard cuts.
