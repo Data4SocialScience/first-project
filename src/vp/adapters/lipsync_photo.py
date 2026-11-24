@@ -42,7 +42,17 @@ def bind_photo_source(duration_s: float, options: dict[str, Any]) -> dict[str, A
         source, record = root / "source.mp4", root / "source.json"
         with _preparation_lock(root / "prepare.lock"):
             if record.exists():
-                expected = json.loads(record.read_text())["sha256"]
+                saved = json.loads(record.read_text())
+                if (
+                    not isinstance(saved, dict)
+                    or saved.get("photo_sha256") != options["photo_sha256"]
+                    or type(saved.get("frames")) is not int
+                    or saved["frames"] != frames
+                ):
+                    raise PipelineFailure(
+                        FailureType.INTEGRITY_FAILED, "Prepared photo record changed"
+                    )
+                expected = saved["sha256"]
                 if not source.is_file() or sha256_hex(source.read_bytes()) != expected:
                     raise PipelineFailure(
                         FailureType.INTEGRITY_FAILED, "Prepared photo video changed"

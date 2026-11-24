@@ -38,3 +38,28 @@ def test_photo_source_and_long_batch_routing(tmp_path, monkeypatch, duration):
     photo.write_bytes(b"changed")
     with pytest.raises(PipelineFailure, match="Presenter photo changed"):
         bind_photo_source(duration, options)
+
+
+@pytest.mark.parametrize("field,value", [("frames", 999), ("photo_sha256", "0" * 64)])
+def test_resume_rejects_mismatched_photo_record(tmp_path, field, value):
+    import json
+    from pathlib import Path
+
+    photo = tmp_path / "photo.png"
+    run_ffmpeg(["-f", "lavfi", "-i", "color=blue:s=64x64", "-frames:v", "1", str(photo)])
+    options = {
+        "photo": str(photo),
+        "photo_sha256": sha256_hex(photo.read_bytes()),
+        "work_dir": str(tmp_path / "work"),
+    }
+    bound = bind_photo_source(1, options)
+    source = Path(bound["source"])
+    original = source.read_bytes()
+    record = source.with_suffix(".json")
+    data = json.loads(record.read_text())
+    data[field] = value
+    record.write_text(json.dumps(data))
+    with pytest.raises(PipelineFailure, match="Prepared photo record changed"):
+        bind_photo_source(1, options)
+    assert source.read_bytes() == original
+    assert not (source.parent / "prepare.lock").exists()
