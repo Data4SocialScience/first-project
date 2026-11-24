@@ -7,11 +7,15 @@ artifact lineage. The avatar repository owns its model setup, inference,
 provider job recovery and output validation. The two repositories remain
 independently installable.
 
+For current setup, full-pipeline commands and recovery steps, use the
+[operator guide](LIPSYNC_OPERATOR_GUIDE.md).
+
 The `vp avatar-scene` command runs a single supplied 16:9 or 9:16 scene. It imports the
 source video and narration into the pipeline artifact store, checks their hashes,
 then dispatches the avatar stage. It does not generate a script or narration,
-run the full editorial pipeline, or publish a video. Multi-scene batching and
-photo animation are outside this adapter's scope.
+run the full editorial pipeline, or publish a video. Automatic long-narration
+batching is available through the normal pipeline described below. Photo
+animation remains an upstream preparation step.
 
 ## Safety and result semantics
 
@@ -122,18 +126,16 @@ presenter import. Existing adapter checks still enforce canvas, private provider
 approval, budget, package identity and output evidence. This does not authorize
 remote execution or change the adapter's current fixed $1.80 paid approval policy.
 
-This first path uses an explicitly prepared whole-narration scene of at most
-45 seconds. It does not automatically select footage, slice narration into
-multiple speaking scenes, or enforce presenter visual-review records. Keep
+This explicit-request path uses a prepared whole-narration scene of at most
+45 seconds. Automatic options support longer narration through the batch path
+described below. Paid execution enforces presenter visual-review records. Keep
 private source/request/backend files unchanged until execution; intake and the
 adapter recheck hashes. Configuration survives the normal approval-1 checkpoint
 and resume. Default non-lip-sync avatar bindings retain their existing behavior.
 
-Offline proof exercises the normal pipeline through supplied narration and
-presenter binding, including approval/resume, then deliberately stops at avatar
-dispatch before any bridge/provider call. Separate adapter tests exercise the
-fake bridge and output checks. A complete final render through this newly wired
-path remains to be demonstrated under the normal approval gates.
+Unit tests cover supplied narration and input binding. The optional cross-repo
+test below additionally runs the real local bridge and final renders under the
+normal approval gates, using only the simulator.
 
 ## Cross-repository offline end-to-end proof
 
@@ -343,3 +345,23 @@ uv run pytest -q tests/test_lipsync_batch.py
 
 This test uses synthetic video/audio and the actual package bridge with its local
 simulator. A successful test does not authorize or prove a new real GPU run.
+
+The optional full-pipeline case `automatic_long_lost_ack` in
+`tests/test_lipsync_pipeline_e2e.py` supplies 46 seconds of synthetic narration
+with word timings. It exercises automatic batching, both owner approval gates,
+a lost successful bridge reply followed by resume, and final landscape/portrait
+renders. Assertions check one submission per child job, a silent joined presenter,
+the original narration appearing once in the timeline, narration-aligned presenter
+intervals, captions, output dimensions and duration. This is simulator evidence;
+human approval of real media and real-model quality remain separate acceptance steps.
+
+Run this case with the same `VP_TEST_AVATAR_ROOT` and `VP_TEST_AVATAR_PYTHON`
+settings as above:
+
+```sh
+uv run pytest -q tests/test_lipsync_pipeline_e2e.py -k automatic_long_lost_ack
+```
+
+Allow several minutes for FFmpeg preparation and final renders. Use a temporary
+directory on a disk with sufficient free space when `/tmp` is memory-backed;
+both `TMPDIR` (FFmpeg working copies) and pytest's `--basetemp` can be set.
