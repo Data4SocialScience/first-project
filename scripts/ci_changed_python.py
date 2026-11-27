@@ -10,12 +10,14 @@ from pathlib import Path
 
 
 def git(*args: str) -> str:
-    return subprocess.check_output(["git", *args], text=True).strip()
+    return subprocess.check_output(
+        ["git", *args], text=True, encoding="utf-8", errors="replace"
+    ).strip()
 
 
 def base_revision() -> str:
     event_path = os.environ.get("GITHUB_EVENT_PATH")
-    event = json.loads(Path(event_path).read_text()) if event_path else {}
+    event = json.loads(Path(event_path).read_text(encoding="utf-8")) if event_path else {}
     if "pull_request" in event:
         base = event["pull_request"]["base"]["sha"]
         revision = git("merge-base", base, "HEAD")
@@ -32,7 +34,7 @@ def changed_python(revision: str | None = None) -> list[str]:
     revision = revision or base_revision()
     output = subprocess.check_output(
         ["git", "diff", "--name-only", "-z", "--diff-filter=ACMR", revision, "HEAD"]
-    ).decode("utf-8")
+    ).decode("utf-8", errors="replace")
     return [p for p in output.split("\0") if p.endswith(".py") and Path(p).is_file()]
 
 
@@ -42,6 +44,8 @@ def ruff(text: str, path: str, *args: str) -> str:
         input=text,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     if proc.returncode > (1 if args[0] == "check" else 0):
@@ -85,7 +89,11 @@ def main() -> int:
     for path in paths:
         try:
             before = subprocess.check_output(
-                ["git", "show", f"{revision}:{path}"], text=True, stderr=subprocess.DEVNULL
+                ["git", "show", f"{revision}:{path}"],
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                stderr=subprocess.DEVNULL,
             )
         except subprocess.CalledProcessError:
             before = ""
