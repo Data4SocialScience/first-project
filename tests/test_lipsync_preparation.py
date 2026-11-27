@@ -78,7 +78,14 @@ def test_prepare_keeps_venv_python_symlink(tmp_path, monkeypatch):
     venv_bin = tmp_path / ".venv" / "bin"
     venv_bin.mkdir(parents=True)
     venv_py = venv_bin / "python"
-    venv_py.symlink_to(real_py)
+    try:
+        venv_py.symlink_to(real_py)
+    except OSError as exc:
+        import sys
+
+        if sys.platform == "win32" and getattr(exc, "winerror", None) == 1314:
+            pytest.skip("Windows symlink privilege is unavailable")
+        raise
 
     source = tmp_path / "presenter.mp4"
     source.write_bytes(b"source")
