@@ -38,3 +38,21 @@ def test_changed_files_handles_event_and_path_boundaries(tmp_path, monkeypatch, 
         assert calls[0] == ["git", *expected]
     else:
         assert "b" * 40 in calls[0]
+
+
+def test_format_baseline_retains_only_existing_debt():
+    problems = MODULE["formatting_problems"]
+    before = "old=1\n"
+    old = problems(before, "old = 1\n")
+    after = "new=2\nold=1\n"
+    new = problems(after, "new = 2\nold = 1\n") - old
+    assert list(new.elements()) == ["new=2\n"]
+    assert not (problems("new = 2\nold=1\n", "new = 2\nold = 1\n") - old)
+
+
+def test_lint_baseline_rejects_an_additional_unused_import():
+    lint = MODULE["lint_problems"]
+    before = lint("import os\n", "example.py")
+    introduced = lint("import os\nimport sys\n", "example.py") - before
+    assert any(code == "F401" and "sys" in message for code, message, _ in introduced)
+    assert not any(code == "F401" and "os" in message for code, message, _ in introduced)
