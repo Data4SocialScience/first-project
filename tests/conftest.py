@@ -80,15 +80,15 @@ def _audit_hook(event: str, args: tuple[Any, ...]) -> None:
             dir_fd = None
             if event in ("os.remove", "os.rmdir") and len(args) > 1:
                 dir_fd = args[1]
-            elif event == "os.mkdir" and len(args) > 2:
-                dir_fd = args[2]
-            elif event == "os.rename" and len(args) > 2:
+            elif event in ("os.mkdir", "os.rename") and len(args) > 2:
                 dir_fd = args[2]
             if not target_path.is_absolute() and isinstance(dir_fd, int) and dir_fd >= 0:
                 try:
                     target_path = Path(os.readlink(f"/proc/self/fd/{dir_fd}")) / target_path
                 except OSError as exc:
-                    raise RuntimeError("Cannot safely resolve test audit directory descriptor") from exc
+                    raise RuntimeError(
+                        "Cannot safely resolve test audit directory descriptor"
+                    ) from exc
             try:
                 p = target_path.resolve()
             except Exception:
