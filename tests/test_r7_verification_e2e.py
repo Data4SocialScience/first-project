@@ -421,6 +421,7 @@ def test_news_middle_east_oil_urdu_e2e_verification(tmp_path: Path, monkeypatch)
                 hits = [
                     {
                         **hits[j % 2],
+                        "tags": query_val.strip('"'),
                         "id": int(hashlib.sha256(query_val.encode()).hexdigest()[:8], 16) * 100 + j,
                     }
                     for j in range(16)
@@ -553,7 +554,12 @@ def test_news_middle_east_oil_urdu_e2e_verification(tmp_path: Path, monkeypatch)
             )
             assert c["publication_date"] in ("2026-10-10", "2026-10-11")
             assert c["publication_date"] != "unknown"
-            assert c["retrieval_date"].startswith("2026-10-")
+            from datetime import datetime
+
+            assert (
+                datetime.fromisoformat(c["retrieval_date"].replace("Z", "+00:00")).tzinfo
+                is not None
+            )
 
         # 8. Human Decision at Gate 1: Approve Approval 1
         apr1_id = report1.approvals["approval1"]

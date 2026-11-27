@@ -1,6 +1,9 @@
 import os
 import subprocess
+import sys
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_gate1_report_language(tmp_path: Path):
@@ -11,9 +14,9 @@ def test_gate1_report_language(tmp_path: Path):
     # Run the demo with --language ur and --wait-approvals
     res = subprocess.run(
         [
-            "uv",
-            "run",
-            "vp",
+            sys.executable,
+            "-m",
+            "vp.cli",
             "demo",
             "offline-e2e",
             "--language",
@@ -24,7 +27,7 @@ def test_gate1_report_language(tmp_path: Path):
             "--work-dir",
             str(work_dir),
         ],
-        cwd="c:/Users/L14/Documents/content-engine-full-pipeline/video_pipeline",
+        cwd=ROOT,
         env=env,
         capture_output=True,
         text=True,

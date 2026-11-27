@@ -1,5 +1,9 @@
 import os
 import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_duration_enforced(tmp_path):
@@ -19,9 +23,9 @@ def test_duration_enforced(tmp_path):
 
     res = subprocess.run(
         [
-            "uv",
-            "run",
-            "vp",
+            sys.executable,
+            "-m",
+            "vp.cli",
             "demo",
             "offline-e2e",
             "--auto-approve",
@@ -30,7 +34,7 @@ def test_duration_enforced(tmp_path):
             "--work-dir",
             str(work_dir),
         ],
-        cwd="c:/Users/L14/Documents/content-engine-full-pipeline/video_pipeline",
+        cwd=ROOT,
         env=env,
         capture_output=True,
         text=True,

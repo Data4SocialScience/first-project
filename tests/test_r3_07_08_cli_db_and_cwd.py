@@ -1,5 +1,6 @@
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -14,12 +15,13 @@ from vp.domain.timeline import Timeline, Track, TrackKind
 def test_r3_08_alembic_upgrade_from_outside_repo_root(tmp_path: Path):
     """R3-08: Migrations and CLI must work from any working directory, not just repo root."""
     env = os.environ.copy()
+    env["PYTHONPATH"] = os.pathsep.join([str(ROOT / "src"), env.get("PYTHONPATH", "")])
     db_file = tmp_path / "test_ext.db"
     env["VP_DATABASE_URL"] = f"sqlite:///{db_file.as_posix()}"
 
     # Run `vp db upgrade` with cwd set to a temporary folder outside the repo root
     res = subprocess.run(
-        ["uv", "run", "vp", "db", "upgrade"],
+        [sys.executable, "-m", "vp.cli", "db", "upgrade"],
         cwd=str(tmp_path),
         env=env,
         capture_output=True,

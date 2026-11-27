@@ -1,5 +1,9 @@
 import os
 import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_gate1_before_paid_production(tmp_path):
@@ -12,9 +16,9 @@ def test_gate1_before_paid_production(tmp_path):
     # Run the CLI up to approval 1
     res = subprocess.run(
         [
-            "uv",
-            "run",
-            "vp",
+            sys.executable,
+            "-m",
+            "vp.cli",
             "demo",
             "offline-e2e",
             "--wait-approvals",
@@ -23,7 +27,7 @@ def test_gate1_before_paid_production(tmp_path):
             "--work-dir",
             str(work_dir),
         ],
-        cwd="c:/Users/L14/Documents/content-engine-full-pipeline/video_pipeline",
+        cwd=ROOT,
         env=env,
         capture_output=True,
         text=True,
@@ -42,18 +46,19 @@ def test_gate1_before_paid_production(tmp_path):
     assert "stage=video_gen" not in res.stdout, "Video gen stage ran before Approval 1!"
 
     # Approve and resume
-    _res_approve = subprocess.run(
-        ["uv", "run", "vp", "approve", job_id, "approval1", "--by", "test_user"],
-        cwd="c:/Users/L14/Documents/content-engine-full-pipeline/video_pipeline",
+    res_approve = subprocess.run(
+        [sys.executable, "-m", "vp.cli", "approve", job_id, "approval1", "--by", "test_user"],
+        cwd=ROOT,
         env=env,
         capture_output=True,
         text=True,
         encoding="utf-8",
         check=True,
     )
+    assert res_approve.returncode == 0, res_approve.stderr
     res_resume = subprocess.run(
-        ["uv", "run", "vp", "resume", job_id, "--work-dir", str(work_dir)],
-        cwd="c:/Users/L14/Documents/content-engine-full-pipeline/video_pipeline",
+        [sys.executable, "-m", "vp.cli", "resume", job_id, "--work-dir", str(work_dir)],
+        cwd=ROOT,
         env=env,
         capture_output=True,
         text=True,

@@ -2,12 +2,15 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 from sqlalchemy import select
 
 from vp.db.models import ArtifactRow, StageRun
 from vp.db.session import make_engine, session_scope
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_urdu_script_genuine(tmp_path: Path):
@@ -17,9 +20,9 @@ def test_urdu_script_genuine(tmp_path: Path):
     env["VP_DATABASE_URL"] = f"sqlite:///{db_path.as_posix()}"
     res = subprocess.run(
         [
-            "uv",
-            "run",
-            "vp",
+            sys.executable,
+            "-m",
+            "vp.cli",
             "demo",
             "offline-e2e",
             "--language",
@@ -30,7 +33,7 @@ def test_urdu_script_genuine(tmp_path: Path):
             "--work-dir",
             str(work_dir),
         ],
-        cwd="c:/Users/L14/Documents/content-engine-full-pipeline/video_pipeline",
+        cwd=ROOT,
         env=env,
         capture_output=True,
         text=True,
