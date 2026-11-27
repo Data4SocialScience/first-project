@@ -488,6 +488,13 @@ def test_batch_join_interrupt_resumes_without_duplicate_submit(session, tmp_path
     monkeypatch.setattr("vp.media.ffmpeg.run_ffmpeg", fail_first_concat)
     with pytest.raises(PipelineFailure, match="simulated join interrupt"):
         execute_batch(adapter, bound)
+    original_execute = adapter.execute
+
+    def no_completed_child_dispatch(request):
+        assert "batch" in request.params["lipsync"], "Completed child must not rerun"
+        return original_execute(request)
+
+    monkeypatch.setattr(adapter, "execute", no_completed_child_dispatch)
     result = adapter.execute(bound)
     output = tmp_path / "joined.mp4"
     output.write_bytes(store.get_bytes(result["video"]["artifact_id"]))

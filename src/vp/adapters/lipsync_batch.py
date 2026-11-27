@@ -15,7 +15,7 @@ from vp.adapters.context import AdapterRunContext
 from vp.contracts.base import ArtifactRef
 from vp.contracts.capabilities import AvatarRequest, AvatarResult
 from vp.failures import FailureType, PipelineFailure
-from vp.hashing import sha256_hex
+from vp.hashing import canonical_hash, sha256_hex
 
 
 class _BatchAdapter(Protocol):
@@ -344,9 +344,35 @@ def execute_batch(adapter: _BatchAdapter, request: AvatarRequest) -> dict[str, A
     if cursor != options["total_samples"]:
         raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Incomplete batch coverage")
     for c in children:
-        results.append(
-            AvatarResult.model_validate(adapter.execute(AvatarRequest.model_validate(c["request"])))
-        )
+        child = AvatarRequest.model_validate(c["request"])
+        checkpoint = Path(child.params["lipsync"]["bridge_record"]).with_suffix(".result.json")
+        binding = canonical_hash(child.model_dump(mode="json"))
+        if checkpoint.exists():
+            saved = json.loads(checkpoint.read_text(encoding="utf-8"))
+            if saved.get("request_hash") != binding:
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED, "Completed batch segment inputs changed"
+                )
+            result = AvatarResult.model_validate(saved["result"])
+            for ref in result.artifacts:
+                if sha256_hex(ctx.read_bytes(ref.artifact_id)) != ref.sha256:
+                    raise PipelineFailure(
+                        FailureType.INTEGRITY_FAILED, "Completed batch segment artifact changed"
+                    )
+        else:
+            result = AvatarResult.model_validate(adapter.execute(child))
+            # Persist artifact rows before the checkpoint can claim completion.
+            ctx.store.session.commit()
+            checkpoint.parent.mkdir(parents=True, exist_ok=True)
+            with checkpoint.open("x", encoding="utf-8") as handle:
+                json.dump(
+                    {"request_hash": binding, "result": result.model_dump(mode="json")}, handle
+                )
+                handle.flush()
+                import os
+
+                os.fsync(handle.fileno())
+        results.append(result)
     child_videos = [result.video for result in results]
     if any(video is None for video in child_videos):
         raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Batch segment has no video artifact")

@@ -271,6 +271,30 @@ class LipsyncAvatarAdapter:
                 "Only package hf-jobs or explicit offline fake backend supported",
             )
         record = Path(opts["bridge_record"]).resolve()
+        dispatch = record.with_suffix(".dispatch.json")
+        dispatch.parent.mkdir(parents=True, exist_ok=True)
+        dispatch_binding = {
+            "identity": opts["identity"],
+            "attempt": attempt,
+            "request_sha256": sha256_hex(request_path.read_bytes()),
+            "backend_sha256": sha256_hex(backend_path.read_bytes()),
+        }
+        operation = opts.get("operation", "render")
+        try:
+            with dispatch.open("x", encoding="utf-8") as handle:
+                json.dump(dispatch_binding, handle, sort_keys=True)
+                handle.flush()
+                import os
+
+                os.fsync(handle.fileno())
+        except FileExistsError:
+            if json.loads(dispatch.read_text(encoding="utf-8")) != dispatch_binding:
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    "Submitted lip-sync inputs changed; recover the recorded attempt",
+                ) from None
+            if operation == "render":
+                operation = "resume"
         from vp.adapters.lipsync_preparation import package_python_executable
 
         command = [
@@ -286,7 +310,7 @@ class LipsyncAvatarAdapter:
             "--record",
             str(record),
             "--operation",
-            opts.get("operation", "render"),
+            operation,
         ]
         try:
             proc = subprocess.run(command, cwd=package_root, capture_output=True, timeout=5400)

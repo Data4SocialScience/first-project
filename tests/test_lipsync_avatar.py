@@ -280,7 +280,7 @@ def test_delivery_probe_reports_verified_25fps_stream() -> None:
 def test_portrait_delivery_evidence_requires_native_9_16_canvas() -> None:
     video, _ = verify_delivery_evidence(_valid_delivery_evidence(1080, 1920), "9:16")
     assert (video["width"], video["height"]) == (1080, 1920)
-    with pytest.raises(PipelineFailure, match="1080p25 H.264"):
+    with pytest.raises(PipelineFailure, match=r"1080p25 H\.264"):
         verify_delivery_evidence(_valid_delivery_evidence(), "9:16")
 
 
@@ -455,3 +455,24 @@ def test_backend_change_cannot_reuse_simulated_cache(scene_spec, tmp_path):
     assert changed["status"] == "FAILURE"
     assert changed["error"]["failure_type"] == "POLICY_BLOCKED"
     assert record.read_bytes() == before
+
+def test_lost_bridge_reply_switches_render_to_resume(scene_spec, tmp_path, monkeypatch):
+    path, _spec = scene_spec
+    bridge = subprocess.run
+    operations = []
+
+    def lose_reply(command, **kwargs):
+        result = bridge(command, **kwargs)
+        if "lipsync.pipeline_bridge" in command:
+            operations.append(command[command.index("--operation") + 1])
+            if len(operations) == 1:
+                raise subprocess.TimeoutExpired(command, timeout=5400)
+        return result
+
+    monkeypatch.setattr(subprocess, "run", lose_reply)
+    first = run_scene(path, tmp_path / "pipeline")
+    assert first["status"] == "UNKNOWN"
+    assert first["error"]["failure_type"] == "UNKNOWN_OUTCOME"
+    second = run_scene(path, tmp_path / "pipeline")
+    assert second["status"] == "SUCCESS", second
+    assert operations == ["render", "resume"]
