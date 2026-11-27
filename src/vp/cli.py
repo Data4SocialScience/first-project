@@ -1043,8 +1043,10 @@ def job_status_cmd(
         engine.dispose()
 
 
+@app.command("rehearse", help="Create a simulated offline job with a fake Avatar backend.")
 @app.command("run")
 def run_job(
+    ctx: typer.Context,
     brief_file: Path = typer.Argument(..., help="Path to YAML brief file (UTF-8 encoded)"),
     db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
     work_dir: Path | None = typer.Option(None, "--work-dir", help="Directory where artifacts and objects live"),
@@ -1140,24 +1142,33 @@ def run_job(
             "allow_reuse": stock_curation.get("allow_reuse", False),
         }
 
-    candidate_profile = Path(profile_name).expanduser()
-    if candidate_profile.is_absolute() or candidate_profile.suffix.lower() in (".yaml", ".yml"):
-        profile_path = candidate_profile
-    else:
-        profile_path = ROOT / "config" / "profiles" / f"{profile_name}.yaml"
-    if not profile_path.exists():
-        typer.echo(f"Error: profile {profile_name!r} not found at {profile_path}", err=True)
-        raise typer.Exit(1)
+    rehearsal = ctx.info_name == "rehearse"
+    if rehearsal:
+        if profile_name != "offline_lipsync_rehearsal":
+            raise typer.BadParameter("vp rehearse requires profile: offline_lipsync_rehearsal")
+        from vp.providers.http import network_policy
 
+        if network_policy() != "deny":
+            raise typer.BadParameter("Offline rehearsal requires VP_NETWORK_POLICY=deny")
+        options = data.get("lipsync", {})
+        try:
+            backend = json.loads(Path(options["backend_config"]).read_text(encoding="utf-8"))
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise typer.BadParameter("Offline rehearsal requires a readable fake backend") from exc
+        if backend.get("kind") != "fake":
+            raise typer.BadParameter("Offline rehearsal only permits a fake Avatar backend")
+        data["synthetic_disclosure"] = True
+        synthetic_disclosure = True
+    profile_directory = (ROOT / "config" / "profiles").resolve()
+    profile_path = profile_directory / f"{profile_name}.yaml"
+    if profile_path.resolve().parent != profile_directory or Path(profile_name).name != profile_name:
+        raise typer.BadParameter("Select a registered profile name; arbitrary profile paths are forbidden")
+    if not profile_path.exists():
+        raise typer.BadParameter(f"Profile {profile_name!r} not found")
     profile_doc = load_stack_profile(profile_path)
     profile_name = profile_doc.name
-    if not bool(getattr(profile_doc, "production", False)):
-        typer.echo(
-            f"Error: profile {profile_name!r} is not marked 'production: true'. "
-            f"'vp run' refuses non-production profiles (§3.1).",
-            err=True,
-        )
-        raise typer.Exit(1)
+    if not rehearsal and not profile_doc.production:
+        raise typer.BadParameter("vp run refuses non-production profiles")
 
     style_path = ROOT / "config" / "style_profiles" / f"{style_name}.yaml"
     if not style_path.exists():
@@ -1193,7 +1204,7 @@ def run_job(
     approvals_dir = Path(env_dir) if env_dir else Path("run_approvals")
 
     typer.echo("=" * 60)
-    typer.echo("STARTING PRODUCTION VIDEO RUN")
+    typer.echo("SIMULATED OFFLINE REHEARSAL" if rehearsal else "STARTING PRODUCTION VIDEO RUN")
     typer.echo("=" * 60)
     typer.echo(f"Topic: {topic}")
     typer.echo(f"Language: {language}")
@@ -1209,11 +1220,11 @@ def run_job(
             from vp.db.models import Job
             from vp.ids import new_id
 
-            job_id = new_id("job")
+            job_id = new_id("rehearsal" if rehearsal else "job")
             job = Job(
                 id=job_id,
                 tenant_id="tenant_default",
-                title=topic[:120],
+                title=(("SIMULATED REHEARSAL: " if rehearsal else "") + topic)[:120],
                 state="waiting_approval_1",
                 format=fmt,
                 language=language,
@@ -1284,19 +1295,23 @@ def run_job(
             typer.echo("JOB CREATED & WAITING FOR HUMAN APPROVAL")
             typer.echo("=" * 60)
             typer.echo(f"Job ID: {job_id}")
-            typer.echo("Required run approval file path:")
-            typer.echo(f"  {approval_file_path}")
-            typer.echo("\nApproval template (unfilled):")
-            template = {
-                "provider": profile_name,
-                "max_budget_minor": 500,
-                "currency": "USD",
-                "purpose": f"Video run: {topic[:50]}",
-                "approved_by": "owner",
-            }
-            typer.echo(json.dumps(template, indent=2))
+            if rehearsal:
+                typer.echo("SIMULATED output only; no paid run approval file is required.")
+            else:
+                typer.echo("Required run approval file path:")
+                typer.echo(f"  {approval_file_path}")
+                typer.echo("\nApproval template (unfilled):")
+                template = {
+                    "provider": profile_name,
+                    "max_budget_minor": 500,
+                    "currency": "USD",
+                    "purpose": f"Video run: {topic[:50]}",
+                    "approved_by": "owner",
+                }
+                typer.echo(json.dumps(template, indent=2))
             typer.echo("\nNext commands to run:")
-            typer.echo("  1. Review and create the run approval file above.")
+            if not rehearsal:
+                typer.echo("  1. Review and create the run approval file above.")
             typer.echo(f"  2. vp resume {job_id} (runs planning, then stops at approval 1)")
             typer.echo(f"  3. vp approvals show {job_id} approval1")
             typer.echo(f"  4. vp approve {job_id} approval1 --by {by}")

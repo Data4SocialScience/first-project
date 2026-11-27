@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.parametrize("presenter_kind", ["video", "photo"])
-def test_private_profile_and_lipsync_configuration_are_frozen_in_checkpoint(
+def test_registered_profile_and_lipsync_configuration_are_frozen_in_checkpoint(
     tmp_path, monkeypatch, presenter_kind
 ):
     data = yaml.safe_load(
@@ -22,8 +22,21 @@ def test_private_profile_and_lipsync_configuration_are_frozen_in_checkpoint(
     data["name"] = "private_avatar_profile"
     data["not_used"] = [cap for cap in data.get("not_used", []) if cap != "avatar"]
     data["bindings"]["avatar"] = {"adapter": "lipsync_avatar", "version": "*"}
-    profile = tmp_path / "private-profile.yaml"
+    config_root = tmp_path / "registered-config"
+    profile = config_root / "config/profiles/private_avatar_profile.yaml"
+    profile.parent.mkdir(parents=True)
     profile.write_text(yaml.safe_dump(data))
+    import vp.cli as cli_module
+
+    original_root = cli_module.ROOT
+    (config_root / "config/style_profiles").mkdir(parents=True)
+    import shutil
+
+    shutil.copy(original_root / "config/style_profiles/fast_explainer.yaml", config_root / "config/style_profiles/fast_explainer.yaml")
+    shutil.copy(original_root / "alembic.ini", config_root / "alembic.ini")
+    (config_root / "src/vp/db").mkdir(parents=True)
+    shutil.copytree(original_root / "src/vp/db/migrations", config_root / "src/vp/db/migrations")
+    monkeypatch.setattr(cli_module, "ROOT", config_root)
     options = {
         "source": "private-presenter.mp4",
         "presenter_review": {"path": "decision.json", "sha256": "a" * 64},
@@ -33,7 +46,7 @@ def test_private_profile_and_lipsync_configuration_are_frozen_in_checkpoint(
         options.update(photo="private-presenter.png", photo_sha256="b" * 64)
     brief = tmp_path / "brief.yaml"
     brief.write_text(
-        yaml.safe_dump({"topic": "justice", "profile": str(profile), "lipsync": options})
+        yaml.safe_dump({"topic": "justice", "profile": "private_avatar_profile", "lipsync": options})
     )
     work = tmp_path / "work"
     result = CliRunner().invoke(
@@ -103,4 +116,15 @@ def test_invalid_optional_configuration_is_rejected_before_job_creation(tmp_path
     )
     assert result.exit_code != 0
     assert f"{field} must be a mapping" in result.output
+    assert not work.exists()
+
+
+@pytest.mark.parametrize("profile", ["/tmp/private-profile.yaml", "../private", "../../outside"])
+def test_run_rejects_arbitrary_profile_paths_before_creating_job(tmp_path, profile):
+    brief = tmp_path / "brief.yaml"
+    brief.write_text(yaml.safe_dump({"topic": "justice", "profile": profile}))
+    work = tmp_path / "work"
+    result = CliRunner().invoke(app, ["run", str(brief), "--work-dir", str(work)])
+    assert result.exit_code != 0
+    assert "arbitrary profile paths are forbidden" in " ".join(result.output.replace("│", "").split())
     assert not work.exists()

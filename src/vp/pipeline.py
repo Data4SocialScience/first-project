@@ -216,6 +216,31 @@ class OfflinePipeline:
         else:
             raise TypeError(f"Invalid stack_profile: {type(stack_profile)}")
 
+        avatar_binding = profile_doc.bindings.get("avatar")
+        rehearsal_profile = profile_doc.name == "offline_lipsync_rehearsal"
+        real_avatar_profile = (
+            profile_doc.production
+            and avatar_binding is not None
+            and avatar_binding.adapter == "lipsync_avatar"
+            and "avatar" not in profile_doc.not_used
+        )
+        if rehearsal_profile or real_avatar_profile:
+            # Recheck the saved backend on every resume, before any stage runs.
+            try:
+                offline_backend = json.loads(
+                    Path(brief["lipsync"]["backend_config"]).read_text(encoding="utf-8")
+                )
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                raise PipelineFailure(FailureType.USER_INPUT, "Invalid rehearsal backend") from exc
+            if rehearsal_profile and offline_backend.get("kind") != "fake":
+                raise PipelineFailure(FailureType.POLICY_BLOCKED, "Rehearsal requires fake backend")
+            if real_avatar_profile and offline_backend.get("kind") != "hf-jobs":
+                raise PipelineFailure(
+                    FailureType.POLICY_BLOCKED, "Production Avatar profile requires real backend"
+                )
+            if rehearsal_profile:
+                report.warnings.append("SIMULATED OFFLINE REHEARSAL; not real provider output")
+
         self.current_stack_profile = profile_doc
         self.resolved_bindings = validate_profile(
             profile_doc, self.registry, production=True

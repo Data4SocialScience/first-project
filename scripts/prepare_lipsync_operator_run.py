@@ -99,7 +99,7 @@ def _video_canvas(path: Path, ffprobe: str) -> tuple[int, int]:
 def _brief_format_for_presenter(presenter_kind: str, presenter: Path, ffprobe: str) -> str:
     """Match pipeline aspect: long_form→16:9, shorts→9:16."""
     if presenter_kind != "video":
-        # Cached photo animation is prepared onto a 1920×1080 canvas.
+        # Cached photo animation is prepared onto a 1920x1080 canvas.
         return "long_form"
     width, height = _video_canvas(presenter, ffprobe)
     if width == 1080 and height == 1920:
@@ -262,7 +262,7 @@ def prepare(args: argparse.Namespace) -> Path:
         lipsync["photo"] = str(presenter)
         lipsync["photo_sha256"] = _digest(presenter)
 
-    # Synthetic fixture video is always 1920×1080. Probe only real --source media.
+    # Synthetic fixture video is always 1920x1080. Probe only real --source media.
     if presenter_kind == "video" and args.source:
         brief_format = _brief_format_for_presenter(presenter_kind, presenter, ffprobe)
     elif presenter_kind == "video":
@@ -278,7 +278,7 @@ def prepare(args: argparse.Namespace) -> Path:
         "format": brief_format,
         "target_duration_s": duration,
         "style": style,
-        "profile": str(stack_dest),
+        "profile": "offline_lipsync_rehearsal",
         "synthetic_disclosure": True,
         "supplied_narration": {
             "audio_path": str(audio),
@@ -331,7 +331,7 @@ export VP_RUN_APPROVALS_DIR={q(str(approvals_dir))}
 
 cd {q(str(ROOT))}
 
-uv run vp run {q(str(brief_path))} \\
+uv run vp rehearse {q(str(brief_path))} \\
   --work-dir {q(str(pipeline_dir))} \\
   --db-url {q(db_url)} \\
   --wait-approvals

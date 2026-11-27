@@ -1,7 +1,7 @@
 # Offline lip-sync operator example
 
 Reproducible private kit for the normal Content Engine entry point
-(`vp run`) with Talking Avatar on a **fake** backend. Proves preparation,
+(`vp rehearse`) with Talking Avatar on a **fake** backend. Proves preparation,
 both editorial approvals, resume, and final export inspection. Does **not**
 prove visual lip-sync quality or authorize paid HF Jobs.
 
@@ -38,7 +38,7 @@ export VP_ALLOW_OWNER_MEDIA_EGRESS=1
 export VP_DATABASE_URL=sqlite:////absolute/private/lipsync-operator-run/pipeline.db
 export VP_RUN_APPROVALS_DIR=/absolute/private/lipsync-operator-run/run_approvals
 
-uv run vp run /absolute/private/lipsync-operator-run/brief.yaml \
+uv run vp rehearse /absolute/private/lipsync-operator-run/brief.yaml \
   --work-dir /absolute/private/lipsync-operator-run/pipeline \
   --wait-approvals
 ```

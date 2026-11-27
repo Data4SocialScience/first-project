@@ -3,10 +3,9 @@
 # config/profiles/offline_fake.yaml directly — that profile lacks production: true
 # and still binds placeholder_avatar.
 schema_version: "1"
-name: lipsync_operator_offline
+name: offline_lipsync_rehearsal
 runnable: true
-production: true
-offline_fixture_rehearsal: true
+production: false
 description: Offline fake providers with the local lipsync_avatar bridge.
 bindings:
   research: { adapter: fake_research, version: "*" }

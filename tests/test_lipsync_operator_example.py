@@ -89,7 +89,7 @@ def test_operator_example_prepare_and_cli_approvals(tmp_path, monkeypatch, prese
     created = runner.invoke(
         app,
         [
-            "run",
+            "rehearse",
             str(brief),
             "--work-dir",
             str(work),

@@ -5,7 +5,7 @@ language: ur
 format: long_form
 target_duration_s: 46
 style: fast_explainer
-profile: /absolute/private/lipsync-operator-run/stack.yaml
+profile: offline_lipsync_rehearsal
 synthetic_disclosure: true
 supplied_narration:
   audio_path: /absolute/private/lipsync-operator-run/inputs/narration.wav
