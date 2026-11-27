@@ -112,7 +112,9 @@ def validate_profile(
         from vp.providers.http import network_policy
 
         if doc.production or not doc.synthetic_disclosure or network_policy() != "deny":
-            raise ValueError("Offline rehearsal requires non-production, disclosure and network deny")
+            raise ValueError(
+                "Offline rehearsal requires non-production, disclosure and network deny"
+            )
     resolved: dict[str, Any] = {}
     for cap_name, binding in doc.bindings.items():
         capability = Capability(cap_name)

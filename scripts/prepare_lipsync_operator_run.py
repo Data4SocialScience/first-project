@@ -106,9 +106,7 @@ def _brief_format_for_presenter(presenter_kind: str, presenter: Path, ffprobe: s
         return "shorts"
     if width == 1920 and height == 1080:
         return "long_form"
-    raise SystemExit(
-        f"Presenter {presenter} is {width}x{height}; need 1920x1080 or 1080x1920"
-    )
+    raise SystemExit(f"Presenter {presenter} is {width}x{height}; need 1920x1080 or 1080x1920")
 
 
 def _write_presenter_video(path: Path, ffmpeg: str, duration_s: int) -> None:

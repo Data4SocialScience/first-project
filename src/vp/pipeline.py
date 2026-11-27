@@ -353,8 +353,12 @@ class OfflinePipeline:
         supplied = None
         if "supplied_narration" in brief:
             if not isinstance(brief["supplied_narration"], dict) or not brief["supplied_narration"]:
-                raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Supplied narration specification is empty or invalid")
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    "Supplied narration specification is empty or invalid",
+                )
             from vp.adapters.supplied_narration import snapshot
+
             supplied = snapshot(self.store, tenant_id, job.id, brief["supplied_narration"])
             brief = {**brief, "_supplied_narration": supplied}
 
@@ -460,10 +464,14 @@ class OfflinePipeline:
         evidence_art = evidence_res.artifacts[0]
 
         # A recording cannot follow an automatically rewritten script.
-        if supplied and any(str(getattr(c.status, "value", c.status)).lower() in {"unsupported", "conflicting"}
-                            for c in getattr(evidence_res, "claim_map", ())):
-            raise PipelineFailure(FailureType.INTEGRITY_FAILED,
-                                  "Supplied narration has unsupported claims; revise text and recording together")
+        if supplied and any(
+            str(getattr(c.status, "value", c.status)).lower() in {"unsupported", "conflicting"}
+            for c in getattr(evidence_res, "claim_map", ())
+        ):
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                "Supplied narration has unsupported claims; revise text and recording together",
+            )
 
         # Check for unsupported claims: Item A4 repair round
         claim_map_entries = list(getattr(evidence_res, "claim_map", ()))
@@ -666,9 +674,13 @@ class OfflinePipeline:
                 job_id=job.id,
                 script_ref=script_ref,
                 brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
-                params={"visual_news_guide": (_config_dir() / "style_guides" / "visual_news.md").read_text(encoding="utf-8"),
-                        "pacing": style.pacing.model_dump(mode="json"),
-                        "portrait_layout": getattr(style, "portrait_layout", "full_frame")},
+                params={
+                    "visual_news_guide": (
+                        _config_dir() / "style_guides" / "visual_news.md"
+                    ).read_text(encoding="utf-8"),
+                    "pacing": style.pacing.model_dump(mode="json"),
+                    "portrait_layout": getattr(style, "portrait_layout", "full_frame"),
+                },
             ),
             result_type=ShotPlanningResult,
         )
@@ -684,7 +696,10 @@ class OfflinePipeline:
         scenes_plan = getattr(shots_res, "scenes", ())
         for sc in scenes_plan:
             v_src = getattr(sc, "visual_source", "")
-            if getattr(style, "portrait_layout", "full_frame") == "presenter_top" and v_src != "stock":
+            if (
+                getattr(style, "portrait_layout", "full_frame") == "presenter_top"
+                and v_src != "stock"
+            ):
                 raise PipelineFailure(
                     FailureType.USER_INPUT,
                     "Presenter-top portrait requires stock coverage for every planned scene",
@@ -765,6 +780,7 @@ class OfflinePipeline:
         }
         try:
             from vp.db.models import LedgerEntry
+
             ledger_rows = self.session.query(LedgerEntry).filter_by(job_id=job.id).all()
             if ledger_rows:
                 estimated_cost["estimated_usd"] = round(sum(float(r.actual_cost_usd or 0.0) for r in ledger_rows), 4)
@@ -1023,6 +1039,7 @@ class OfflinePipeline:
         topic = str(brief.get("topic", "topic"))
 
         import json
+
         shots = json.loads(self.store.get_bytes(shots_ref.artifact_id).decode("utf-8"))
         scene_sources = {s["scene_id"]: s.get("visual_source") for s in shots.get("scenes", [])}
 
@@ -1257,7 +1274,9 @@ class OfflinePipeline:
             if binding is not None and binding.adapter == "lipsync_avatar":
                 from vp.adapters.lipsync_inputs import bind_lipsync_inputs
 
-                avatar_request = bind_lipsync_inputs(avatar_request, brief.get("lipsync"), self.store)
+                avatar_request = bind_lipsync_inputs(
+                    avatar_request, brief.get("lipsync"), self.store
+                )
             avatar_res = self._run(
                 C("avatar"),
                 request=avatar_request,
@@ -1273,7 +1292,8 @@ class OfflinePipeline:
             if binding is not None and binding.adapter == "lipsync_avatar":
                 media_meta[avatar_ref.artifact_id]["narration_aligned"] = True
                 media_meta[avatar_ref.artifact_id]["duration_s"] = max(
-                    narration_duration, math.ceil(narration_duration * 25 - 1e-9) / 25,
+                    narration_duration,
+                    math.ceil(narration_duration * 25 - 1e-9) / 25,
                 )
             synthetic_components.append(getattr(avatar_res, "adapter_id", "avatar"))
 
@@ -2009,13 +2029,18 @@ class OfflinePipeline:
         if hasattr(stock_res, "candidates") and stock_res.candidates:
             for cand in stock_res.candidates:
                 page_url = getattr(cand, "source_page_url", None) or ""
-                lic = getattr(cand, "licence_type", None) or getattr(cand, "license", "Pixabay License")
-                stock_clips_info.append({
-                    "source_page_url": page_url,
-                    "licence": lic,
-                    "licence_type": lic,
-                })
+                lic = getattr(cand, "licence_type", None) or getattr(
+                    cand, "license", "Pixabay License"
+                )
+                stock_clips_info.append(
+                    {
+                        "source_page_url": page_url,
+                        "licence": lic,
+                        "licence_type": lic,
+                    }
+                )
         from vp.visual_story import visual_story_rows
+
         story_rows, no_repeats = visual_story_rows(tl_data)
 
         proxy_path = ""
@@ -2042,8 +2067,11 @@ class OfflinePipeline:
             derived_res = self._run(
                 c_ctx("reframing"),
                 request=ReframingRequest(
-                    tenant_id=tenant_id, job_id=job.id, timeline_ref=timeline_ref,
-                    source_aspect="16:9", target_aspect="9:16",
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    timeline_ref=timeline_ref,
+                    source_aspect="16:9",
+                    target_aspect="9:16",
                     style_profile=style.model_dump(),
                     params={"presenter_ref": assets.get("avatar")},
                 ),
@@ -2052,8 +2080,12 @@ class OfflinePipeline:
             portrait_ref = _as_ref(self.store.ref_dict(derived_res.artifacts[0].artifact_id))
             report.artifacts["portrait_timeline"] = portrait_ref.artifact_id
             preview_res = self._render(
-                c_ctx("render_portrait_proxy"), tenant_id, job.id, portrait_ref,
-                preset="proxy", fmt="shorts",
+                c_ctx("render_portrait_proxy"),
+                tenant_id,
+                job.id,
+                portrait_ref,
+                preset="proxy",
+                fmt="shorts",
             )
             portrait_preview = self.store.ref_dict(preview_res.artifacts[0].artifact_id)
             report.artifacts["portrait_proxy"] = portrait_preview["artifact_id"]
@@ -2241,7 +2273,8 @@ class OfflinePipeline:
                         params={
                             "presenter_ref": (
                                 self.store.ref_dict(report.artifacts["avatar"])
-                                if "avatar" in report.artifacts else None
+                                if "avatar" in report.artifacts
+                                else None
                             )
                         },
                     ),
@@ -2488,7 +2521,9 @@ class OfflinePipeline:
         adapter_id: str | None = None,
     ) -> Any:
         self._current_stage = stage_ctx.stage
-        if adapter_id in {"supplied_script", "supplied_voice"} and request.params.get("supplied_narration"):
+        if adapter_id in {"supplied_script", "supplied_voice"} and request.params.get(
+            "supplied_narration"
+        ):
             # Explicit supplied inputs must never fall back to paid generation.
             candidates, max_repairs = [adapter_id], 0
         else:
@@ -2509,7 +2544,10 @@ class OfflinePipeline:
                 return result
             except Exception as exc:
                 last_error = exc
-                if isinstance(exc, PipelineFailure) and exc.failure_type == FailureType.UNKNOWN_OUTCOME:
+                if (
+                    isinstance(exc, PipelineFailure)
+                    and exc.failure_type == FailureType.UNKNOWN_OUTCOME
+                ):
                     raise  # recover the same paid attempt; a fallback may duplicate spend
                 if attempt_idx < len(candidates) - 1 and attempt_idx < max_repairs:
                     continue
@@ -2609,25 +2647,41 @@ class OfflinePipeline:
             from vp.domain.lipsync_rights import real_lipsync_components
 
             avatar_row = self.session.get(ArtifactRow, assets["avatar"]["artifact_id"])
-            if avatar_row and avatar_row.adapter_id == "lipsync_avatar" and (
-                avatar_row.params_json.get("simulated_backend") is not True
+            if (
+                avatar_row
+                and avatar_row.adapter_id == "lipsync_avatar"
+                and (avatar_row.params_json.get("simulated_backend") is not True)
             ):
                 components.extend(
                     real_lipsync_components(
-                        tenant_id, avatar_row.params_json.get("source_sha256", ""), rows,
+                        tenant_id,
+                        avatar_row.params_json.get("source_sha256", ""),
+                        rows,
                     )
                 )
             else:
-                rr = rights_by_kind_subj.get("face:avatar") or rights_by_kind_subj.get("face:avatar_identity")
-                cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else False
-                lic = (rr.meta_json.get("licence_type") if (rr and rr.meta_json) else ("commercial" if cleared else "fixture (unlicensed)"))
-                components.append({
-                    "kind": "face",
-                    "subject": "avatar_identity",
-                    "licence_type": lic,
-                    "commercial_use_cleared": cleared,
-                    "consent": rr.consent if rr else ("granted" if cleared else "pending"),
-                })
+                rr = rights_by_kind_subj.get("face:avatar") or rights_by_kind_subj.get(
+                    "face:avatar_identity"
+                )
+                cleared = (
+                    (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable"))
+                    if rr
+                    else False
+                )
+                lic = (
+                    rr.meta_json.get("licence_type")
+                    if (rr and rr.meta_json)
+                    else ("commercial" if cleared else "fixture (unlicensed)")
+                )
+                components.append(
+                    {
+                        "kind": "face",
+                        "subject": "avatar_identity",
+                        "licence_type": lic,
+                        "commercial_use_cleared": cleared,
+                        "consent": rr.consent if rr else ("granted" if cleared else "pending"),
+                    }
+                )
 
         # 6. Owner inserts
         for ins in owner_inserts:

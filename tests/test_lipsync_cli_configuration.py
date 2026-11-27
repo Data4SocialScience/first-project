@@ -32,7 +32,10 @@ def test_registered_profile_and_lipsync_configuration_are_frozen_in_checkpoint(
     (config_root / "config/style_profiles").mkdir(parents=True)
     import shutil
 
-    shutil.copy(original_root / "config/style_profiles/fast_explainer.yaml", config_root / "config/style_profiles/fast_explainer.yaml")
+    shutil.copy(
+        original_root / "config/style_profiles/fast_explainer.yaml",
+        config_root / "config/style_profiles/fast_explainer.yaml",
+    )
     shutil.copy(original_root / "alembic.ini", config_root / "alembic.ini")
     (config_root / "src/vp/db").mkdir(parents=True)
     shutil.copytree(original_root / "src/vp/db/migrations", config_root / "src/vp/db/migrations")
@@ -46,7 +49,9 @@ def test_registered_profile_and_lipsync_configuration_are_frozen_in_checkpoint(
         options.update(photo="private-presenter.png", photo_sha256="b" * 64)
     brief = tmp_path / "brief.yaml"
     brief.write_text(
-        yaml.safe_dump({"topic": "justice", "profile": "private_avatar_profile", "lipsync": options})
+        yaml.safe_dump(
+            {"topic": "justice", "profile": "private_avatar_profile", "lipsync": options}
+        )
     )
     work = tmp_path / "work"
     result = CliRunner().invoke(
@@ -126,5 +131,7 @@ def test_run_rejects_arbitrary_profile_paths_before_creating_job(tmp_path, profi
     work = tmp_path / "work"
     result = CliRunner().invoke(app, ["run", str(brief), "--work-dir", str(work)])
     assert result.exit_code != 0
-    assert "arbitrary profile paths are forbidden" in " ".join(result.output.replace("│", "").split())
+    assert "arbitrary profile paths are forbidden" in " ".join(
+        result.output.replace("│", "").split()
+    )
     assert not work.exists()

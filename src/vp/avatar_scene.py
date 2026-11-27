@@ -141,8 +141,12 @@ def run_scene(spec_path: Path, workdir: Path, action: str = "render") -> dict[st
             )
             LedgerService(session, targets, job.id)
             from vp.adapters.lipsync_inputs import bind_backend_config
-            req = req.model_copy(update={"params": {**req.params,
-                "lipsync": bind_backend_config(req.params["lipsync"])}})
+
+            req = req.model_copy(
+                update={
+                    "params": {**req.params, "lipsync": bind_backend_config(req.params["lipsync"])}
+                }
+            )
             context = StageContext(job.tenant_id, job.id, "avatar", store, {}, run_id=job.id)
             try:
                 run, result = StageRunner(registry, store).execute(

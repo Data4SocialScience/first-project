@@ -116,7 +116,8 @@ def test_rehearsal_rejects_real_providers_and_network(monkeypatch):
     reg = AdapterRegistry()
     reg.discover_entry_points()
     mixed = StackProfileDocument(
-        name="offline_lipsync_rehearsal", synthetic_disclosure=True,
+        name="offline_lipsync_rehearsal",
+        synthetic_disclosure=True,
         bindings={"publishing": CapabilityBinding(adapter="youtube_private")},
     )
     with pytest.raises(ValueError, match="non-offline adapter 'youtube_private'"):
@@ -365,9 +366,14 @@ def test_disclosed_real_avatar_is_not_a_fixture_exemption():
     profile = load_stack_profile(
         ROOT / "config/profiles/ollama_cloud_elevenlabs_pixabay_lipsync.yaml"
     )
-    assert validate_profile(profile, registry, production=True)["avatar"]["adapter"] == "lipsync_avatar"
+    assert (
+        validate_profile(profile, registry, production=True)["avatar"]["adapter"]
+        == "lipsync_avatar"
+    )
     with pytest.raises(ValueError, match="fixture adapter"):
-        validate_profile(profile.model_copy(update={"synthetic_disclosure": False}), registry, production=True)
+        validate_profile(
+            profile.model_copy(update={"synthetic_disclosure": False}), registry, production=True
+        )
 
 
 @pytest.mark.parametrize(
@@ -394,6 +400,8 @@ def test_pipeline_rechecks_backend_before_any_stage(tmp_path, profile_file, back
     with pytest.raises(PipelineFailure, match=message):
         pipe.run(
             brief={"topic": "test", "lipsync": {"backend_config": str(backend)}},
-            owner_inserts=[], style=style, stack_profile=profile,
+            owner_inserts=[],
+            style=style,
+            stack_profile=profile,
         )
     registry.require.assert_not_called()

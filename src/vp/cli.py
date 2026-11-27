@@ -1161,8 +1161,13 @@ def run_job(
         synthetic_disclosure = True
     profile_directory = (ROOT / "config" / "profiles").resolve()
     profile_path = profile_directory / f"{profile_name}.yaml"
-    if profile_path.resolve().parent != profile_directory or Path(profile_name).name != profile_name:
-        raise typer.BadParameter("Select a registered profile name; arbitrary profile paths are forbidden")
+    if (
+        profile_path.resolve().parent != profile_directory
+        or Path(profile_name).name != profile_name
+    ):
+        raise typer.BadParameter(
+            "Select a registered profile name; arbitrary profile paths are forbidden"
+        )
     if not profile_path.exists():
         raise typer.BadParameter(f"Profile {profile_name!r} not found")
     profile_doc = load_stack_profile(profile_path)
@@ -1329,7 +1334,10 @@ def run_job(
 def demo_offline_e2e(
     supplied_narration: Annotated[
         Path | None,
-        typer.Option("--supplied-narration", help="JSON supplied narration specification; replaces demo script/voice"),
+        typer.Option(
+            "--supplied-narration",
+            help="JSON supplied narration specification; replaces demo script/voice",
+        ),
     ] = None,
     topic: str = typer.Option("the physics of paper planes", "--topic"),
     language: str = typer.Option("en", "--language", help="en | ur"),
@@ -1478,9 +1486,15 @@ def demo_offline_e2e(
         if auto_approve:
             typer.echo("AUTO-APPROVE ACTIVE: downstream human approval gates will be automatically approved.")
         else:
-            typer.echo("WAIT-APPROVALS ACTIVE: pipeline will pause at approval gates for human review.")
+            typer.echo(
+                "WAIT-APPROVALS ACTIVE: pipeline will pause at approval gates for human review."
+            )
 
-        supplied = json.loads(supplied_narration.read_text(encoding="utf-8")) if supplied_narration else None
+        supplied = (
+            json.loads(supplied_narration.read_text(encoding="utf-8"))
+            if supplied_narration
+            else None
+        )
         if supplied is not None and not isinstance(supplied, dict):
             raise typer.BadParameter("Supplied narration JSON must contain an object")
         report = pipeline.run(
@@ -1793,4 +1807,3 @@ def providers_check_cmd(
 
 if __name__ == "__main__":
     app()
-

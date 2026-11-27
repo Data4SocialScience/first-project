@@ -440,12 +440,17 @@ class EditQCChecker:
         for clip in timeline.video_clips:
             if clip.visual_intent.get("narration_aligned") is True:
                 master_duration = clip.visual_intent.get("narration_master_duration_s")
-                valid_master = type(master_duration) in (int, float) and 0 < master_duration < float("inf")
+                valid_master = type(master_duration) in (
+                    int,
+                    float,
+                ) and 0 < master_duration < float("inf")
                 check(
                     f"presenter_clock:{clip.clip_id}",
                     abs(clip.source_in_s - clip.timeline_start_s) <= 1e-6
-                    and clip.speed == 1.0 and getattr(clip, "freeze", None) is None
-                    and valid_master and clip.source_out_s <= master_duration + 1e-6,
+                    and clip.speed == 1.0
+                    and getattr(clip, "freeze", None) is None
+                    and valid_master
+                    and clip.source_out_s <= master_duration + 1e-6,
                     "Presenter must retain canonical narration timing without speed/freeze edits",
                 )
 

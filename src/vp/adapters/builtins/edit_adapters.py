@@ -497,7 +497,8 @@ class EditPlanCompiler:
             )
             if primary == "avatar" and media_meta.get(aid, {}).get("narration_aligned") is True:
                 common["visual_intent"].update(
-                    narration_aligned=True, narration_master_duration_s=clip_real_dur,
+                    narration_aligned=True,
+                    narration_master_duration_s=clip_real_dur,
                 )
             if is_still:
                 clip: VideoClip | StillClip = StillClip(
@@ -752,7 +753,9 @@ class FakeReframing:
         for c in data["video_clips"]:
             current_mode = c.get("crop_fit", {}).get("mode", "cover")
             if c.get("visual_intent", {}).get("narration_aligned") is True:
-                video_clips.append({**c, "crop_fit": {**c.get("crop_fit", {}), "mode": "blur_fill"}})
+                video_clips.append(
+                    {**c, "crop_fit": {**c.get("crop_fit", {}), "mode": "blur_fill"}}
+                )
             elif current_mode in ("blur_fill", "contain") or c.get("is_pinned_insert"):
                 video_clips.append(c)
             else:
