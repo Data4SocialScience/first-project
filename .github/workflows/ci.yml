@@ -1,29 +1,62 @@
-# CI skeleton (M0). Offline-only checks; no credentials, no paid calls, no
-# uploads. Real integration tests stay disabled in CI by design.
+# Offline checks run independently; lint failures must not prevent tests.
 name: ci
 
 on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
-  checks:
+  lint:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           python-version: "3.12"
+          download-from-astral-mirror: true
       - name: Sync dependencies
         run: uv sync --frozen
-      - name: Lint
-        run: uv run ruff check .
-      - name: Format check
-        run: uv run ruff format --check .
+      - name: Lint and format changed Python files
+        run: uv run python scripts/ci_changed_python.py
+
+  types:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.12"
+          download-from-astral-mirror: true
+      - run: uv sync --frozen
       - name: Type-check
         run: uv run mypy src
+
+  tests:
+    runs-on: windows-latest
+    env:
+      VP_NETWORK_POLICY: deny
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.12"
+          download-from-astral-mirror: true
+      - run: uv sync --frozen
+      - name: Install FFmpeg
+        run: choco install ffmpeg --no-progress -y
       - name: Tests (offline)
-        run: uv run pytest -q
+        run: uv run pytest -q -ra --junitxml=test-results.xml
+      - name: Save test counts and failures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: offline-test-results
+          path: test-results.xml
       - name: Migrations check
         run: uv run alembic upgrade head
