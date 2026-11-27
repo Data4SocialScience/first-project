@@ -68,8 +68,9 @@ init; reference them via env/secret refs, never hardcode.
 When the stack binds `avatar` to `lipsync_avatar`, the normal pipeline requires
 `brief.lipsync` with the existing explicit scene bridge configuration. Local
 intake binds the presenter to the canonical narration SHA256 before dispatch.
-This is a single whole-narration scene (<=45 seconds), not automatic multi-scene
-planning. Preserve the adapter's independent approval/budget/output checks.
+Explicit request files describe one whole-narration scene (<=45 seconds); automatic
+long narration uses the batching path below. Preserve independent approval,
+budget and output checks.
 Focused proof: `uv run pytest -q tests/test_lipsync_inputs.py tests/test_supplied_narration.py tests/test_lipsync_avatar.py`.
 
 The optional `tests/test_lipsync_pipeline_e2e.py` uses a real external package
@@ -105,3 +106,18 @@ cuts, existing per-part request/bridge gates and silent ordered assembly. Preser
 per-part approvals and aggregate budget checks; do not turn the old direct-engine
 $1 experiment into new product spending policy. Use `tests/test_lipsync_batch.py`
 with explicit local Avatar environment paths for offline cross-repo proof.
+
+Production `vp run` accepts registered profiles from `config/profiles/`, never an
+arbitrary profile path or the removed `offline_fixture_rehearsal` flag. Use
+`vp rehearse` with `offline_lipsync_rehearsal` for simulated, network-denied jobs;
+its fake backend and dry-run publisher are rechecked on resume. Production Avatar
+uses `ollama_cloud_elevenlabs_pixabay_lipsync` and requires a real backend plus
+synthetic disclosure; this does not exempt fixture adapters or rights checks.
+
+Paid Avatar preparation/dispatch requires the clean revision in
+`config/lipsync_engine.json` and an interpreter importing that checkout. Retain
+`.dispatch.json` and `.result.json` records: retries resume submitted identities
+and reuse verified completed batch artifacts. Provider running time is distinct
+from GPU utilization. Costs marked ESTIMATED must never settle an unknown bill.
+The cross-repo offline CI workflow requires read-only `AVATAR_READ_TOKEN` access;
+missing access or skipped integration cases must fail visibly.

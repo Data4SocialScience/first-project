@@ -50,14 +50,12 @@ quality must be reviewed separately on the actual delivered output.
 
 ## 3. Prepare a private run configuration
 
-`vp run` requires a stack profile with `production: true` and
-`avatar: {adapter: lipsync_avatar, version: "*", max_repairs: 0}`. Do not point
-it at the shipped `offline_fake` profile: that file is not marked production and
-still binds `placeholder_avatar`. Offline rehearsal stacks also set
-`offline_fixture_rehearsal: true` with `synthetic_disclosure: true` so fixture
-and local-only adapters can run under `vp run`. Validation requires
-`VP_NETWORK_POLICY=deny` and rejects real publishers/providers; the flag grants
-no network or spend authority.
+`vp run` accepts registered production profile names under `config/profiles/`;
+arbitrary profile paths and fixture overrides are rejected. Offline examples use
+`vp rehearse` with the fixed non-production `offline_lipsync_rehearsal` profile.
+It requires network deny, a fake Avatar backend and a dry-run publisher. Resume
+rechecks those constraints. Rehearsal job IDs and reports are labelled simulated.
+No rehearsal setting grants network, publication or spending authority.
 
 For a reproducible offline rehearsal, scaffold a private directory (media and
 filled hashes stay outside Git):
@@ -103,6 +101,11 @@ word-ending pauses; the lower-level batch interface also supports detected audio
 pauses when no word timings are available. Never remove required supplied
 narration timings to try to enable that fallback.
 
+For a real run, select the registered production profile
+`ollama_cloud_elevenlabs_pixabay_lipsync` and use `vp run`, not `vp rehearse`.
+Its Avatar binding has no fallback and still requires independent presenter,
+processing and spending authority. The rehearsal profile cannot upload.
+
 ## 4. Run and review the two gates
 
 Use the same work directory and database throughout the run. Prefer the
@@ -113,7 +116,7 @@ export VP_NETWORK_POLICY=deny
 export VP_ALLOW_OWNER_MEDIA_EGRESS=1
 export VP_DATABASE_URL=sqlite:////absolute/private/lipsync-operator-run/pipeline.db
 export VP_RUN_APPROVALS_DIR=/absolute/private/lipsync-operator-run/run_approvals
-uv run vp run /absolute/private/lipsync-operator-run/brief.yaml \
+uv run vp rehearse /absolute/private/lipsync-operator-run/brief.yaml \
   --work-dir /absolute/private/lipsync-operator-run/pipeline --wait-approvals
 ```
 
@@ -218,3 +221,30 @@ VP_TEST_AVATAR_ROOT=/path/to/talking-avatar-engine \
 VP_TEST_AVATAR_PYTHON=/path/to/talking-avatar-engine/.venv/bin/python \
 uv run pytest -q tests/test_lipsync_pipeline_e2e.py -k automatic_photo_long_lost_ack
 ```
+
+## Engine revision and CI access
+
+Paid intake and dispatch require the exact clean engine revision recorded in
+`config/lipsync_engine.json`. It depends on the Avatar integration changes; do
+not point at engine main until those changes are merged and the pin is reviewed.
+Updating a pin is a deliberate compatibility change, not an automatic fallback.
+
+The `avatar-offline` workflow checks out this pinned private repository and runs
+same-attempt recovery tests with its local fake backend. Configure the repository
+secret `AVATAR_READ_TOKEN` with read-only access to Talking Avatar. Checkout does
+not persist credentials. Missing access or skipped integration cases fail the
+job; a skipped test is not recovery proof. No provider or GPU calls are needed.
+
+## Native landscape and portrait presenter footage
+
+For quality-sensitive exports, record an approved 4K take with safe framing for
+both orientations. Prepare separate 1920x1080 and 1080x1920 source files from
+that take, review their face detail and hashes, and lip-sync each independently.
+A 16:9 1080p crop contains only about 608x1080 pixels before enlargement; it is
+not native 1080x1920 presenter detail. Upscaling does not restore that detail.
+
+The adapter accepts either native canvas in an individual scene. The current
+single-presenter pipeline still derives its portrait edit from one presenter
+master; fully automatic dual-source/dual-inference export is not implemented.
+It requires separate review, attempt identities and budgets for both sources.
+Do not label an existing cropped portrait as independently inferred native output.
