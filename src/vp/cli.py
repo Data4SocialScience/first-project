@@ -11,7 +11,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import typer
 
@@ -176,8 +176,8 @@ def adapters_list() -> None:
 
 @app.command("avatar-scene")
 def avatar_scene_cmd(
-    spec: Path = typer.Option(..., "--spec", help="Supplied-media scene specification"),
-    workdir: Path = typer.Option(..., "--workdir", help="Private pipeline work directory"),
+    spec: Annotated[Path, typer.Option("--spec", help="Supplied-media scene specification")],
+    workdir: Annotated[Path, typer.Option("--workdir", help="Private pipeline work directory")],
     action: str = typer.Option("render", "--action", help="render | resume | cancel"),
 ) -> None:
     """Run one supplied-media avatar scene through the registered adapter."""
@@ -1327,7 +1327,10 @@ def run_job(
 
 @demo_app.command("offline-e2e")
 def demo_offline_e2e(
-    supplied_narration: Path | None = typer.Option(None, "--supplied-narration", help="JSON supplied narration specification; replaces demo script/voice"),
+    supplied_narration: Annotated[
+        Path | None,
+        typer.Option("--supplied-narration", help="JSON supplied narration specification; replaces demo script/voice"),
+    ] = None,
     topic: str = typer.Option("the physics of paper planes", "--topic"),
     language: str = typer.Option("en", "--language", help="en | ur"),
     fmt: str = typer.Option("long_form", "--format", help="long_form | shorts"),
