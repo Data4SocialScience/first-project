@@ -13,4 +13,5 @@ As specified in the build brief (§1.2) and audit requirements, `docs/00-build-b
 
 - **Python Environment**: Managed via `uv` at `.venv` (`Python 3.11+`)
 - **FFmpeg Binary**: `C:\Users\L14\tools\content-engine-stack\ffmpeg\bin\ffmpeg.exe` (or override via `VP_FFMPEG` environment variable)
+- **FFprobe Binary**: Discovered next to the selected FFmpeg binary or on `PATH`; override with `VP_FFPROBE` if needed
 - **Database**: SQLite database at `vp_dev.db` (managed via Alembic migrations)
