@@ -66,6 +66,8 @@ def _collect_bridges(scene_work: Path, job_id: str) -> list[dict[str, Any]]:
             "output_path": data.get("output_path"),
             "output_sha256": data.get("output_sha256"),
             "wall_seconds": None,
+            "provider_accounting": data.get("hf_accounting"),
+            "provider_reported_charge_usd": data.get("provider_reported_charge_usd", "UNKNOWN"),
         }
         started = data.get("started_at_utc")
         finished = (data.get("status") or {}).get("at_utc")

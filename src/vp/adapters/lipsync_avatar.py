@@ -8,7 +8,7 @@ import re
 import subprocess
 from fractions import Fraction
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from vp.adapters.context import AdapterRunContext
 from vp.adapters.manifest import AdapterManifest, LicenceInfo, NetworkPolicy, ProviderIdentity
@@ -348,6 +348,23 @@ class LipsyncAvatarAdapter:
             )
         if data.get("execution_attempt_id", data["identity"]) != attempt:
             raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Bridge execution attempt mismatch")
+        accounting = data.get("hf_accounting") or {}
+        durations = accounting.get("durations") or {}
+        running = durations.get("running_secs")
+        estimate = accounting.get("estimated_charge_usd")
+        reported = accounting.get("provider_reported_charge_usd")
+
+        def numeric(value: Any) -> TypeGuard[int | float]:
+            return type(value) in (int, float) and math.isfinite(value) and value >= 0
+
+        if config["kind"] == "hf-jobs":
+            entry.evidence = (
+                f"accounting_record={record}; "
+                f"running_seconds={running if numeric(running) else 'UNKNOWN'}; "
+                f"estimated_usd={estimate if numeric(estimate) else 'UNKNOWN'}; "
+                f"provider_reported_usd={reported if numeric(reported) else 'UNKNOWN'}"
+            )
+            ctx.store.session.commit()
         if proc.returncode or data["status"]["state"] != "SUCCESS" or not data.get("output_path"):
             error = data.get("exact_error_and_traceback") or json.dumps(data, ensure_ascii=False)
             failure = (
@@ -424,6 +441,28 @@ class LipsyncAvatarAdapter:
             audio_alignment_offset_s=None,
             provider_request_id=data.get("job", {}).get("job_id"),
             metrics=(
+                MetricValue(
+                    code="provider_running_seconds",
+                    value=running if numeric(running) else None,
+                    state="MEASURED" if numeric(running) else "UNAVAILABLE",
+                    detail={"source": "provider job durations; not measured CUDA utilization"},
+                ),
+                MetricValue(
+                    code="estimated_provider_charge_usd",
+                    value=estimate if numeric(estimate) else None,
+                    state="ESTIMATED" if numeric(estimate) else "UNAVAILABLE",
+                    detail={"basis": accounting.get("note", "UNKNOWN")},
+                ),
+                MetricValue(
+                    code="provider_reported_charge_usd",
+                    value=reported if numeric(reported) else None,
+                    state="MEASURED" if numeric(reported) else "UNAVAILABLE",
+                ),
+                MetricValue(
+                    code="estimated_cost_per_avatar_minute_usd",
+                    value=estimate * 60 / req.duration_s if numeric(estimate) else None,
+                    state="ESTIMATED" if numeric(estimate) else "UNAVAILABLE",
+                ),
                 MetricValue(
                     code="container_stream_start_offset_s",
                     value=stream_offset,

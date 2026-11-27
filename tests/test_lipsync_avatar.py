@@ -456,6 +456,7 @@ def test_backend_change_cannot_reuse_simulated_cache(scene_spec, tmp_path):
     assert changed["error"]["failure_type"] == "POLICY_BLOCKED"
     assert record.read_bytes() == before
 
+
 def test_lost_bridge_reply_switches_render_to_resume(scene_spec, tmp_path, monkeypatch):
     path, _spec = scene_spec
     bridge = subprocess.run
@@ -476,3 +477,31 @@ def test_lost_bridge_reply_switches_render_to_resume(scene_spec, tmp_path, monke
     second = run_scene(path, tmp_path / "pipeline")
     assert second["status"] == "SUCCESS", second
     assert operations == ["render", "resume"]
+
+
+def test_provider_accounting_distinguishes_estimate_from_charge(scene_spec, tmp_path, monkeypatch):
+    path, _spec = scene_spec
+    bridge = subprocess.run
+
+    def accounting_reply(command, **kwargs):
+        result = bridge(command, **kwargs)
+        if "lipsync.pipeline_bridge" in command:
+            record = Path(command[command.index("--record") + 1])
+            data = json.loads(record.read_text())
+            data["hf_accounting"] = {
+                "durations": {"running_secs": 30},
+                "estimated_charge_usd": 0.1,
+                "provider_reported_charge_usd": "UNKNOWN",
+                "note": "Minute-rounded elapsed-time estimate",
+            }
+            record.write_text(json.dumps(data))
+        return result
+
+    monkeypatch.setattr(subprocess, "run", accounting_reply)
+    result = run_scene(path, tmp_path / "pipeline")
+    assert result["status"] == "SUCCESS", result
+    metrics = {m["code"]: m for m in result["result"]["metrics"]}
+    assert metrics["provider_running_seconds"]["value"] == 30
+    assert metrics["estimated_provider_charge_usd"]["state"] == "ESTIMATED"
+    assert metrics["provider_reported_charge_usd"]["state"] == "UNAVAILABLE"
+    assert metrics["provider_reported_charge_usd"]["value"] is None
