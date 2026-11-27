@@ -1,6 +1,7 @@
 import os
 import subprocess
 from pathlib import Path
+
 import pytest
 from typer.testing import CliRunner
 
@@ -26,11 +27,15 @@ def test_r3_08_alembic_upgrade_from_outside_repo_root(tmp_path: Path):
         encoding="utf-8",
         errors="replace",
     )
-    assert res.returncode == 0, f"vp db upgrade failed when run from outside repo root:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
+    assert res.returncode == 0, (
+        f"vp db upgrade failed when run from outside repo root:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}"
+    )
     assert "upgraded:" in res.stdout
 
 
-def test_r3_07_interchange_and_ops_resolve_demo_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_r3_07_interchange_and_ops_resolve_demo_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     """R3-07: CLI commands (interchange, ops-summary, review) must resolve the same database as demo."""
     monkeypatch.delenv("VP_DATABASE_URL", raising=False)
     monkeypatch.setattr("vp.cli.ROOT", tmp_path)
@@ -77,10 +82,14 @@ def test_r3_07_interchange_and_ops_resolve_demo_database(tmp_path: Path, monkeyp
     # Should resolve to artifacts/demo/demo.db and successfully export
     out_dir = tmp_path / "ix_out"
     res = runner.invoke(app, ["interchange", "export", "--job-id", job_id, "--out", str(out_dir)])
-    assert res.exit_code == 0, f"ix_export failed without explicit VP_DATABASE_URL:\n{res.stdout}\n{res.exception}"
+    assert res.exit_code == 0, (
+        f"ix_export failed without explicit VP_DATABASE_URL:\n{res.stdout}\n{res.exception}"
+    )
     assert (out_dir / f"{tl.timeline_id}.otio").exists()
     assert (out_dir / "unsupported_features.json").exists()
 
     # ops-summary should also resolve demo.db without error
     res_ops = runner.invoke(app, ["ops-summary"])
-    assert res_ops.exit_code == 0, f"ops-summary failed without explicit VP_DATABASE_URL:\n{res_ops.stdout}\n{res_ops.exception}"
+    assert res_ops.exit_code == 0, (
+        f"ops-summary failed without explicit VP_DATABASE_URL:\n{res_ops.stdout}\n{res_ops.exception}"
+    )
