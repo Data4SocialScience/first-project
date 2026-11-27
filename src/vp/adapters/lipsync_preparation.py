@@ -20,6 +20,63 @@ def package_python_executable(path: str | Path) -> str:
     return str(Path(path).expanduser().absolute())
 
 
+def verify_engine_checkout(options: dict[str, Any]) -> str:
+    """Reject incompatible or modified paid-engine source before any dispatch."""
+    pin = json.loads(
+        (Path(__file__).resolve().parents[3] / "config/lipsync_engine.json").read_text()
+    )["commit"]
+    root = Path(options["package_root"]).resolve()
+    try:
+        head = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        ).stdout.strip()
+        clean = (
+            subprocess.run(
+                ["git", "-C", str(root), "diff", "--quiet", "HEAD", "--", "src/lipsync"],
+                capture_output=True,
+                timeout=10,
+                check=False,
+            ).returncode
+            == 0
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise PipelineFailure(
+            FailureType.NOT_SUPPORTED, "Cannot verify pinned Avatar checkout"
+        ) from exc
+    if head != pin or not clean:
+        raise PipelineFailure(
+            FailureType.NOT_SUPPORTED,
+            f"Avatar engine must use clean pinned commit {pin}; found {head}. "
+            "Portrait support depends on the Avatar integration PR.",
+        )
+    try:
+        installed = subprocess.run(
+            [
+                package_python_executable(options["package_python"]),
+                "-c",
+                "import pathlib,lipsync; print(pathlib.Path(lipsync.__file__).resolve())",
+            ],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=True,
+        ).stdout.strip()
+    except (OSError, KeyError, subprocess.SubprocessError) as exc:
+        raise PipelineFailure(
+            FailureType.NOT_SUPPORTED, "Cannot verify Avatar interpreter"
+        ) from exc
+    if Path(installed) != root / "src/lipsync/__init__.py":
+        raise PipelineFailure(
+            FailureType.NOT_SUPPORTED, "Avatar interpreter imports a different checkout"
+        )
+    return head
+
+
 def _snapshot(path: Path, data: bytes) -> None:
     if path.exists():
         if path.read_bytes() != data:
@@ -29,7 +86,9 @@ def _snapshot(path: Path, data: bytes) -> None:
             handle.write(data)
 
 
-def prepare_lipsync_options(request: AvatarRequest, options: dict[str, Any], store: Any) -> dict:
+def prepare_lipsync_options(
+    request: AvatarRequest, options: dict[str, Any], store: Any
+) -> dict[str, Any]:
     required = (
         "package_root",
         "package_python",
@@ -61,6 +120,8 @@ def prepare_lipsync_options(request: AvatarRequest, options: dict[str, Any], sto
         if sha256_hex(Path(options["source"]).read_bytes()) != options["source_sha256"]:
             raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Presenter source hash changed")
         backend = json.loads(Path(options["backend_config"]).read_text(encoding="utf-8"))
+        if backend.get("kind") == "hf-jobs":
+            verify_engine_checkout(options)
         work = Path(options["work_dir"]).resolve() / request.job_id
         work.mkdir(parents=True, exist_ok=True)
         audio_path, limits_path = work / "narration.wav", work / "limits.json"

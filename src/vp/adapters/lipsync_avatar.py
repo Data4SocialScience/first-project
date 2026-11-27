@@ -97,7 +97,7 @@ def verify_post_run_evidence(data: dict[str, Any], identity: str, attempt: str) 
 class LipsyncAvatarAdapter:
     adapter_id = "lipsync_avatar"
     # Input-review and provenance gates must not reuse older cache entries.
-    version = "1.3.0"
+    version = "1.4.0"
 
     def __init__(self, ctx: AdapterRunContext | None = None) -> None:
         self.ctx = ctx
@@ -203,6 +203,7 @@ class LipsyncAvatarAdapter:
             raise PipelineFailure(
                 FailureType.INTEGRITY_FAILED, "Execution attempt differs from backend"
             )
+        engine_revision = None
         if config["kind"] == "hf-jobs":
             approval_id = opts.get("approval_id", req.job_id)
             if not isinstance(approval_id, str) or not re.fullmatch(
@@ -237,6 +238,9 @@ class LipsyncAvatarAdapter:
             from vp.adapters.presenter_review import require_presenter_review
 
             require_presenter_review(scene, opts)
+            from vp.adapters.lipsync_preparation import verify_engine_checkout
+
+            engine_revision = verify_engine_checkout(opts)
             consume_run_approval(approval_id, by_run_id=req.job_id)
             ledger = LedgerService.for_job(req.job_id)
             if ledger is None:
@@ -341,6 +345,7 @@ class LipsyncAvatarAdapter:
             raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Package output hash mismatch")
         params = {
             "package_identity": data["identity"],
+            "engine_revision": engine_revision,
             "simulated_backend": (
                 config["kind"] == "fake" and data["status"].get("simulated_backend") is True
             ),

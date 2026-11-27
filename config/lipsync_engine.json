@@ -1,0 +1,5 @@
+{
+  "repository": "Data4SocialScience/talking-avatar-engine",
+  "commit": "2dc4442311c379afeca106f95fd551128080dc33",
+  "dependency": "Recorded-footage portrait support and local scene intake; merge the Avatar PR before production rollout"
+}
