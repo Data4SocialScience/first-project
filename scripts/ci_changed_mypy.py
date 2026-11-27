@@ -39,11 +39,7 @@ def main() -> int:
             "src",
         ]
     ).decode("utf-8", errors="replace")
-    paths = [
-        path
-        for path in changed.split("\0")
-        if path.endswith(".py") and Path(path).is_file()
-    ]
+    paths = [path for path in changed.split("\0") if path.endswith(".py") and Path(path).is_file()]
     if not paths:
         print("No changed source modules; full-project legacy mypy debt is not a CI gate.")
         return 0
