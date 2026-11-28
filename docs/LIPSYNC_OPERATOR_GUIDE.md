@@ -231,7 +231,9 @@ Updating a pin is a deliberate compatibility change, not an automatic fallback.
 
 The `avatar-offline` workflow checks out this pinned private repository and runs
 same-attempt recovery tests with its local fake backend. Configure the repository
-secret `AVATAR_READ_TOKEN` with read-only access to Talking Avatar. Checkout does
+secret `AVATAR_ENGINE_DEPLOY_KEY` containing the private SSH deploy key with
+read-only access to Talking Avatar. Pass it as checkout's `ssh-key`, retaining
+the exact commit from `config/lipsync_engine.json` as `ref`. Checkout does
 not persist credentials. Missing access or skipped integration cases fail the
 job; a skipped test is not recovery proof. No provider or GPU calls are needed.
 

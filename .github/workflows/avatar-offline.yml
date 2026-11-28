@@ -24,17 +24,17 @@ jobs:
           echo "revision=$(python -c 'import json; print(json.load(open("config/lipsync_engine.json"))["commit"])')" >> "$GITHUB_OUTPUT"
       - name: Require read-only access to the private Avatar repository
         env:
-          AVATAR_READ_TOKEN: ${{ secrets.AVATAR_READ_TOKEN }}
+          AVATAR_ENGINE_DEPLOY_KEY: ${{ secrets.AVATAR_ENGINE_DEPLOY_KEY }}
         run: |
-          if [ -z "$AVATAR_READ_TOKEN" ]; then
-            echo 'Set AVATAR_READ_TOKEN to a read-only token for talking-avatar-engine; integration must not silently skip.'
+          if [ -z "$AVATAR_ENGINE_DEPLOY_KEY" ]; then
+            echo 'Set AVATAR_ENGINE_DEPLOY_KEY to the read-only deploy key for talking-avatar-engine; integration must not silently skip.'
             exit 1
           fi
       - uses: actions/checkout@v4
         with:
           repository: Data4SocialScience/talking-avatar-engine
           ref: ${{ steps.pin.outputs.revision }}
-          token: ${{ secrets.AVATAR_READ_TOKEN }}
+          ssh-key: ${{ secrets.AVATAR_ENGINE_DEPLOY_KEY }}
           path: avatar
           persist-credentials: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3

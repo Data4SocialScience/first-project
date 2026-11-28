@@ -119,5 +119,5 @@ Paid Avatar preparation/dispatch requires the clean revision in
 `.dispatch.json` and `.result.json` records: retries resume submitted identities
 and reuse verified completed batch artifacts. Provider running time is distinct
 from GPU utilization. Costs marked ESTIMATED must never settle an unknown bill.
-The cross-repo offline CI workflow requires read-only `AVATAR_READ_TOKEN` access;
+The cross-repo offline CI workflow requires read-only `AVATAR_ENGINE_DEPLOY_KEY` access;
 missing access or skipped integration cases must fail visibly.
