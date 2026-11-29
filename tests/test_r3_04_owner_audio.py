@@ -2,12 +2,11 @@ import json
 import re
 from pathlib import Path
 from unittest.mock import Mock
-import pytest
 
 from vp.adapters.builtins.edit_adapters import EditPlanCompiler
 from vp.contracts.base import ArtifactRef
 from vp.domain.timeline import Timeline
-from vp.media.ffmpeg import run_ffmpeg
+from vp.media.ffmpeg import ffmpeg_bin, run_ffmpeg
 from vp.media.renderer import build_render_plan, execute_plan
 
 TENANT = "tenant_test"
@@ -32,28 +31,58 @@ def test_owner_clip_audio_included_in_rendered_mix(tmp_path: Path):
     music = media_dir / "music.wav"
 
     # Base stock video: 6s video with 100Hz low hum
-    run_ffmpeg([
-        "-f", "lavfi", "-i", "testsrc2=duration=6:size=320x180:rate=25",
-        "-f", "lavfi", "-i", "sine=frequency=100:duration=6:sample_rate=48000",
-        "-c:v", "libx264", "-c:a", "aac", "-pix_fmt", "yuv420p", str(stock)
-    ], timeout_s=30)
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=duration=6:size=320x180:rate=25",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=100:duration=6:sample_rate=48000",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            "-pix_fmt",
+            "yuv420p",
+            str(stock),
+        ],
+        timeout_s=30,
+    )
 
     # Owner clip: 3s video with distinctive 660Hz tone
-    run_ffmpeg([
-        "-f", "lavfi", "-i", "gradients=size=320x180:duration=3",
-        "-f", "lavfi", "-i", "sine=frequency=660:duration=3:sample_rate=48000",
-        "-c:v", "libx264", "-c:a", "aac", "-pix_fmt", "yuv420p", str(own_clip)
-    ], timeout_s=30)
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "gradients=size=320x180:duration=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=660:duration=3:sample_rate=48000",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            "-pix_fmt",
+            "yuv420p",
+            str(own_clip),
+        ],
+        timeout_s=30,
+    )
 
     # Narration (200Hz) and music (440Hz)
-    run_ffmpeg([
-        "-f", "lavfi", "-i", "sine=frequency=200:duration=6:sample_rate=48000",
-        str(narr)
-    ], timeout_s=30)
-    run_ffmpeg([
-        "-f", "lavfi", "-i", "sine=frequency=440:duration=6:sample_rate=48000",
-        str(music)
-    ], timeout_s=30)
+    run_ffmpeg(
+        ["-f", "lavfi", "-i", "sine=frequency=200:duration=6:sample_rate=48000", str(narr)],
+        timeout_s=30,
+    )
+    run_ffmpeg(
+        ["-f", "lavfi", "-i", "sine=frequency=440:duration=6:sample_rate=48000", str(music)],
+        timeout_s=30,
+    )
 
     # Edit plan with owner insert using treatment audio='use_own'
     plan_data = {
@@ -138,14 +167,23 @@ def test_owner_clip_audio_included_in_rendered_mix(tmp_path: Path):
 
     # Verify 660Hz tone is audible in the rendered audio during insert window (0.0 to 2.0s)
     # Bandpass filter around 660Hz with volumedetect
-    ff_bin = r"C:\Users\L14\tools\content-engine-stack\ffmpeg\bin\ffmpeg.exe"
+    ff_bin = ffmpeg_bin()
     import subprocess
+
     cmd = [
-        ff_bin, "-hide_banner",
-        "-ss", "0.2", "-t", "1.6",
-        "-i", str(out_file),
-        "-af", "bandpass=frequency=660:width_type=h:width=40,volumedetect",
-        "-f", "null", "-",
+        ff_bin,
+        "-hide_banner",
+        "-ss",
+        "0.2",
+        "-t",
+        "1.6",
+        "-i",
+        str(out_file),
+        "-af",
+        "bandpass=frequency=660:width_type=h:width=40,volumedetect",
+        "-f",
+        "null",
+        "-",
     ]
     res = subprocess.run(cmd, capture_output=True, text=True)
     m = re.search(r"max_volume:\s*(-?[\d\.]+)\s*dB", res.stderr)
@@ -168,24 +206,54 @@ def test_owner_clip_audio_muted_and_ducked(tmp_path: Path):
     narr = media_dir / "narr.wav"
     music = media_dir / "music.wav"
 
-    run_ffmpeg([
-        "-f", "lavfi", "-i", "testsrc2=duration=6:size=320x180:rate=25",
-        "-f", "lavfi", "-i", "sine=frequency=100:duration=6:sample_rate=48000",
-        "-c:v", "libx264", "-c:a", "aac", "-pix_fmt", "yuv420p", str(stock)
-    ], timeout_s=30)
-    run_ffmpeg([
-        "-f", "lavfi", "-i", "gradients=size=320x180:duration=3",
-        "-f", "lavfi", "-i", "sine=frequency=660:duration=3:sample_rate=48000",
-        "-c:v", "libx264", "-c:a", "aac", "-pix_fmt", "yuv420p", str(own_clip)
-    ], timeout_s=30)
-    run_ffmpeg([
-        "-f", "lavfi", "-i", "sine=frequency=200:duration=6:sample_rate=48000",
-        str(narr)
-    ], timeout_s=30)
-    run_ffmpeg([
-        "-f", "lavfi", "-i", "sine=frequency=440:duration=6:sample_rate=48000",
-        str(music)
-    ], timeout_s=30)
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=duration=6:size=320x180:rate=25",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=100:duration=6:sample_rate=48000",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            "-pix_fmt",
+            "yuv420p",
+            str(stock),
+        ],
+        timeout_s=30,
+    )
+    run_ffmpeg(
+        [
+            "-f",
+            "lavfi",
+            "-i",
+            "gradients=size=320x180:duration=3",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=660:duration=3:sample_rate=48000",
+            "-c:v",
+            "libx264",
+            "-c:a",
+            "aac",
+            "-pix_fmt",
+            "yuv420p",
+            str(own_clip),
+        ],
+        timeout_s=30,
+    )
+    run_ffmpeg(
+        ["-f", "lavfi", "-i", "sine=frequency=200:duration=6:sample_rate=48000", str(narr)],
+        timeout_s=30,
+    )
+    run_ffmpeg(
+        ["-f", "lavfi", "-i", "sine=frequency=440:duration=6:sample_rate=48000", str(music)],
+        timeout_s=30,
+    )
 
     # Test MUTE:
     plan_mute = {
@@ -220,7 +288,10 @@ def test_owner_clip_audio_muted_and_ducked(tmp_path: Path):
     ctx = Mock()
     ctx.read_bytes.return_value = json.dumps(plan_mute).encode("utf-8")
     written = {}
-    ctx.write_artifact.side_effect = lambda data, **kwargs: (written.update({"tl": data}), _ref("tl"))[1]
+    ctx.write_artifact.side_effect = lambda data, **kwargs: (
+        written.update({"tl": data}),
+        _ref("tl"),
+    )[1]
 
     compiler = EditPlanCompiler(ctx)
     req = Mock()
@@ -273,4 +344,3 @@ def test_owner_clip_audio_muted_and_ducked(tmp_path: Path):
     ins_aud = [c for c in tl_duck.audio_clips if c.clip_id.startswith("aud_ins_")]
     assert len(ins_aud) == 1
     assert ins_aud[0].gain_db == -12.0
-

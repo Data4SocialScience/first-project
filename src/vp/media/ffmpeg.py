@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 STACK_FFMPEG = Path(r"C:\Users\L14\tools\content-engine-stack\ffmpeg\bin\ffmpeg.exe")
@@ -31,6 +32,66 @@ def ffmpeg_bin() -> str:
     if found:
         return found
     raise FFmpegError("ffmpeg not found: set VP_FFMPEG or install the content-engine stack")
+
+
+@lru_cache(maxsize=32)
+def _is_ffprobe(exe: str) -> bool:
+    """Return True only when *exe* is FFprobe, not FFmpeg.
+
+    FFmpeg and FFprobe share most CLI flags but FFmpeg rejects options such as
+    ``-print_format``. Checking the version banner prevents a sibling lookup
+    from silently selecting ``ffmpeg`` when the executable name differs in
+    case or the PATH entry points at the wrong binary.
+    """
+    try:
+        proc = subprocess.run(
+            [exe, "-version"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    banner = f"{proc.stdout or ''}\n{proc.stderr or ''}".lower()
+    return proc.returncode == 0 and "ffprobe" in banner
+
+
+def _ffprobe_candidates(ffmpeg: Path) -> list[Path]:
+    candidates = [ffmpeg.with_name("ffprobe.exe"), ffmpeg.with_name("ffprobe")]
+    # Windows path lookups are case-insensitive, but the file on disk may be
+    # named FFProbe.EXE or similar.  Enumerate the sibling directory so
+    # discovery does not depend on the exact spelling of ffmpeg itself.
+    try:
+        for entry in ffmpeg.parent.iterdir():
+            if entry.name.lower() in ("ffprobe.exe", "ffprobe") and entry not in candidates:
+                candidates.append(entry)
+    except OSError:
+        pass
+    found = shutil.which("ffprobe")
+    if found:
+        candidates.append(Path(found))
+    return candidates
+
+
+def ffprobe_bin() -> str:
+    override = os.environ.get("VP_FFPROBE")
+    if override:
+        if _is_ffprobe(override):
+            return override
+        raise FFmpegError(f"VP_FFPROBE is not an ffprobe executable: {override}")
+    ffmpeg = Path(ffmpeg_bin())
+    checked: list[str] = []
+    for candidate in _ffprobe_candidates(ffmpeg):
+        if not candidate.is_file():
+            continue
+        checked.append(str(candidate))
+        if _is_ffprobe(str(candidate)):
+            return str(candidate)
+    detail = ", ".join(checked) if checked else "no ffprobe candidates found"
+    raise FFmpegError(f"ffprobe not found next to {ffmpeg} or on PATH ({detail})")
 
 
 def run_ffmpeg(
@@ -81,11 +142,7 @@ class ProbeResult:
 def ffprobe(path: Path | str) -> ProbeResult:
     import subprocess as sp
 
-    exe = ffmpeg_bin().replace("ffmpeg.exe", "ffprobe.exe")
-    if not Path(exe).exists():
-        exe = shutil.which("ffprobe") or ""
-    if not exe:
-        raise FFmpegError("ffprobe not found next to ffmpeg or on PATH")
+    exe = ffprobe_bin()
     cmd = [
         exe,
         "-v",
