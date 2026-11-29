@@ -435,7 +435,9 @@ class EditPlanCompiler:
                         pick_idx = (pick_idx + 1) % n_stock
                     ref = pool[pick_idx]
             else:
-                fallback_ref = assets.get(primary) or (stock_clips[0] if stock_clips else assets.get("stock"))
+                fallback_ref = assets.get(primary) or (
+                    stock_clips[0] if stock_clips else assets.get("stock")
+                )
                 if fallback_ref is None:
                     raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Missing visual asset")
                 ref = fallback_ref

@@ -2022,7 +2022,7 @@ class OfflinePipeline:
                         if isinstance(art, dict) and "artifact_id" in art:
                             distinct_aids.add(art["artifact_id"])
                         elif hasattr(art, "artifact_id"):
-                            distinct_aids.add(getattr(art, "artifact_id"))
+                            distinct_aids.add(getattr(art, "artifact_id", None))
                 distinct_clips_count = len(distinct_aids)
         except Exception:
             pass
