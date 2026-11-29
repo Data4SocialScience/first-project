@@ -8,7 +8,7 @@ import math
 import unicodedata
 import wave
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 from vp.adapters.context import AdapterRunContext
 from vp.adapters.manifest import AdapterManifest, LicenceInfo
@@ -45,7 +45,7 @@ def _result(
     }
 
 
-def _fail(message: str) -> None:
+def _fail(message: str) -> NoReturn:
     raise PipelineFailure(FailureType.INTEGRITY_FAILED, message)
 
 
@@ -57,7 +57,7 @@ def _text(value: str) -> str:
     )
 
 
-def snapshot(store: ArtifactStore, tenant: str, job: str, spec: dict[str, Any]) -> dict[str, Any]:
+def snapshot(store: ArtifactStore, tenant: str, job: str, spec: object) -> dict[str, Any]:
     """Validate explicit local inputs before research and bind immutable copies."""
     if not isinstance(spec, dict):
         _fail("Supplied narration specification must be an object")

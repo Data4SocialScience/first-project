@@ -320,7 +320,7 @@ class EditPlanCompiler:
         ctx = _need_ctx(self.ctx)
         p = request.params or {}
         plan = json.loads(ctx.read_bytes(request.edit_plan_ref.artifact_id).decode("utf-8"))
-        assets: dict[str, dict[str, Any]] = p["assets"]  # role → ArtifactRef dict
+        assets: dict[str, Any] = p["assets"]  # role → ArtifactRef dict
         media_meta: dict[str, dict[str, Any]] = p.get("media_meta", {})
         width, height = int(p.get("width", 1920)), int(p.get("height", 1080))
         fps = float(p.get("fps", 30.0))
@@ -435,7 +435,10 @@ class EditPlanCompiler:
                         pick_idx = (pick_idx + 1) % n_stock
                     ref = pool[pick_idx]
             else:
-                ref = assets.get(primary) or (stock_clips[0] if stock_clips else assets.get("stock"))
+                fallback_ref = assets.get(primary) or (stock_clips[0] if stock_clips else assets.get("stock"))
+                if fallback_ref is None:
+                    raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Missing visual asset")
+                ref = fallback_ref
 
             aid = ref["artifact_id"]
             if not plan.get("visual_story") and ref.get("provider_clip_id"):

@@ -4,12 +4,13 @@ import json
 import wave
 from fractions import Fraction
 from pathlib import Path
+from typing import Any
 
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
 
 
-def require_presenter_review(scene: dict, options: dict) -> None:
+def require_presenter_review(scene: dict[str, Any], options: dict[str, Any]) -> None:
     try:
         binding = options["presenter_review"]
         data = Path(binding["path"]).read_bytes()

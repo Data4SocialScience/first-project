@@ -149,11 +149,12 @@ def consolidate_lipsync_run_evidence(
     run_dir = run_dir.expanduser().absolute() if run_dir else work_dir.parent
     checkpoint_path = work_dir / "objects" / "checkpoints" / f"{job_id}.json"
     checkpoint = _read_json(checkpoint_path) or {}
-    brief = checkpoint.get("brief") if isinstance(checkpoint.get("brief"), dict) else {}
-    lipsync = brief.get("lipsync") if isinstance(brief.get("lipsync"), dict) else {}
-    supplied = (
-        brief.get("supplied_narration") if isinstance(brief.get("supplied_narration"), dict) else {}
-    )
+    brief_value = checkpoint.get("brief")
+    brief: dict[str, Any] = brief_value if isinstance(brief_value, dict) else {}
+    lipsync_value = brief.get("lipsync")
+    lipsync: dict[str, Any] = lipsync_value if isinstance(lipsync_value, dict) else {}
+    supplied_value = brief.get("supplied_narration")
+    supplied: dict[str, Any] = supplied_value if isinstance(supplied_value, dict) else {}
     config_hashes = _read_json(run_dir / "config_hashes.json") or {}
 
     scene_work = Path(str(lipsync.get("work_dir") or (run_dir / "scene-work")))
@@ -213,7 +214,8 @@ def consolidate_lipsync_run_evidence(
         if backend:
             simulated = backend.get("kind") == "fake"
 
-    qc = checkpoint.get("report_qc") if isinstance(checkpoint.get("report_qc"), dict) else {}
+    qc_value = checkpoint.get("report_qc")
+    qc: dict[str, Any] = qc_value if isinstance(qc_value, dict) else {}
     pack: dict[str, Any] = {
         "schema_version": "lipsync-run-evidence-1",
         "consolidated_at_utc": datetime.now(UTC).isoformat(),

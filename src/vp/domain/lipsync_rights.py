@@ -1,12 +1,13 @@
 """Explicit presenter/model clearance for real lip-sync artifacts."""
 
 import re
+from collections.abc import Sequence
 from datetime import date
 from typing import Any
 
 
 def real_lipsync_components(
-    tenant_id: str, source_sha256: str, records: list[Any]
+    tenant_id: str, source_sha256: str, records: Sequence[Any]
 ) -> list[dict[str, Any]]:
     components: list[dict[str, Any]] = []
     for kind, subject in (

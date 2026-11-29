@@ -100,7 +100,7 @@ def get_recorded_job_info(job_id: str, work_dir: Path | None = None) -> dict[str
             try:
                 data = json.loads(loc.read_text(encoding="utf-8"))
                 if isinstance(data, dict) and job_id in data:
-                    return data[job_id]
+                    return dict(data[job_id]) if isinstance(data[job_id], dict) else None
             except Exception:
                 pass
     return None
@@ -994,7 +994,7 @@ def job_status_cmd(
                 work = Path(".")
             store = FilesystemObjectStore(work / "objects")
             is_test_mode = False
-            relaxed_warnings = []
+            relaxed_warnings: list[str] = []
             try:
                 raw_ckpt = store.get(f"checkpoints/{job_id}.json")
                 if raw_ckpt:

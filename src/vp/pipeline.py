@@ -466,7 +466,7 @@ class OfflinePipeline:
         # A recording cannot follow an automatically rewritten script.
         if supplied and any(
             str(getattr(c.status, "value", c.status)).lower() in {"unsupported", "conflicting"}
-            for c in getattr(evidence_res, "claim_map", ())
+            for c in getattr(evidence_res, "claim_map", [])
         ):
             raise PipelineFailure(
                 FailureType.INTEGRITY_FAILED,
@@ -474,7 +474,7 @@ class OfflinePipeline:
             )
 
         # Check for unsupported claims: Item A4 repair round
-        claim_map_entries = list(getattr(evidence_res, "claim_map", ()))
+        claim_map_entries = list(getattr(evidence_res, "claim_map", []))
         unsupported = [
             c for c in claim_map_entries
             if (getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or "").lower() in ("unsupported", "conflicting")
@@ -549,7 +549,7 @@ class OfflinePipeline:
                 result_type=EvidenceReviewResult,
             )
             evidence_art = evidence_res.artifacts[0]
-            claim_map_entries = list(getattr(evidence_res, "claim_map", ()))
+            claim_map_entries = list(getattr(evidence_res, "claim_map", []))
             still_unsupported = [
                 c for c in claim_map_entries
                 if (getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or "").lower() in ("unsupported", "conflicting")
@@ -612,7 +612,7 @@ class OfflinePipeline:
                     result_type=EvidenceReviewResult,
                 )
                 evidence_art = evidence_res.artifacts[0]
-                claim_map_entries = list(getattr(evidence_res, "claim_map", ()))
+                claim_map_entries = list(getattr(evidence_res, "claim_map", []))
                 final_unsupported = [
                     c for c in claim_map_entries
                     if (getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or "").lower() in ("unsupported", "conflicting")
@@ -759,7 +759,7 @@ class OfflinePipeline:
                             if w not in flagged_latin_words:
                                 flagged_latin_words.append(w)
 
-        claim_map_entries = getattr(evidence_res, "claim_map", ())
+        claim_map_entries = getattr(evidence_res, "claim_map", [])
         research_raw = self.store.get_bytes(research_art.artifact_id)
         research_data = json.loads(research_raw.decode("utf-8")) if research_raw else {}
         sources: list[dict[str, Any]] = []
@@ -783,7 +783,9 @@ class OfflinePipeline:
 
             ledger_rows = self.session.query(LedgerEntry).filter_by(job_id=job.id).all()
             if ledger_rows:
-                estimated_cost["estimated_usd"] = round(sum(float(r.actual_cost_usd or 0.0) for r in ledger_rows), 4)
+                estimated_cost["estimated_usd"] = round(
+                    sum(float(getattr(r, "actual_cost_usd", 0.0) or 0.0) for r in ledger_rows), 4
+                )
         except Exception:
             pass
 
@@ -1020,18 +1022,18 @@ class OfflinePipeline:
         job: Job,
         report: PipelineReport,
         tenant_id: str,
-        profile_hashes: dict,
+        profile_hashes: dict[str, str],
         script_ref: Any,
         shots_ref: Any,
         language: str,
         fmt: str,
         style: Any,
         targets: Any,
-        brief: dict,
-        owner_inserts: list,
+        brief: dict[str, Any],
+        owner_inserts: list[dict[str, Any]],
         t1: float,
-        stock_curation: dict | None = None,
-    ):
+        stock_curation: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         def C(stage: str) -> StageContext:
             return self._ctx(tenant_id, job.id, stage, profile_hashes)
         
@@ -1899,7 +1901,7 @@ class OfflinePipeline:
         stock_res: Any,
         brief: dict[str, Any],
         synthetic_components: list[str],
-        word_timings: list[dict[str, Any]] = (),
+        word_timings: list[dict[str, Any]] | tuple[()] = (),
         profile_hashes: dict[str, str],
         auto_approve: bool,
         approver: str,
@@ -2020,7 +2022,7 @@ class OfflinePipeline:
                         if isinstance(art, dict) and "artifact_id" in art:
                             distinct_aids.add(art["artifact_id"])
                         elif hasattr(art, "artifact_id"):
-                            distinct_aids.add(art.artifact_id)
+                            distinct_aids.add(getattr(art, "artifact_id"))
                 distinct_clips_count = len(distinct_aids)
         except Exception:
             pass
