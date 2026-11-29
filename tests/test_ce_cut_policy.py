@@ -7,10 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from vp.adapters.builtins.edit_adapters import FakeEditPlanner, pause_aligned_cut_times
+from vp.adapters.builtins.edit_adapters import (
+    EditPlanCompiler,
+    FakeEditPlanner,
+    pause_aligned_cut_times,
+)
 from vp.adapters.context import AdapterRunContext, StageContext
 from vp.contracts.base import ArtifactRef
-from vp.contracts.capabilities import EditPlanningRequest
+from vp.contracts.capabilities import EditPlanningRequest, TimelineBuildingRequest
 from vp.profiles.style_profile import CeCutPolicy, ce_cut_policy_enabled, load_style_profile
 from vp.storage import ArtifactStore, FilesystemObjectStore
 
@@ -187,3 +191,61 @@ def test_pause_aligned_helper_smoke() -> None:
         words, total_s=10.0, shot_count=2, min_shot_s=3.0, max_shot_s=7.0
     )
     assert cuts[0] == 0.0 and cuts[-1] == 10.0
+
+
+def test_cut_only_section_boundary_never_dissolves(tmp_path: Path) -> None:
+    """CodeRabbit: cut-only teaching styles must not get overlapping cross-dissolves."""
+    store = ArtifactStore(_Session(), FilesystemObjectStore(tmp_path / "objects"))
+    ctx = AdapterRunContext(
+        stage_ctx=StageContext("t", "j_sec", "timeline", store, {}, run_id="j_sec"),
+        stage_run_id="run_sec",
+    )
+
+    def put(data: bytes, media: str) -> dict:
+        return ctx.write_artifact(data, media_type=media, adapter_id="t", adapter_version="1")
+
+    avatar = put(b"presenter", "video/mp4")
+    plan = {
+        "require_scene_match": True,
+        "section_crossfade_s": 0.0,
+        "scenes": [
+            {
+                "scene_id": f"sec_{i}",
+                "script_segment_ids": ["seg"],
+                "source_policy": {"primary": "avatar"},
+                "target_duration_s": 4.0,
+                "timeline_start_s": float(i * 4),
+                "section_start": i > 0,
+            }
+            for i in range(3)
+        ],
+    }
+    plan_ref = ArtifactRef.model_validate(put(json.dumps(plan).encode(), "application/json"))
+    result = EditPlanCompiler(ctx).execute(
+        TimelineBuildingRequest(
+            tenant_id="t",
+            job_id="j_sec",
+            edit_plan_ref=plan_ref,
+            style_profile_hash="h",
+            params={
+                "assets": {"avatar": avatar},
+                "media_meta": {avatar["artifact_id"]: {"duration_s": 12.0}},
+                "timeline_id": "tl",
+                "job_id": "j_sec",
+                "tenant_id": "t",
+                "total_duration_s": 12.0,
+                "style_transitions": ["cut"],
+            },
+        )
+    )
+    timeline = json.loads(ctx.read_bytes(result["artifacts"][0]["artifact_id"]))
+    kinds = [t["kind"] for t in timeline.get("transitions", [])]
+    assert all(k == "cut" for k in kinds), kinds
+    assert all(float(t.get("duration_s", 0)) == 0.0 for t in timeline.get("transitions", []))
+    starts = [c["timeline_start_s"] for c in timeline["video_clips"]]
+    ends = [
+        c["timeline_start_s"] + (c["source_out_s"] - c["source_in_s"])
+        for c in timeline["video_clips"]
+    ]
+    for i in range(1, len(starts)):
+        assert starts[i] >= ends[i - 1] - 1e-6

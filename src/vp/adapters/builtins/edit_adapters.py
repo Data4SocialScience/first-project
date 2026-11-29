@@ -278,7 +278,9 @@ class FakeEditPlanner:
             "require_unique_stock": available_stock is not None and not allow_stock_reuse,
             "require_scene_match": bool(params.get("require_scene_match", False)),
             "boundary_mode": "speech_pause" if speech_pause else "equal_span",
-            "section_crossfade_s": overlap_d if task15_edit else None,
+            # Always record overlap (including 0.0 for cut-only) so the compiler
+            # does not fall back to a dissolve default.
+            "section_crossfade_s": overlap_d,
             "owner_inserts": owner_inserts,
             "captions": params.get("captions", {"mode": "sidecar", "language": "en"}),
             "audio": params.get(
@@ -429,10 +431,15 @@ class EditPlanCompiler:
         dxf = [
             t for t in style_transitions if t in ("cross_dissolve", "dip_to_color", "slide", "zoom")
         ]
-        overlap_d = min(
-            0.5,
-            max(0.2, float(plan.get("section_crossfade_s") or p.get("transition_duration_s", 0.5))),
-        )
+        # Cut-only styles must never schedule overlap. Do not treat 0.0 as "missing"
+        # via `or` — that silently restored a 0.5s dissolve window.
+        if not dxf:
+            overlap_d = 0.0
+        else:
+            raw_xfade = plan.get("section_crossfade_s")
+            if raw_xfade is None:
+                raw_xfade = p.get("transition_duration_s", 0.5)
+            overlap_d = min(0.5, max(0.2, float(raw_xfade)))
 
         prev_clip_id: str | None = None
         prev_end = 0.0
@@ -502,7 +509,7 @@ class EditPlanCompiler:
                             f"No precise visual for {scene['scene_id']}",
                         )
                     ref = matching_clips[0]
-                    from vp.visual_story import source_key, require
+                    from vp.visual_story import require, source_key
 
                     if ref.get("provider") == "pixabay":
                         identity = source_key(ref)
@@ -572,7 +579,7 @@ class EditPlanCompiler:
 
             aid = ref["artifact_id"]
             if not plan.get("visual_story") and ref.get("provider_clip_id"):
-                from vp.visual_story import source_key, require
+                from vp.visual_story import require, source_key
 
                 identity = source_key(ref)
                 require(
@@ -586,9 +593,13 @@ class EditPlanCompiler:
             start = float(scene.get("timeline_start_s", 0.0))
             kind = "cut"
             if idx > 0 and plan.get("require_scene_match") and scene.get("section_start"):
-                kind = "cross_dissolve"
-                start = prev_end - overlap_d
-                alt = not alt
+                # Honour cut-only teaching styles: never force a dissolve at section edges.
+                if dxf:
+                    kind = "cross_dissolve" if "cross_dissolve" in dxf else dxf[0]
+                    start = prev_end - overlap_d
+                    alt = not alt
+                else:
+                    start = prev_end
             elif idx > 0 and plan.get("require_scene_match"):
                 start = prev_end
             elif idx > 0 and dxf:
