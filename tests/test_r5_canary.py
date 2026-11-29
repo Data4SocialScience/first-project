@@ -106,6 +106,9 @@ class MockCanaryTransport(httpx.BaseTransport):
                                 "id": 9999,
                                 "pageURL": "https://pixabay.com/videos/id-9999/",
                                 "duration": 10,
+                                # Tags must satisfy query_tags_relevant for canary queries
+                                # ("oil tanker", "crude refinery").
+                                "tags": "oil, tanker, crude, refinery, ship",
                                 "videos": {
                                     "medium": {
                                         "url": "https://cdn.pixabay.com/video/download.mp4"
