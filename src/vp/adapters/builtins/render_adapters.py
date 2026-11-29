@@ -254,12 +254,12 @@ class FFMpegTechnicalQC:
                     f"{probe.duration_s:.2f}s",
                 )
             if "target_duration" in expect:
-                td = float(expect["target_duration"])
+                target_seconds = float(expect["target_duration"])
                 tol = float(expect.get("duration_tolerance", 1.5))
                 check(
                     "duration_matches_plan",
-                    abs(probe.duration_s - td) <= tol,
-                    f"{probe.duration_s:.2f}s vs target {td:.2f}s (tol {tol:.2f}s)",
+                    abs(probe.duration_s - target_seconds) <= tol,
+                    f"{probe.duration_s:.2f}s vs target {target_seconds:.2f}s (tol {tol:.2f}s)",
                 )
             if "has_audio" in expect:
                 check("has_audio", probe.has_audio == (expect["has_audio"] == "true"))
@@ -437,6 +437,25 @@ class EditQCChecker:
             key=lambda c: c.timeline_start_s,
         )
 
+        for clip in timeline.video_clips:
+            if clip.visual_intent.get("narration_aligned") is True:
+                master_duration = clip.visual_intent.get("narration_master_duration_s")
+                valid_master = (
+                    isinstance(master_duration, (int, float))
+                    and not isinstance(master_duration, bool)
+                    and 0 < master_duration < float("inf")
+                )
+                check(
+                    f"presenter_clock:{clip.clip_id}",
+                    abs(clip.source_in_s - clip.timeline_start_s) <= 1e-6
+                    and clip.speed == 1.0
+                    and getattr(clip, "freeze", None) is None
+                    and valid_master
+                    and isinstance(master_duration, (int, float))
+                    and clip.source_out_s <= master_duration + 1e-6,
+                    "Presenter must retain canonical narration timing without speed/freeze edits",
+                )
+
         # Every pinned insert present exactly once, at its anchor span, with declared treatment (§5.8, §5.12).
         from vp.visual_story import visual_story_rows
         rows, unique = visual_story_rows(timeline.model_dump(mode="json"))
@@ -444,7 +463,7 @@ class EditQCChecker:
             override = all(r.get("reuse_override") for r in rows)
             check("unique_pixabay_ids", unique or override, "Owner reuse override active" if override else "Each Pixabay source must appear at most once")
             check("visual_shot_sizes", all(not r.get("shot_size") or r.get("actual_shot_size") == r.get("shot_size") for r in rows))
-            beats: dict[str, list[str]] = {}
+            beats: dict[str, list[Any]] = {}
             for row in rows:
                 if row.get("beat_id"):
                     beats.setdefault(row["beat_id"], []).append(row.get("actual_shot_size"))
@@ -455,10 +474,11 @@ class EditQCChecker:
                     for a, b in zip(rows, rows[1:])))
         realized = {c.insert_id: c for c in timeline.video_clips if c.insert_id}
         for p in timeline.pinned_inserts:
-            clip = realized.get(p.insert_id)
-            if clip is None:
+            insert_clip = realized.get(p.insert_id)
+            if insert_clip is None:
                 check(f"insert_present:{p.insert_id}", False, "missing from timeline")
                 continue
+            clip = insert_clip
             check(f"insert_present:{p.insert_id}", True)
             on_top = clip.track_id in ("V2", "V3")
             check(
@@ -572,6 +592,8 @@ class EditQCChecker:
         min_distance = float(params.get("min_reuse_distance_s", 45.0))
         uses: dict[str, list[float]] = {}
         for c in timeline.video_clips:
+            if c.visual_intent.get("narration_aligned") is True:
+                continue  # distinct intervals of one canonical speaking master
             uses.setdefault(c.artifact.artifact_id, []).append(c.timeline_start_s)
         reuse = [
             (aid, starts)

@@ -43,6 +43,8 @@ from vp.adapters.builtins.text_adapters import (
     FakeShotPlanner,
 )
 
+from vp.adapters.supplied_narration import SuppliedScript, SuppliedVoice
+
 BUILTIN_ADAPTERS: dict[str, type[Any]] = {
     "fake_research": FakeResearch,
     "fake_evidence_review": FakeEvidenceReview,
@@ -53,6 +55,8 @@ BUILTIN_ADAPTERS: dict[str, type[Any]] = {
     "fake_shot_planner": FakeShotPlanner,
     "fake_animatic": FakeAnimatic,
     "fake_voice": FakeVoice,
+    "supplied_script": SuppliedScript,
+    "supplied_voice": SuppliedVoice,
     "placeholder_avatar": PlaceholderAvatar,
     "fake_stock": FakeStock,
     "fake_video_gen": FakeVideoGen,

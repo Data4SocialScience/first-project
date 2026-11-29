@@ -3,7 +3,8 @@
 M2 baseline covering: hard cuts across video/still tracks, full-frame and
 picture-in-picture owner inserts, cover/contain/blur-fill fitting, still
 pan-and-zoom, karaoke word-highlight captions via libass (explicit fontsdir),
-music/SFX mix with ducking levels and fades, loudness normalization, proxy
+music/SFX mix with ducking levels and fades, loudness normalization and peak
+limiting, proxy
 and master presets from the SAME frozen timeline.
 
 The plan builder is pure: it produces the exact ffmpeg argv and filter graph,
@@ -182,8 +183,10 @@ def build_render_plan(
         else:
             src_dur = clip.source_out_s - clip.source_in_s
             chain = [
-                f"movie=filename='{path_str}':seek_point={clip.source_in_s:.6f}",
-                f"trim=duration={src_dur:.6f}",
+                f"movie=filename='{path_str}'",
+                # Demuxer seeks can land on an earlier keyframe. Decode then trim
+                # on the source clock so reused sections start at the exact frame.
+                f"trim=start={clip.source_in_s:.6f}:duration={src_dur:.6f}",
             ]
         if shift:
             chain.append(f"setpts=PTS-STARTPTS+{clip.timeline_start_s:.6f}/TB")
@@ -192,7 +195,13 @@ def build_render_plan(
         chain.append(f"fps={fps:g}")
         chain.append("setsar=1")
         pos = "0:0"
-        if placement == "pip":
+        if clip.panel != "full":
+            if timeline.aspect_ratio != "9:16" or placement != "full_frame":
+                raise RenderPlanError("Panel layout requires portrait full-frame clips")
+            panel_h = (H // 4) * 2
+            chain += _fit_filters(fit, W, panel_h)
+            pos = "0:0" if clip.panel == "top" else f"0:{panel_h}"
+        elif placement == "pip":
             pw, ph = int(W * 0.35) // 2 * 2, int(H * 0.35) // 2 * 2
             chain += _fit_filters("contain" if fit == "blur_fill" else fit, pw, ph)
             pos = f"{W - pw - int(W * 0.05)}:{int(H * 0.06)}"
@@ -257,7 +266,9 @@ def build_render_plan(
             acc = acc + member.timeline_duration_s - d
         start = members[0].timeline_start_s
         video_filters.append(f"[{prev_label}]setpts=PTS-STARTPTS+{start:.6f}/TB[vg{gid}]")
-        elements.append((f"vg{gid}", "full_frame", "0:0", start, start + acc))
+        if len({clip_by_id[cid].panel for cid in member_ids}) != 1:
+            raise RenderPlanError("Transitions cannot cross portrait panels")
+        elements.append((f"vg{gid}", "full_frame", _pos_j, start, start + acc))
 
     # A full-duration clock is required: a short first shot otherwise stops
     # driving framesync, holding frames through later independent hard cuts.
@@ -323,6 +334,12 @@ def build_render_plan(
             f"atrim=duration={timeline.duration_s:.6f}[aout]"
         )
     else:
+        # Leave headroom for AAC true-peak overshoot after encoding. The QC
+        # target is measured on the encoded output, so a sample limiter at the
+        # loudnorm target alone is not sufficient.
+        limiter_ceiling_db = min(true_peak_dbtp - 2.0, -3.0)
+        limiter_ceiling = 10 ** (limiter_ceiling_db / 20.0)
+        limiter_rate = timeline.audio_sample_rate * 4
         parts: list[str] = []
         for n, (alabel, aclip) in enumerate(audio_specs):
             gain = aclip.gain_db + (music_ducking_db if aclip.duck_under_speech else 0.0)
@@ -342,6 +359,8 @@ def build_render_plan(
         audio_filters.append(
             f"{mix_in}amix=inputs={len(audio_specs)}:duration=longest:normalize=0,"
             f"loudnorm=I={loudness_lufs:g}:TP={true_peak_dbtp:g}:LRA=11,"
+            f"aresample={limiter_rate},"
+            f"alimiter=limit={limiter_ceiling:.8f}:attack=5:release=50:level=false:latency=true,"
             f"aresample={timeline.audio_sample_rate}[aout]"
         )
 

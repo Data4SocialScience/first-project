@@ -379,6 +379,8 @@ class FakeShotPlanner:
         script = json.loads(ctx.read_bytes(request.script_ref.artifact_id).decode("utf-8"))
         brief = json.loads(ctx.read_bytes(request.brief_ref.artifact_id).decode("utf-8"))
         sources = ["avatar", "stock", "generated_image"]
+        if request.params.get("portrait_layout") == "presenter_top":
+            sources = ["stock"]
         segments = script.get("segments", [])
         target_s = float(brief.get("target_duration_s", 20.0))
         target_shots = max(len(segments), max(1, int(math.ceil((target_s - 0.5) / 2.7))))

@@ -320,7 +320,7 @@ class EditPlanCompiler:
         ctx = _need_ctx(self.ctx)
         p = request.params or {}
         plan = json.loads(ctx.read_bytes(request.edit_plan_ref.artifact_id).decode("utf-8"))
-        assets: dict[str, dict[str, Any]] = p["assets"]  # role → ArtifactRef dict
+        assets: dict[str, Any] = p["assets"]  # role → ArtifactRef dict
         media_meta: dict[str, dict[str, Any]] = p.get("media_meta", {})
         width, height = int(p.get("width", 1920)), int(p.get("height", 1080))
         fps = float(p.get("fps", 30.0))
@@ -435,7 +435,12 @@ class EditPlanCompiler:
                         pick_idx = (pick_idx + 1) % n_stock
                     ref = pool[pick_idx]
             else:
-                ref = assets.get(primary) or (stock_clips[0] if stock_clips else assets.get("stock"))
+                fallback_ref = assets.get(primary) or (
+                    stock_clips[0] if stock_clips else assets.get("stock")
+                )
+                if fallback_ref is None:
+                    raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Missing visual asset")
+                ref = fallback_ref
 
             aid = ref["artifact_id"]
             if not plan.get("visual_story") and ref.get("provider_clip_id"):
@@ -470,7 +475,14 @@ class EditPlanCompiler:
             # When a clip must be reused, use a different in-point, never starting at 0.0s each time
             reuse_idx = clip_reuse_counts.get(aid, 0)
             clip_reuse_counts[aid] = reuse_idx + 1
-            if reuse_idx > 0 and clip_real_dur > dur + 0.5:
+            if primary == "avatar" and media_meta.get(aid, {}).get("narration_aligned") is True:
+                in_s = start
+                if in_s < 0 or in_s + dur > clip_real_dur + 1e-6:
+                    raise PipelineFailure(
+                        FailureType.INTEGRITY_FAILED,
+                        "Presenter appearance exceeds the canonical lip-sync master interval",
+                    )
+            elif reuse_idx > 0 and clip_real_dur > dur + 0.5:
                 max_in = max(0.0, clip_real_dur - dur)
                 in_s = round((reuse_idx * 2.5) % max_in, 3)
             else:
@@ -488,6 +500,11 @@ class EditPlanCompiler:
                                "source_key": f"{ref.get('media_kind', 'video')}:{ref.get('provider_clip_id')}",
                                "reuse_override": bool(plan.get("reuse_override"))} if plan.get("visual_story") or ref.get("provider_clip_id") else {},
             )
+            if primary == "avatar" and media_meta.get(aid, {}).get("narration_aligned") is True:
+                common["visual_intent"].update(
+                    narration_aligned=True,
+                    narration_master_duration_s=clip_real_dur,
+                )
             if is_still:
                 clip: VideoClip | StillClip = StillClip(
                     kind="still", pan_zoom=ref.get("media_kind") != "card", artifact=_as_ref(ref), **common
@@ -710,7 +727,7 @@ class FakeReframing:
     """16:9 → 9:16 derived timeline: separate crops + caption layout (§5.13)."""
 
     adapter_id = "fake_reframing"
-    version = "1.0.0"
+    version = "1.1.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -740,7 +757,11 @@ class FakeReframing:
         flagged_scenes: list[str] = []
         for c in data["video_clips"]:
             current_mode = c.get("crop_fit", {}).get("mode", "cover")
-            if current_mode in ("blur_fill", "contain") or c.get("is_pinned_insert"):
+            if c.get("visual_intent", {}).get("narration_aligned") is True:
+                video_clips.append(
+                    {**c, "crop_fit": {**c.get("crop_fit", {}), "mode": "blur_fill"}}
+                )
+            elif current_mode in ("blur_fill", "contain") or c.get("is_pinned_insert"):
                 video_clips.append(c)
             else:
                 video_clips.append({**c, "crop_fit": {**c.get("crop_fit", {}), "mode": "reframe"}})
@@ -766,10 +787,20 @@ class FakeReframing:
             new_captions.append(nc)
         data["caption_clips"] = new_captions
         derived = Timeline.model_validate(data)
+        parents = [request.timeline_ref.artifact_id]
+        if style_profile.get("portrait_layout") == "presenter_top":
+            from vp.media.portrait import presenter_top
+
+            try:
+                presenter = ArtifactRef.model_validate(request.params.get("presenter_ref"))
+                derived = presenter_top(derived, presenter)
+                parents.append(presenter.artifact_id)
+            except ValueError as exc:
+                raise PipelineFailure(FailureType.USER_INPUT, str(exc)) from exc
         art = ctx.write_artifact(
             json.dumps(derived.model_dump(mode="json"), indent=2).encode("utf-8"),
             media_type="application/json",
-            parent_ids=(request.timeline_ref.artifact_id,),
+            parent_ids=tuple(parents),
             adapter_id=self.adapter_id,
             adapter_version=self.version,
         )

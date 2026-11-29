@@ -1,0 +1,57 @@
+# ollama_cloud_elevenlabs_pixabay (brief §5.5, Task 5, Task 6):
+# Production stack profile using Ollama Cloud (gemma4:31b) for text/research/evidence review,
+# ElevenLabs (eleven_v3, voice EYuRJHRGEiUhUtCLc33A) for Urdu narration,
+# and Pixabay for stock B-roll footage.
+schema_version: "1"
+name: ollama_cloud_elevenlabs_pixabay_lipsync
+runnable: true
+production: true
+description: Production stack profile with Ollama Cloud (Gemma), ElevenLabs voice, and Pixabay stock.
+not_used:
+  # Explicitly disabled capabilities that have no external provider configured.
+  # The pipeline enforces fail-closed behavior and inserts NO synthetic fixture media.
+  - video_generation      # Disables AI video generation (no checkerboards / test patterns)
+  - image_generation      # Disables AI image generation (no synthetic photos)
+  - music                 # Disables synthetic music (no test tone; audio relies on voice or owner CC0 music)
+  - sfx                   # Disables synthetic sound effects (no frequency sweeps)
+  - graphics              # Disables motion graphics synthesis
+  - planning_preview      # Disables animatic video preview
+  - owner_media_analysis  # Disables owner media AI analysis
+  - asset_matching        # Disables external asset matching
+  - reframing             # Disables automated visual reframing
+  - delivery_verification # Disables external delivery verification
+bindings:
+  research: { adapter: ollama_cloud_research, version: "*", model: "gemma4:31b" }
+  evidence_review: { adapter: ollama_cloud_evidence_review, version: "*", model: "gemma4:31b" }
+  brief_normalization: { adapter: brief_normalizer, version: "*" }
+  script_writing: { adapter: ollama_cloud_script, version: "*", model: "gemma4:31b" }
+  script_review: { adapter: ollama_cloud_script_review, version: "*", model: "gemma4:31b" }
+  shot_planning: { adapter: ollama_cloud_shot_planner, version: "*", model: "gemma4:31b" }
+  edit_planning: { adapter: edit_planner, version: "*" }
+  planning_preview: { adapter: fake_animatic, version: "*" }
+  voice: { adapter: elevenlabs_voice, version: "*", model: "eleven_v3", voice_id: "EYuRJHRGEiUhUtCLc33A" }
+  avatar: { adapter: lipsync_avatar, version: "*", max_repairs: 0 }
+  stock_broll: { adapter: pixabay_stock, version: "*" }
+  video_generation: { adapter: fake_video_gen, version: "*" }
+  image_generation: { adapter: fake_image_gen, version: "*" }
+  owner_media_analysis: { adapter: fake_owner_media_analysis, version: "*" }
+  asset_matching: { adapter: fake_asset_matching, version: "*" }
+  graphics: { adapter: fake_graphics, version: "*" }
+  captions: { adapter: srt_captions, version: "*" }
+  music: { adapter: fake_music, version: "*" }
+  sfx: { adapter: fake_sfx, version: "*" }
+  reframing: { adapter: fake_reframing, version: "*" }
+  timeline_building: { adapter: edit_plan_compiler, version: "*" }
+  rendering: { adapter: ffmpeg_renderer, version: "*" }
+  technical_qc: { adapter: ffmpeg_technical_qc, version: "*" }
+  edit_qc: { adapter: edit_qc_checker, version: "*" }
+  policy_qc: { adapter: policy_checker, version: "*" }
+  metadata_thumbnail: { adapter: ollama_cloud_metadata, version: "*", model: "gemma4:31b" }
+  publishing: { adapter: dry_run_publisher, version: "*" }
+  delivery_verification: { adapter: fake_delivery_verification, version: "*" }
+  retention: { adapter: retention_service, version: "*" }
+secret_refs:
+  ollama_api_key: OLLAMA_API_KEY
+  elevenlabs_api_key: ELEVENLABS_API_KEY
+  pixabay_api_key: PIXABAY_API_KEY
+synthetic_disclosure: true

@@ -216,6 +216,31 @@ class OfflinePipeline:
         else:
             raise TypeError(f"Invalid stack_profile: {type(stack_profile)}")
 
+        avatar_binding = profile_doc.bindings.get("avatar")
+        rehearsal_profile = profile_doc.name == "offline_lipsync_rehearsal"
+        real_avatar_profile = (
+            profile_doc.production
+            and avatar_binding is not None
+            and avatar_binding.adapter == "lipsync_avatar"
+            and "avatar" not in profile_doc.not_used
+        )
+        if rehearsal_profile or real_avatar_profile:
+            # Recheck the saved backend on every resume, before any stage runs.
+            try:
+                offline_backend = json.loads(
+                    Path(brief["lipsync"]["backend_config"]).read_text(encoding="utf-8")
+                )
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                raise PipelineFailure(FailureType.USER_INPUT, "Invalid rehearsal backend") from exc
+            if rehearsal_profile and offline_backend.get("kind") != "fake":
+                raise PipelineFailure(FailureType.POLICY_BLOCKED, "Rehearsal requires fake backend")
+            if real_avatar_profile and offline_backend.get("kind") != "hf-jobs":
+                raise PipelineFailure(
+                    FailureType.POLICY_BLOCKED, "Production Avatar profile requires real backend"
+                )
+            if rehearsal_profile:
+                report.warnings.append("SIMULATED OFFLINE REHEARSAL; not real provider output")
+
         self.current_stack_profile = profile_doc
         self.resolved_bindings = validate_profile(
             profile_doc, self.registry, production=True
@@ -325,6 +350,18 @@ class OfflinePipeline:
 
         t0 = time.monotonic()
 
+        supplied = None
+        if "supplied_narration" in brief:
+            if not isinstance(brief["supplied_narration"], dict) or not brief["supplied_narration"]:
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    "Supplied narration specification is empty or invalid",
+                )
+            from vp.adapters.supplied_narration import snapshot
+
+            supplied = snapshot(self.store, tenant_id, job.id, brief["supplied_narration"])
+            brief = {**brief, "_supplied_narration": supplied}
+
         # 1. intake + brief normalization ------------------------------------
         raw_brief = dict(brief)
         raw_brief["owner_inserts"] = owner_inserts
@@ -389,6 +426,8 @@ class OfflinePipeline:
             "style_guide": style_guide,
             "script_prompt_version": "urdu_outline_v1",
         }
+        if supplied:
+            script_params["supplied_narration"] = supplied
         pipeline_relaxed_warnings: list[str] = []
 
         script_res = self._run(
@@ -402,6 +441,7 @@ class OfflinePipeline:
                 params=script_params,
             ),
             result_type=ScriptWritingResult,
+            adapter_id="supplied_script" if supplied else None,
         )
         for w in getattr(script_res, "warnings", ()) or ():
             if w not in pipeline_relaxed_warnings:
@@ -416,15 +456,25 @@ class OfflinePipeline:
                 job_id=job.id,
                 claims_ref=script_ref,
                 sources_ref=research_art,
-                allow_repair=True,
+                allow_repair=not bool(supplied),
                 repair_attempt=0,
             ),
             result_type=EvidenceReviewResult,
         )
         evidence_art = evidence_res.artifacts[0]
 
+        # A recording cannot follow an automatically rewritten script.
+        if supplied and any(
+            str(getattr(c.status, "value", c.status)).lower() in {"unsupported", "conflicting"}
+            for c in getattr(evidence_res, "claim_map", [])
+        ):
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                "Supplied narration has unsupported claims; revise text and recording together",
+            )
+
         # Check for unsupported claims: Item A4 repair round
-        claim_map_entries = list(getattr(evidence_res, "claim_map", ()))
+        claim_map_entries = list(getattr(evidence_res, "claim_map", []))
         unsupported = [
             c for c in claim_map_entries
             if (getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or "").lower() in ("unsupported", "conflicting")
@@ -499,7 +549,7 @@ class OfflinePipeline:
                 result_type=EvidenceReviewResult,
             )
             evidence_art = evidence_res.artifacts[0]
-            claim_map_entries = list(getattr(evidence_res, "claim_map", ()))
+            claim_map_entries = list(getattr(evidence_res, "claim_map", []))
             still_unsupported = [
                 c for c in claim_map_entries
                 if (getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or "").lower() in ("unsupported", "conflicting")
@@ -562,7 +612,7 @@ class OfflinePipeline:
                     result_type=EvidenceReviewResult,
                 )
                 evidence_art = evidence_res.artifacts[0]
-                claim_map_entries = list(getattr(evidence_res, "claim_map", ()))
+                claim_map_entries = list(getattr(evidence_res, "claim_map", []))
                 final_unsupported = [
                     c for c in claim_map_entries
                     if (getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or "").lower() in ("unsupported", "conflicting")
@@ -624,8 +674,13 @@ class OfflinePipeline:
                 job_id=job.id,
                 script_ref=script_ref,
                 brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
-                params={"visual_news_guide": (_config_dir() / "style_guides" / "visual_news.md").read_text(encoding="utf-8"),
-                        "pacing": style.pacing.model_dump(mode="json")},
+                params={
+                    "visual_news_guide": (
+                        _config_dir() / "style_guides" / "visual_news.md"
+                    ).read_text(encoding="utf-8"),
+                    "pacing": style.pacing.model_dump(mode="json"),
+                    "portrait_layout": getattr(style, "portrait_layout", "full_frame"),
+                },
             ),
             result_type=ShotPlanningResult,
         )
@@ -641,6 +696,14 @@ class OfflinePipeline:
         scenes_plan = getattr(shots_res, "scenes", ())
         for sc in scenes_plan:
             v_src = getattr(sc, "visual_source", "")
+            if (
+                getattr(style, "portrait_layout", "full_frame") == "presenter_top"
+                and v_src != "stock"
+            ):
+                raise PipelineFailure(
+                    FailureType.USER_INPUT,
+                    "Presenter-top portrait requires stock coverage for every planned scene",
+                )
             if v_src == "avatar" and is_not_used("avatar"):
                 raise PipelineFailure(
                     FailureType.POLICY_BLOCKED,
@@ -696,7 +759,7 @@ class OfflinePipeline:
                             if w not in flagged_latin_words:
                                 flagged_latin_words.append(w)
 
-        claim_map_entries = getattr(evidence_res, "claim_map", ())
+        claim_map_entries = getattr(evidence_res, "claim_map", [])
         research_raw = self.store.get_bytes(research_art.artifact_id)
         research_data = json.loads(research_raw.decode("utf-8")) if research_raw else {}
         sources: list[dict[str, Any]] = []
@@ -717,9 +780,12 @@ class OfflinePipeline:
         }
         try:
             from vp.db.models import LedgerEntry
+
             ledger_rows = self.session.query(LedgerEntry).filter_by(job_id=job.id).all()
             if ledger_rows:
-                estimated_cost["estimated_usd"] = round(sum(float(r.actual_cost_usd or 0.0) for r in ledger_rows), 4)
+                estimated_cost["estimated_usd"] = round(
+                    sum(float(getattr(r, "actual_cost_usd", 0.0) or 0.0) for r in ledger_rows), 4
+                )
         except Exception:
             pass
 
@@ -756,6 +822,7 @@ class OfflinePipeline:
         if not isinstance(rubric_scores, dict):
             rubric_scores = {}
         approval1_bundle = {
+            "supplied_narration": supplied,
             "kind": "approval1",
             "job_id": job.id,
             "strict_checks": strict_checks,
@@ -955,18 +1022,18 @@ class OfflinePipeline:
         job: Job,
         report: PipelineReport,
         tenant_id: str,
-        profile_hashes: dict,
+        profile_hashes: dict[str, str],
         script_ref: Any,
         shots_ref: Any,
         language: str,
         fmt: str,
         style: Any,
         targets: Any,
-        brief: dict,
-        owner_inserts: list,
+        brief: dict[str, Any],
+        owner_inserts: list[dict[str, Any]],
         t1: float,
-        stock_curation: dict | None = None,
-    ):
+        stock_curation: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         def C(stage: str) -> StageContext:
             return self._ctx(tenant_id, job.id, stage, profile_hashes)
         
@@ -974,6 +1041,7 @@ class OfflinePipeline:
         topic = str(brief.get("topic", "topic"))
 
         import json
+
         shots = json.loads(self.store.get_bytes(shots_ref.artifact_id).decode("utf-8"))
         scene_sources = {s["scene_id"]: s.get("visual_source") for s in shots.get("scenes", [])}
 
@@ -983,7 +1051,8 @@ class OfflinePipeline:
                 or cap in getattr(self.current_stack_profile, "not_used", ())
             )
 
-        if "avatar" in scene_sources.values() and is_not_used("avatar"):
+        split_portrait = getattr(style, "portrait_layout", "full_frame") == "presenter_top"
+        if ("avatar" in scene_sources.values() or split_portrait) and is_not_used("avatar"):
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED,
                 "Shot plan requested avatar scenes, but avatar capability is disabled (not_used) in this production profile.",
@@ -1114,7 +1183,8 @@ class OfflinePipeline:
                 "kind": "video" if sref.media_type.startswith("video/") else "photo",
             }
 
-        # 5b. final narration (voice authority) + word timings (PAID CALL)
+        # 5b. narration and word timings: supplied artifacts or selected provider.
+        supplied = brief.get("_supplied_narration")
         voice_res = self._run(
             C("voice"),
             request=VoiceRequest(
@@ -1122,8 +1192,10 @@ class OfflinePipeline:
                 job_id=job.id,
                 text_ref=script_ref,
                 language=Lang(language),
+                params={"supplied_narration": supplied} if supplied else {},
             ),
             result_type=VoiceResult,
+            adapter_id="supplied_voice" if supplied else None,
         )
         narration_ref = _as_ref(self.store.ref_dict(voice_res.artifacts[0].artifact_id))
         timings_ref = _as_ref(self.store.ref_dict(voice_res.artifacts[1].artifact_id))
@@ -1189,27 +1261,42 @@ class OfflinePipeline:
         t2 = time.monotonic()
         synthetic_components: list[str] = []
 
-        if "avatar" in scene_sources.values():
+        if "avatar" in scene_sources.values() or split_portrait:
+            avatar_request = AvatarRequest(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                narration_ref=narration_ref,
+                timing_map_ref=timings_ref,
+                language=Lang(language),
+                duration_s=narration_duration,
+                aspect_ratio="16:9" if fmt == "long_form" else "9:16",
+                continuity_group="cg_main",
+            )
+            binding = self.current_stack_profile.bindings.get("avatar")
+            if binding is not None and binding.adapter == "lipsync_avatar":
+                from vp.adapters.lipsync_inputs import bind_lipsync_inputs
+
+                avatar_request = bind_lipsync_inputs(
+                    avatar_request, brief.get("lipsync"), self.store
+                )
             avatar_res = self._run(
                 C("avatar"),
-                request=AvatarRequest(
-                    tenant_id=tenant_id,
-                    job_id=job.id,
-                    narration_ref=narration_ref,
-                    timing_map_ref=timings_ref,
-                    language=Lang(language),
-                    duration_s=narration_duration,
-                    aspect_ratio="16:9" if fmt == "long_form" else "9:16",
-                    continuity_group="cg_main",
-                ),
+                request=avatar_request,
                 result_type=AvatarResult,
             )
             avatar_ref = _as_ref(self.store.ref_dict(avatar_res.artifacts[0].artifact_id))
             assets["avatar"] = avatar_ref.model_dump(mode="json")
+            report.artifacts["avatar"] = avatar_ref.artifact_id
             media_meta[avatar_ref.artifact_id] = {
                 "duration_s": narration_duration,
                 "kind": "video",
             }
+            if binding is not None and binding.adapter == "lipsync_avatar":
+                media_meta[avatar_ref.artifact_id]["narration_aligned"] = True
+                media_meta[avatar_ref.artifact_id]["duration_s"] = max(
+                    narration_duration,
+                    math.ceil(narration_duration * 25 - 1e-9) / 25,
+                )
             synthetic_components.append(getattr(avatar_res, "adapter_id", "avatar"))
 
         if not is_not_used("video_generation"):
@@ -1814,7 +1901,7 @@ class OfflinePipeline:
         stock_res: Any,
         brief: dict[str, Any],
         synthetic_components: list[str],
-        word_timings: list[dict[str, Any]] = (),
+        word_timings: list[dict[str, Any]] | tuple[()] = (),
         profile_hashes: dict[str, str],
         auto_approve: bool,
         approver: str,
@@ -1935,7 +2022,7 @@ class OfflinePipeline:
                         if isinstance(art, dict) and "artifact_id" in art:
                             distinct_aids.add(art["artifact_id"])
                         elif hasattr(art, "artifact_id"):
-                            distinct_aids.add(art.artifact_id)
+                            distinct_aids.add(getattr(art, "artifact_id", None))
                 distinct_clips_count = len(distinct_aids)
         except Exception:
             pass
@@ -1944,13 +2031,18 @@ class OfflinePipeline:
         if hasattr(stock_res, "candidates") and stock_res.candidates:
             for cand in stock_res.candidates:
                 page_url = getattr(cand, "source_page_url", None) or ""
-                lic = getattr(cand, "licence_type", None) or getattr(cand, "license", "Pixabay License")
-                stock_clips_info.append({
-                    "source_page_url": page_url,
-                    "licence": lic,
-                    "licence_type": lic,
-                })
+                lic = getattr(cand, "licence_type", None) or getattr(
+                    cand, "license", "Pixabay License"
+                )
+                stock_clips_info.append(
+                    {
+                        "source_page_url": page_url,
+                        "licence": lic,
+                        "licence_type": lic,
+                    }
+                )
         from vp.visual_story import visual_story_rows
+
         story_rows, no_repeats = visual_story_rows(tl_data)
 
         proxy_path = ""
@@ -1972,12 +2064,41 @@ class OfflinePipeline:
             except Exception:
                 pass
 
+        portrait_preview = None
+        if getattr(style, "portrait_layout", "full_frame") == "presenter_top":
+            derived_res = self._run(
+                c_ctx("reframing"),
+                request=ReframingRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    timeline_ref=timeline_ref,
+                    source_aspect="16:9",
+                    target_aspect="9:16",
+                    style_profile=style.model_dump(),
+                    params={"presenter_ref": assets.get("avatar")},
+                ),
+                result_type=ReframingResult,
+            )
+            portrait_ref = _as_ref(self.store.ref_dict(derived_res.artifacts[0].artifact_id))
+            report.artifacts["portrait_timeline"] = portrait_ref.artifact_id
+            preview_res = self._render(
+                c_ctx("render_portrait_proxy"),
+                tenant_id,
+                job.id,
+                portrait_ref,
+                preset="proxy",
+                fmt="shorts",
+            )
+            portrait_preview = self.store.ref_dict(preview_res.artifacts[0].artifact_id)
+            report.artifacts["portrait_proxy"] = portrait_preview["artifact_id"]
+
         approval2_bundle = {
             "kind": "approval2",
             "job_id": job.id,
             "timeline_hash": tl_hash,
             "proxy_artifact": proxy_ref.model_dump(mode="json"),
             "proxy_path": str(proxy_path),
+            "portrait_proxy_artifact": portrait_preview,
             "distinct_clips_count": distinct_clips_count,
             "scenes_matching_own_query_count": scenes_matching_own_query_count,
             "total_stock_scenes_count": total_stock_scenes_count,
@@ -2139,19 +2260,29 @@ class OfflinePipeline:
             )
 
         if render_shorts and fmt == "long_form":
-            reframing_res = self._run(
-                c_ctx("reframing"),
-                request=ReframingRequest(
-                    tenant_id=tenant_id,
-                    job_id=job.id,
-                    timeline_ref=timeline_ref,
-                    source_aspect="16:9",
-                    target_aspect="9:16",
-                    style_profile=style.model_dump() if style else None,
-                ),
-                result_type=ReframingResult,
-            )
-            v_tl_ref = _as_ref(self.store.ref_dict(reframing_res.artifacts[0].artifact_id))
+            if "portrait_timeline" in report.artifacts:
+                v_tl_ref = _as_ref(self.store.ref_dict(report.artifacts["portrait_timeline"]))
+            else:
+                reframing_res = self._run(
+                    c_ctx("reframing"),
+                    request=ReframingRequest(
+                        tenant_id=tenant_id,
+                        job_id=job.id,
+                        timeline_ref=timeline_ref,
+                        source_aspect="16:9",
+                        target_aspect="9:16",
+                        style_profile=style.model_dump() if style else None,
+                        params={
+                            "presenter_ref": (
+                                self.store.ref_dict(report.artifacts["avatar"])
+                                if "avatar" in report.artifacts
+                                else None
+                            )
+                        },
+                    ),
+                    result_type=ReframingResult,
+                )
+                v_tl_ref = _as_ref(self.store.ref_dict(reframing_res.artifacts[0].artifact_id))
             v_res = self._render(
                 c_ctx("render_vertical"), tenant_id, job.id, v_tl_ref, preset="master", fmt="shorts"
             )
@@ -2392,7 +2523,13 @@ class OfflinePipeline:
         adapter_id: str | None = None,
     ) -> Any:
         self._current_stage = stage_ctx.stage
-        candidates, max_repairs = self._resolve_adapter_candidates(request, adapter_id)
+        if adapter_id in {"supplied_script", "supplied_voice"} and request.params.get(
+            "supplied_narration"
+        ):
+            # Explicit supplied inputs must never fall back to paid generation.
+            candidates, max_repairs = [adapter_id], 0
+        else:
+            candidates, max_repairs = self._resolve_adapter_candidates(request, adapter_id)
         last_error = None
         for attempt_idx, chosen_adapter in enumerate(candidates):
             if attempt_idx > max_repairs:
@@ -2409,6 +2546,11 @@ class OfflinePipeline:
                 return result
             except Exception as exc:
                 last_error = exc
+                if (
+                    isinstance(exc, PipelineFailure)
+                    and exc.failure_type == FailureType.UNKNOWN_OUTCOME
+                ):
+                    raise  # recover the same paid attempt; a fallback may duplicate spend
                 if attempt_idx < len(candidates) - 1 and attempt_idx < max_repairs:
                     continue
                 raise
@@ -2503,16 +2645,45 @@ class OfflinePipeline:
 
         # 5. Avatar
         if "avatar" in assets:
-            rr = rights_by_kind_subj.get("face:avatar") or rights_by_kind_subj.get("face:avatar_identity")
-            cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else False
-            lic = (rr.meta_json.get("licence_type") if (rr and rr.meta_json) else ("commercial" if cleared else "fixture (unlicensed)"))
-            components.append({
-                "kind": "face",
-                "subject": "avatar_identity",
-                "licence_type": lic,
-                "commercial_use_cleared": cleared,
-                "consent": rr.consent if rr else ("granted" if cleared else "pending"),
-            })
+            from vp.db.models import ArtifactRow
+            from vp.domain.lipsync_rights import real_lipsync_components
+
+            avatar_row = self.session.get(ArtifactRow, assets["avatar"]["artifact_id"])
+            if (
+                avatar_row
+                and avatar_row.adapter_id == "lipsync_avatar"
+                and (avatar_row.params_json.get("simulated_backend") is not True)
+            ):
+                components.extend(
+                    real_lipsync_components(
+                        tenant_id,
+                        avatar_row.params_json.get("source_sha256", ""),
+                        rows,
+                    )
+                )
+            else:
+                rr = rights_by_kind_subj.get("face:avatar") or rights_by_kind_subj.get(
+                    "face:avatar_identity"
+                )
+                cleared = (
+                    (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable"))
+                    if rr
+                    else False
+                )
+                lic = (
+                    rr.meta_json.get("licence_type")
+                    if (rr and rr.meta_json)
+                    else ("commercial" if cleared else "fixture (unlicensed)")
+                )
+                components.append(
+                    {
+                        "kind": "face",
+                        "subject": "avatar_identity",
+                        "licence_type": lic,
+                        "commercial_use_cleared": cleared,
+                        "consent": rr.consent if rr else ("granted" if cleared else "pending"),
+                    }
+                )
 
         # 6. Owner inserts
         for ins in owner_inserts:

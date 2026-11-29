@@ -10,6 +10,7 @@ planner may propose, the style profile decides.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -61,6 +62,7 @@ class StyleProfile(BaseModel):
     pacing: Pacing = Pacing()
     captions: CaptionStyle = CaptionStyle()
     shorts_captions: CaptionStyle | None = None
+    portrait_layout: Literal["full_frame", "presenter_top"] = "full_frame"
     transitions: tuple[str, ...] = ("cut", "cross_dissolve", "j_cut", "l_cut")
     zoom_policy: str = "punch_in"  # punch_in|none|dynamic
     music: MusicPolicy = MusicPolicy()

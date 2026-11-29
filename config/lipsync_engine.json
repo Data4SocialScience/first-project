@@ -1,0 +1,5 @@
+{
+  "repository": "Data4SocialScience/talking-avatar-engine",
+  "commit": "f6773290bc5ca61ecb08b1c770333c41e4057a40",
+  "dependency": "Requires both the Avatar engine-integration and local-scene-request-preparation changes; merge the corresponding Avatar PRs before production rollout"
+}

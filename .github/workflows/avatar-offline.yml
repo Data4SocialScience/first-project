@@ -1,0 +1,91 @@
+name: avatar-offline
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - '.github/workflows/avatar-offline.yml'
+      - 'config/lipsync_engine.json'
+      - 'config/profiles/*lipsync*'
+      - 'src/vp/adapters/lipsync_*.py'
+      - 'src/vp/adapters/presenter_review.py'
+      - 'src/vp/avatar_scene.py'
+      - 'src/vp/domain/lipsync_rights.py'
+      - 'src/vp/lipsync_run_evidence.py'
+      - 'src/vp/pipeline.py'
+      - 'src/vp/cli.py'
+      - 'src/vp/contracts/**'
+      - 'src/vp/profiles/**'
+      - 'src/vp/media/**'
+      - 'src/vp/stages.py'
+      - 'src/vp/storage.py'
+      - 'src/vp/approvals.py'
+      - 'src/vp/db/**'
+      - 'src/vp/ledger/**'
+      - 'tests/test_lipsync_*.py'
+      - 'tests/test_presenter_review_gate.py'
+      - 'tests/conftest.py'
+      - 'scripts/prepare_lipsync_operator_run.py'
+      - 'examples/lipsync-operator/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      VP_NETWORK_POLICY: deny
+      VP_TEST_AVATAR_ROOT: ${{ github.workspace }}/avatar
+      VP_TEST_AVATAR_PYTHON: ${{ github.workspace }}/avatar/.venv/bin/python
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: pipeline
+          persist-credentials: false
+      - name: Read pinned engine revision
+        id: pin
+        working-directory: pipeline
+        run: |
+          echo "revision=$(python -c 'import json; print(json.load(open("config/lipsync_engine.json"))["commit"])')" >> "$GITHUB_OUTPUT"
+      - name: Require read-only access to the private Avatar repository
+        env:
+          AVATAR_ENGINE_DEPLOY_KEY: ${{ secrets.AVATAR_ENGINE_DEPLOY_KEY }}
+        run: |
+          if [ -z "$AVATAR_ENGINE_DEPLOY_KEY" ]; then
+            echo 'Set AVATAR_ENGINE_DEPLOY_KEY to the read-only deploy key for talking-avatar-engine; integration must not silently skip.'
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          repository: Data4SocialScience/talking-avatar-engine
+          ref: ${{ steps.pin.outputs.revision }}
+          ssh-key: ${{ secrets.AVATAR_ENGINE_DEPLOY_KEY }}
+          path: avatar
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.12"
+          download-from-astral-mirror: true
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install pipeline and Avatar package
+        run: |
+          cd pipeline
+          uv sync --frozen
+          uv venv ../avatar/.venv --python 3.12
+          uv pip install --python ../avatar/.venv/bin/python -e ../avatar
+      - name: Offline same-attempt recovery and final exports
+        working-directory: pipeline
+        run: |
+          uv run pytest -ra tests/test_lipsync_pipeline_e2e.py tests/test_lipsync_batch.py tests/test_lipsync_operator_example.py --junitxml=avatar-offline.xml
+          uv run python -c 'import xml.etree.ElementTree as E; s=E.parse("avatar-offline.xml").getroot(); assert sum(int(x.get("skipped",0)) for x in s.iter("testsuite")) == 0, "Cross-repo proof must not skip"'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: avatar-offline-test-counts
+          path: pipeline/avatar-offline.xml

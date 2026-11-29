@@ -62,3 +62,62 @@ Postgres `127.0.0.1:5432`, SeaweedFS S3 `127.0.0.1:9000`, Temporal
 `127.0.0.1:7233` (UI `:8233`), FFmpeg `…\content-engine-stack\ffmpeg\bin`.
 Always `127.0.0.1`, never `localhost`. Credentials come from the stack's own
 init; reference them via env/secret refs, never hardcode.
+
+## Explicit lip-sync pipeline inputs
+
+When the stack binds `avatar` to `lipsync_avatar`, the normal pipeline requires
+`brief.lipsync` with the existing explicit scene bridge configuration. Local
+intake binds the presenter to the canonical narration SHA256 before dispatch.
+Explicit request files describe one whole-narration scene (<=45 seconds); automatic
+long narration uses the batching path below. Preserve independent approval,
+budget and output checks.
+Focused proof: `uv run pytest -q tests/test_lipsync_inputs.py tests/test_supplied_narration.py tests/test_lipsync_avatar.py`.
+
+The optional `tests/test_lipsync_pipeline_e2e.py` uses a real external package
+subprocess and its local simulator. Supply `VP_TEST_AVATAR_ROOT` and
+`VP_TEST_AVATAR_PYTHON` to exercise it; absent settings cause an explicit skip.
+It renders synthetic fixtures only, uses both approval checkpoints, and proves
+single submission and no duplicate narration. It grants no remote authority.
+
+Real lip-sync artifacts must not use generic fixture face rights. Policy QC
+requires evidence-backed, non-fixture presenter-hash and model rights records;
+missing simulator provenance is treated as real. Only the explicit local fake
+backend can record simulator provenance. Tests: `tests/test_lipsync_rights.py`.
+
+Automatic lip-sync input preparation omits manual request/identity fields and
+uses explicit source/hash, work directory, package paths and limits. It snapshots
+canonical WAV bytes and invokes only local `create-request`; no remote authority
+is generated. The selected package interpreter must contain the matching CLI.
+Cross-repo tests exercise both explicit and automatic modes with fake backends.
+
+Paid `lipsync_avatar` dispatch requires a hash-bound accepted `presenter_review`
+covering the effective source interval before approval consumption or bridge
+execution. Never generate an owner acceptance. Explicit fake runs stay local and
+exempt. Adapter v1.2.0 prevents reuse of pre-gate cache entries. Regression proof:
+`tests/test_presenter_review_gate.py` and `tests/test_lipsync_avatar.py`.
+Automatic avatar approvals use a separate job/attempt-scoped identifier, never
+silently consume the research/TTS approval, and retain existing budget controls.
+Mutable backend bytes participate in stage cache identity; changing fake/real
+configuration invalidates that cache. UNKNOWN_OUTCOME must not select a fallback
+or replacement provider. Resume the recorded identity and attempt instead.
+
+Long narration with automatic options now uses `lipsync_batch`: sample/frame-aligned
+cuts, existing per-part request/bridge gates and silent ordered assembly. Preserve
+per-part approvals and aggregate budget checks; do not turn the old direct-engine
+$1 experiment into new product spending policy. Use `tests/test_lipsync_batch.py`
+with explicit local Avatar environment paths for offline cross-repo proof.
+
+Production `vp run` accepts registered profiles from `config/profiles/`, never an
+arbitrary profile path or the removed `offline_fixture_rehearsal` flag. Use
+`vp rehearse` with `offline_lipsync_rehearsal` for simulated, network-denied jobs;
+its fake backend and dry-run publisher are rechecked on resume. Production Avatar
+uses `ollama_cloud_elevenlabs_pixabay_lipsync` and requires a real backend plus
+synthetic disclosure; this does not exempt fixture adapters or rights checks.
+
+Paid Avatar preparation/dispatch requires the clean revision in
+`config/lipsync_engine.json` and an interpreter importing that checkout. Retain
+`.dispatch.json` and `.result.json` records: retries resume submitted identities
+and reuse verified completed batch artifacts. Provider running time is distinct
+from GPU utilization. Costs marked ESTIMATED must never settle an unknown bill.
+The cross-repo offline CI workflow requires read-only `AVATAR_ENGINE_DEPLOY_KEY` access;
+missing access or skipped integration cases must fail visibly.

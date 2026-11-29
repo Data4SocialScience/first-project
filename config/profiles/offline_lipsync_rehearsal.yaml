@@ -1,0 +1,41 @@
+# Private offline rehearsal stack for Content Engine ↔ Talking Avatar.
+# Copy via scripts/prepare_lipsync_operator_run.py; do not point vp run at
+# config/profiles/offline_fake.yaml directly — that profile lacks production: true
+# and still binds placeholder_avatar.
+schema_version: "1"
+name: offline_lipsync_rehearsal
+runnable: true
+production: false
+description: Offline fake providers with the local lipsync_avatar bridge.
+bindings:
+  research: { adapter: fake_research, version: "*" }
+  evidence_review: { adapter: fake_evidence_review, version: "*" }
+  brief_normalization: { adapter: fake_brief, version: "*" }
+  script_writing: { adapter: fake_script, version: "*" }
+  script_review: { adapter: fake_script_review, version: "*" }
+  shot_planning: { adapter: fake_shot_planner, version: "*" }
+  edit_planning: { adapter: fake_edit_planner, version: "*" }
+  planning_preview: { adapter: fake_animatic, version: "*" }
+  voice: { adapter: fake_voice, version: "*" }
+  avatar: { adapter: lipsync_avatar, version: "*", max_repairs: 0 }
+  stock_broll: { adapter: fake_stock, version: "*" }
+  video_generation: { adapter: fake_video_gen, version: "*" }
+  image_generation: { adapter: fake_image_gen, version: "*" }
+  owner_media_analysis: { adapter: fake_owner_media_analysis, version: "*" }
+  asset_matching: { adapter: fake_asset_matching, version: "*" }
+  graphics: { adapter: fake_graphics, version: "*" }
+  captions: { adapter: fake_captions, version: "*" }
+  music: { adapter: fake_music, version: "*" }
+  sfx: { adapter: fake_sfx, version: "*" }
+  reframing: { adapter: fake_reframing, version: "*" }
+  timeline_building: { adapter: edit_plan_compiler, version: "*" }
+  rendering: { adapter: ffmpeg_renderer, version: "*" }
+  technical_qc: { adapter: ffmpeg_technical_qc, version: "*" }
+  edit_qc: { adapter: edit_qc_checker, version: "*" }
+  policy_qc: { adapter: policy_checker, version: "*" }
+  metadata_thumbnail: { adapter: fake_metadata, version: "*" }
+  publishing: { adapter: dry_run_publisher, version: "*" }
+  delivery_verification: { adapter: fake_delivery_verification, version: "*" }
+  retention: { adapter: retention_service, version: "*" }
+secret_refs: {}
+synthetic_disclosure: true

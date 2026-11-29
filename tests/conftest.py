@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,14 @@ from vp.db.session import make_engine, session_scope
 from vp.profiles.targets import TargetsDocument, load_targets_document, resolve_targets
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def plain_cli_output(monkeypatch):
+    """Keep CLI assertions independent of runner ANSI colour support."""
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("TERM", "dumb")
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -75,8 +84,21 @@ def _audit_hook(event: str, args: tuple[Any, ...]) -> None:
             s = target.decode("utf-8", "replace") if isinstance(target, bytes) else str(target)
             if s.startswith("file:"):
                 s = s[5:].split("?")[0]
+            target_path = Path(s)
+            dir_fd = None
+            if event in ("os.remove", "os.rmdir") and len(args) > 1:
+                dir_fd = args[1]
+            elif event in ("os.mkdir", "os.rename") and len(args) > 2:
+                dir_fd = args[2]
+            if not target_path.is_absolute() and isinstance(dir_fd, int) and dir_fd >= 0:
+                try:
+                    target_path = Path(os.readlink(f"/proc/self/fd/{dir_fd}")) / target_path
+                except OSError as exc:
+                    raise RuntimeError(
+                        "Cannot safely resolve test audit directory descriptor"
+                    ) from exc
             try:
-                p = Path(s).resolve()
+                p = target_path.resolve()
             except Exception:
                 return
             if p == _ARTIFACTS_DIR or _ARTIFACTS_DIR in p.parents:

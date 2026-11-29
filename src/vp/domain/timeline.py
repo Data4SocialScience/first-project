@@ -59,6 +59,7 @@ class BaseClip(BaseModel):
     speed: float = Field(default=1.0, gt=0, le=4.0)  # within source limits (§5.13)
     transforms: tuple[Transform, ...] = ()
     crop_fit: CropFit = CropFit()
+    panel: Literal["full", "top", "bottom"] = "full"
     is_pinned_insert: bool = False  # owner inserts may be video clips or photos (§5.8)
     insert_id: str | None = None  # set when this clip realises a pinned insert
     continuity_group: str = ""

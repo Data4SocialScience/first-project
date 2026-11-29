@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 import httpx
 import pytest
@@ -24,12 +23,7 @@ from vp.adapters.context import AdapterRunContext, StageContext
 from vp.adapters.registry import AdapterRegistry
 from vp.contracts.base import ArtifactRef, Capability
 from vp.contracts.capabilities import (
-    ClaimMapEntry,
-    ClaimStatus,
     EvidenceReviewRequest,
-    EvidenceReviewResult,
-    ResearchRequest,
-    SourceRecord,
 )
 from vp.failures import FailureType, PipelineFailure
 from vp.profiles.stack_profile import (
@@ -100,6 +94,37 @@ def test_production_profile_allows_fixture_binding_if_declared_not_used():
     resolved = validate_profile(profile, reg, production=True)
     assert resolved["video_generation"]["not_used"] is True
     assert resolved["image_generation"]["not_used"] is True
+
+
+def test_rehearsal_is_non_production_and_cannot_enable_old_bypass(monkeypatch):
+    monkeypatch.setenv("VP_NETWORK_POLICY", "deny")
+    reg = AdapterRegistry()
+    reg.discover_entry_points()
+    with pytest.raises(ValueError, match="offline_fixture_rehearsal"):
+        StackProfileDocument(name="invalid", production=True, offline_fixture_rehearsal=True)
+    profile = load_stack_profile(ROOT / "config/profiles/offline_lipsync_rehearsal.yaml")
+    assert not profile.production
+    resolved = validate_profile(profile, reg, production=True)
+    assert resolved["avatar"]["adapter"] == "lipsync_avatar"
+    assert resolved["publishing"]["adapter"] == "dry_run_publisher"
+    with pytest.raises(ValueError, match="non-production"):
+        validate_profile(profile.model_copy(update={"production": True}), reg, production=True)
+
+
+def test_rehearsal_rejects_real_providers_and_network(monkeypatch):
+    monkeypatch.setenv("VP_NETWORK_POLICY", "deny")
+    reg = AdapterRegistry()
+    reg.discover_entry_points()
+    mixed = StackProfileDocument(
+        name="offline_lipsync_rehearsal",
+        synthetic_disclosure=True,
+        bindings={"publishing": CapabilityBinding(adapter="youtube_private")},
+    )
+    with pytest.raises(ValueError, match="non-offline adapter 'youtube_private'"):
+        validate_profile(mixed, reg, production=True)
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    with pytest.raises(ValueError, match="network deny"):
+        validate_profile(mixed, reg, production=True)
 
 
 def test_ollama_cloud_evidence_review_registered():
@@ -333,3 +358,50 @@ def test_ollama_cloud_elevenlabs_pixabay_profile_validates_cleanly():
     reg.discover_entry_points()
     resolved = validate_profile(doc, reg, production=True)
     assert resolved["evidence_review"]["adapter"] == "ollama_cloud_evidence_review"
+
+
+def test_disclosed_real_avatar_is_not_a_fixture_exemption():
+    registry = AdapterRegistry()
+    registry.discover_entry_points()
+    profile = load_stack_profile(
+        ROOT / "config/profiles/ollama_cloud_elevenlabs_pixabay_lipsync.yaml"
+    )
+    assert (
+        validate_profile(profile, registry, production=True)["avatar"]["adapter"]
+        == "lipsync_avatar"
+    )
+    with pytest.raises(ValueError, match="fixture adapter"):
+        validate_profile(
+            profile.model_copy(update={"synthetic_disclosure": False}), registry, production=True
+        )
+
+
+@pytest.mark.parametrize(
+    "profile_file,backend_kind,message",
+    [
+        ("ollama_cloud_elevenlabs_pixabay_lipsync.yaml", "fake", "requires real backend"),
+        ("offline_lipsync_rehearsal.yaml", "hf-jobs", "requires fake backend"),
+    ],
+)
+def test_pipeline_rechecks_backend_before_any_stage(tmp_path, profile_file, backend_kind, message):
+    from unittest.mock import Mock
+
+    from vp.failures import PipelineFailure
+    from vp.pipeline import OfflinePipeline, PipelinePaths
+    from vp.profiles.style_profile import load_style_profile
+
+    registry = Mock()
+    registry.require.side_effect = AssertionError("No stage may start before backend validation")
+    pipe = OfflinePipeline(Mock(), registry, Mock(), PipelinePaths(work_dir=tmp_path))
+    backend = tmp_path / "backend.json"
+    backend.write_text(json.dumps({"kind": backend_kind}))
+    profile = load_stack_profile(ROOT / "config/profiles" / profile_file)
+    style = load_style_profile(ROOT / "config/style_profiles/fast_explainer.yaml")
+    with pytest.raises(PipelineFailure, match=message):
+        pipe.run(
+            brief={"topic": "test", "lipsync": {"backend_config": str(backend)}},
+            owner_inserts=[],
+            style=style,
+            stack_profile=profile,
+        )
+    registry.require.assert_not_called()
