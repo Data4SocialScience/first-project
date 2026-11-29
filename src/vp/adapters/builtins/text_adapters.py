@@ -150,7 +150,7 @@ class FakeEvidenceReview:
 
 class FakeBrief:
     adapter_id = "fake_brief"
-    version = "1.0.0"
+    version = "1.0.1"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -191,6 +191,8 @@ class FakeBrief:
             brief["audience_region"] = raw["audience_region"]
         if "strict_checks" in raw:
             brief["strict_checks"] = bool(raw["strict_checks"])
+        if "stock_search_queries" in raw:
+            brief["stock_search_queries"] = list(raw["stock_search_queries"])
         art = ctx.write_artifact(
             json.dumps(brief, indent=2).encode("utf-8"),
             media_type="application/json",
@@ -210,7 +212,7 @@ class FakeBrief:
 
 class BriefNormalizer(FakeBrief):
     adapter_id = "brief_normalizer"
-    version = "1.0.0"
+    version = "1.0.1"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -331,6 +333,7 @@ class FakeScriptReview:
         issues: list[str] = []
         if request.script_ref is not None:
             import re
+
             sc = json.loads(ctx.read_bytes(request.script_ref.artifact_id).decode("utf-8"))
             if sc.get("language") == "ur":
                 for seg in sc.get("segments", []):
@@ -357,7 +360,7 @@ class FakeScriptReview:
 
 class FakeShotPlanner:
     adapter_id = "fake_shot_planner"
-    version = "1.0.0"
+    version = "1.0.5"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -378,15 +381,64 @@ class FakeShotPlanner:
         ctx = _need_ctx(self.ctx)
         script = json.loads(ctx.read_bytes(request.script_ref.artifact_id).decode("utf-8"))
         brief = json.loads(ctx.read_bytes(request.brief_ref.artifact_id).decode("utf-8"))
-        sources = ["avatar", "stock", "generated_image"]
+        # Cutaways: presenter ↔ stock only. Do not schedule generated_image
+        # placeholders when stock can fill the timeline (reuse allowed upstream).
+        sources = ["avatar", "stock"]
         if request.params.get("portrait_layout") == "presenter_top":
             sources = ["stock"]
         segments = script.get("segments", [])
         target_s = float(brief.get("target_duration_s", 20.0))
-        target_shots = max(len(segments), max(1, int(math.ceil((target_s - 0.5) / 2.7))))
+        # Prefer style pacing so calm/teaching profiles do not inherit the
+        # old ~2.7s micro-cut density from fast_explainer.
+        pacing = request.params.get("pacing") if isinstance(request.params, dict) else None
+        pacing = pacing if isinstance(pacing, dict) else {}
+        max_shot_s = float(pacing.get("max_shot_s") or 2.7)
+        min_shot_s = float(pacing.get("min_shot_s") or 1.0)
+        span_s = max((min_shot_s + max_shot_s) / 2.0, 1.0)
+        target_shots = max(len(segments), max(1, math.ceil((target_s - 0.5) / span_s)))
         title = brief.get("title") or brief.get("topic") or "explainer"
         clean_title = "".join(c for c in str(title) if ord(c) < 128).strip() or "explainer topic"
+        # Optional owner English Pixabay queries (aligned to narration beats).
+        raw_queries = brief.get("stock_search_queries") or []
+        stock_queries = [
+            str(q).strip()
+            for q in raw_queries
+            if isinstance(q, str) and str(q).strip() and all(ord(c) < 128 for c in str(q))
+        ]
+        from vp.profiles.style_profile import ce_cut_policy_enabled
+
+        params = request.params if isinstance(request.params, dict) else {}
+        cut_policy = params.get("ce_cut_policy") if ce_cut_policy_enabled() else None
+        # Lab default (flag off): keep open B-roll run. Flag on may select alternate.
+        pattern = "open_broll_run_close"
+        min_streak = 2
+        if isinstance(cut_policy, dict):
+            pattern = str(cut_policy.get("presenter_block_pattern") or pattern)
+            min_streak = int(cut_policy.get("min_broll_streak") or 2)
+
+        if sources == ["stock"]:
+            source_order = ["stock"] * target_shots
+            pattern = "stock_only"
+        elif pattern == "alternate":
+            source_order = [sources[i % len(sources)] for i in range(target_shots)]
+        elif target_shots == 1:
+            source_order = ["avatar"]
+            pattern = "open_broll_run_close"
+        elif target_shots == 2:
+            source_order = ["avatar", "stock"]
+            pattern = "open_broll_run_close"
+        else:
+            n_stock = max(min_streak, target_shots - 2)
+            n_stock = min(n_stock, target_shots - 2)
+            source_order = ["avatar"] + ["stock"] * n_stock + ["avatar"]
+            if len(source_order) > target_shots:
+                source_order = [*source_order[: target_shots - 1], "avatar"]
+            while len(source_order) < target_shots:
+                source_order.insert(-1, "stock")
+            pattern = "open_broll_run_close"
+
         scenes = []
+        stock_query_idx = 0
         for i in range(target_shots):
             if i == 0 and segments:
                 seg = segments[0]
@@ -398,17 +450,32 @@ class FakeShotPlanner:
                 seg = segments[min(i, len(segments) - 1)]
             else:
                 seg = {"segment_id": "seg_main"}
+            source = source_order[i]
+            if source == "stock" and stock_queries:
+                visual_query = stock_queries[stock_query_idx % len(stock_queries)]
+                stock_query_idx += 1
+                reason = "owner stock_search_queries in a consecutive B-roll run"
+            elif source == "stock":
+                visual_query = f"{clean_title} visual scene {i + 1}"
+                reason = "stock run without owner queries"
+            else:
+                visual_query = f"{clean_title} visual scene {i + 1}"
+                reason = "presenter open/close around stock run"
             scenes.append(
                 {
                     "scene_id": f"scene_{i + 1}",
                     "script_segment_ids": [seg["segment_id"]],
-                    "visual_source": sources[i % len(sources)],
-                    "visual_query": f"{clean_title} visual scene {i + 1}",
-                    "reason": "offline rotation policy across available sources",
+                    "visual_source": source,
+                    "visual_query": visual_query,
+                    "reason": reason,
                     "continuity_group": "cg_main",
                 }
             )
-        payload = {"scenes": scenes, "format": brief.get("format", "long_form")}
+        payload = {
+            "scenes": scenes,
+            "format": brief.get("format", "long_form"),
+            "shot_sequence_pattern": pattern,
+        }
         art = ctx.write_artifact(
             json.dumps(payload, indent=2).encode("utf-8"),
             media_type="application/json",

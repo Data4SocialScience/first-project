@@ -81,7 +81,7 @@ from vp.profiles.stack_profile import (
     stack_profile_hash,
     validate_profile,
 )
-from vp.profiles.style_profile import StyleProfile, style_profile_hash
+from vp.profiles.style_profile import CaptionStyle, StyleProfile, style_profile_hash
 from vp.profiles.targets import (
     TargetsDocument,
     load_targets_document,
@@ -99,22 +99,40 @@ def _as_ref(data: dict[str, Any]) -> ArtifactRef:
 
 
 def _next_timeline_revision(session: Session, job_id: str) -> tuple[int, int | None]:
-    previous = session.execute(select(TimelineVersionRow.version).where(
-        TimelineVersionRow.job_id == job_id
-    ).order_by(TimelineVersionRow.version.desc())).scalars().first()
+    previous = (
+        session.execute(
+            select(TimelineVersionRow.version)
+            .where(TimelineVersionRow.job_id == job_id)
+            .order_by(TimelineVersionRow.version.desc())
+        )
+        .scalars()
+        .first()
+    )
     return (previous + 1, previous) if previous is not None else (1, None)
 
 
+def _caption_style_for_format(style: StyleProfile, fmt: str) -> CaptionStyle:
+    """Shorts use shorts_captions when defined; otherwise the base caption style."""
+    if fmt == "shorts" and style.shorts_captions is not None:
+        return style.shorts_captions
+    return style.captions
+
+
 def _release_fixture_entry(ledger: LedgerService, entry: Any) -> Any:
-    if entry.provider_id not in ('fixture_voice', 'fixture_stock', 'fixture_gen') or entry.estimated_minor != 0:
-        raise ValueError('Only zero-cost fixture entries may be reused here')
-    if entry.state == 'RELEASED':
+    if (
+        entry.provider_id not in ("fixture_voice", "fixture_stock", "fixture_gen")
+        or entry.estimated_minor != 0
+    ):
+        raise ValueError("Only zero-cost fixture entries may be reused here")
+    if entry.state == "RELEASED":
         return entry
     ledger.reserve(entry.id)
     return ledger.release(entry.id)
 
 
-def pair_repaired_segments(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> list[dict[str, str]]:
+def pair_repaired_segments(
+    before: list[dict[str, Any]], after: list[dict[str, Any]]
+) -> list[dict[str, str]]:
     """Pair revisions by durable segment ID, not incidental list position."""
     revised = {str(seg.get("segment_id")): str(seg.get("text", "")) for seg in after}
     changes = []
@@ -242,9 +260,7 @@ class OfflinePipeline:
                 report.warnings.append("SIMULATED OFFLINE REHEARSAL; not real provider output")
 
         self.current_stack_profile = profile_doc
-        self.resolved_bindings = validate_profile(
-            profile_doc, self.registry, production=True
-        )
+        self.resolved_bindings = validate_profile(profile_doc, self.registry, production=True)
         targets_doc = _targets_document()
         fmt = brief.get("format", "long_form")
         targets = resolve_targets(
@@ -419,7 +435,11 @@ class OfflinePipeline:
         t1 = time.monotonic()
         strict_checks = bool(brief.get("strict_checks", True))
         style_guide_path = _config_dir() / "style_guides" / "urdu_news.md"
-        style_guide = style_guide_path.read_text(encoding="utf-8") if language == "ur" and style_guide_path.exists() else ""
+        style_guide = (
+            style_guide_path.read_text(encoding="utf-8")
+            if language == "ur" and style_guide_path.exists()
+            else ""
+        )
         script_params = {
             "urdu_chars_per_second": targets.urdu_chars_per_second,
             "spoken_duration_tolerance_pct": targets.spoken_duration_tolerance_pct,
@@ -476,8 +496,12 @@ class OfflinePipeline:
         # Check for unsupported claims: Item A4 repair round
         claim_map_entries = list(getattr(evidence_res, "claim_map", []))
         unsupported = [
-            c for c in claim_map_entries
-            if (getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or "").lower() in ("unsupported", "conflicting")
+            c
+            for c in claim_map_entries
+            if (
+                getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or ""
+            ).lower()
+            in ("unsupported", "conflicting")
         ]
         repaired_sentences: list[dict[str, str]] = []
         supplemental_sources: list[dict[str, Any]] = []
@@ -512,22 +536,36 @@ class OfflinePipeline:
                 supp_data = json.loads(supp_raw.decode("utf-8")) if supp_raw else {}
                 supp_sources = list(supp_data.get("sources", []))
             orig_research_bytes = self.store.get_bytes(research_art.artifact_id)
-            orig_research_data = json.loads(orig_research_bytes.decode("utf-8")) if orig_research_bytes else {}
+            orig_research_data = (
+                json.loads(orig_research_bytes.decode("utf-8")) if orig_research_bytes else {}
+            )
             existing_sources = list(orig_research_data.get("sources", []))
 
             for s in supp_sources:
-                s_dict = s.model_dump(mode="json") if hasattr(s, "model_dump") else (s if isinstance(s, dict) else {})
-                if s_dict and s_dict.get("url"):
-                    if not any(isinstance(es, dict) and es.get("url") == s_dict.get("url") for es in existing_sources):
-                        existing_sources.append(s_dict)
-                        supplemental_sources.append(s_dict)
+                s_dict = (
+                    s.model_dump(mode="json")
+                    if hasattr(s, "model_dump")
+                    else (s if isinstance(s, dict) else {})
+                )
+                if (
+                    s_dict
+                    and s_dict.get("url")
+                    and not any(
+                        isinstance(es, dict) and es.get("url") == s_dict.get("url")
+                        for es in existing_sources
+                    )
+                ):
+                    existing_sources.append(s_dict)
+                    supplemental_sources.append(s_dict)
 
             combined_research_data = dict(orig_research_data)
             combined_research_data["sources"] = existing_sources
             comb_row = self.store.put(
                 tenant_id=tenant_id,
                 job_id=job.id,
-                data=json.dumps(combined_research_data, ensure_ascii=False, indent=2).encode("utf-8"),
+                data=json.dumps(combined_research_data, ensure_ascii=False, indent=2).encode(
+                    "utf-8"
+                ),
                 media_type="application/json; charset=utf-8",
                 adapter_id="offline_pipeline",
                 adapter_version="1.0.0",
@@ -551,17 +589,26 @@ class OfflinePipeline:
             evidence_art = evidence_res.artifacts[0]
             claim_map_entries = list(getattr(evidence_res, "claim_map", []))
             still_unsupported = [
-                c for c in claim_map_entries
-                if (getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or "").lower() in ("unsupported", "conflicting")
+                c
+                for c in claim_map_entries
+                if (
+                    getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or ""
+                ).lower()
+                in ("unsupported", "conflicting")
             ]
 
             # 4. If it is still unsupported, rewrite, qualify or remove the sentence. Then re-extract and re-check the claims it affects.
             if still_unsupported:
                 initial_script_raw = self.store.get_bytes(script_res.artifacts[0].artifact_id)
-                initial_script_data = json.loads(initial_script_raw.decode("utf-8")) if initial_script_raw else {}
+                initial_script_data = (
+                    json.loads(initial_script_raw.decode("utf-8")) if initial_script_raw else {}
+                )
                 initial_segs = initial_script_data.get("segments", [])
 
-                unsupported_stmts = [getattr(c, "statement", "") or getattr(c, "claim_id", "") for c in still_unsupported]
+                unsupported_stmts = [
+                    getattr(c, "statement", "") or getattr(c, "claim_id", "")
+                    for c in still_unsupported
+                ]
                 repair_msg = (
                     f"The following factual claims remain unsupported after supplemental research: "
                     f"{'; '.join(unsupported_stmts)}. "
@@ -580,7 +627,10 @@ class OfflinePipeline:
                             "repair_instruction": repair_msg,
                             "repair_instructions": repair_msg,
                             "unsupported_claims": [
-                                {"claim_id": getattr(c, "claim_id", ""), "statement": getattr(c, "statement", "")}
+                                {
+                                    "claim_id": getattr(c, "claim_id", ""),
+                                    "statement": getattr(c, "statement", ""),
+                                }
                                 for c in still_unsupported
                             ],
                         },
@@ -593,7 +643,9 @@ class OfflinePipeline:
                 script_ref = _as_ref(self.store.ref_dict(script_res.artifacts[0].artifact_id))
 
                 repaired_script_raw = self.store.get_bytes(script_ref.artifact_id)
-                repaired_script_data = json.loads(repaired_script_raw.decode("utf-8")) if repaired_script_raw else {}
+                repaired_script_data = (
+                    json.loads(repaired_script_raw.decode("utf-8")) if repaired_script_raw else {}
+                )
                 repaired_segs = repaired_script_data.get("segments", [])
 
                 repaired_sentences = pair_repaired_segments(initial_segs, repaired_segs)
@@ -614,15 +666,21 @@ class OfflinePipeline:
                 evidence_art = evidence_res.artifacts[0]
                 claim_map_entries = list(getattr(evidence_res, "claim_map", []))
                 final_unsupported = [
-                    c for c in claim_map_entries
-                    if (getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or "").lower() in ("unsupported", "conflicting")
+                    c
+                    for c in claim_map_entries
+                    if (
+                        getattr(getattr(c, "status", None), "value", getattr(c, "status", None))
+                        or ""
+                    ).lower()
+                    in ("unsupported", "conflicting")
                 ]
                 if final_unsupported:
-                    claims_list = [getattr(c, "statement", "") or getattr(c, "claim_id", "") for c in final_unsupported]
+                    claims_list = [
+                        getattr(c, "statement", "") or getattr(c, "claim_id", "")
+                        for c in final_unsupported
+                    ]
                     claims_str = "; ".join(claims_list)
-                    ev_warn = (
-                        f"Evidence review check: {len(final_unsupported)} unsupported or conflicting claim(s) remain (§A4): {claims_str}"
-                    )
+                    ev_warn = f"Evidence review check: {len(final_unsupported)} unsupported or conflicting claim(s) remain (§A4): {claims_str}"
                     if strict_checks:
                         raise PipelineFailure(
                             FailureType.POLICY_BLOCKED,
@@ -633,7 +691,11 @@ class OfflinePipeline:
                             },
                         )
                     else:
-                        _logger.warning("pipeline.strict_checks_relaxed", check="evidence_review", warning=ev_warn)
+                        _logger.warning(
+                            "pipeline.strict_checks_relaxed",
+                            check="evidence_review",
+                            warning=ev_warn,
+                        )
                         pipeline_relaxed_warnings.append(ev_warn)
 
         review_res = self._run(
@@ -649,8 +711,12 @@ class OfflinePipeline:
         )
         if not review_res.approved:
             reasons = list(getattr(review_res, "reasons", ()) or getattr(review_res, "issues", ()))
-            if not strict_checks and all("unsupported" in r.lower() or "conflicting" in r.lower() for r in reasons):
-                _logger.warning("pipeline.strict_checks_relaxed", check="script_review", reasons=reasons)
+            if not strict_checks and all(
+                "unsupported" in r.lower() or "conflicting" in r.lower() for r in reasons
+            ):
+                _logger.warning(
+                    "pipeline.strict_checks_relaxed", check="script_review", reasons=reasons
+                )
                 for r in reasons:
                     pipeline_relaxed_warnings.append(f"Editorial script review check: {r}")
             else:
@@ -680,6 +746,13 @@ class OfflinePipeline:
                     ).read_text(encoding="utf-8"),
                     "pacing": style.pacing.model_dump(mode="json"),
                     "portrait_layout": getattr(style, "portrait_layout", "full_frame"),
+                    **(
+                        {
+                            "ce_cut_policy": cut_policy.model_dump(mode="json"),
+                        }
+                        if (cut_policy := style.ce_cut_policy) is not None
+                        else {}
+                    ),
                 },
             ),
             result_type=ShotPlanningResult,
@@ -720,10 +793,12 @@ class OfflinePipeline:
                     "Shot plan requested AI image generation, but image_generation is disabled (not_used) in this profile.",
                 )
 
-
         # Bind reviewed script text to bundle by hash (§2.2)
         reviewed_script_sha = getattr(review_res, "script_sha256", "") or script_ref.sha256
-        if getattr(review_res, "script_sha256", "") and review_res.script_sha256 != script_ref.sha256:
+        if (
+            getattr(review_res, "script_sha256", "")
+            and review_res.script_sha256 != script_ref.sha256
+        ):
             raise PipelineFailure(
                 FailureType.INTEGRITY_FAILED,
                 f"Reviewed script hash ({review_res.script_sha256}) does not match script artifact hash ({script_ref.sha256})",
@@ -734,7 +809,9 @@ class OfflinePipeline:
         script_raw = self.store.get_bytes(script_ref.artifact_id)
         script_data = json.loads(script_raw.decode("utf-8")) if script_raw else {}
         script_segments = script_data.get("segments", [])
-        urdu_char_count = sum(len(s.get("text", "")) for s in script_segments if isinstance(s, dict))
+        urdu_char_count = sum(
+            len(s.get("text", "")) for s in script_segments if isinstance(s, dict)
+        )
         declared_duration_s = sum(
             float(s.get("target_duration_s", 0.0))
             for s in script_segments
@@ -755,9 +832,13 @@ class OfflinePipeline:
                 for s in script_segments:
                     txt = s.get("text", "") if isinstance(s, dict) else ""
                     for w in re.findall(r"\b[A-Za-z]+(?:\.[A-Za-z]+)*\b", txt):
-                        if w not in allowlist_set and w.lower() not in allowlist_norm and w.upper() not in allowlist_norm:
-                            if w not in flagged_latin_words:
-                                flagged_latin_words.append(w)
+                        if (
+                            w not in allowlist_set
+                            and w.lower() not in allowlist_norm
+                            and w.upper() not in allowlist_norm
+                            and w not in flagged_latin_words
+                        ):
+                            flagged_latin_words.append(w)
 
         claim_map_entries = getattr(evidence_res, "claim_map", [])
         research_raw = self.store.get_bytes(research_art.artifact_id)
@@ -771,7 +852,9 @@ class OfflinePipeline:
         for c in claim_map_entries:
             s_url = getattr(c, "source_url", None)
             s_name = getattr(c, "source", None) or getattr(c, "source_title", None)
-            if s_url and not any(isinstance(existing, dict) and existing.get("url") == s_url for existing in sources):
+            if s_url and not any(
+                isinstance(existing, dict) and existing.get("url") == s_url for existing in sources
+            ):
                 sources.append({"title": s_name or s_url, "url": s_url})
 
         estimated_cost: dict[str, Any] = {
@@ -796,7 +879,10 @@ class OfflinePipeline:
                 "note": getattr(c, "note", ""),
             }
             for c in claim_map_entries
-            if (getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or "").lower() == "unsupported"
+            if (
+                getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or ""
+            ).lower()
+            == "unsupported"
         ]
         has_unsupported = len(unsupported_claims_list) > 0
 
@@ -811,12 +897,22 @@ class OfflinePipeline:
                 ),
             }
             for c in claim_map_entries
-            if (getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or "").lower() != "opinion"
-            and (not getattr(c, "publication_date", None) or getattr(c, "publication_date", None) == "unknown")
+            if (
+                getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or ""
+            ).lower()
+            != "opinion"
+            and (
+                not getattr(c, "publication_date", None)
+                or getattr(c, "publication_date", None) == "unknown"
+            )
         ]
 
         evidence_raw = self.store.get_bytes(evidence_art.artifact_id)
-        evidence_sha256 = sha256_hex(evidence_raw) if evidence_raw else getattr(evidence_art, "sha256", evidence_art.artifact_id)
+        evidence_sha256 = (
+            sha256_hex(evidence_raw)
+            if evidence_raw
+            else getattr(evidence_art, "sha256", evidence_art.artifact_id)
+        )
 
         rubric_scores = getattr(review_res, "rubric_scores", {})
         if not isinstance(rubric_scores, dict):
@@ -842,7 +938,9 @@ class OfflinePipeline:
             "has_flagged_latin_words": len(flagged_latin_words) > 0,
             "review_verdict": getattr(review_res, "verdict", "approve"),
             "rubric_scores": rubric_scores,
-            "review_reasons": list(getattr(review_res, "reasons", ()) or getattr(review_res, "issues", ())),
+            "review_reasons": list(
+                getattr(review_res, "reasons", ()) or getattr(review_res, "issues", ())
+            ),
             "shots_ref": shots_ref.model_dump(mode="json"),
             "urdu_char_count": urdu_char_count,
             "estimated_spoken_duration_s": estimated_spoken_duration_s,
@@ -1015,7 +1113,6 @@ class OfflinePipeline:
             brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
         )
 
-
     def _run_step5_to_7(
         self,
         *,
@@ -1036,7 +1133,7 @@ class OfflinePipeline:
     ) -> dict[str, Any]:
         def C(stage: str) -> StageContext:
             return self._ctx(tenant_id, job.id, stage, profile_hashes)
-        
+
         ledger = LedgerService(self.session, targets, job_id=job.id)
         topic = str(brief.get("topic", "topic"))
 
@@ -1057,24 +1154,42 @@ class OfflinePipeline:
                 FailureType.POLICY_BLOCKED,
                 "Shot plan requested avatar scenes, but avatar capability is disabled (not_used) in this production profile.",
             )
-        if any(s.get("visual_source") == "generated_video" for s in shots.get("scenes", [])) and is_not_used("video_generation"):
+        if any(
+            s.get("visual_source") == "generated_video" for s in shots.get("scenes", [])
+        ) and is_not_used("video_generation"):
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED,
                 "Shot plan requested AI video generation, but video_generation is disabled (not_used) in this production profile.",
             )
-        if any(s.get("visual_source") == "generated_image" for s in shots.get("scenes", [])) and is_not_used("image_generation"):
+        if any(
+            s.get("visual_source") == "generated_image" for s in shots.get("scenes", [])
+        ) and is_not_used("image_generation"):
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED,
                 "Shot plan requested AI image generation, but image_generation is disabled (not_used) in this production profile.",
             )
 
         # 5a. Free steps: stock footage search & download BEFORE paid voice call (§2.2)
+        # Prefer owner stock_search_queries. Avatar placeholder queries like
+        # "explainer topic visual scene N" starve per_query_limit and leave
+        # paced_stock short of unique moving clips.
         stock_queries: list[str] = []
-        for sc in shots.get("scenes", []):
-            vq = str(sc.get("visual_query") or "").strip()
-            if vq and all(ord(c) < 128 for c in vq):
-                if vq not in stock_queries:
-                    stock_queries.append(vq)
+
+        def _append_stock_query(raw: object) -> None:
+            vq = str(raw or "").strip()
+            if vq and all(ord(c) < 128 for c in vq) and vq not in stock_queries:
+                stock_queries.append(vq)
+
+        for q in brief.get("stock_search_queries") or []:
+            _append_stock_query(q)
+        if not stock_queries:
+            for sc in shots.get("scenes", []):
+                if sc.get("visual_source") in {"avatar", "generated_video", "generated_image"}:
+                    continue
+                _append_stock_query(sc.get("visual_query"))
+        if not stock_queries:
+            for sc in shots.get("scenes", []):
+                _append_stock_query(sc.get("visual_query"))
         if not stock_queries:
             raise PipelineFailure(
                 FailureType.INTEGRITY_FAILED,
@@ -1082,16 +1197,24 @@ class OfflinePipeline:
                 {"scenes": shots.get("scenes", [])},
             )
 
-        real_pixabay = getattr(self, "resolved_bindings", {}).get("stock_broll", {}).get("adapter") == "pixabay_stock"
+        real_pixabay = (
+            getattr(self, "resolved_bindings", {}).get("stock_broll", {}).get("adapter")
+            == "pixabay_stock"
+        )
         curation = stock_curation or {}
         curated_ids = curation.get("allowed_pixabay_ids") or []
         curated_reuse = bool(real_pixabay and curated_ids and curation.get("allow_reuse", False))
         ranked_scenes = tuple(
-            scene for scene in shots.get("scenes", [])
+            scene
+            for scene in shots.get("scenes", [])
             if scene.get("main_subject") and scene.get("visual_queries")
         )
-        ranked_reuse = bool(real_pixabay and not curated_ids and len(ranked_scenes) == len(shots.get("scenes", [])))
-        visual_story = bool(ranked_scenes and all(s.get("context") and s.get("shot_size") for s in ranked_scenes))
+        ranked_reuse = bool(
+            real_pixabay and not curated_ids and len(ranked_scenes) == len(shots.get("scenes", []))
+        )
+        visual_story = bool(
+            ranked_scenes and all(s.get("context") and s.get("shot_size") for s in ranked_scenes)
+        )
         stock_rules = brief.get("representation_rules")
         if curated_ids:
             stock_rules = {
@@ -1104,12 +1227,20 @@ class OfflinePipeline:
         if real_pixabay:
             stock_limit = min(100, max(stock_limit, len(shots.get("scenes", []))))
         if real_pixabay:
-            expected_s = float(brief.get("target_duration_s") or (
-                targets.long_target_duration_s if fmt == "long_form" else targets.shorts_target_duration_s
-            ))
+            expected_s = float(
+                brief.get("target_duration_s")
+                or (
+                    targets.long_target_duration_s
+                    if fmt == "long_form"
+                    else targets.shorts_target_duration_s
+                )
+            )
             max_shot_s = float(style.pacing.max_shot_s)
             if max_shot_s <= 0.5:
-                raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Pacing max_shot_s must exceed transition duration")
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    "Pacing max_shot_s must exceed transition duration",
+                )
             stock_shots_needed = math.ceil((expected_s - 0.5) / (max_shot_s - 0.5))
             if stock_shots_needed <= 30:
                 paced_stock = True
@@ -1135,7 +1266,15 @@ class OfflinePipeline:
                 f"Zero usable stock clips returned for visual queries: {stock_queries}",
                 {"queries": stock_queries},
             )
-        minimum_stock = len(ranked_scenes) if visual_story else (math.ceil(stock_shots_needed / 2) if (curated_reuse or ranked_reuse) else stock_shots_needed)
+        minimum_stock = (
+            len(ranked_scenes)
+            if visual_story
+            else (
+                math.ceil(stock_shots_needed / 2)
+                if (curated_reuse or ranked_reuse)
+                else stock_shots_needed
+            )
+        )
         if paced_stock and len(stock_res.artifacts) < minimum_stock:
             raise PipelineFailure(
                 FailureType.INTEGRITY_FAILED,
@@ -1151,11 +1290,19 @@ class OfflinePipeline:
                 if candidate_by_scene[scene["scene_id"]].media_kind != "card":
                     scene["card_kind"] = ""
             # The plan request must see whether a card was actually selected.
-            row = self.store.put(tenant_id=tenant_id, job_id=job.id,
-                data=json.dumps(shots, ensure_ascii=False).encode("utf-8"), media_type="application/json",
-                adapter_id="visual_story", adapter_version="1", exact_params={"selected_media": True})
+            row = self.store.put(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                data=json.dumps(shots, ensure_ascii=False).encode("utf-8"),
+                media_type="application/json",
+                adapter_id="visual_story",
+                adapter_version="1",
+                exact_params={"selected_media": True},
+            )
             shots_ref = _as_ref(self.store.ref_dict(row.artifact_id))
-        report.metrics["stock_selection"] = [candidate.model_dump(mode="json") for candidate in stock_cands]
+        report.metrics["stock_selection"] = [
+            candidate.model_dump(mode="json") for candidate in stock_cands
+        ]
         stock_clip_dicts = []
         for i, r in enumerate(stock_refs):
             d = r.model_dump(mode="json")
@@ -1166,18 +1313,38 @@ class OfflinePipeline:
                 cand_scene = getattr(stock_cands[i], "scene_id", None)
                 if cand_scene:
                     d["scene_id"] = cand_scene
-                d.update({key: getattr(stock_cands[i], key, None) for key in (
-                    "provider_clip_id", "media_kind", "actual_shot_size", "visual_score", "source_page_url",
-                    "provider", "subject", "context", "sentence", "requested_shot_size")})
+                d.update(
+                    {
+                        key: getattr(stock_cands[i], key, None)
+                        for key in (
+                            "provider_clip_id",
+                            "media_kind",
+                            "actual_shot_size",
+                            "visual_score",
+                            "source_page_url",
+                            "provider",
+                            "subject",
+                            "context",
+                            "sentence",
+                            "requested_shot_size",
+                        )
+                    }
+                )
             stock_clip_dicts.append(d)
 
         assets: dict[str, Any] = {
-            "stock": stock_clip_dicts[0] if stock_clip_dicts else stock_refs[0].model_dump(mode="json"),
+            "stock": stock_clip_dicts[0]
+            if stock_clip_dicts
+            else stock_refs[0].model_dump(mode="json"),
             "stock_clips": stock_clip_dicts,
         }
         media_meta: dict[str, dict[str, Any]] = {}
         for i, sref in enumerate(stock_refs):
-            dur = float(stock_cands[i].duration_s) if i < len(stock_cands) and stock_cands[i].duration_s else 15.0
+            dur = (
+                float(stock_cands[i].duration_s)
+                if i < len(stock_cands) and stock_cands[i].duration_s
+                else 15.0
+            )
             media_meta[sref.artifact_id] = {
                 "duration_s": dur,
                 "kind": "video" if sref.media_type.startswith("video/") else "photo",
@@ -1208,17 +1375,25 @@ class OfflinePipeline:
 
         # Item B2: Measure real narration length post-synthesis, record metrics, and gate before rendering
         script_dict = json.loads(self.store.get_bytes(script_ref.artifact_id).decode("utf-8"))
-        narration_text = "".join(str(seg.get("text", "")) for seg in script_dict.get("segments", []))
+        narration_text = "".join(
+            str(seg.get("text", "")) for seg in script_dict.get("segments", [])
+        )
         script_char_count = len(narration_text.strip())
         target_duration_s = float(
             brief.get("target_duration_s")
-            or (targets.long_target_duration_s if fmt == "long_form" else targets.shorts_target_duration_s)
+            or (
+                targets.long_target_duration_s
+                if fmt == "long_form"
+                else targets.shorts_target_duration_s
+            )
         )
         tol_pct = float(getattr(targets, "spoken_duration_tolerance_pct", 0.15))
         min_dur = target_duration_s * (1.0 - tol_pct)
         max_dur = target_duration_s * (1.0 + tol_pct)
         configured_cps = float(getattr(targets, "urdu_chars_per_second", 12.0))
-        measured_cps = round(script_char_count / narration_duration, 2) if narration_duration > 0 else 0.0
+        measured_cps = (
+            round(script_char_count / narration_duration, 2) if narration_duration > 0 else 0.0
+        )
 
         report.timings["actual_audio_duration_s"] = round(narration_duration, 2)
         report.metrics["actual_audio_duration_s"] = round(narration_duration, 2)
@@ -1384,7 +1559,9 @@ class OfflinePipeline:
         if not is_not_used("sfx"):
             self._run(
                 C("sfx"),
-                request=SfxRequest(tenant_id=tenant_id, job_id=job.id, kind="whoosh", placement_s=0.0),
+                request=SfxRequest(
+                    tenant_id=tenant_id, job_id=job.id, kind="whoosh", placement_s=0.0
+                ),
                 result_type=SfxResult,
             )
 
@@ -1404,7 +1581,6 @@ class OfflinePipeline:
             )
             report.artifacts["captions"] = captions_res.artifacts[0].artifact_id
         report.timings["asset_production_s"] = round(time.monotonic() - t2, 2)
-
 
         # ledger: offline profile → zero-cost reservations that are RELEASED:
         # no provider is ever contacted, so nothing is ever SUBMITTED (§5.11:
@@ -1426,10 +1602,16 @@ class OfflinePipeline:
         t3 = time.monotonic()
         target_duration = float(
             brief.get("target_duration_s")
-            or (targets.long_target_duration_s if fmt == "long_form" else targets.shorts_target_duration_s)
+            or (
+                targets.long_target_duration_s
+                if fmt == "long_form"
+                else targets.shorts_target_duration_s
+            )
         )
         last_caption_end = max((float(w["end_s"]) for w in word_timings), default=0.0)
-        total_duration = effective_timeline_duration(target_duration, narration_duration, last_caption_end)
+        total_duration = effective_timeline_duration(
+            target_duration, narration_duration, last_caption_end
+        )
         plan_res = self._run(
             C("edit_planning"),
             request=EditPlanningRequest(
@@ -1441,10 +1623,19 @@ class OfflinePipeline:
                 params={
                     "word_timings": word_timings,
                     "total_duration_s": total_duration,
-                    **({"available_stock_clips": [
-                        {"artifact_id": r.artifact_id, "duration_s": media_meta[r.artifact_id]["duration_s"]}
-                        for r in stock_refs
-                    ]} if paced_stock else {}),
+                    **(
+                        {
+                            "available_stock_clips": [
+                                {
+                                    "artifact_id": r.artifact_id,
+                                    "duration_s": media_meta[r.artifact_id]["duration_s"],
+                                }
+                                for r in stock_refs
+                            ]
+                        }
+                        if paced_stock
+                        else {}
+                    ),
                     "allow_stock_reuse": curated_reuse,
                     "visual_story": visual_story,
                     "require_scene_match": ranked_reuse,
@@ -1452,6 +1643,7 @@ class OfflinePipeline:
                         "min_shot_s": style.pacing.min_shot_s,
                         "max_shot_s": style.pacing.max_shot_s,
                     },
+                    "style_transitions": list(style.transitions),
                     "gen_footage_max_s": targets.gen_footage_max_long_s
                     if fmt == "long_form"
                     else targets.gen_footage_max_short_s,
@@ -1466,6 +1658,13 @@ class OfflinePipeline:
                         "true_peak_dbtp": targets.true_peak_dbtp,
                     },
                     "style_profile_name": style.name,
+                    **(
+                        {
+                            "ce_cut_policy": cut_policy.model_dump(mode="json"),
+                        }
+                        if (cut_policy := style.ce_cut_policy) is not None
+                        else {}
+                    ),
                 },
             ),
             result_type=EditPlanningResult,
@@ -1499,8 +1698,8 @@ class OfflinePipeline:
                     "total_duration_s": total_duration,
                     "word_timings": word_timings,
                     "captions_burned": fmt == "shorts" or style.captions.style == "word_highlight",
-                    "font_size_px": style.captions.font_size_px,
-                    "font_asset": style.captions.font,
+                    "font_size_px": _caption_style_for_format(style, fmt).font_size_px,
+                    "font_asset": _caption_style_for_format(style, fmt).font,
                     "color_look": style.color_look,
                 },
             ),
@@ -1525,7 +1724,6 @@ class OfflinePipeline:
             )
         )
 
-
         return {
             "timeline_ref": timeline_ref,
             "tl_hash": tl_hash,
@@ -1535,7 +1733,9 @@ class OfflinePipeline:
             "synthetic_components": synthetic_components,
             "word_timings": word_timings,
             "narration_duration": narration_duration,
-            "scenes_matching_own_query_count": getattr(timeline_res, "scenes_matching_own_query_count", None),
+            "scenes_matching_own_query_count": getattr(
+                timeline_res, "scenes_matching_own_query_count", None
+            ),
             "total_stock_scenes_count": getattr(timeline_res, "total_stock_scenes_count", None),
         }
 
@@ -1550,9 +1750,17 @@ class OfflinePipeline:
         """Resume execution of a job paused at an approval gate."""
         job = self.session.get(Job, job_id)
         if job is None:
-            return PipelineReport(job_id=job_id, status="failed", errors=[f"Job {job_id} not found"])
+            return PipelineReport(
+                job_id=job_id, status="failed", errors=[f"Job {job_id} not found"]
+            )
 
-        if job.state not in ("waiting_approval", "waiting_approval_1", "waiting_approval_2", "failed", "qc_rejected"):
+        if job.state not in (
+            "waiting_approval",
+            "waiting_approval_1",
+            "waiting_approval_2",
+            "failed",
+            "qc_rejected",
+        ):
             return PipelineReport(
                 job_id=job.id,
                 status=job.state,
@@ -1563,14 +1771,26 @@ class OfflinePipeline:
         if retry_edit:
             old_review = latest(self.session, job_id=job.id, kind="approval2")
             if not old_review or old_review.decision not in ("pending", "rejected"):
-                return PipelineReport(job_id=job.id, status=job.state,
-                                      errors=["Edit retry requires a pending or rejected preview review."])
-            require_approved(self.session, job_id=job.id, kind="approval1",
-                             current_bundle_hash=canonical_hash(data["approval1_bundle"]))
-            self.store.objects.put(f"checkpoints/{job_id}.before_edit_retry_{new_id('rev')}.json",
-                                   json.dumps(data).encode('utf-8'), 'application/json')
+                return PipelineReport(
+                    job_id=job.id,
+                    status=job.state,
+                    errors=["Edit retry requires a pending or rejected preview review."],
+                )
+            require_approved(
+                self.session,
+                job_id=job.id,
+                kind="approval1",
+                current_bundle_hash=canonical_hash(data["approval1_bundle"]),
+            )
+            self.store.objects.put(
+                f"checkpoints/{job_id}.before_edit_retry_{new_id('rev')}.json",
+                json.dumps(data).encode("utf-8"),
+                "application/json",
+            )
             old_review.decision = "superseded"
-            old_review.notes += " | Superseded by explicit operator edit retry; prior preview retained."
+            old_review.notes += (
+                " | Superseded by explicit operator edit retry; prior preview retained."
+            )
             for key in ("timeline_ref", "tl_hash", "approval2_bundle", "proxy_ref", "report_qc"):
                 data.pop(key, None)
             self._save_checkpoint(job_id, data)
@@ -1579,19 +1799,26 @@ class OfflinePipeline:
         if job.state == "qc_rejected" and (
             data.get("timeline_ref") or latest(self.session, job_id=job.id, kind="approval2")
         ):
-            return PipelineReport(job_id=job.id, status=job.state,
-                                  errors=["Rejected approved-preview revisions require a new edit review."])
+            return PipelineReport(
+                job_id=job.id,
+                status=job.state,
+                errors=["Rejected approved-preview revisions require a new edit review."],
+            )
         if "script_ref" not in data:
             brief = data.get("brief", {})
             style_profile = StyleProfile.model_validate(data["style_profile"])
-            stack_name = data.get("stack_profile_name", job.stack_profile or "baseline_external_disabled")
+            stack_name = data.get(
+                "stack_profile_name", job.stack_profile or "baseline_external_disabled"
+            )
             profile_path = _config_dir() / "profiles" / f"{stack_name}.yaml"
             if "stack_profile_data" in data:
                 stack_doc = StackProfileDocument.model_validate(data["stack_profile_data"])
             elif profile_path.exists():
                 stack_doc = load_stack_profile(profile_path)
             else:
-                stack_doc = load_stack_profile(_config_dir() / "profiles" / "baseline_external_disabled.yaml")
+                stack_doc = load_stack_profile(
+                    _config_dir() / "profiles" / "baseline_external_disabled.yaml"
+                )
             return self.run(
                 brief=brief,
                 owner_inserts=data.get("owner_inserts", []),
@@ -1603,21 +1830,21 @@ class OfflinePipeline:
                 existing_job_id=job.id,
                 stock_curation=data.get("stock_curation"),
             )
-        stack_name = data.get("stack_profile_name", job.stack_profile or "baseline_external_disabled")
+        stack_name = data.get(
+            "stack_profile_name", job.stack_profile or "baseline_external_disabled"
+        )
         profile_path = _config_dir() / "profiles" / f"{stack_name}.yaml"
         if "stack_profile_data" in data:
             stack_doc = StackProfileDocument.model_validate(data["stack_profile_data"])
         elif profile_path.exists():
             stack_doc = load_stack_profile(profile_path)
         else:
-            stack_doc = load_stack_profile(_config_dir() / "profiles" / "baseline_external_disabled.yaml")
+            stack_doc = load_stack_profile(
+                _config_dir() / "profiles" / "baseline_external_disabled.yaml"
+            )
         self.current_stack_profile = stack_doc
         self.resolved_bindings = (
-            validate_profile(
-                stack_doc, self.registry, production=True
-            )
-            if stack_doc
-            else {}
+            validate_profile(stack_doc, self.registry, production=True) if stack_doc else {}
         )
 
         tenant_id = data["tenant_id"]
@@ -1744,7 +1971,7 @@ class OfflinePipeline:
             total_duration = data["total_duration"]
             synthetic_components = data.get("synthetic_components", [])
             word_timings = data.get("word_timings", [])
-            
+
             apr2 = latest(self.session, job_id=job.id, kind="approval2")
             if not apr2 or apr2.decision != "approved":
                 report.status = "waiting_approval"
@@ -1831,11 +2058,7 @@ class OfflinePipeline:
         if job is not None and job.state != "qc_rejected":
             job.state = "failed"
 
-        fail_type = (
-            exc.failure_type.value
-            if isinstance(exc, PipelineFailure)
-            else "FATAL"
-        )
+        fail_type = exc.failure_type.value if isinstance(exc, PipelineFailure) else "FATAL"
         err_msg = str(exc)
 
         fail_data: dict[str, Any] = {
@@ -2001,8 +2224,14 @@ class OfflinePipeline:
         if qc_failures:
             job.state = "qc_rejected"
             self.session.flush()
-            edit_failed = [c for c in report.qc.get("edit", {}).get("checks", []) if not c.get("passed")]
-            proxy_failed = [c for c in report.qc.get("proxy_technical", {}).get("checks", []) if not c.get("passed")]
+            edit_failed = [
+                c for c in report.qc.get("edit", {}).get("checks", []) if not c.get("passed")
+            ]
+            proxy_failed = [
+                c
+                for c in report.qc.get("proxy_technical", {}).get("checks", [])
+                if not c.get("passed")
+            ]
             raise PipelineFailure(
                 FailureType.INTEGRITY_FAILED,
                 f"Quality gate blocked: {', '.join(qc_failures)} (edit: {edit_failed}, proxy: {proxy_failed})",
@@ -2110,7 +2339,10 @@ class OfflinePipeline:
             "stock_clips": stock_clips_info,
             "visual_story": story_rows,
             "no_repeated_source_ids": no_repeats,
-            "stock_reuse_override": any(c.get("visual_intent", {}).get("reuse_override") for c in tl_data.get("video_clips", [])),
+            "stock_reuse_override": any(
+                c.get("visual_intent", {}).get("reuse_override")
+                for c in tl_data.get("video_clips", [])
+            ),
             "publishing_blocked": publishing_blocked,
         }
         apr2 = create_approval(
@@ -2375,7 +2607,6 @@ class OfflinePipeline:
             if pub_res.remote_short_id:
                 report.outputs["remote_short_id"] = pub_res.remote_short_id
 
-
         # 11. export outputs next to the store for human review --------------------
         out_dir = self.paths.outputs_dir or (self.paths.work_dir / "outputs")
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -2415,8 +2646,8 @@ class OfflinePipeline:
                             for w in chunk
                         ),
                         animation="word_highlight",
-                        font_asset_id=style.captions.font,
-                        font_size_px=style.captions.font_size_px,
+                        font_asset_id=_caption_style_for_format(style, fmt).font,
+                        font_size_px=_caption_style_for_format(style, fmt).font_size_px,
                         timeline_start_s=chunk[0]["start_s"],
                         timeline_end_s=chunk[-1]["end_s"],
                     )
@@ -2431,9 +2662,8 @@ class OfflinePipeline:
             tl_for_ass = tl_obj
         from vp.media.captions import build_ass
 
-        ass_str = build_ass(
-            tl_for_ass, font_dir, style.captions.font, style.captions.font_size_px
-        )
+        cap_style = _caption_style_for_format(style, fmt)
+        ass_str = build_ass(tl_for_ass, font_dir, cap_style.font, cap_style.font_size_px)
         ass_path = out_dir / f"{job.id}_captions.ass"
         ass_path.write_text(ass_str, encoding="utf-8")
         report.outputs["captions_ass"] = str(ass_path)
@@ -2588,60 +2818,111 @@ class OfflinePipeline:
 
         # 1. Stock footage
         if "stock" in assets:
-            cand = stock_res.candidates[0] if (hasattr(stock_res, "candidates") and stock_res.candidates) else None
+            cand = (
+                stock_res.candidates[0]
+                if (hasattr(stock_res, "candidates") and stock_res.candidates)
+                else None
+            )
             cand_lic = getattr(cand, "licence_type", "CC0-1.0") if cand else "CC0-1.0"
             prov = getattr(cand, "provider", "stock") if cand else "stock"
-            rr = rights_by_kind_subj.get(f"stock_footage:{prov}") or rights_by_kind_subj.get("stock_footage:stock")
-            cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else (
-                cand_lic.lower() in ("commercial", "commercial_royalty_free", "cc0", "cc0-1.0") and "fixture" not in cand_lic.lower()
+            rr = rights_by_kind_subj.get(f"stock_footage:{prov}") or rights_by_kind_subj.get(
+                "stock_footage:stock"
             )
-            lic = (rr.meta_json.get("licence_type") if (rr and rr.meta_json) else cand_lic) or "CC0-1.0"
-            components.append({
-                "kind": "stock_footage",
-                "subject": prov,
-                "licence_type": lic,
-                "commercial_use_cleared": cleared,
-                "consent": rr.consent if rr else ("granted" if cleared else "pending"),
-            })
+            cleared = (
+                (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable"))
+                if rr
+                else (
+                    cand_lic.lower() in ("commercial", "commercial_royalty_free", "cc0", "cc0-1.0")
+                    and "fixture" not in cand_lic.lower()
+                )
+            )
+            lic = (
+                rr.meta_json.get("licence_type") if (rr and rr.meta_json) else cand_lic
+            ) or "CC0-1.0"
+            components.append(
+                {
+                    "kind": "stock_footage",
+                    "subject": prov,
+                    "licence_type": lic,
+                    "commercial_use_cleared": cleared,
+                    "consent": rr.consent if rr else ("granted" if cleared else "pending"),
+                }
+            )
 
         # 2. Music
         if "music" in assets:
-            rr = rights_by_kind_subj.get("music:background_music") or rights_by_kind_subj.get("music:music")
-            cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else False
-            lic = (rr.meta_json.get("licence_type") if (rr and rr.meta_json) else ("commercial" if cleared else "fixture (unlicensed)"))
-            components.append({
-                "kind": "music",
-                "subject": "background_music",
-                "licence_type": lic,
-                "commercial_use_cleared": cleared,
-                "consent": rr.consent if rr else ("granted" if cleared else "pending"),
-            })
+            rr = rights_by_kind_subj.get("music:background_music") or rights_by_kind_subj.get(
+                "music:music"
+            )
+            cleared = (
+                (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable"))
+                if rr
+                else False
+            )
+            lic = (
+                rr.meta_json.get("licence_type")
+                if (rr and rr.meta_json)
+                else ("commercial" if cleared else "fixture (unlicensed)")
+            )
+            components.append(
+                {
+                    "kind": "music",
+                    "subject": "background_music",
+                    "licence_type": lic,
+                    "commercial_use_cleared": cleared,
+                    "consent": rr.consent if rr else ("granted" if cleared else "pending"),
+                }
+            )
 
         # 3. AI / Video gen
         if "generated_video" in assets:
-            rr = rights_by_kind_subj.get("ai_output:generated_video") or rights_by_kind_subj.get("ai_output:video")
-            cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else False
-            lic = (rr.meta_json.get("licence_type") if (rr and rr.meta_json) else ("commercial" if cleared else "fixture (unlicensed)"))
-            components.append({
-                "kind": "ai_output",
-                "subject": "generated_video",
-                "licence_type": lic,
-                "commercial_use_cleared": cleared,
-                "consent": rr.consent if rr else ("granted" if cleared else "pending"),
-            })
+            rr = rights_by_kind_subj.get("ai_output:generated_video") or rights_by_kind_subj.get(
+                "ai_output:video"
+            )
+            cleared = (
+                (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable"))
+                if rr
+                else False
+            )
+            lic = (
+                rr.meta_json.get("licence_type")
+                if (rr and rr.meta_json)
+                else ("commercial" if cleared else "fixture (unlicensed)")
+            )
+            components.append(
+                {
+                    "kind": "ai_output",
+                    "subject": "generated_video",
+                    "licence_type": lic,
+                    "commercial_use_cleared": cleared,
+                    "consent": rr.consent if rr else ("granted" if cleared else "pending"),
+                }
+            )
 
         # 4. AI / Image gen
         if "generated_image" in assets:
-            rr = rights_by_kind_subj.get("ai_output:generated_image") or rights_by_kind_subj.get("ai_output:image")
-            cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else False
-            lic = (rr.meta_json.get("licence_type") if (rr and rr.meta_json) else ("commercial" if cleared else "fixture (unlicensed)"))
-            components.append({
-                "kind": "ai_output",
-                "subject": "generated_image",
-                "licence_type": lic,
-                "commercial_use_cleared": cleared,
-                "consent": rr.consent if rr else ("granted" if cleared else "pending"),
-            })
+            rr = rights_by_kind_subj.get("ai_output:generated_image") or rights_by_kind_subj.get(
+                "ai_output:image"
+            )
+            cleared = (
+                (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable"))
+                if rr
+                else False
+            )
+            lic = (
+                rr.meta_json.get("licence_type")
+                if (rr and rr.meta_json)
+                else ("commercial" if cleared else "fixture (unlicensed)")
+            )
+            components.append(
+                {
+                    "kind": "ai_output",
+                    "subject": "generated_image",
+                    "licence_type": lic,
+                    "commercial_use_cleared": cleared,
+                    "consent": rr.consent if rr else ("granted" if cleared else "pending"),
+                }
+            )
 
         # 5. Avatar
         if "avatar" in assets:
@@ -2689,24 +2970,40 @@ class OfflinePipeline:
         for ins in owner_inserts:
             ins_id = ins.get("insert_id", "owner_insert")
             rid = ins.get("rights_record_id")
-            rr = rights_by_id.get(rid) if rid else (
-                rights_by_kind_subj.get(f"owner_media:{ins_id}")
-                or rights_by_kind_subj.get(f"owner_media:{ins.get('media', {}).get('artifact_id')}")
+            rr = (
+                rights_by_id.get(rid)
+                if rid
+                else (
+                    rights_by_kind_subj.get(f"owner_media:{ins_id}")
+                    or rights_by_kind_subj.get(
+                        f"owner_media:{ins.get('media', {}).get('artifact_id')}"
+                    )
+                )
             )
             if not rr:
                 for r in rows:
                     if r.kind == "owner_media":
                         rr = r
                         break
-            cleared = (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable")) if rr else False
-            lic = (rr.meta_json.get("licence_type") if (rr and rr.meta_json) else ("owner_authorized" if cleared else "unauthorized_or_fixture"))
-            components.append({
-                "kind": "owner_media",
-                "subject": ins_id,
-                "licence_type": lic,
-                "commercial_use_cleared": cleared,
-                "consent": rr.consent if rr else "pending",
-            })
+            cleared = (
+                (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable"))
+                if rr
+                else False
+            )
+            lic = (
+                rr.meta_json.get("licence_type")
+                if (rr and rr.meta_json)
+                else ("owner_authorized" if cleared else "unauthorized_or_fixture")
+            )
+            components.append(
+                {
+                    "kind": "owner_media",
+                    "subject": ins_id,
+                    "licence_type": lic,
+                    "commercial_use_cleared": cleared,
+                    "consent": rr.consent if rr else "pending",
+                }
+            )
 
         return components
 
@@ -2764,6 +3061,8 @@ def _qc_summary(qc_res: QCResult) -> dict[str, Any]:
     }
 
 
-def effective_timeline_duration(target_s: float, narration_s: float, last_caption_end_s: float) -> float:
+def effective_timeline_duration(
+    target_s: float, narration_s: float, last_caption_end_s: float
+) -> float:
     """Keep every spoken caption inside the video without relaxing duration QC."""
     return max(target_s, narration_s, last_caption_end_s)

@@ -1,0 +1,35 @@
+schema_version: "1"
+name: teaching_pace_fast
+description: Faster teaching shorts pacing with CE cut-policy (flag-gated).
+pacing:
+  min_shot_s: 2.0
+  max_shot_s: 4.5
+  broll_cadence_s: 6.0
+  punch_in_max_zoom: 1.05
+captions:
+  style: word_highlight
+  font: bundled/NotoNastaliqUrdu-VF.ttf
+  font_size_px: 160
+  position: lower_third
+  max_chars_per_line: 24
+  safe_area_margin_pct: 0.08
+shorts_captions:
+  style: word_highlight
+  font: bundled/NotoNastaliqUrdu-VF.ttf
+  font_size_px: 220
+  position: center
+  max_chars_per_line: 16
+  safe_area_margin_pct: 0.08
+transitions: [cut]
+zoom_policy: none
+music:
+  bed: calm_ambient
+  ducking_db: -15.0
+  sfx_on_transitions: false
+color_look: soft_neutral
+ce_cut_policy:
+  presenter_block_pattern: open_broll_run_close
+  min_broll_streak: 2
+  boundary_mode: speech_pause
+  default_transition: cut
+  section_transition: cut
