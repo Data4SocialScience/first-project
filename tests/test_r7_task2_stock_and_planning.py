@@ -155,6 +155,7 @@ def test_pixabay_prefers_medium_rendition(tmp_path: Path, monkeypatch):
                             "id": 12345,
                             "duration": 18.5,
                             "pageURL": "https://pixabay.com/videos/oil-12345/",
+                            "tags": "oil, tanker, ship",
                             "videos": {
                                 "large": {"url": "https://pixabay.com/download/large_4k.mp4"},
                                 "medium": {"url": "https://pixabay.com/download/medium_1080p.mp4"},

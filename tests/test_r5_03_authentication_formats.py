@@ -235,6 +235,7 @@ def test_pixabay_auth_uses_query_string_only(tmp_path, monkeypatch):
                             "id": 98765,
                             "pageURL": "https://pixabay.com/videos/oil-refinery-98765/",
                             "duration": 12,
+                            "tags": "oil, markets, refinery",
                             "videos": {
                                 "large": {"url": "https://cdn.pixabay.com/video/98765/oil.mp4"}
                             },

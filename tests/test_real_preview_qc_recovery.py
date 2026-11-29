@@ -99,11 +99,13 @@ def test_pixabay_skips_frozen_candidate_and_keeps_moving_clip(tmp_path: Path, mo
                         {
                             "id": 1,
                             "duration": 10,
+                            "tags": "oil, refinery, industry",
                             "videos": {"medium": {"url": "https://cdn.pixabay.com/frozen.mp4"}},
                         },
                         {
                             "id": 2,
                             "duration": 20,
+                            "tags": "oil, refinery, industry",
                             "videos": {"medium": {"url": "https://cdn.pixabay.com/moving.mp4"}},
                         },
                     ]
@@ -175,11 +177,13 @@ def test_pixabay_curated_ids_skip_unrelated_video_before_download(
                         {
                             "id": 17,
                             "duration": 10,
+                            "tags": "oil, market, unrelated",
                             "videos": {"medium": {"url": "https://cdn.pixabay.com/unrelated.mp4"}},
                         },
                         {
                             "id": 42,
                             "duration": 20,
+                            "tags": "oil, market, trading",
                             "videos": {"medium": {"url": "https://cdn.pixabay.com/market.mp4"}},
                         },
                     ]
