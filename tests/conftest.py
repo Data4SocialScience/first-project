@@ -15,6 +15,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture(autouse=True)
+def plain_cli_output(monkeypatch):
+    """Keep CLI assertions independent of runner ANSI colour support."""
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("TERM", "dumb")
+    monkeypatch.delenv("FORCE_COLOR", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def legacy_editorial_test_planner(request, monkeypatch):
     """Older editorial fixtures exercise pre-intent responses, not visual selection.
 
