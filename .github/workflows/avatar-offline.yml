@@ -1,7 +1,37 @@
 name: avatar-offline
 on:
   push:
+    branches: [main]
   pull_request:
+    paths:
+      - '.github/workflows/avatar-offline.yml'
+      - 'config/lipsync_engine.json'
+      - 'config/profiles/*lipsync*'
+      - 'src/vp/adapters/lipsync_*.py'
+      - 'src/vp/adapters/presenter_review.py'
+      - 'src/vp/avatar_scene.py'
+      - 'src/vp/domain/lipsync_rights.py'
+      - 'src/vp/lipsync_run_evidence.py'
+      - 'src/vp/pipeline.py'
+      - 'src/vp/cli.py'
+      - 'src/vp/contracts/**'
+      - 'src/vp/profiles/**'
+      - 'src/vp/media/**'
+      - 'src/vp/stages.py'
+      - 'src/vp/storage.py'
+      - 'src/vp/approvals.py'
+      - 'src/vp/db/**'
+      - 'src/vp/ledger/**'
+      - 'tests/test_lipsync_*.py'
+      - 'tests/test_presenter_review_gate.py'
+      - 'tests/conftest.py'
+      - 'scripts/prepare_lipsync_operator_run.py'
+      - 'examples/lipsync-operator/**'
+      - 'pyproject.toml'
+      - 'uv.lock'
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
