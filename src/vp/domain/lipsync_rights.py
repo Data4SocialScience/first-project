@@ -5,8 +5,10 @@ from datetime import date
 from typing import Any
 
 
-def real_lipsync_components(tenant_id: str, source_sha256: str, records: list[Any]) -> list[dict]:
-    components = []
+def real_lipsync_components(
+    tenant_id: str, source_sha256: str, records: list[Any]
+) -> list[dict[str, Any]]:
+    components: list[dict[str, Any]] = []
     for kind, subject in (
         ("face", "presenter:" + source_sha256),
         ("ai_output", "ByteDance/LatentSync-1.6"),
@@ -31,7 +33,7 @@ def real_lipsync_components(tenant_id: str, source_sha256: str, records: list[An
         )
         if kind == "face" and not re.fullmatch(r"[0-9a-f]{64}", source_sha256):
             valid = False
-        if valid and record.valid_until:
+        if valid and record is not None and record.valid_until:
             try:
                 valid = date.fromisoformat(record.valid_until) >= date.today()
             except ValueError:
@@ -41,11 +43,11 @@ def real_lipsync_components(tenant_id: str, source_sha256: str, records: list[An
                 "kind": kind,
                 "subject": subject,
                 "licence_type": (record.meta_json or {}).get("licence_type", "explicit clearance")
-                if valid
+                if valid and record is not None
                 else "unverified",
                 "commercial_use_cleared": valid,
-                "consent": record.consent if valid else "pending",
-                "evidence_ref": record.evidence_ref if valid else None,
+                "consent": record.consent if valid and record is not None else "pending",
+                "evidence_ref": record.evidence_ref if valid and record is not None else None,
             }
         )
     return components
