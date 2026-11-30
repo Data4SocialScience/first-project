@@ -145,26 +145,9 @@ def subject_terms(scene: dict[str, Any]) -> list[str]:
     return normalize_subject_terms(raw)
 
 
-_ABSTRACT_SUBJECTS = frozenset(
-    {
-        "success",
-        "growth",
-        "mindset",
-        "resilience",
-        "innovation",
-        "leadership",
-        "future",
-        "progress",
-        "economy",
-        "inflation",
-    }
-)
-
-
-def concrete_main_subject(main_subject: str) -> bool:
-    """True when main_subject names a filmable object, not an abstract topic word."""
-    terms = normalize_subject_terms(main_subject)
-    return bool(terms) and not any(term in _ABSTRACT_SUBJECTS for term in terms)
+def usable_subject_terms(main_subject: str) -> bool:
+    """True when subject yields at least one non-stopword term (not an abstractness oracle)."""
+    return bool(normalize_subject_terms(main_subject))
 
 
 def token_coverage(terms: list[str], tags: str) -> float:
