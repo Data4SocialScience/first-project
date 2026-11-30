@@ -76,6 +76,25 @@ class MockCanaryTransport(httpx.BaseTransport):
                     200,
                     json={"title": "Oil Article", "content": "Global crude oil prices rose."},
                 )
+            # Vision scoring for stock thumbnails uses /api/chat with images.
+            try:
+                payload = json.loads(request.content.decode("utf-8")) if request.content else {}
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                payload = {}
+            messages = payload.get("messages") or []
+            if messages and messages[0].get("images"):
+                clip_id = "9999"
+                return httpx.Response(
+                    200,
+                    json={
+                        "message": {
+                            "role": "assistant",
+                            "content": json.dumps(
+                                {"scores": [{"id": clip_id, "score": 9}]}
+                            ),
+                        }
+                    },
+                )
             return httpx.Response(
                 200,
                 json={"message": {"role": "assistant", "content": "تیل کی قیمتوں پر تجزیہ"}},
@@ -111,12 +130,21 @@ class MockCanaryTransport(httpx.BaseTransport):
                                 "tags": "oil, tanker, crude, refinery, ship",
                                 "videos": {
                                     "medium": {
-                                        "url": "https://cdn.pixabay.com/video/download.mp4"
+                                        "url": "https://cdn.pixabay.com/video/download.mp4",
+                                        "thumbnail": "https://cdn.pixabay.com/thumb.jpg",
+                                        "width": 1920,
+                                        "size": 1000,
                                     }
                                 },
                             }
                         ],
                     },
+                )
+            if "thumb.jpg" in url_str:
+                return httpx.Response(
+                    200,
+                    content=b"\xff\xd8\xff\xd9",
+                    headers={"content-type": "image/jpeg"},
                 )
             if "download.mp4" in url_str:
                 return httpx.Response(
@@ -269,6 +297,11 @@ def test_canary_leakage_audit_across_all_providers(monkeypatch, tmp_path: Path, 
         assert res_voice["artifacts"]
 
         # 3. Execute Pixabay stock search & download
+        from vp.providers.pixabay import FixtureScorer
+
+        ctx.extra["stock_scorer"] = FixtureScorer(
+            {"9999": 9.0}
+        )  # canary focuses on secret leakage, not vision
         px_stock = PixabayStock(ctx=ctx)
         req_stock = StockSearchRequest(
             tenant_id="tenant_canary",

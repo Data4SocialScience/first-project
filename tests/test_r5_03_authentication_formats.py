@@ -12,7 +12,8 @@ import base64
 import json
 from pathlib import Path
 from unittest.mock import MagicMock
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs
+
 import httpx
 import pytest
 
@@ -250,7 +251,10 @@ def test_pixabay_auth_uses_query_string_only(tmp_path, monkeypatch):
             return httpx.Response(200, content=b"fake_mp4_video_bytes")
         return httpx.Response(404)
 
+    from vp.providers.pixabay import FixtureScorer
+
     ctx = _make_ctx(tmp_path, "run_px_1", httpx.MockTransport(handler))
+    ctx.extra["stock_scorer"] = FixtureScorer({"98765": 9.0})
     stock_adapter = PixabayStock(ctx)
 
     req = StockSearchRequest(

@@ -123,10 +123,16 @@ def test_pixabay_skips_frozen_candidate_and_keeps_moving_clip(tmp_path: Path, mo
         profile_hashes={},
         run_id="job_stock",
     )
+    from vp.providers.pixabay import FixtureScorer
+
     ctx = AdapterRunContext(
         stage_ctx=sctx,
         stage_run_id="run_stock",
-        extra={"run_id": "job_stock", "http_transport": httpx.MockTransport(handler)},
+        extra={
+            "run_id": "job_stock",
+            "http_transport": httpx.MockTransport(handler),
+            "stock_scorer": FixtureScorer({"1": 9.0, "2": 9.0}),
+        },
     )
     result = PixabayStock(ctx).execute(
         StockSearchRequest(
@@ -202,10 +208,16 @@ def test_pixabay_curated_ids_skip_unrelated_video_before_download(
         profile_hashes={},
         run_id="job_curated",
     )
+    from vp.providers.pixabay import FixtureScorer
+
     ctx = AdapterRunContext(
         stage_ctx=sctx,
         stage_run_id="run_curated",
-        extra={"run_id": "job_curated", "http_transport": httpx.MockTransport(handler)},
+        extra={
+            "run_id": "job_curated",
+            "http_transport": httpx.MockTransport(handler),
+            "stock_scorer": FixtureScorer({"42": 9.0}),
+        },
     )
     result = PixabayStock(ctx).execute(
         StockSearchRequest(

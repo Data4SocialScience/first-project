@@ -122,7 +122,6 @@ def test_lipstick_vs_leaf_fixture_scorer_decides_without_denylist() -> None:
     assert provider.downloads == ["leaf1"]
 
 
-@pytest.mark.xfail(strict=True, reason="topic denylists still present until select_clip cutover")
 def test_no_topic_denylists_remain_in_pixabay_module() -> None:
     from vp.providers import pixabay as px
 
