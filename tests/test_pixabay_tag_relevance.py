@@ -4,7 +4,13 @@ from __future__ import annotations
 
 import pytest
 
-from vp.providers.pixabay import query_tags_relevant
+from vp.providers.pixabay import (
+    excluded,
+    normalize_subject_terms,
+    query_tags_relevant,
+    subject_terms,
+    token_coverage,
+)
 
 
 @pytest.mark.parametrize(
@@ -22,3 +28,20 @@ from vp.providers.pixabay import query_tags_relevant
 )
 def test_query_tags_relevant(query: str, tags: str, expected: bool) -> None:
     assert query_tags_relevant(query, tags) is expected
+
+
+def test_token_coverage_is_term_fraction_not_jaccard() -> None:
+    terms = normalize_subject_terms("oil tanker")
+    # Long noisy tag lists must not dilute a full subject match.
+    noisy = "oil, tanker, ship, sea, ocean, freight, cargo, harbor, port, sky, cloud, water"
+    assert token_coverage(terms, noisy) == 1.0
+    assert token_coverage(terms, "lipstick, beauty") == 0.0
+    assert token_coverage(terms, "oil, beauty, neon") == 0.5
+
+
+def test_excluded_and_subject_terms_helpers() -> None:
+    assert excluded("leaf, plant, lipstick", ["lipstick"]) is True
+    assert excluded("leaf, plant", ["lipstick"]) is False
+    assert excluded("leaf", []) is False
+    assert subject_terms({"main_subject": "oil tanker"}) == ["oil", "tanker"]
+    assert subject_terms({"main_subject": "", "visual_query": '"leaf"'}) == ["leaf"]

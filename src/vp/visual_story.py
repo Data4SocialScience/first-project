@@ -53,10 +53,11 @@ def validate_intents(scenes: list[dict], script: dict) -> None:
 
 
 def hard_tag_match(hit: dict, subject: str, excludes: list[str]) -> bool:
-    tags = set(re.findall(r"[a-z0-9]+", str(hit.get("tags", "")).lower()))
-    tokens = set(re.findall(r"[a-z0-9]+", subject.lower())) - {"in", "at", "on", "the", "of"}
-    forbidden = {t for phrase in excludes for t in re.findall(r"[a-z0-9]+", phrase.lower())}
-    return bool(tokens) and tokens <= tags and not bool(tags & forbidden)
+    from vp.providers.pixabay import excluded, tokenize_words
+
+    tags = set(tokenize_words(str(hit.get("tags", ""))))
+    tokens = set(tokenize_words(subject)) - {"in", "at", "on", "the", "of"}
+    return bool(tokens) and tokens <= tags and not excluded(str(hit.get("tags", "")), excludes)
 
 
 def validate_picture(item: dict) -> dict:

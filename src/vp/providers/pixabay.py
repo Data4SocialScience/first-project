@@ -107,6 +107,27 @@ _QUERY_STOP = frozenset(
 )
 
 
+_RANK_STOP = frozenset({"at", "the", "in", "on", "of"})
+
+# Temporary news-oriented hard-skip (removed once select_clip + policy excludes land).
+_DISASTER_HARD_SKIP = frozenset(
+    {
+        "accident",
+        "crash",
+        "wreckage",
+        "combat",
+        "victim",
+        "victims",
+        "burning",
+        "ruins",
+        "ruin",
+        "abandoned",
+        "historical",
+        "derelict",
+    }
+)
+
+
 def _light_stem(token: str) -> str:
     if token.endswith("ves") and len(token) > 4:  # leaves → leaf
         return token[:-3] + "f"
@@ -119,6 +140,44 @@ def _light_stem(token: str) -> str:
     if token.endswith("s") and len(token) > 3:
         return token[:-1]
     return token
+
+
+def tokenize_words(text: str) -> list[str]:
+    """Lowercase alphanumeric tokens (shared for subjects, tags, excludes)."""
+    return re.findall(r"[a-z0-9]+", str(text).lower())
+
+
+def normalize_subject_terms(text: str, *, stop: frozenset[str] | None = None) -> list[str]:
+    """Subject nouns for coverage scoring; default stop set matches ranked-path history."""
+    banned = stop if stop is not None else _RANK_STOP
+    return [t for t in re.findall(r"[a-z]+", str(text).lower()) if t not in banned]
+
+
+def subject_terms(scene: dict[str, Any]) -> list[str]:
+    """Prefer main_subject; else fall back to visual_query / query (strip quotes)."""
+    main = str(scene.get("main_subject") or "").strip()
+    if main:
+        return normalize_subject_terms(main)
+    raw = str(scene.get("visual_query") or scene.get("query") or "").strip().strip('"')
+    return normalize_subject_terms(raw)
+
+
+def token_coverage(terms: list[str], tags: str) -> float:
+    """|terms ∩ tag_tokens| / |terms| — tag length must not punish good clips."""
+    if not terms:
+        return 0.0
+    tag_set = set(re.findall(r"[a-z]+", str(tags).lower()))
+    term_set = set(terms)
+    return len(term_set & tag_set) / len(term_set)
+
+
+def excluded(tags: str, exclude_terms: list[str] | tuple[str, ...] | None) -> bool:
+    """True when any planner/policy exclude token appears in clip tags."""
+    if not exclude_terms:
+        return False
+    tag_set = set(tokenize_words(tags))
+    forbidden = {t for phrase in exclude_terms for t in tokenize_words(str(phrase))}
+    return bool(tag_set & forbidden)
 
 
 def _token_in_tag_set(token: str, tag_set: set[str]) -> bool:
@@ -178,13 +237,11 @@ def query_tags_relevant(query: str, tags: str) -> bool:
     if not query or str(query).startswith("id:"):
         return True
     tokens = [
-        t
-        for t in re.findall(r"[a-z0-9]+", str(query).lower())
-        if len(t) > 2 and t not in _QUERY_STOP
+        t for t in tokenize_words(query) if len(t) > 2 and t not in _QUERY_STOP
     ]
     if not tokens:
         return True
-    tag_set = set(re.findall(r"[a-z0-9]+", str(tags).lower()))
+    tag_set = set(tokenize_words(tags))
     if any(_light_stem(t) in _BOTANICAL_QUERY or t in _BOTANICAL_QUERY for t in tokens) and (
         tag_set & _BOTANICAL_CONFLICT_TAGS
     ):
@@ -213,30 +270,14 @@ def rank_pixabay_hits(
     previous_uploader: str = "",
 ) -> list[tuple[dict[str, Any], float]]:
     """Subject matching is mandatory; quality and popularity cannot rescue a mismatch."""
-    tokens = {
-        token
-        for token in re.findall(r"[a-z]+", main_subject.lower())
-        if token not in {"at", "the", "in", "on", "of"}
-    }
+    terms = normalize_subject_terms(main_subject)
     ranked: list[tuple[dict[str, Any], float]] = []
     for hit in hits:
-        tags = {token for token in re.findall(r"[a-z]+", str(hit.get("tags", "")).lower())}
-        if tags & {
-            "accident",
-            "crash",
-            "wreckage",
-            "combat",
-            "victim",
-            "victims",
-            "burning",
-            "ruins",
-            "ruin",
-            "abandoned",
-            "historical",
-            "derelict",
-        }:
+        tag_text = str(hit.get("tags") or "")
+        tag_set = set(re.findall(r"[a-z]+", tag_text.lower()))
+        if tag_set & _DISASTER_HARD_SKIP:
             continue
-        score = len(tokens & tags) / len(tokens) if tokens else 0.0
+        score = token_coverage(terms, tag_text)
         if score >= 0.6:
             ranked.append((hit, score))
     ranked.sort(
