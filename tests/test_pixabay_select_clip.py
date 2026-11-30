@@ -43,23 +43,37 @@ class FakeProvider:
 
 @dataclass
 class FixtureMapScorer:
-    """Deterministic scorer: explicit fixture scores, else 10 * coverage proxy."""
+    """Deterministic scorer: explicit fixture scores only (tests set all ids)."""
 
     scores: dict[str, float]
     calls: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
 
-    def score(self, thumb_url: str, terms: list[str], *, clip_id: str = "") -> float | None:
+    def score(
+        self,
+        thumb_url: str,
+        terms: list[str],
+        *,
+        clip_id: str = "",
+        tags: str = "",
+    ) -> float | None:
         self.calls.append((clip_id, tuple(terms)))
         if clip_id in self.scores:
             return self.scores[clip_id]
-        return 10.0  # tests that need coverage fallback set explicit scores
+        return 10.0
 
 
 @dataclass
 class NoneScorer:
     """Simulates vision outage: always unscored."""
 
-    def score(self, thumb_url: str, terms: list[str], *, clip_id: str = "") -> float | None:
+    def score(
+        self,
+        thumb_url: str,
+        terms: list[str],
+        *,
+        clip_id: str = "",
+        tags: str = "",
+    ) -> float | None:
         return None
 
 
@@ -86,7 +100,6 @@ def _scene(**kwargs: Any) -> dict[str, Any]:
     return base
 
 
-@pytest.mark.xfail(strict=True, reason="select_clip not landed; botanical denylist still in path")
 def test_lipstick_vs_leaf_fixture_scorer_decides_without_denylist() -> None:
     """Lexical cannot separate leaf vs leaf-print; fixture scores must pick the leaf."""
     select_clip, SelectClipConfig = _require_select_clip()
@@ -106,14 +119,18 @@ def test_lipstick_vs_leaf_fixture_scorer_decides_without_denylist() -> None:
     result = select_clip(scene, provider, scorer, SelectClipConfig())
     assert result.hit.id == "leaf1"
     assert result.score == 8.0
-    assert "lip" not in provider.downloads or provider.downloads == ["leaf1"]
-    # No topic denylist may remain in the selection module once this passes.
+    assert provider.downloads == ["leaf1"]
+
+
+@pytest.mark.xfail(strict=True, reason="topic denylists still present until select_clip cutover")
+def test_no_topic_denylists_remain_in_pixabay_module() -> None:
     from vp.providers import pixabay as px
 
-    assert not hasattr(px, "_BOTANICAL_CONFLICT_TAGS") or px._BOTANICAL_CONFLICT_TAGS is None
+    assert getattr(px, "_BOTANICAL_CONFLICT_TAGS", None) is None
+    assert getattr(px, "_BOTANICAL_QUERY", None) is None
+    assert getattr(px, "_DISASTER_HARD_SKIP", None) is None
 
 
-@pytest.mark.xfail(strict=True, reason="select_clip not landed")
 def test_wedding_query_accepts_with_empty_exclude_terms() -> None:
     select_clip, SelectClipConfig = _require_select_clip()
     hit = FakeHit("w1", tags="wedding, ceremony, bride, celebration")
@@ -130,7 +147,6 @@ def test_wedding_query_accepts_with_empty_exclude_terms() -> None:
     assert provider.downloads == ["w1"]
 
 
-@pytest.mark.xfail(strict=True, reason="select_clip not landed")
 def test_requery_ladder_uses_second_query() -> None:
     select_clip, SelectClipConfig = _require_select_clip()
     bad = FakeHit("bad", tags="unrelated, neon, city")
@@ -152,7 +168,6 @@ def test_requery_ladder_uses_second_query() -> None:
     assert result.attempt == 1
 
 
-@pytest.mark.xfail(strict=True, reason="select_clip not landed")
 def test_exhaustion_raises_without_downloads() -> None:
     select_clip, SelectClipConfig = _require_select_clip()
     bad = FakeHit("bad", tags="neon, city, skyline")
@@ -169,7 +184,6 @@ def test_exhaustion_raises_without_downloads() -> None:
     assert provider.downloads == []
 
 
-@pytest.mark.xfail(strict=True, reason="select_clip not landed")
 def test_exclude_terms_hard_reject_even_with_high_score() -> None:
     select_clip, SelectClipConfig = _require_select_clip()
     hit = FakeHit("x1", tags="leaf, plant, lipstick, beauty")
@@ -188,7 +202,6 @@ def test_exclude_terms_hard_reject_even_with_high_score() -> None:
     assert scorer.calls == []  # rejected before scoring
 
 
-@pytest.mark.xfail(strict=True, reason="select_clip not landed")
 def test_vision_outage_never_lexical_accepts() -> None:
     select_clip, SelectClipConfig = _require_select_clip()
     hit = FakeHit("h1", tags="leaf, plant, foliage")
@@ -204,7 +217,6 @@ def test_vision_outage_never_lexical_accepts() -> None:
     assert provider.downloads == []
 
 
-@pytest.mark.xfail(strict=True, reason="select_clip not landed")
 def test_motion_fail_tries_next_until_max_downloads() -> None:
     select_clip, SelectClipConfig = _require_select_clip()
     frozen = FakeHit("f1", tags="leaf, plant", moving=False)
@@ -219,7 +231,6 @@ def test_motion_fail_tries_next_until_max_downloads() -> None:
     assert provider.downloads == ["f1", "f2"]  # stopped before m1
 
 
-@pytest.mark.xfail(strict=True, reason="select_clip not landed")
 def test_offline_fixture_scorer_is_deterministic() -> None:
     select_clip, SelectClipConfig = _require_select_clip()
     hit = FakeHit("a", tags="wedding, cake, celebration")

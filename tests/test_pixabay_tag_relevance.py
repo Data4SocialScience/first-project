@@ -5,10 +5,12 @@ from __future__ import annotations
 import pytest
 
 from vp.providers.pixabay import (
+    accept_scored,
     excluded,
     normalize_subject_terms,
     query_tags_relevant,
     subject_terms,
+    subject_vision_prompt,
     token_coverage,
 )
 
@@ -45,3 +47,17 @@ def test_excluded_and_subject_terms_helpers() -> None:
     assert excluded("leaf", []) is False
     assert subject_terms({"main_subject": "oil tanker"}) == ["oil", "tanker"]
     assert subject_terms({"main_subject": "", "visual_query": '"leaf"'}) == ["leaf"]
+
+
+def test_unscored_vision_never_accepted() -> None:
+    assert accept_scored(None) is False
+    assert accept_scored(0.0) is True
+    assert accept_scored(9.0) is True
+
+
+def test_subject_vision_prompt_has_no_topic_framing() -> None:
+    text = subject_vision_prompt("wedding cake", ["1", "2"])
+    assert "wedding cake" in text
+    assert "economic" not in text.lower()
+    assert "energy" not in text.lower()
+    assert "ruins" not in text.lower()

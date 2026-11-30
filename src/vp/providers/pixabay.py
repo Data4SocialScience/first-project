@@ -18,16 +18,17 @@ Rules & constraints:
 
 from __future__ import annotations
 
-import json
 import base64
+import json
 import math
 import os
 import re
 import tempfile
 import time
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Protocol, cast
 from urllib.parse import quote_plus, urlencode, urlsplit, urlunsplit
 
 from vp.adapters.builtins.text_adapters import LIC_MIT, _need_ctx, _result
@@ -36,11 +37,11 @@ from vp.adapters.manifest import AdapterManifest, NetworkPolicy, ProviderIdentit
 from vp.contracts.base import ArtifactRef, Capability, CostUsage
 from vp.contracts.capabilities import StockCandidate
 from vp.failures import FailureType, PipelineFailure
+from vp.hashing import sha256_hex
 from vp.media.ffmpeg import FFmpegError, ffprobe, run_ffmpeg
 from vp.providers.config import get_provider_config
 from vp.providers.http import MAX_RESPONSE_BYTES, ProviderHTTPClient
-from vp.providers.secrets import redact_url, resolve_secret
-from vp.hashing import sha256_hex
+from vp.providers.secrets import resolve_secret
 
 
 def _artifact_ref(data: dict[str, Any]) -> ArtifactRef:
@@ -236,9 +237,7 @@ def query_tags_relevant(query: str, tags: str) -> bool:
     """Require the query's head noun (and usually a second token) to appear in tags."""
     if not query or str(query).startswith("id:"):
         return True
-    tokens = [
-        t for t in tokenize_words(query) if len(t) > 2 and t not in _QUERY_STOP
-    ]
+    tokens = [t for t in tokenize_words(query) if len(t) > 2 and t not in _QUERY_STOP]
     if not tokens:
         return True
     tag_set = set(tokenize_words(tags))
@@ -295,6 +294,309 @@ def rank_pixabay_hits(
         reverse=True,
     )
     return ranked
+
+
+VISION_MODEL = "gemma4:31b"
+VISION_PROMPT_VERSION = "subject-v1"
+
+
+@dataclass(frozen=True)
+class SelectClipConfig:
+    top_k: int = 4
+    lex_floor: float = 0.6
+    score_floor: float = 6.0
+    max_queries: int = 3
+    max_scorer_calls: int = 8
+    max_downloads: int = 2
+
+
+@dataclass(frozen=True)
+class Selection:
+    hit: Any
+    score: float
+    query: str
+    attempt: int
+    lexical: float = 0.0
+
+
+class ClipScorer(Protocol):
+    def score(
+        self,
+        thumb_url: str,
+        terms: list[str],
+        *,
+        clip_id: str = "",
+        tags: str = "",
+    ) -> float | None:
+        """Return 0-10, or None when unscored (never accept None online)."""
+
+
+def accept_scored(score: float | None) -> bool:
+    """Unscored candidates are never acceptable (allow_listed vision outage)."""
+    return score is not None
+
+
+@dataclass
+class FixtureScorer:
+    """Offline/CI scorer: fixture map, else 10 * token_coverage. Never returns None."""
+
+    scores: dict[str, float] = field(default_factory=dict)
+
+    def score(
+        self,
+        thumb_url: str,
+        terms: list[str],
+        *,
+        clip_id: str = "",
+        tags: str = "",
+    ) -> float:
+        if clip_id in self.scores:
+            return float(self.scores[clip_id])
+        return 10.0 * token_coverage(terms, tags)
+
+
+@dataclass
+class VisionScorer:
+    """Thumbnail vision judge; caches by clip + terms + model + prompt version."""
+
+    client: Any
+    vision_client: Any
+    ollama_base_url: str
+    secret_env: str = "OLLAMA_API_KEY"
+    model: str = VISION_MODEL
+    prompt_version: str = VISION_PROMPT_VERSION
+    _cache: dict[tuple[Any, ...], float | None] = field(default_factory=dict)
+
+    def score(
+        self,
+        thumb_url: str,
+        terms: list[str],
+        *,
+        clip_id: str = "",
+        tags: str = "",
+    ) -> float | None:
+        terms_key = sha256_hex(",".join(terms).encode())[:24]
+        cache_key = (clip_id, terms_key, self.model, self.prompt_version)
+        if cache_key in self._cache:
+            return self._cache[cache_key]
+        result = self._score_uncached(thumb_url, terms, clip_id=clip_id)
+        self._cache[cache_key] = result
+        return result
+
+    def _score_uncached(self, thumb_url: str, terms: list[str], *, clip_id: str) -> float | None:
+        if not thumb_url:
+            return None
+        for attempt in range(2):
+            try:
+                _check_rate_limit()
+                thumb = self.client.request(
+                    "GET", thumb_url, estimated_minor=0, provider_id="pixabay"
+                )
+                if thumb.status != 200 or not thumb.body:
+                    return None
+                subject = ", ".join(terms) if terms else "the requested subject"
+                response = self.vision_client.request(
+                    "POST",
+                    f"{self.ollama_base_url.rstrip('/')}/api/chat",
+                    json_body={
+                        "model": self.model,
+                        "stream": False,
+                        "format": "json",
+                        "think": False,
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": (
+                                    f"Does this image clearly show: {subject}? "
+                                    "Score 0-10 for subject visibility only. "
+                                    'Return JSON only: {"scores":[{"id":"'
+                                    + (clip_id or "0")
+                                    + '","score":0}]}'
+                                ),
+                                "images": [base64.b64encode(thumb.body).decode("ascii")],
+                            }
+                        ],
+                    },
+                    headers={
+                        "Authorization": (
+                            f"Bearer {resolve_secret(self.secret_env or 'OLLAMA_API_KEY')}"
+                        )
+                    },
+                    idempotency_key=(
+                        f"ollama_stock_vision:{sha256_hex((subject + clip_id).encode())[:24]}"
+                    ),
+                    estimated_minor=0,
+                    provider_id="ollama_cloud",
+                )
+                if response.status in (400, 404, 415, 422):
+                    return None
+                if response.status == 429:
+                    if attempt == 0:
+                        continue
+                    raise PipelineFailure(FailureType.RATE_LIMITED, "Ollama vision rate limited")
+                if response.status != 200:
+                    if attempt == 0:
+                        continue
+                    return None
+                content = response.json().get("message", {}).get("content", "")
+                scores = parse_stock_picture_scores(content, [clip_id or "0"])
+                return float(scores[clip_id or "0"])
+            except (PipelineFailure, ValueError, KeyError, TypeError, OSError):
+                if attempt == 0:
+                    continue
+                return None
+        return None
+
+
+def subject_vision_prompt(subject: str, ids: list[str]) -> str:
+    """Topic-agnostic vision prompt (no economic/energy or disaster framing)."""
+    return (
+        f"For each image in order {ids}, score how clearly it shows {subject} "
+        "from 0 to 10. Score only subject visibility and relevance to the named subject. "
+        'Return JSON only: {"scores":[{"id":"...","score":0}]}'
+    )
+
+
+def query_ladder(scene: dict[str, Any]) -> list[str]:
+    """Bounded search ladder: visual_query, visual_queries, quoted main_subject."""
+    parts: list[str] = []
+
+    def _add(value: str) -> None:
+        text = str(value or "").strip()
+        if text and text not in parts:
+            parts.append(text)
+
+    _add(str(scene.get("visual_query") or ""))
+    for query in scene.get("visual_queries") or ():
+        _add(str(query))
+    for query in scene.get("queries") or ():
+        _add(str(query))
+    main = str(scene.get("main_subject") or "").strip()
+    if main:
+        _add(f'"{main}"')
+    return parts
+
+
+def _hit_id(hit: Any) -> str:
+    if hasattr(hit, "id"):
+        return str(hit.id)
+    return str(hit.get("id") or "")
+
+
+def _hit_tags(hit: Any) -> str:
+    if hasattr(hit, "tags"):
+        return str(hit.tags or "")
+    return str(hit.get("tags") or "")
+
+
+def _hit_thumb(hit: Any) -> str:
+    if hasattr(hit, "thumb_url"):
+        return str(hit.thumb_url or "")
+    videos = hit.get("videos") or {}
+    preview = videos.get("medium") or videos.get("large") or videos.get("small") or {}
+    return str(preview.get("thumbnail") or "")
+
+
+def _hit_duration(hit: Any) -> float:
+    if hasattr(hit, "duration"):
+        return float(hit.duration)
+    return float(hit.get("duration") or 0.0)
+
+
+def mechanical_ok(hit: Any, scene: dict[str, Any]) -> bool:
+    min_duration = float(scene.get("min_duration_s") or 4.0)
+    return _hit_duration(hit) >= min_duration
+
+
+def _motion_ok(hit: Any, data: bytes) -> bool:
+    if hasattr(hit, "moving"):
+        return bool(hit.moving)
+    return stock_video_has_motion(data)
+
+
+def select_clip(
+    scene: dict[str, Any],
+    provider: Any,
+    scorer: ClipScorer,
+    cfg: SelectClipConfig | None = None,
+) -> Selection:
+    """Retrieve → exclude → coverage rank → score → bounded requery; fail closed."""
+    cfg = cfg or SelectClipConfig()
+    terms = subject_terms(scene)
+    scene_id = str(scene.get("scene_id") or "")
+    if not terms:
+        raise PipelineFailure(
+            FailureType.INTEGRITY_FAILED,
+            f"No subject terms for scene {scene_id}; stopping before download",
+            {"scene_id": scene_id},
+        )
+    seen: set[str] = set()
+    scorer_calls = 0
+    downloads = 0
+    ladder = query_ladder(scene)[: cfg.max_queries]
+    if not ladder:
+        raise PipelineFailure(
+            FailureType.INTEGRITY_FAILED,
+            f"No search queries for scene {scene_id}",
+            {"scene_id": scene_id},
+        )
+
+    for attempt, query in enumerate(ladder):
+        candidates: list[tuple[float, Any]] = []
+        for hit in provider.search(query):
+            hit_id = _hit_id(hit)
+            if not hit_id or hit_id in seen:
+                continue
+            seen.add(hit_id)
+            tags = _hit_tags(hit)
+            if not mechanical_ok(hit, scene):
+                continue
+            if excluded(tags, scene.get("exclude_terms") or ()):
+                continue
+            lexical = token_coverage(terms, tags)
+            if lexical < cfg.lex_floor:
+                continue
+            candidates.append((lexical, hit))
+        candidates.sort(key=lambda item: item[0], reverse=True)
+
+        for lexical, hit in candidates[: cfg.top_k]:
+            if scorer_calls >= cfg.max_scorer_calls:
+                break
+            score = scorer.score(
+                _hit_thumb(hit),
+                terms,
+                clip_id=_hit_id(hit),
+                tags=_hit_tags(hit),
+            )
+            scorer_calls += 1
+            if not accept_scored(score):
+                continue
+            assert score is not None
+            if score < cfg.score_floor:
+                continue
+            if downloads >= cfg.max_downloads:
+                break
+            data = provider.download(hit)
+            downloads += 1
+            if _motion_ok(hit, data):
+                return Selection(
+                    hit=hit,
+                    score=float(score),
+                    query=query,
+                    attempt=attempt,
+                    lexical=lexical,
+                )
+
+    raise PipelineFailure(
+        FailureType.INTEGRITY_FAILED,
+        f"No relevant moving stock for scene {scene_id} after query ladder; "
+        "stopping before narration",
+        {
+            "scene_id": scene_id,
+            "main_subject": scene.get("main_subject"),
+            "queries": ladder,
+        },
+    )
 
 
 def _check_rate_limit() -> None:
@@ -572,9 +874,9 @@ class PixabayStock:
         key: str,
         scenes: tuple[dict[str, Any], ...] | list[dict[str, Any]],
     ) -> dict[str, Any]:
-        from vp.visual_story import hard_tag_match, require, validate_picture
         from vp.hashing import canonical_hash
         from vp.media.captions import ass_escape_path
+        from vp.visual_story import hard_tag_match, require, validate_picture
 
         used: set[tuple[str, str]] = set()
         candidates: list[StockCandidate] = []
@@ -943,13 +1245,7 @@ class PixabayStock:
                     "messages": [
                         {
                             "role": "user",
-                            "content": (
-                                f"For each image in order {ids}, score how clearly it shows {subject} "
-                                "from 0 to 10. Score abandoned/historical ruins, damaged buildings, accidents, "
-                                "combat or victims zero. The subject must be clearly visible and relevant to "
-                                "a current economic/energy explainer. Return JSON only: "
-                                '{"scores":[{"id":"...","score":0}]}'
-                            ),
+                            "content": subject_vision_prompt(subject, ids),
                             "images": [image for _, image in thumbnails],
                         }
                     ],
