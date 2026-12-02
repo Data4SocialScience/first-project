@@ -13,14 +13,31 @@ def git(*args: str) -> str:
     ).strip()
 
 
+def commit_exists(revision: str) -> bool:
+    return (
+        subprocess.run(
+            ["git", "cat-file", "-e", f"{revision}^{{commit}}"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        ).returncode
+        == 0
+    )
+
+
 def base_revision() -> str:
     event_path = os.environ.get("GITHUB_EVENT_PATH")
     event = json.loads(Path(event_path).read_text(encoding="utf-8")) if event_path else {}
     if "pull_request" in event:
-        return git("merge-base", event["pull_request"]["base"]["sha"], "HEAD")
+        base = event["pull_request"]["base"]["sha"]
+        if commit_exists(base):
+            return git("merge-base", base, "HEAD")
     before = event.get("before", "")
-    if before and set(before) != {"0"}:
+    if before and set(before) != {"0"} and commit_exists(before):
         return before
+    # A new branch's push has an all-zero before SHA, and a force-push can
+    # reference an old commit that is no longer fetched. Compare with main
+    # rather than rechecking every legacy file.
     return git("merge-base", "origin/main", "HEAD")
 
 
