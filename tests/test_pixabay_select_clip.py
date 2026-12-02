@@ -21,6 +21,7 @@ class FakeHit:
     moving: bool = True
     cut_count: int = 0
     has_burned_text: bool = False
+    frame_fail_reason: str | None = None
 
 
 @dataclass
@@ -269,7 +270,11 @@ def test_has_text_or_logo_reject_skips_download(caplog: pytest.LogCaptureFixture
     scorer = FixtureScorer(
         judgements={
             "logo": VisionJudgement(
-                score=9.0, matches_topic=True, has_text_or_logo=True, reason="watermark"
+                score=9.0,
+                matches_topic=True,
+                has_overlay_or_watermark=True,
+                has_text_or_logo=True,
+                reason="watermark",
             )
         }
     )
@@ -277,7 +282,97 @@ def test_has_text_or_logo_reject_skips_download(caplog: pytest.LogCaptureFixture
     with caplog.at_level("INFO"), pytest.raises(PipelineFailure):
         select_clip(scene, provider, scorer, SelectClipConfig())
     assert provider.downloads == []
-    assert any("has_text_or_logo" in rec.message for rec in caplog.records)
+    assert any("has_overlay_or_watermark" in rec.message for rec in caplog.records)
+
+
+def test_incidental_text_is_soft_penalty_not_hard_reject() -> None:
+    from vp.providers.pixabay import FixtureScorer, MustShowFinding, VisionJudgement
+
+    select_clip, SelectClipConfig = _require_select_clip()
+    hit = FakeHit("book1", tags="book, open, pages, reading")
+    provider = FakeProvider({"open book": [hit]})
+    scorer = FixtureScorer(
+        judgements={
+            "book1": VisionJudgement(
+                score=8.0,
+                matches_topic=True,
+                incidental_text=True,
+                what_i_see="open book with printed pages",
+                must_show_found=(MustShowFinding("open book", True, "book pages visible"),),
+            )
+        }
+    )
+    scene = _scene(
+        visual_query="open book",
+        visual_queries=["open book"],
+        main_subject="open book",
+        must_show=["open book"],
+    )
+    result = select_clip(scene, provider, scorer, SelectClipConfig(score_floor=7.0))
+    assert result.hit.id == "book1"
+    assert result.score == 7.0  # 8 - 1 incidental soft penalty
+
+
+def test_must_show_found_false_hard_rejects() -> None:
+    from vp.providers.pixabay import FixtureScorer, MustShowFinding, VisionJudgement
+
+    select_clip, SelectClipConfig = _require_select_clip()
+    hit = FakeHit("a1", tags="airplane, airport, runway, passenger")
+    provider = FakeProvider({"passenger airplane": [hit]})
+    scorer = FixtureScorer(
+        judgements={
+            "a1": VisionJudgement(
+                score=9.0,
+                matches_topic=True,
+                what_i_see="terminal interior only",
+                must_show_found=(
+                    MustShowFinding("passenger airplane", False, "no aircraft body"),
+                    MustShowFinding("airport or runway", True, "terminal windows"),
+                ),
+            )
+        }
+    )
+    scene = _scene(
+        visual_query="passenger airplane",
+        visual_queries=["passenger airplane"],
+        main_subject="passenger airplane",
+        must_show=["passenger airplane", "airport or runway"],
+    )
+    with pytest.raises(PipelineFailure):
+        select_clip(scene, provider, scorer, SelectClipConfig())
+    assert provider.downloads == []
+
+
+def test_post_download_frame_fail_rejects(caplog: pytest.LogCaptureFixture) -> None:
+    from vp.providers.pixabay import FixtureScorer, MustShowFinding, VisionJudgement
+
+    select_clip, SelectClipConfig = _require_select_clip()
+    hit = FakeHit(
+        "f1",
+        tags="seedling, plant, growth, sprout",
+        frame_fail_reason="median_or_weakest_below_floor",
+    )
+    provider = FakeProvider({"plant seedling": [hit]})
+    scorer = FixtureScorer(
+        judgements={
+            "f1": VisionJudgement(
+                score=10.0,
+                matches_topic=True,
+                what_i_see="seedling on black",
+                must_show_found=(MustShowFinding("seedling or sprout", True, "green sprout"),),
+            )
+        }
+    )
+    scene = _scene(
+        visual_query="plant seedling",
+        visual_queries=["plant seedling"],
+        main_subject="plant seedling",
+        must_show=["seedling or sprout"],
+    )
+    with caplog.at_level("INFO"), pytest.raises(PipelineFailure):
+        select_clip(scene, provider, scorer, SelectClipConfig())
+    assert provider.downloads == ["f1"]
+    assert any("frame_check" in rec.message for rec in caplog.records)
 
 
 def test_resolution_and_multi_cut_rejects(caplog: pytest.LogCaptureFixture) -> None:
@@ -291,7 +386,9 @@ def test_resolution_and_multi_cut_rejects(caplog: pytest.LogCaptureFixture) -> N
     with caplog.at_level("INFO"):
         result = select_clip(scene, provider, scorer, SelectClipConfig(top_k=4, max_downloads=3))
     assert result.hit.id == "good"
-    assert provider.downloads == ["tiny", "cuts", "good"]
+    # Equal vision scores prefer higher resolution in the download order.
+    assert set(provider.downloads) == {"tiny", "cuts", "good"}
+    assert provider.downloads[-1] == "good"
     messages = " ".join(rec.message for rec in caplog.records)
     assert "resolution" in messages
     assert "multi_cut" in messages
@@ -398,6 +495,82 @@ def test_relaxed_tier_requires_vision_score_8(caplog: pytest.LogCaptureFixture) 
     assert result.fallback_tier == "relaxed"
     assert result.score == 9.0
     assert any("stock_select" in rec.message and "relaxed" in rec.message for rec in caplog.records)
+
+
+def test_grayscale_is_demoted_not_hard_rejected() -> None:
+    from vp.providers.pixabay import FixtureScorer, VisionJudgement, style_mismatch_reason
+
+    assert (
+        style_mismatch_reason(
+            VisionJudgement(
+                score=9.0,
+                what_i_see="bw mountain",
+                footage_type="live_action",
+                color_mode="grayscale",
+            ),
+            preferred_footage="live_action",
+            preferred_color="color",
+        )
+        is None
+    )
+    select_clip, SelectClipConfig = _require_select_clip()
+    gray = FakeHit("g1", tags="snow, mountain, peak")
+    color = FakeHit("c1", tags="snow, mountain, peak, alpine")
+    provider = FakeProvider({"snow mountain": [gray, color]})
+    scorer = FixtureScorer(
+        judgements={
+            "g1": VisionJudgement(
+                score=9.0,
+                what_i_see="snow peaks in black and white",
+                footage_type="live_action",
+                color_mode="grayscale",
+            ),
+            "c1": VisionJudgement(
+                score=8.5,
+                what_i_see="snow peaks in color",
+                footage_type="live_action",
+                color_mode="color",
+            ),
+        }
+    )
+    scene = _scene(
+        visual_query="snow mountain",
+        visual_queries=["snow mountain"],
+        main_subject="snow mountain",
+        stock_style={"footage_type": "live_action", "color_mode": "color"},
+    )
+    result = select_clip(scene, provider, scorer, SelectClipConfig(score_floor=8.0))
+    assert result.hit.id == "c1"
+    assert result.color_mode == "color"
+
+
+def test_must_show_false_never_soft_selects() -> None:
+    from vp.providers.pixabay import FixtureScorer, VisionJudgement
+
+    select_clip, SelectClipConfig = _require_select_clip()
+    hit = FakeHit("m1", tags="hospital, corridor, hallway")
+    provider = FakeProvider({"hospital corridor": [hit]})
+    scorer = FixtureScorer(
+        judgements={
+            "m1": VisionJudgement(
+                score=3.0,
+                matches_topic=False,
+                what_i_see="empty hallway without medical cues",
+                footage_type="live_action",
+                color_mode="color",
+                reason="must_show missing",
+            )
+        }
+    )
+    scene = _scene(
+        visual_query="hospital corridor",
+        visual_queries=["hospital corridor"],
+        main_subject="hospital corridor",
+        must_show=["hospital corridor"],
+    )
+    with pytest.raises(PipelineFailure):
+        select_clip(scene, provider, scorer, SelectClipConfig(score_floor=8.0))
+    assert provider.downloads == []
 
 
 def test_style_mismatch_rejects_illustration_for_live_action_brief(

@@ -52,17 +52,23 @@ Keep this file current in the same commit as behaviour changes.
   Strict visual selection requires subject/context score >=8, no confusions and
   the requested shot size. Unique Pixabay identities are checked in compiler/QC;
   only an explicit owner curation override permits reuse and is flagged at gate 2.
-- Live Pixabay selection goes through topic-agnostic `select_clip` via the
+-   Live Pixabay selection goes through topic-agnostic `select_clip` via the
   `ClipScorer` interface (lexical tag floor → `judge` / best-of-K → download →
   resolution/aspect → FFmpeg scene-change multi-cut → OCR frames → motion).
-  Every reject reason is structured-logged (`tag_floor`, `vision_score`,
-  `matches_topic`, `has_text_or_logo`, `must_not_show`, `resolution`,
-  `multi_cut`, `ocr`, `motion`). Under `allow_listed`, `VisionScorer` uses
-  OpenAI vision (`gpt-4o`, `OPENAI_API_KEY`) with full shot intent (script line,
-  shot description, `must_show` / `must_not_show`), `what_i_see` before score,
-  `footage_type` / `color_mode` vs brief `stock_style` (default live_action+color),
-  topic/logo JSON and 429 backoff; under `deny`, `FixtureScorer` is used.
-  Soft-select `review_required` stock never unlocks paid narration.
+  Primary vision score floor defaults to 7 (floor 8 left too many live scenes
+  soft/failing; override with `VP_STOCK_SCORE_FLOOR`). Per-item
+  `must_show_found` is a hard reject at every tier including soft-select.
+  Post-download samples at 25/50/75% are re-scored; median or weakest below
+  the floor rejects the clip. Every reject reason is structured-logged
+  (`tag_floor`, `vision_score`, `matches_topic`, `has_overlay_or_watermark`,
+  `frame_check`, `must_not_show`, `style_mismatch`, `resolution`, `multi_cut`,
+  `ocr`, `motion`). Under `allow_listed`, `VisionScorer` uses OpenAI vision
+  (`gpt-4o`, temperature 0, `OPENAI_API_KEY`) with full shot intent, per-item
+  must_show evidence, overlay vs incidental_text, `footage_type` /
+  `color_mode` vs brief `stock_style` (default live_action+color;
+  animation/AI hard-reject, grayscale demoted, incidental text soft-penalized),
+  and 429 backoff; under `deny`, `FixtureScorer` is used. Soft-select
+  `review_required` stock never unlocks paid narration.
   Planner emits `must_show` / `must_not_show` / `tag_synonyms` and merges
   must_not into `exclude_terms`. Tag-floor coverage (global lex 0.6) counts
   synonym matches; synonym search queries run only after the planned ladder

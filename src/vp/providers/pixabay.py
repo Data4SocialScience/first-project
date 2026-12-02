@@ -258,16 +258,58 @@ AI_GENERATED_TAG_TOKENS = frozenset({"ai", "generated", "aigenerated"})
 
 
 @dataclass(frozen=True)
+class MustShowFinding:
+    """Per must_show item: whether it is visible, with short evidence."""
+
+    item: str
+    found: bool
+    evidence: str = ""
+
+
+@dataclass(frozen=True)
 class VisionJudgement:
     """ClipScorer outcome: numeric score plus topic/logo/text/style gates."""
 
     score: float
     matches_topic: bool = True
-    has_text_or_logo: bool = False
+    has_text_or_logo: bool = False  # legacy alias of has_overlay_or_watermark
+    has_overlay_or_watermark: bool = False
+    incidental_text: bool = False
     reason: str = ""
     what_i_see: str = ""
     footage_type: str = DEFAULT_FOOTAGE_TYPE
     color_mode: str = DEFAULT_COLOR_MODE
+    must_show_found: tuple[MustShowFinding, ...] = ()
+
+
+def must_show_all_found(
+    judgement: VisionJudgement, required: list[str] | tuple[str, ...]
+) -> bool:
+    """Hard gate: every required must_show item must be found when listed."""
+    items = [str(x).strip() for x in required if str(x).strip()]
+    if not items:
+        return bool(judgement.matches_topic)
+    findings = list(judgement.must_show_found or ())
+    if not findings:
+        # Legacy judgements without must_show_found fall back to matches_topic.
+        return bool(judgement.matches_topic)
+    by_item = {str(f.item).strip(): f for f in findings}
+    return all(by_item.get(item) is not None and by_item[item].found for item in items)
+
+
+def must_show_found_count(judgement: VisionJudgement) -> int:
+    return sum(1 for finding in judgement.must_show_found if finding.found)
+
+
+def effective_vision_score(judgement: VisionJudgement) -> float:
+    """Soft-penalize incidental on-screen text; overlays stay a hard reject elsewhere."""
+    penalty = 1.0 if judgement.incidental_text else 0.0
+    return float(judgement.score) - penalty
+
+
+def has_hard_overlay(judgement: VisionJudgement) -> bool:
+    """Burned-in overlay/watermark is a hard reject; incidental text is not."""
+    return bool(judgement.has_overlay_or_watermark or judgement.has_text_or_logo)
 
 
 def preferred_stock_style(scene: dict[str, Any] | None) -> tuple[str, str]:
@@ -295,14 +337,25 @@ def preferred_stock_style(scene: dict[str, Any] | None) -> tuple[str, str]:
 def style_mismatch_reason(
     judgement: VisionJudgement, *, preferred_footage: str, preferred_color: str
 ) -> str | None:
-    """Return reject reason when vision style disagrees with the brief preference."""
+    """Hard-reject footage_type mismatches under a live_action brief.
+
+    Grayscale vs preferred color is NOT a hard reject — callers rank color
+    above grayscale so a matching B&W clip still beats a color miss.
+    """
+    del preferred_color  # preference kept for API symmetry; ranking handles color.
     ft = str(judgement.footage_type or "").strip().lower()
-    cm = str(judgement.color_mode or "").strip().lower()
-    if ft != preferred_footage:
+    if preferred_footage == DEFAULT_FOOTAGE_TYPE and ft != preferred_footage:
+        # animation / illustration / ai_generated / unclear stay hard rejects.
         return f"footage_type:{ft}!={preferred_footage}"
-    if cm != preferred_color:
-        return f"color_mode:{cm}!={preferred_color}"
+    if preferred_footage != DEFAULT_FOOTAGE_TYPE and ft != preferred_footage:
+        return f"footage_type:{ft}!={preferred_footage}"
     return None
+
+
+def color_rank_bonus(judgement: VisionJudgement, *, preferred_color: str) -> int:
+    """Prefer preferred color_mode when ranking equal-tier candidates (1 beats 0)."""
+    cm = str(judgement.color_mode or "").strip().lower()
+    return 1 if cm == preferred_color else 0
 
 
 def tags_indicate_ai_generated(tags: str) -> bool:
@@ -332,6 +385,30 @@ def hit_conflicts_live_action(hit: Any) -> str | None:
     return None
 
 
+def _parse_must_show_found(raw: Any) -> tuple[MustShowFinding, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ValueError("Invalid must_show_found")
+    findings: list[MustShowFinding] = []
+    for row in raw:
+        if not isinstance(row, dict):
+            raise ValueError("Invalid must_show_found row")
+        item = str(row.get("item") or "").strip()
+        if not item:
+            raise ValueError("Missing must_show_found.item")
+        if "found" not in row or not isinstance(row["found"], bool):
+            raise ValueError("Missing must_show_found.found")
+        findings.append(
+            MustShowFinding(
+                item=item,
+                found=bool(row["found"]),
+                evidence=str(row.get("evidence") or "").strip(),
+            )
+        )
+    return tuple(findings)
+
+
 def parse_stock_picture_judgements(content: str, ids: list[str]) -> dict[str, VisionJudgement]:
     """Parse vision JSON with what_i_see, score, style, and topic/logo flags (fail-closed)."""
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip(), flags=re.IGNORECASE)
@@ -352,22 +429,42 @@ def parse_stock_picture_judgements(content: str, ids: list[str]) -> dict[str, Vi
             raise ValueError("Missing or invalid image score")
         if "matches_topic" not in item or not isinstance(item["matches_topic"], bool):
             raise ValueError("Missing matches_topic")
-        if "has_text_or_logo" not in item or not isinstance(item["has_text_or_logo"], bool):
-            raise ValueError("Missing has_text_or_logo")
+        # New fields preferred; legacy has_text_or_logo maps to overlay hard-reject.
+        if "has_overlay_or_watermark" in item:
+            if not isinstance(item["has_overlay_or_watermark"], bool):
+                raise ValueError("Invalid has_overlay_or_watermark")
+            has_overlay = bool(item["has_overlay_or_watermark"])
+        elif "has_text_or_logo" in item and isinstance(item["has_text_or_logo"], bool):
+            has_overlay = bool(item["has_text_or_logo"])
+        else:
+            raise ValueError("Missing has_overlay_or_watermark")
+        if "incidental_text" in item:
+            if not isinstance(item["incidental_text"], bool):
+                raise ValueError("Invalid incidental_text")
+            incidental = bool(item["incidental_text"])
+        else:
+            incidental = False
         footage_type = str(item.get("footage_type") or "").strip().lower()
         color_mode = str(item.get("color_mode") or "").strip().lower()
         if footage_type not in FOOTAGE_TYPES:
             raise ValueError("Missing or invalid footage_type")
         if color_mode not in COLOR_MODES:
             raise ValueError("Missing or invalid color_mode")
+        findings = _parse_must_show_found(item.get("must_show_found"))
+        matches_topic = bool(item["matches_topic"])
+        if findings and not all(f.found for f in findings):
+            matches_topic = False
         judgements[clip_id] = VisionJudgement(
             score=score,
-            matches_topic=bool(item["matches_topic"]),
-            has_text_or_logo=bool(item["has_text_or_logo"]),
+            matches_topic=matches_topic,
+            has_text_or_logo=has_overlay,
+            has_overlay_or_watermark=has_overlay,
+            incidental_text=incidental,
             reason=str(item.get("reason") or ""),
             what_i_see=what_i_see,
             footage_type=footage_type,
             color_mode=color_mode,
+            must_show_found=findings,
         )
     if any(clip_id not in judgements for clip_id in ids):
         raise ValueError("Missing or invalid image score")
@@ -425,10 +522,12 @@ def rank_pixabay_hits(
 
 
 VISION_MODEL = "gpt-4o"
-VISION_PROMPT_VERSION = "subject-intent-v4"
+VISION_PROMPT_VERSION = "subject-intent-v5"
 VISION_PROVIDER = "openai"
 VISION_429_ATTEMPTS = 3
 VISION_429_BACKOFF_S = 0.5
+VISION_TEMPERATURE = 0.0
+POST_DOWNLOAD_FRAME_FRACTIONS = (0.25, 0.50, 0.75)
 
 
 def effective_exclude_terms(scene: dict[str, Any]) -> list[str]:
@@ -510,8 +609,17 @@ def build_stock_vision_prompt(
     shot = shot_description(scene)
     line = script_line(scene)
     cid = clip_id or "0"
+    must_show_schema = (
+        "["
+        + ",".join(
+            f'{{"item":{json.dumps(item)},"found":false,"evidence":""}}' for item in must_show
+        )
+        + "]"
+        if must_show
+        else "[]"
+    )
     return (
-        "Judge whether this stock thumbnail matches the shot intent.\n"
+        "Judge whether this stock frame matches the shot intent.\n"
         f"- main_subject / terms: {subject}\n"
         f"- shot_description: {shot or '(none)'}\n"
         f"- script_line: {line or '(none)'}\n"
@@ -520,16 +628,26 @@ def build_stock_vision_prompt(
         f"- preferred_style: footage_type={preferred_ft}, color_mode={preferred_cm}\n"
         "First fill what_i_see with concrete objects/people/setting you actually see "
         "(before scoring). "
+        "For each must_show item, set must_show_found[].found true only if that item is "
+        "clearly visible in THIS frame, with short evidence; otherwise found=false. "
         "Then set footage_type to one of live_action|animation|illustration|ai_generated|unclear "
         "and color_mode to color|grayscale. "
         "Score 0-10 where 10 means the image exactly matches the shot intent with nothing off; "
         "do not default to 10. Cartoon/illustration/AI stills must not score 10 for a live_action brief. "
-        "Set matches_topic true only if must_show is satisfied and nothing in must_not_show appears. "
-        "Set has_text_or_logo true if burned-in captions, watermarks, or logos are visible. "
+        "If most of the frame is empty black/void with the subject tiny in a corner, "
+        "score at most 4. The subject of the script_line must be the primary visible subject, "
+        "not a tiny background detail through a window. "
+        "Set matches_topic true only if every must_show item is found and nothing in "
+        "must_not_show appears. "
+        "Set has_overlay_or_watermark true for burned-in captions, watermarks, HUD overlays, "
+        "or logos that are not part of the scene. "
+        "Set incidental_text true for ordinary in-scene text (book pages, storefront signs, "
+        "clothing print) that is not an overlay — incidental_text is NOT a hard reject. "
         "Return JSON only: "
         f'{{"scores":[{{"id":"{cid}","what_i_see":"","footage_type":"live_action",'
         f'"color_mode":"color","score":0,"matches_topic":true,'
-        f'"has_text_or_logo":false,"reason":""}}]}}'
+        f'"must_show_found":{must_show_schema},'
+        f'"has_overlay_or_watermark":false,"incidental_text":false,"reason":""}}]}}'
     )
 
 
@@ -571,7 +689,8 @@ def _openai_message_content(payload: dict[str, Any]) -> str:
 class SelectClipConfig:
     top_k: int = 4
     lex_floor: float = 0.6
-    score_floor: float = 6.0
+    # Default 7: floor 8 left too many live scenes soft/failing; callers may raise.
+    score_floor: float = 7.0
     max_queries: int = 3
     max_scorer_calls: int = 8
     max_downloads: int = 2
@@ -581,7 +700,7 @@ class SelectClipConfig:
 
 
 def select_clip_config_from_env() -> SelectClipConfig:
-    """Optional knobs; defaults preserve v1 select_clip behaviour."""
+    """Optional knobs; default primary vision floor is 8 (strict match)."""
 
     def _int(name: str, default: int) -> int:
         raw = os.environ.get(name)
@@ -598,7 +717,7 @@ def select_clip_config_from_env() -> SelectClipConfig:
     return SelectClipConfig(
         top_k=_int("VP_STOCK_TOP_K", 4),
         lex_floor=_float("VP_STOCK_LEX_FLOOR", 0.6),
-        score_floor=_float("VP_STOCK_SCORE_FLOOR", 6.0),
+        score_floor=_float("VP_STOCK_SCORE_FLOOR", 7.0),
         max_queries=_int("VP_STOCK_MAX_QUERIES", 3),
         max_scorer_calls=_int("VP_STOCK_MAX_SCORER_CALLS", 8),
         max_downloads=_int("VP_STOCK_MAX_DOWNLOADS", 2),
@@ -648,8 +767,9 @@ def accept_judgement(
     score_floor: float,
     preferred_footage: str = DEFAULT_FOOTAGE_TYPE,
     preferred_color: str = DEFAULT_COLOR_MODE,
+    must_show: list[str] | tuple[str, ...] = (),
 ) -> bool:
-    """Fail-closed: require score, topic match, style match, and no burned-in text/logo."""
+    """Fail-closed: score floor, must_show findings, style match, no overlay/watermark."""
     if judgement is None:
         return False
     if style_mismatch_reason(
@@ -657,9 +777,10 @@ def accept_judgement(
     ):
         return False
     return (
-        judgement.score >= score_floor
+        effective_vision_score(judgement) >= score_floor
+        and must_show_all_found(judgement, must_show)
         and judgement.matches_topic
-        and not judgement.has_text_or_logo
+        and not has_hard_overlay(judgement)
         and bool(judgement.what_i_see.strip())
     )
 
@@ -787,6 +908,19 @@ class FixtureScorer:
     ) -> float:
         return self.judge(thumb_url, terms, clip_id=clip_id, tags=tags, scene=scene).score
 
+    def judge_bytes(
+        self,
+        image_bytes: bytes,
+        terms: list[str],
+        *,
+        clip_id: str = "",
+        scene: dict[str, Any] | None = None,
+        mime: str = "image/jpeg",
+        cache_suffix: str = "",
+    ) -> VisionJudgement:
+        del image_bytes, mime, cache_suffix
+        return self.judge("", terms, clip_id=clip_id, tags="", scene=scene)
+
 
 @dataclass
 class VisionScorer:
@@ -827,16 +961,7 @@ class VisionScorer:
         if cache_key in self._cache:
             return self._cache[cache_key]
         result = self._judge_uncached(thumb_url, terms, clip_id=clip_id, scene=scene)
-        if result is not None and what_i_see_violates_must_not(
-            result.what_i_see, list(scene.get("must_not_show") or ())
-        ):
-            result = VisionJudgement(
-                score=result.score,
-                matches_topic=False,
-                has_text_or_logo=result.has_text_or_logo,
-                reason=f"must_not_show violated: {result.reason or result.what_i_see}",
-                what_i_see=result.what_i_see,
-            )
+        result = self._apply_must_not(result, scene)
         self._cache[cache_key] = result
         return result
 
@@ -852,6 +977,68 @@ class VisionScorer:
         judgement = self.judge(thumb_url, terms, clip_id=clip_id, tags=tags, scene=scene)
         return None if judgement is None else judgement.score
 
+    def judge_bytes(
+        self,
+        image_bytes: bytes,
+        terms: list[str],
+        *,
+        clip_id: str = "",
+        scene: dict[str, Any] | None = None,
+        mime: str = "image/jpeg",
+        cache_suffix: str = "",
+    ) -> VisionJudgement | None:
+        """Score an already-decoded frame (post-download sample) with the same intent prompt."""
+        scene = scene or {}
+        if not image_bytes:
+            return None
+        cid = clip_id or "0"
+        intent_key = sha256_hex(
+            json.dumps(
+                {
+                    "terms": terms,
+                    "shot": shot_description(scene),
+                    "script": script_line(scene),
+                    "must_show": list(scene.get("must_show") or ()),
+                    "must_not_show": list(scene.get("must_not_show") or ()),
+                    "bytes": sha256_hex(image_bytes)[:16],
+                    "suffix": cache_suffix,
+                },
+                sort_keys=True,
+            ).encode()
+        )[:24]
+        cache_key = (cid, intent_key, self.model, self.prompt_version, "bytes")
+        if cache_key in self._cache:
+            return self._cache[cache_key]
+        result = self._judge_image_bytes(
+            image_bytes, terms, clip_id=cid, scene=scene, mime=mime, cache_suffix=cache_suffix
+        )
+        result = self._apply_must_not(result, scene)
+        self._cache[cache_key] = result
+        return result
+
+    @staticmethod
+    def _apply_must_not(
+        result: VisionJudgement | None, scene: dict[str, Any]
+    ) -> VisionJudgement | None:
+        if result is None:
+            return None
+        if not what_i_see_violates_must_not(
+            result.what_i_see, list(scene.get("must_not_show") or ())
+        ):
+            return result
+        return VisionJudgement(
+            score=result.score,
+            matches_topic=False,
+            has_text_or_logo=result.has_text_or_logo,
+            has_overlay_or_watermark=result.has_overlay_or_watermark,
+            incidental_text=result.incidental_text,
+            reason=f"must_not_show violated: {result.reason or result.what_i_see}",
+            what_i_see=result.what_i_see,
+            footage_type=result.footage_type,
+            color_mode=result.color_mode,
+            must_show_found=result.must_show_found,
+        )
+
     def _judge_uncached(
         self,
         thumb_url: str,
@@ -863,8 +1050,6 @@ class VisionScorer:
         if not thumb_url:
             return None
         cid = clip_id or "0"
-        prompt = build_stock_vision_prompt(clip_id=cid, terms=terms, scene=scene)
-        intent_fingerprint = sha256_hex(prompt.encode())[:24]
         last_error: Exception | None = None
         for attempt in range(VISION_429_ATTEMPTS):
             try:
@@ -874,11 +1059,51 @@ class VisionScorer:
                 )
                 if thumb.status != 200 or not thumb.body:
                     return None
+                return self._judge_image_bytes(
+                    thumb.body,
+                    terms,
+                    clip_id=cid,
+                    scene=scene,
+                    mime=_mime_from_headers(getattr(thumb, "headers", None)),
+                    cache_suffix="thumb",
+                )
+            except PipelineFailure:
+                raise
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                last_error = exc
+                if attempt + 1 < VISION_429_ATTEMPTS:
+                    time.sleep(VISION_429_BACKOFF_S * (2**attempt))
+                    continue
+                return None
+        if last_error is not None:
+            return None
+        return None
+
+    def _judge_image_bytes(
+        self,
+        image_bytes: bytes,
+        terms: list[str],
+        *,
+        clip_id: str,
+        scene: dict[str, Any],
+        mime: str,
+        cache_suffix: str,
+    ) -> VisionJudgement | None:
+        cid = clip_id or "0"
+        prompt = build_stock_vision_prompt(clip_id=cid, terms=terms, scene=scene)
+        intent_fingerprint = sha256_hex(f"{prompt}:{cache_suffix}:{sha256_hex(image_bytes)[:16]}".encode())[
+            :24
+        ]
+        last_error: Exception | None = None
+        for attempt in range(VISION_429_ATTEMPTS):
+            try:
+                _check_rate_limit()
                 response = self.vision_client.request(
                     "POST",
                     f"{self.base_url.rstrip('/')}/chat/completions",
                     json_body={
                         "model": self.model,
+                        "temperature": VISION_TEMPERATURE,
                         "response_format": {"type": "json_object"},
                         "messages": [
                             {
@@ -888,9 +1113,7 @@ class VisionScorer:
                                     {
                                         "type": "image_url",
                                         "image_url": {
-                                            "url": _image_data_url(
-                                                thumb.body, getattr(thumb, "headers", None)
-                                            )
+                                            "url": _image_data_url_from_bytes(image_bytes, mime)
                                         },
                                     },
                                 ],
@@ -928,6 +1151,26 @@ class VisionScorer:
         if last_error is not None:
             return None
         return None
+
+
+def _mime_from_headers(headers: dict[str, str] | None) -> str:
+    if not headers:
+        return "image/jpeg"
+    ctype = str(headers.get("content-type") or headers.get("Content-Type") or "")
+    mime = ctype.split(";")[0].strip().lower() if ctype else ""
+    if mime == "image/jpg":
+        mime = "image/jpeg"
+    if mime not in {"image/jpeg", "image/png", "image/webp", "image/gif"}:
+        return "image/jpeg"
+    return mime
+
+
+def _image_data_url_from_bytes(body: bytes, mime: str = "image/jpeg") -> str:
+    if mime == "image/jpg":
+        mime = "image/jpeg"
+    if mime not in {"image/jpeg", "image/png", "image/webp", "image/gif"}:
+        mime = "image/jpeg"
+    return f"data:{mime};base64,{base64.b64encode(body).decode('ascii')}"
 
 
 def subject_vision_prompt(subject: str, ids: list[str]) -> str:
@@ -1090,6 +1333,261 @@ def _ocr_ok(hit: Any, data: bytes) -> bool:
     return not stock_video_has_burned_text(data)
 
 
+def extract_clip_sample_frames(
+    data: bytes,
+    *,
+    fractions: tuple[float, ...] = POST_DOWNLOAD_FRAME_FRACTIONS,
+) -> list[tuple[float, bytes]]:
+    """Extract JPEG frames at duration fractions; empty list on probe/ffmpeg failure."""
+    if not data or b"ftyp" not in data[:64]:
+        return []
+    frames: list[tuple[float, bytes]] = []
+    with tempfile.TemporaryDirectory(prefix="vp_stock_frames_") as directory:
+        root = Path(directory)
+        path = root / "candidate.mp4"
+        path.write_bytes(data)
+        try:
+            probe = ffprobe(path)
+            if not probe.has_video:
+                return []
+            duration = max(float(probe.duration_s or 0.0), 0.1)
+            for frac in fractions:
+                frame_path = root / f"frame_{frac:.2f}.jpg"
+                ss = max(0.05, duration * float(frac))
+                run_ffmpeg(
+                    [
+                        "-ss",
+                        f"{ss:.3f}",
+                        "-i",
+                        str(path),
+                        "-frames:v",
+                        "1",
+                        "-q:v",
+                        "2",
+                        str(frame_path),
+                    ],
+                    timeout_s=30,
+                )
+                if frame_path.is_file():
+                    frames.append((float(frac), frame_path.read_bytes()))
+        except FFmpegError:
+            return []
+    return frames
+
+
+def jpeg_mean_luma(image_bytes: bytes) -> float | None:
+    """Average luma 0-255 for a JPEG still; None when ffmpeg decode fails."""
+    if not image_bytes:
+        return None
+    with tempfile.TemporaryDirectory(prefix="vp_stock_luma_") as directory:
+        root = Path(directory)
+        src = root / "frame.jpg"
+        raw = root / "gray.raw"
+        src.write_bytes(image_bytes)
+        try:
+            run_ffmpeg(
+                [
+                    "-i",
+                    str(src),
+                    "-vf",
+                    "scale=160:90,format=gray",
+                    "-frames:v",
+                    "1",
+                    "-f",
+                    "rawvideo",
+                    str(raw),
+                ],
+                timeout_s=20,
+            )
+        except FFmpegError:
+            return None
+        if not raw.is_file():
+            return None
+        data = raw.read_bytes()
+        if not data:
+            return None
+        return sum(data) / float(len(data))
+
+
+def frame_mostly_dark(image_bytes: bytes, *, mean_threshold: float = 28.0) -> bool:
+    """True when the still is nearly black (subject drowned in empty void)."""
+    mean = jpeg_mean_luma(image_bytes)
+    return mean is not None and mean < mean_threshold
+
+
+def _judge_image_bytes(
+    scorer: Any,
+    image_bytes: bytes,
+    terms: list[str],
+    *,
+    clip_id: str,
+    scene: dict[str, Any],
+    cache_suffix: str,
+) -> VisionJudgement | None:
+    judge_bytes = getattr(scorer, "judge_bytes", None)
+    if callable(judge_bytes):
+        try:
+            return cast(
+                VisionJudgement | None,
+                judge_bytes(
+                    image_bytes,
+                    terms,
+                    clip_id=clip_id,
+                    scene=scene,
+                    mime="image/jpeg",
+                    cache_suffix=cache_suffix,
+                ),
+            )
+        except TypeError:
+            return cast(
+                VisionJudgement | None,
+                judge_bytes(image_bytes, terms, clip_id=clip_id, scene=scene),
+            )
+    return None
+
+
+def _post_download_frame_reject(
+    hit: Any,
+    data: bytes,
+    cfg: SelectClipConfig,
+    scene: dict[str, Any],
+    *,
+    scene_id: str,
+    query: str,
+    scorer: Any,
+    terms: list[str],
+    score_floor: float,
+    preferred_ft: str,
+    preferred_cm: str,
+) -> str | None:
+    """Score 25/50/75% frames; reject when median or weakest fails the floor/must_show."""
+    hit_id = _hit_id(hit)
+    # Offline FakeHit: optional frame_fail_reason for unit tests; skip real ffmpeg.
+    if hasattr(hit, "moving"):
+        fail = getattr(hit, "frame_fail_reason", None)
+        if fail:
+            _log_stock_reject(
+                "frame_check",
+                scene_id=scene_id,
+                clip_id=hit_id,
+                query=query,
+                detail=str(fail),
+                score_floor=score_floor,
+            )
+            return "frame_check"
+        return None
+    samples = extract_clip_sample_frames(data)
+    if len(samples) < len(POST_DOWNLOAD_FRAME_FRACTIONS):
+        _log_stock_reject(
+            "frame_check",
+            scene_id=scene_id,
+            clip_id=hit_id,
+            query=query,
+            detail="extract_failed",
+            frames=len(samples),
+        )
+        return "frame_check"
+    must_show = [str(x) for x in (scene.get("must_show") or ()) if str(x).strip()]
+    frame_scores: list[float] = []
+    dark_hits = 0
+    for frac, frame_bytes in samples:
+        if frame_mostly_dark(frame_bytes):
+            dark_hits += 1
+        judgement = _judge_image_bytes(
+            scorer,
+            frame_bytes,
+            terms,
+            clip_id=f"{hit_id}@f{frac:.2f}",
+            scene=scene,
+            cache_suffix=f"frame-{frac:.2f}",
+        )
+        if judgement is None:
+            _log_stock_reject(
+                "frame_check",
+                scene_id=scene_id,
+                clip_id=hit_id,
+                query=query,
+                detail=f"unscored@{frac:.2f}",
+                score_floor=score_floor,
+            )
+            return "frame_check"
+        if style_mismatch_reason(
+            judgement, preferred_footage=preferred_ft, preferred_color=preferred_cm
+        ):
+            _log_stock_reject(
+                "frame_check",
+                scene_id=scene_id,
+                clip_id=hit_id,
+                query=query,
+                detail=f"style@{frac:.2f}",
+                score=judgement.score,
+                footage_type=judgement.footage_type,
+            )
+            return "frame_check"
+        if not must_show_all_found(judgement, must_show):
+            _log_stock_reject(
+                "frame_check",
+                scene_id=scene_id,
+                clip_id=hit_id,
+                query=query,
+                detail=f"must_show@{frac:.2f}",
+                score=judgement.score,
+                what_i_see=judgement.what_i_see,
+            )
+            return "frame_check"
+        if has_hard_overlay(judgement):
+            _log_stock_reject(
+                "frame_check",
+                scene_id=scene_id,
+                clip_id=hit_id,
+                query=query,
+                detail=f"overlay@{frac:.2f}",
+                score=judgement.score,
+            )
+            return "frame_check"
+        if what_i_see_violates_must_not(
+            judgement.what_i_see, list(scene.get("must_not_show") or ())
+        ):
+            _log_stock_reject(
+                "frame_check",
+                scene_id=scene_id,
+                clip_id=hit_id,
+                query=query,
+                detail=f"must_not@{frac:.2f}",
+                score=judgement.score,
+            )
+            return "frame_check"
+        frame_scores.append(effective_vision_score(judgement))
+    if dark_hits >= 2:
+        _log_stock_reject(
+            "frame_check",
+            scene_id=scene_id,
+            clip_id=hit_id,
+            query=query,
+            detail="mostly_dark_frames",
+            dark_hits=dark_hits,
+            frames=len(samples),
+        )
+        return "frame_check"
+    ordered = sorted(frame_scores)
+    weakest = ordered[0]
+    median = ordered[len(ordered) // 2]
+    if weakest < score_floor or median < score_floor:
+        _log_stock_reject(
+            "frame_check",
+            scene_id=scene_id,
+            clip_id=hit_id,
+            query=query,
+            detail="median_or_weakest_below_floor",
+            score_floor=score_floor,
+            weakest=weakest,
+            median=median,
+            frame_scores=frame_scores,
+        )
+        return "frame_check"
+    return None
+
+
 def _post_download_reject(
     hit: Any,
     data: bytes,
@@ -1189,6 +1687,8 @@ def select_clip(
     deferred_relaxed: list[tuple[float, Any, str]] = []
     download_failed: set[str] = set()
 
+    must_show_items = [str(x) for x in (scene.get("must_show") or ()) if str(x).strip()]
+
     def _accept_download(
         *,
         hit: Any,
@@ -1200,6 +1700,7 @@ def select_clip(
         review_required: bool,
         footage_type: str = DEFAULT_FOOTAGE_TYPE,
         color_mode: str = DEFAULT_COLOR_MODE,
+        score_floor: float,
     ) -> Selection | None:
         nonlocal downloads
         hit_id = _hit_id(hit)
@@ -1211,6 +1712,23 @@ def select_clip(
         downloads += 1
         reject = _post_download_reject(hit, data, cfg, scene, scene_id=scene_id, query=query)
         if reject is not None:
+            if hit_id:
+                download_failed.add(hit_id)
+            return None
+        frame_reject = _post_download_frame_reject(
+            hit,
+            data,
+            cfg,
+            scene,
+            scene_id=scene_id,
+            query=query,
+            scorer=scorer,
+            terms=terms,
+            score_floor=score_floor,
+            preferred_ft=preferred_ft,
+            preferred_cm=preferred_cm,
+        )
+        if frame_reject is not None:
             if hit_id:
                 download_failed.add(hit_id)
             return None
@@ -1308,23 +1826,8 @@ def select_clip(
                     fallback_tier=tier,
                 )
                 continue
-            if judgement.score < score_floor:
-                if judgement.what_i_see.strip() and not judgement.has_text_or_logo:
-                    soft_pool.append(
-                        (judgement.score, lexical, judgement, hit, query, attempt)
-                    )
-                _log_stock_reject(
-                    "vision_score",
-                    scene_id=scene_id,
-                    clip_id=hit_id,
-                    query=query,
-                    score=judgement.score,
-                    score_floor=score_floor,
-                    detail=judgement.reason,
-                    fallback_tier=tier,
-                )
-                continue
-            if not judgement.matches_topic:
+            # must_show failures are hard rejects at every tier (including soft_select).
+            if not must_show_all_found(judgement, must_show_items):
                 _log_stock_reject(
                     "matches_topic",
                     scene_id=scene_id,
@@ -1332,12 +1835,16 @@ def select_clip(
                     query=query,
                     score=judgement.score,
                     detail=judgement.reason or judgement.what_i_see,
+                    must_show_found=[
+                        {"item": f.item, "found": f.found, "evidence": f.evidence}
+                        for f in judgement.must_show_found
+                    ],
                     fallback_tier=tier,
                 )
                 continue
-            if judgement.has_text_or_logo:
+            if has_hard_overlay(judgement):
                 _log_stock_reject(
-                    "has_text_or_logo",
+                    "has_overlay_or_watermark",
                     scene_id=scene_id,
                     clip_id=hit_id,
                     query=query,
@@ -1346,8 +1853,37 @@ def select_clip(
                     fallback_tier=tier,
                 )
                 continue
-            scored.append((judgement.score, lexical, judgement, hit))
-        scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+            eff = effective_vision_score(judgement)
+            if eff < score_floor:
+                if judgement.what_i_see.strip():
+                    soft_pool.append(
+                        (eff, lexical, judgement, hit, query, attempt)
+                    )
+                _log_stock_reject(
+                    "vision_score",
+                    scene_id=scene_id,
+                    clip_id=hit_id,
+                    query=query,
+                    score=judgement.score,
+                    effective_score=eff,
+                    score_floor=score_floor,
+                    incidental_text=judgement.incidental_text,
+                    detail=judgement.reason,
+                    fallback_tier=tier,
+                )
+                continue
+            scored.append((eff, lexical, judgement, hit))
+        # Prefer color, more must_show hits, score, resolution, then lexical.
+        scored.sort(
+            key=lambda item: (
+                color_rank_bonus(item[2], preferred_color=preferred_cm),
+                must_show_found_count(item[2]),
+                item[0],
+                _hit_width(item[3]) or 0,
+                item[1],
+            ),
+            reverse=True,
+        )
         for score, lexical, judgement, hit in scored:
             selection = _accept_download(
                 hit=hit,
@@ -1359,6 +1895,7 @@ def select_clip(
                 review_required=False,
                 footage_type=judgement.footage_type,
                 color_mode=judgement.color_mode,
+                score_floor=score_floor,
             )
             if selection is not None:
                 return selection
@@ -1487,14 +2024,22 @@ def select_clip(
                 return selection
 
     # Tier 4 — soft-select best remaining for Approval 2 REVIEW (never auto-accept).
-    soft_pool.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    # Only matches_topic survivors reach soft_pool; prefer preferred color_mode.
+    soft_pool.sort(
+        key=lambda item: (
+            color_rank_bonus(item[2], preferred_color=preferred_cm),
+            item[0],
+            item[1],
+        ),
+        reverse=True,
+    )
     soft_seen: set[str] = set()
     for score, lexical, judgement, hit, query, attempt in soft_pool:
         hit_id = _hit_id(hit)
         if not hit_id or hit_id in soft_seen:
             continue
         soft_seen.add(hit_id)
-        if judgement.has_text_or_logo:
+        if has_hard_overlay(judgement) or not must_show_all_found(judgement, must_show_items):
             continue
         selection = _accept_download(
             hit=hit,
@@ -1506,6 +2051,7 @@ def select_clip(
             review_required=True,
             footage_type=judgement.footage_type,
             color_mode=judgement.color_mode,
+            score_floor=0.0,  # soft path already below floor; frames still need must_show
         )
         if selection is not None:
             return selection

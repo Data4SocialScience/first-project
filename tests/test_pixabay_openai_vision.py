@@ -71,7 +71,15 @@ class RecordingClient:
                         "color_mode": "color",
                         "score": 8.5,
                         "matches_topic": True,
-                        "has_text_or_logo": False,
+                        "must_show_found": [
+                            {
+                                "item": "green leaf",
+                                "found": True,
+                                "evidence": "leaf with droplets",
+                            }
+                        ],
+                        "has_overlay_or_watermark": False,
+                        "incidental_text": False,
                         "reason": "clear leaf",
                     }
                 ]
@@ -103,6 +111,9 @@ def test_build_stock_vision_prompt_includes_full_intent() -> None:
     assert "script_line: An oil tanker crosses the strait." in prompt
     assert "must_show" in prompt and "ship at sea" in prompt
     assert "must_not_show" in prompt and "truck" in prompt
+    assert "must_show_found" in prompt
+    assert "has_overlay_or_watermark" in prompt
+    assert "incidental_text" in prompt
     assert "what_i_see" in prompt
     assert "exactly matches" in prompt
     assert "do not default to 10" in prompt
@@ -225,12 +236,17 @@ def test_vision_scorer_judge_parses_topic_and_logo(monkeypatch: pytest.MonkeyPat
     assert judgement is not None
     assert judgement.score == 8.5
     assert judgement.matches_topic is True
-    assert judgement.has_text_or_logo is False
+    assert judgement.has_overlay_or_watermark is False
+    assert judgement.incidental_text is False
     assert "leaf" in judgement.what_i_see.lower()
     body = vision_client.calls[0][2]
     assert body is not None
+    assert body.get("temperature") == 0.0
     prompt = body["messages"][0]["content"][0]["text"]
     assert "what_i_see" in prompt
+    assert "must_show_found" in prompt
+    assert "has_overlay_or_watermark" in prompt
+    assert "incidental_text" in prompt
     assert "must_show" in prompt
     assert "script_line" in prompt
     assert "exactly matches" in prompt
@@ -289,7 +305,11 @@ def test_parse_stock_picture_judgements_fail_closed() -> None:
                         "color_mode": "color",
                         "score": 7,
                         "matches_topic": True,
-                        "has_text_or_logo": False,
+                        "must_show_found": [
+                            {"item": "ship at sea", "found": True, "evidence": "tanker hull"}
+                        ],
+                        "has_overlay_or_watermark": False,
+                        "incidental_text": False,
                         "reason": "ok",
                     }
                 ]
@@ -300,6 +320,28 @@ def test_parse_stock_picture_judgements_fail_closed() -> None:
     assert ok["1"].score == 7.0
     assert "tanker" in ok["1"].what_i_see
     assert ok["1"].footage_type == "live_action"
+    assert ok["1"].must_show_found[0].found is True
+    # Legacy has_text_or_logo still parses as overlay.
+    legacy = parse_stock_picture_judgements(
+        json.dumps(
+            {
+                "scores": [
+                    {
+                        "id": "2",
+                        "what_i_see": "ship",
+                        "footage_type": "live_action",
+                        "color_mode": "color",
+                        "score": 7,
+                        "matches_topic": True,
+                        "has_text_or_logo": True,
+                        "reason": "logo",
+                    }
+                ]
+            }
+        ),
+        ["2"],
+    )
+    assert legacy["2"].has_overlay_or_watermark is True
     with pytest.raises(ValueError):
         parse_stock_picture_judgements(
             json.dumps({"scores": [{"id": "1", "score": 7, "matches_topic": True}]}),
@@ -315,7 +357,7 @@ def test_parse_stock_picture_judgements_fail_closed() -> None:
                             "what_i_see": "ship",
                             "score": 7,
                             "matches_topic": True,
-                            "has_text_or_logo": False,
+                            "has_overlay_or_watermark": False,
                         }
                     ]
                 }
