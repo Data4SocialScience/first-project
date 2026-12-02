@@ -67,6 +67,8 @@ class RecordingClient:
                     {
                         "id": "42",
                         "what_i_see": "a green leaf with water droplets",
+                        "footage_type": "live_action",
+                        "color_mode": "color",
                         "score": 8.5,
                         "matches_topic": True,
                         "has_text_or_logo": False,
@@ -232,6 +234,10 @@ def test_vision_scorer_judge_parses_topic_and_logo(monkeypatch: pytest.MonkeyPat
     assert "must_show" in prompt
     assert "script_line" in prompt
     assert "exactly matches" in prompt
+    assert "footage_type" in prompt
+    assert "color_mode" in prompt
+    assert judgement.footage_type == "live_action"
+    assert judgement.color_mode == "color"
 
 
 def test_vision_scorer_429_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -279,6 +285,8 @@ def test_parse_stock_picture_judgements_fail_closed() -> None:
                     {
                         "id": "1",
                         "what_i_see": "an oil tanker ship at sea",
+                        "footage_type": "live_action",
+                        "color_mode": "color",
                         "score": 7,
                         "matches_topic": True,
                         "has_text_or_logo": False,
@@ -291,6 +299,7 @@ def test_parse_stock_picture_judgements_fail_closed() -> None:
     )
     assert ok["1"].score == 7.0
     assert "tanker" in ok["1"].what_i_see
+    assert ok["1"].footage_type == "live_action"
     with pytest.raises(ValueError):
         parse_stock_picture_judgements(
             json.dumps({"scores": [{"id": "1", "score": 7, "matches_topic": True}]}),
@@ -303,6 +312,7 @@ def test_parse_stock_picture_judgements_fail_closed() -> None:
                     "scores": [
                         {
                             "id": "1",
+                            "what_i_see": "ship",
                             "score": 7,
                             "matches_topic": True,
                             "has_text_or_logo": False,

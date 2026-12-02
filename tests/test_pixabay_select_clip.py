@@ -400,6 +400,117 @@ def test_relaxed_tier_requires_vision_score_8(caplog: pytest.LogCaptureFixture) 
     assert any("stock_select" in rec.message and "relaxed" in rec.message for rec in caplog.records)
 
 
+def test_style_mismatch_rejects_illustration_for_live_action_brief(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from vp.providers.pixabay import FixtureScorer, VisionJudgement
+
+    select_clip, SelectClipConfig = _require_select_clip()
+    cartoon = FakeHit("c1", tags="graduation, hat, ceremony, diploma")
+    photo = FakeHit("p1", tags="graduation, hat, ceremony, students")
+    provider = FakeProvider({"graduation cap": [cartoon, photo]})
+    scorer = FixtureScorer(
+        judgements={
+            "c1": VisionJudgement(
+                score=10.0,
+                what_i_see="cartoon graduation caps",
+                footage_type="illustration",
+                color_mode="color",
+            ),
+            "p1": VisionJudgement(
+                score=9.0,
+                what_i_see="live graduates throwing caps",
+                footage_type="live_action",
+                color_mode="color",
+            ),
+        }
+    )
+    scene = _scene(
+        visual_query="graduation cap",
+        visual_queries=["graduation cap"],
+        main_subject="graduation cap",
+        tag_synonyms={"cap": ["hat"]},
+        stock_style={"footage_type": "live_action", "color_mode": "color"},
+    )
+    with caplog.at_level("INFO"):
+        result = select_clip(scene, provider, scorer, SelectClipConfig())
+    assert result.hit.id == "p1"
+    assert result.footage_type == "live_action"
+    assert any("style_mismatch" in rec.message for rec in caplog.records)
+
+
+def test_ai_generated_tag_rejected_for_live_action_brief(caplog: pytest.LogCaptureFixture) -> None:
+    select_clip, SelectClipConfig = _require_select_clip()
+    ai = FakeHit("ai1", tags="hospital, hallway, ai generated, spookey")
+    real = FakeHit("r1", tags="hospital, hallway, doctors, medical")
+    provider = FakeProvider({"hospital corridor": [ai, real]})
+    scorer = FixtureMapScorer({"ai1": 9.0, "r1": 8.0})
+    scene = _scene(
+        visual_query="hospital corridor",
+        visual_queries=["hospital corridor"],
+        main_subject="hospital corridor",
+        tag_synonyms={"corridor": ["hallway"]},
+        stock_style={"footage_type": "live_action", "color_mode": "color"},
+    )
+    with caplog.at_level("INFO"):
+        result = select_clip(scene, provider, scorer, SelectClipConfig())
+    assert result.hit.id == "r1"
+    assert provider.downloads == ["r1"]
+    assert any("style_mismatch" in rec.message and "ai_generated" in rec.message for rec in caplog.records)
+
+
+def test_pixabay_api_animation_flag_rejected_for_live_action() -> None:
+    from vp.providers.pixabay import hit_conflicts_live_action
+
+    assert hit_conflicts_live_action({"tags": "x", "isAiGenerated": True, "type": "film"}) == (
+        "api:isAiGenerated"
+    )
+    assert hit_conflicts_live_action({"tags": "graduation, hat, cartoon", "type": "animation"}) == (
+        "api:type=animation"
+    )
+    assert hit_conflicts_live_action({"tags": "wedding, bride", "type": "film", "isAiGenerated": False}) is None
+
+
+def test_soft_select_blocks_paid_narration_and_approval_unlock() -> None:
+    from vp.contracts.base import ArtifactRef
+    from vp.contracts.capabilities import StockCandidate
+    from vp.providers.pixabay import assert_stock_allows_paid_narration
+
+    soft = StockCandidate(
+        clip=ArtifactRef(
+            artifact_id="a1",
+            tenant_id="t1",
+            object_key="obj/a1",
+            sha256="0" * 64,
+            size_bytes=1,
+            media_type="video/mp4",
+        ),
+        provider="pixabay",
+        licence_type="Pixabay Content License",
+        attribution_required=False,
+        retrieval_date="2026-01-01T00:00:00Z",
+        provider_clip_id="356489",
+        fallback_tier="soft_select",
+        review_required=True,
+    )
+    with pytest.raises(PipelineFailure) as exc:
+        assert_stock_allows_paid_narration([soft])
+    assert exc.value.failure_type == FailureType.POLICY_BLOCKED
+    assert "paid narration" in str(exc.value).lower() or "review" in str(exc.value).lower()
+    # Clean primary stock is allowed through.
+    ok = StockCandidate(
+        clip=soft.clip,
+        provider="pixabay",
+        licence_type="Pixabay Content License",
+        attribution_required=False,
+        retrieval_date="2026-01-01T00:00:00Z",
+        provider_clip_id="123",
+        fallback_tier="primary",
+        review_required=False,
+    )
+    assert_stock_allows_paid_narration([ok])
+
+
 def test_soft_select_sets_review_required(caplog: pytest.LogCaptureFixture) -> None:
     select_clip, SelectClipConfig = _require_select_clip()
     only = FakeHit("soft1", tags="hospital, corridor, abandoned")

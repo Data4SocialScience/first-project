@@ -338,6 +338,8 @@ class StockCandidate(BaseModel):
     requested_shot_size: str = ""
     fallback_tier: str = "primary"
     review_required: bool = False
+    footage_type: str | None = None
+    color_mode: str | None = None
 
     def __getitem__(self, item: str) -> Any:
         val = getattr(self, item)

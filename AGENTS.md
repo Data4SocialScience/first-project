@@ -60,7 +60,9 @@ Keep this file current in the same commit as behaviour changes.
   `multi_cut`, `ocr`, `motion`). Under `allow_listed`, `VisionScorer` uses
   OpenAI vision (`gpt-4o`, `OPENAI_API_KEY`) with full shot intent (script line,
   shot description, `must_show` / `must_not_show`), `what_i_see` before score,
+  `footage_type` / `color_mode` vs brief `stock_style` (default live_action+color),
   topic/logo JSON and 429 backoff; under `deny`, `FixtureScorer` is used.
+  Soft-select `review_required` stock never unlocks paid narration.
   Planner emits `must_show` / `must_not_show` / `tag_synonyms` and merges
   must_not into `exclude_terms`. Tag-floor coverage (global lex 0.6) counts
   synonym matches; synonym search queries run only after the planned ladder

@@ -248,19 +248,92 @@ def query_tags_relevant(query: str, tags: str) -> bool:
     return hits >= 2
 
 
+FOOTAGE_TYPES = frozenset(
+    {"live_action", "animation", "illustration", "ai_generated", "unclear"}
+)
+COLOR_MODES = frozenset({"color", "grayscale"})
+DEFAULT_FOOTAGE_TYPE = "live_action"
+DEFAULT_COLOR_MODE = "color"
+AI_GENERATED_TAG_TOKENS = frozenset({"ai", "generated", "aigenerated"})
+
+
 @dataclass(frozen=True)
 class VisionJudgement:
-    """ClipScorer outcome: numeric score plus topic/logo/text gates."""
+    """ClipScorer outcome: numeric score plus topic/logo/text/style gates."""
 
     score: float
     matches_topic: bool = True
     has_text_or_logo: bool = False
     reason: str = ""
     what_i_see: str = ""
+    footage_type: str = DEFAULT_FOOTAGE_TYPE
+    color_mode: str = DEFAULT_COLOR_MODE
+
+
+def preferred_stock_style(scene: dict[str, Any] | None) -> tuple[str, str]:
+    """Per-brief/scene style preference; defaults to live_action + color."""
+    scene = scene or {}
+    style = scene.get("stock_style")
+    if not isinstance(style, dict):
+        rules = scene.get("representation_rules")
+        style = rules.get("stock_style") if isinstance(rules, dict) else {}
+    if not isinstance(style, dict):
+        style = {}
+    footage = str(
+        style.get("footage_type") or scene.get("preferred_footage_type") or DEFAULT_FOOTAGE_TYPE
+    ).strip().lower()
+    color = str(
+        style.get("color_mode") or scene.get("preferred_color_mode") or DEFAULT_COLOR_MODE
+    ).strip().lower()
+    if footage not in FOOTAGE_TYPES:
+        footage = DEFAULT_FOOTAGE_TYPE
+    if color not in COLOR_MODES:
+        color = DEFAULT_COLOR_MODE
+    return footage, color
+
+
+def style_mismatch_reason(
+    judgement: VisionJudgement, *, preferred_footage: str, preferred_color: str
+) -> str | None:
+    """Return reject reason when vision style disagrees with the brief preference."""
+    ft = str(judgement.footage_type or "").strip().lower()
+    cm = str(judgement.color_mode or "").strip().lower()
+    if ft != preferred_footage:
+        return f"footage_type:{ft}!={preferred_footage}"
+    if cm != preferred_color:
+        return f"color_mode:{cm}!={preferred_color}"
+    return None
+
+
+def tags_indicate_ai_generated(tags: str) -> bool:
+    """True when Pixabay tags advertise AI-generated content."""
+    tokens = set(tokenize_words(tags))
+    if "aigenerated" in tokens or "ai-generated" in tokens:
+        return True
+    # Common Pixabay phrasing: "ai generated" → tokens ai + generated.
+    return "ai" in tokens and "generated" in tokens
+
+
+def hit_conflicts_live_action(hit: Any) -> str | None:
+    """Return detail when Pixabay metadata/tags conflict with a live_action brief.
+
+    Pixabay video hits expose boolean ``isAiGenerated`` and ``type``
+    (``film`` vs ``animation``) in addition to free-text tags.
+    """
+    tags = _hit_tags(hit)
+    if tags_indicate_ai_generated(tags):
+        return "tags:ai_generated"
+    if isinstance(hit, dict):
+        if hit.get("isAiGenerated") is True:
+            return "api:isAiGenerated"
+        media_type = str(hit.get("type") or "").strip().lower()
+        if media_type in {"animation", "illustration"}:
+            return f"api:type={media_type}"
+    return None
 
 
 def parse_stock_picture_judgements(content: str, ids: list[str]) -> dict[str, VisionJudgement]:
-    """Parse vision JSON with what_i_see, score, and topic/logo flags (fail-closed)."""
+    """Parse vision JSON with what_i_see, score, style, and topic/logo flags (fail-closed)."""
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip(), flags=re.IGNORECASE)
     payload = json.loads(cleaned)
     rows = payload.get("scores")
@@ -281,12 +354,20 @@ def parse_stock_picture_judgements(content: str, ids: list[str]) -> dict[str, Vi
             raise ValueError("Missing matches_topic")
         if "has_text_or_logo" not in item or not isinstance(item["has_text_or_logo"], bool):
             raise ValueError("Missing has_text_or_logo")
+        footage_type = str(item.get("footage_type") or "").strip().lower()
+        color_mode = str(item.get("color_mode") or "").strip().lower()
+        if footage_type not in FOOTAGE_TYPES:
+            raise ValueError("Missing or invalid footage_type")
+        if color_mode not in COLOR_MODES:
+            raise ValueError("Missing or invalid color_mode")
         judgements[clip_id] = VisionJudgement(
             score=score,
             matches_topic=bool(item["matches_topic"]),
             has_text_or_logo=bool(item["has_text_or_logo"]),
             reason=str(item.get("reason") or ""),
             what_i_see=what_i_see,
+            footage_type=footage_type,
+            color_mode=color_mode,
         )
     if any(clip_id not in judgements for clip_id in ids):
         raise ValueError("Missing or invalid image score")
@@ -344,7 +425,7 @@ def rank_pixabay_hits(
 
 
 VISION_MODEL = "gpt-4o"
-VISION_PROMPT_VERSION = "subject-intent-v3"
+VISION_PROMPT_VERSION = "subject-intent-v4"
 VISION_PROVIDER = "openai"
 VISION_429_ATTEMPTS = 3
 VISION_429_BACKOFF_S = 0.5
@@ -425,6 +506,7 @@ def build_stock_vision_prompt(
     )
     must_show = [str(x) for x in (scene.get("must_show") or ()) if str(x).strip()]
     must_not = [str(x) for x in (scene.get("must_not_show") or ()) if str(x).strip()]
+    preferred_ft, preferred_cm = preferred_stock_style(scene)
     shot = shot_description(scene)
     line = script_line(scene)
     cid = clip_id or "0"
@@ -435,14 +517,18 @@ def build_stock_vision_prompt(
         f"- script_line: {line or '(none)'}\n"
         f"- must_show: {must_show or ['(none)']}\n"
         f"- must_not_show: {must_not or ['(none)']}\n"
+        f"- preferred_style: footage_type={preferred_ft}, color_mode={preferred_cm}\n"
         "First fill what_i_see with concrete objects/people/setting you actually see "
         "(before scoring). "
+        "Then set footage_type to one of live_action|animation|illustration|ai_generated|unclear "
+        "and color_mode to color|grayscale. "
         "Score 0-10 where 10 means the image exactly matches the shot intent with nothing off; "
-        "do not default to 10. "
+        "do not default to 10. Cartoon/illustration/AI stills must not score 10 for a live_action brief. "
         "Set matches_topic true only if must_show is satisfied and nothing in must_not_show appears. "
         "Set has_text_or_logo true if burned-in captions, watermarks, or logos are visible. "
         "Return JSON only: "
-        f'{{"scores":[{{"id":"{cid}","what_i_see":"","score":0,"matches_topic":true,'
+        f'{{"scores":[{{"id":"{cid}","what_i_see":"","footage_type":"live_action",'
+        f'"color_mode":"color","score":0,"matches_topic":true,'
         f'"has_text_or_logo":false,"reason":""}}]}}'
     )
 
@@ -532,6 +618,8 @@ class Selection:
     data: bytes = b""
     fallback_tier: str = TIER_PRIMARY
     review_required: bool = False
+    footage_type: str = DEFAULT_FOOTAGE_TYPE
+    color_mode: str = DEFAULT_COLOR_MODE
 
 
 class ClipScorer(Protocol):
@@ -554,15 +642,59 @@ def accept_scored(score: float | None) -> bool:
     return score is not None
 
 
-def accept_judgement(judgement: VisionJudgement | None, *, score_floor: float) -> bool:
-    """Fail-closed: require score, topic match, and no burned-in text/logo."""
+def accept_judgement(
+    judgement: VisionJudgement | None,
+    *,
+    score_floor: float,
+    preferred_footage: str = DEFAULT_FOOTAGE_TYPE,
+    preferred_color: str = DEFAULT_COLOR_MODE,
+) -> bool:
+    """Fail-closed: require score, topic match, style match, and no burned-in text/logo."""
     if judgement is None:
+        return False
+    if style_mismatch_reason(
+        judgement, preferred_footage=preferred_footage, preferred_color=preferred_color
+    ):
         return False
     return (
         judgement.score >= score_floor
         and judgement.matches_topic
         and not judgement.has_text_or_logo
         and bool(judgement.what_i_see.strip())
+    )
+
+
+def assert_stock_allows_paid_narration(candidates: list[Any] | tuple[Any, ...]) -> None:
+    """Soft-select / review_required stock must not unlock paid narration or clear gates."""
+
+    def _flag(candidate: Any) -> bool:
+        if isinstance(candidate, dict):
+            return bool(candidate.get("review_required")) or candidate.get("fallback_tier") == TIER_SOFT_SELECT
+        return bool(getattr(candidate, "review_required", False)) or getattr(
+            candidate, "fallback_tier", ""
+        ) == TIER_SOFT_SELECT
+
+    def _clip_id(candidate: Any) -> str:
+        if isinstance(candidate, dict):
+            return str(candidate.get("provider_clip_id") or candidate.get("clip_id") or "?")
+        return str(
+            getattr(candidate, "provider_clip_id", None)
+            or getattr(candidate, "clip_id", None)
+            or "?"
+        )
+
+    blocked = [c for c in candidates if _flag(c)]
+    if not blocked:
+        return
+    raise PipelineFailure(
+        FailureType.POLICY_BLOCKED,
+        "Stock soft-select requires human review before Approval 1 completion "
+        "can unlock paid narration; review_required clips are never auto-accepted",
+        {
+            "review_required_clips": [_clip_id(c) for c in blocked],
+            "fallback_tier": TIER_SOFT_SELECT,
+            "review_required": True,
+        },
     )
 
 
@@ -1043,6 +1175,7 @@ def select_clip(
     scorer_calls = 0
     downloads = 0
     excludes = effective_exclude_terms(scene)
+    preferred_ft, preferred_cm = preferred_stock_style(scene)
     primary_ladder = query_ladder(scene)[: cfg.max_queries]
     if not primary_ladder:
         raise PipelineFailure(
@@ -1065,6 +1198,8 @@ def select_clip(
         attempt: int,
         tier: str,
         review_required: bool,
+        footage_type: str = DEFAULT_FOOTAGE_TYPE,
+        color_mode: str = DEFAULT_COLOR_MODE,
     ) -> Selection | None:
         nonlocal downloads
         hit_id = _hit_id(hit)
@@ -1088,6 +1223,8 @@ def select_clip(
             data=data,
             fallback_tier=tier,
             review_required=review_required,
+            footage_type=footage_type,
+            color_mode=color_mode,
         )
         _log_stock_select(
             scene_id=scene_id,
@@ -1097,6 +1234,8 @@ def select_clip(
             lexical=round(lexical, 4),
             fallback_tier=tier,
             review_required=review_required,
+            footage_type=footage_type,
+            color_mode=color_mode,
             detail=(
                 "REVIEW_REQUIRED: soft-select for Approval 2; never auto-accept"
                 if review_required
@@ -1151,6 +1290,24 @@ def select_clip(
                     fallback_tier=tier,
                 )
                 continue
+            mismatch = style_mismatch_reason(
+                judgement, preferred_footage=preferred_ft, preferred_color=preferred_cm
+            )
+            if mismatch:
+                _log_stock_reject(
+                    "style_mismatch",
+                    scene_id=scene_id,
+                    clip_id=hit_id,
+                    query=query,
+                    score=judgement.score,
+                    detail=mismatch,
+                    footage_type=judgement.footage_type,
+                    color_mode=judgement.color_mode,
+                    preferred_footage_type=preferred_ft,
+                    preferred_color_mode=preferred_cm,
+                    fallback_tier=tier,
+                )
+                continue
             if judgement.score < score_floor:
                 if judgement.what_i_see.strip() and not judgement.has_text_or_logo:
                     soft_pool.append(
@@ -1191,7 +1348,7 @@ def select_clip(
                 continue
             scored.append((judgement.score, lexical, judgement, hit))
         scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
-        for score, lexical, _judgement, hit in scored:
+        for score, lexical, judgement, hit in scored:
             selection = _accept_download(
                 hit=hit,
                 score=score,
@@ -1200,6 +1357,8 @@ def select_clip(
                 attempt=attempt,
                 tier=tier,
                 review_required=False,
+                footage_type=judgement.footage_type,
+                color_mode=judgement.color_mode,
             )
             if selection is not None:
                 return selection
@@ -1236,6 +1395,19 @@ def select_clip(
                             fallback_tier=tier,
                         )
                     continue
+                if preferred_ft == "live_action":
+                    conflict = hit_conflicts_live_action(hit)
+                    if conflict:
+                        _log_stock_reject(
+                            "style_mismatch",
+                            scene_id=scene_id,
+                            clip_id=hit_id,
+                            query=query,
+                            detail=conflict,
+                            fallback_tier=tier,
+                            preferred_footage_type=preferred_ft,
+                        )
+                        continue
                 lexical = token_coverage(terms, tags, synonyms=synonyms)
                 if lexical < lex_floor:
                     if (
@@ -1332,6 +1504,8 @@ def select_clip(
             attempt=attempt,
             tier=TIER_SOFT_SELECT,
             review_required=True,
+            footage_type=judgement.footage_type,
+            color_mode=judgement.color_mode,
         )
         if selection is not None:
             return selection
@@ -1743,6 +1917,8 @@ class PixabayStock:
                         "query_attempt": chosen.attempt,
                         "fallback_tier": chosen.fallback_tier,
                         "review_required": chosen.review_required,
+                        "footage_type": chosen.footage_type,
+                        "color_mode": chosen.color_mode,
                     },
                 )
                 art_ref = _artifact_ref(art)
@@ -1766,6 +1942,8 @@ class PixabayStock:
                         tags=_hit_tags(hit),
                         fallback_tier=chosen.fallback_tier,
                         review_required=chosen.review_required,
+                        footage_type=chosen.footage_type,
+                        color_mode=chosen.color_mode,
                     )
                 )
                 selected_for_query += 1
@@ -2274,6 +2452,7 @@ class PixabayStock:
                     FailureType.INTEGRITY_FAILED, f"Scene {scene_id} lacks concrete stock queries"
                 )
             primary_query = str(scene.get("visual_query") or queries[0])
+            rules = getattr(request, "representation_rules", None)
             scene_payload = {
                 **dict(scene),
                 "scene_id": scene_id,
@@ -2283,6 +2462,12 @@ class PixabayStock:
                 "exclude_terms": list(scene.get("exclude_terms") or ()),
                 "must_show": list(scene.get("must_show") or ()),
                 "must_not_show": list(scene.get("must_not_show") or ()),
+                "representation_rules": rules if isinstance(rules, dict) else {},
+                "stock_style": (
+                    (rules.get("stock_style") if isinstance(rules, dict) else None)
+                    or scene.get("stock_style")
+                    or {"footage_type": DEFAULT_FOOTAGE_TYPE, "color_mode": DEFAULT_COLOR_MODE}
+                ),
                 "min_duration_s": 4.0,
             }
             selected = 0
@@ -2312,6 +2497,8 @@ class PixabayStock:
                         "query_attempt": chosen.attempt,
                         "fallback_tier": chosen.fallback_tier,
                         "review_required": chosen.review_required,
+                        "footage_type": chosen.footage_type,
+                        "color_mode": chosen.color_mode,
                     },
                 )
                 art_ref = _artifact_ref(art)
@@ -2337,6 +2524,8 @@ class PixabayStock:
                         uploader=str(hit.get("user") or ""),
                         fallback_tier=chosen.fallback_tier,
                         review_required=chosen.review_required,
+                        footage_type=chosen.footage_type,
+                        color_mode=chosen.color_mode,
                     )
                 )
                 selected += 1
