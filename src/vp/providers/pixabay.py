@@ -257,11 +257,15 @@ def select_clip_config_from_env() -> SelectClipConfig:
 
     def _int(name: str, default: int) -> int:
         raw = os.environ.get(name)
-        return int(raw) if raw not in (None, "") else default
+        if raw is None or raw == "":
+            return default
+        return int(raw)
 
     def _float(name: str, default: float) -> float:
         raw = os.environ.get(name)
-        return float(raw) if raw not in (None, "") else default
+        if raw is None or raw == "":
+            return default
+        return float(raw)
 
     return SelectClipConfig(
         top_k=_int("VP_STOCK_TOP_K", 4),

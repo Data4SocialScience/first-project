@@ -66,9 +66,7 @@ class MockCanaryTransport(httpx.BaseTransport):
                 return httpx.Response(
                     200,
                     json={
-                        "results": [
-                            {"title": "Oil Market News", "url": "https://example.org/oil1"}
-                        ]
+                        "results": [{"title": "Oil Market News", "url": "https://example.org/oil1"}]
                     },
                 )
             if "/web_fetch" in url_str:
@@ -89,9 +87,7 @@ class MockCanaryTransport(httpx.BaseTransport):
                     json={
                         "message": {
                             "role": "assistant",
-                            "content": json.dumps(
-                                {"scores": [{"id": clip_id, "score": 9}]}
-                            ),
+                            "content": json.dumps({"scores": [{"id": clip_id, "score": 9}]}),
                         }
                     },
                 )
@@ -165,17 +161,31 @@ class MockCanaryTransport(httpx.BaseTransport):
         if "oauth2.googleapis.com" in url_str:
             return httpx.Response(
                 200,
-                json={"access_token": "canary_access_token_123", "token_type": "Bearer", "expires_in": 3600},
+                json={
+                    "access_token": "canary_access_token_123",
+                    "token_type": "Bearer",
+                    "expires_in": 3600,
+                },
             )
 
         if "www.googleapis.com" in url_str:
             if "/upload/youtube/v3/videos" in url_str:
                 if request.method == "POST":
-                    return httpx.Response(200, headers={"Location": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=canary_session"})
+                    return httpx.Response(
+                        200,
+                        headers={
+                            "Location": "https://www.googleapis.com/upload/youtube/v3/videos?upload_id=canary_session"
+                        },
+                    )
                 return httpx.Response(200, json={"id": "canary_yt_vid_999"})
             if "/upload/youtube/v3/captions" in url_str:
                 if request.method == "POST":
-                    return httpx.Response(200, headers={"Location": "https://www.googleapis.com/upload/youtube/v3/captions?upload_id=canary_cap_session"})
+                    return httpx.Response(
+                        200,
+                        headers={
+                            "Location": "https://www.googleapis.com/upload/youtube/v3/captions?upload_id=canary_cap_session"
+                        },
+                    )
                 return httpx.Response(200, json={"id": "canary_yt_cap_888"})
 
         return httpx.Response(200, json={"status": "ok"})
@@ -219,13 +229,15 @@ def test_canary_leakage_audit_across_all_providers(monkeypatch, tmp_path: Path, 
     appr_dir = tmp_path / "approvals"
     appr_dir.mkdir(parents=True, exist_ok=True)
     (appr_dir / f"{run_id}.json").write_text(
-        json.dumps({
-            "provider": "canary_providers",
-            "max_budget_minor": 100000,
-            "currency": "USD",
-            "purpose": "canary leak test",
-            "approved_by": "security_test",
-        }),
+        json.dumps(
+            {
+                "provider": "canary_providers",
+                "max_budget_minor": 100000,
+                "currency": "USD",
+                "purpose": "canary leak test",
+                "approved_by": "security_test",
+            }
+        ),
         encoding="utf-8",
     )
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(appr_dir))
@@ -320,6 +332,7 @@ def test_canary_leakage_audit_across_all_providers(monkeypatch, tmp_path: Path, 
         # 5. Execute YouTube Private Publisher
         from vp.contracts.capabilities import PublishRequest
         from vp.providers.youtube import YouTubePrivatePublisher
+
         yt_pub = YouTubePrivatePublisher(ctx=ctx)
         canary_meta = ctx.write_artifact(
             b'{"title": "Canary video", "description": "Canary desc"}',
@@ -328,7 +341,7 @@ def test_canary_leakage_audit_across_all_providers(monkeypatch, tmp_path: Path, 
             adapter_version="0.1.0",
         )
         canary_vid = ctx.write_artifact(
-            b'fake_video_mp4_bytes',
+            b"fake_video_mp4_bytes",
             media_type="video/mp4",
             adapter_id="canary_render",
             adapter_version="0.1.0",
@@ -354,7 +367,9 @@ def test_canary_leakage_audit_across_all_providers(monkeypatch, tmp_path: Path, 
         )
         try:
             # Query with pixabay query string
-            client.request_json("GET", f"https://pixabay.com/api/videos/?key={CANARY_PIXABAY}&q=fail")
+            client.request_json(
+                "GET", f"https://pixabay.com/api/videos/?key={CANARY_PIXABAY}&q=fail"
+            )
         except PipelineFailure as pf:
             for c in ALL_CANARIES:
                 assert c not in str(pf)
