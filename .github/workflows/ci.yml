@@ -3,7 +3,6 @@ name: ci
 
 on:
   push:
-    branches: [main, lab/pixabay-openai-vision, lab/pixabay-select-clip]
   pull_request:
 
 concurrency:
