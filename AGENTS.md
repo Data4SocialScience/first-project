@@ -61,8 +61,14 @@ Keep this file current in the same commit as behaviour changes.
   OpenAI vision (`gpt-4o`, `OPENAI_API_KEY`) with full shot intent (script line,
   shot description, `must_show` / `must_not_show`), `what_i_see` before score,
   topic/logo JSON and 429 backoff; under `deny`, `FixtureScorer` is used.
-  Planner emits `must_show` / `must_not_show` and merges the latter into
-  `exclude_terms`. Post-download OCR samples 2-3 frames via FFmpeg and runs
+  Planner emits `must_show` / `must_not_show` / `tag_synonyms` and merges
+  must_not into `exclude_terms`. Tag-floor coverage (global lex 0.6) counts
+  synonym matches; synonym search queries run only after the planned ladder
+  fails. Then a relaxed retry (lex 0.4, vision >= 8, must_show via
+  matches_topic, must_not_show still enforced) may select; if still empty,
+  soft-select surfaces the best remaining clip with `review_required` for
+  Approval 2 (never auto-accept). Each selection logs `fallback_tier` via
+  `stock_select`. Post-download OCR samples 2-3 frames via FFmpeg and runs
   `tesseract` when available (`VP_STOCK_OCR=0` disables); missing tesseract is
   logged as `ocr_unavailable` and does not invent detections. Gemini and CLIP
   are not wired. Topic denylists are not part of this path. Strict Task 16

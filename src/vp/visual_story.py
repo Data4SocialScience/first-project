@@ -41,6 +41,10 @@ def validate_intents(scenes: list[dict[str, Any]], script: dict[str, Any]) -> No
         require(
             len(scene.get("must_show") or ()) >= 1, "Visual intent needs at least one must_show"
         )
+        require(
+            isinstance(scene.get("tag_synonyms", {}), dict),
+            "Visual intent tag_synonyms must be a dict of term -> synonym list",
+        )
         if scene.get("card_text"):
             require(
                 scene["card_text"] in scene["sentence"],

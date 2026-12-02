@@ -209,6 +209,8 @@ class SceneShot(BaseModel):
     exclude_terms: tuple[str, ...] = ()
     must_show: tuple[str, ...] = ()
     must_not_show: tuple[str, ...] = ()
+    # Per-term Pixabay tag synonyms (e.g. {"cap": ("hat", "mortarboard")}).
+    tag_synonyms: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     beat_id: str = ""
     section_id: str = ""
     card_kind: str = ""
@@ -334,6 +336,8 @@ class StockCandidate(BaseModel):
     context: str = ""
     sentence: str = ""
     requested_shot_size: str = ""
+    fallback_tier: str = "primary"
+    review_required: bool = False
 
     def __getitem__(self, item: str) -> Any:
         val = getattr(self, item)

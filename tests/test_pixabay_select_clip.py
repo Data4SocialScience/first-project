@@ -316,6 +316,109 @@ def test_matches_topic_false_never_downloads() -> None:
     assert provider.downloads == []
 
 
+def test_tag_synonyms_count_toward_lex_floor() -> None:
+    from vp.providers.pixabay import token_coverage
+
+    assert token_coverage(["graduation", "cap"], "graduation, hat, ceremony") == 0.5
+    assert (
+        token_coverage(
+            ["graduation", "cap"],
+            "graduation, hat, ceremony",
+            synonyms={"cap": ("hat", "mortarboard")},
+        )
+        == 1.0
+    )
+
+
+def test_synonym_match_selects_at_global_lex_floor() -> None:
+    select_clip, SelectClipConfig = _require_select_clip()
+    hit = FakeHit("grad1", tags="graduation, hat, ceremony, diploma")
+    provider = FakeProvider({"graduation cap": [hit]})
+    scorer = FixtureMapScorer({"grad1": 9.0})
+    scene = _scene(
+        visual_query="graduation cap",
+        visual_queries=["graduation cap"],
+        main_subject="graduation cap",
+        tag_synonyms={"cap": ["hat", "mortarboard"]},
+        must_show=["graduation"],
+    )
+    result = select_clip(scene, provider, scorer, SelectClipConfig(lex_floor=0.6))
+    assert result.hit.id == "grad1"
+    assert result.fallback_tier == "primary"
+    assert result.review_required is False
+
+
+def test_synonym_queries_fallback_after_primary_miss() -> None:
+    select_clip, SelectClipConfig = _require_select_clip()
+    good = FakeHit("hall1", tags="hospital, hallway, doctors, medical")
+    provider = FakeProvider(
+        {
+            "hospital corridor": [
+                FakeHit("lib1", tags="library, corridor, books"),
+            ],
+            "hospital hallway": [good],
+        }
+    )
+    scorer = FixtureMapScorer({"lib1": 2.0, "hall1": 9.0})
+    scene = _scene(
+        visual_query="hospital corridor",
+        visual_queries=["hospital corridor"],
+        main_subject="hospital corridor",
+        tag_synonyms={"corridor": ["hallway"]},
+        must_show=["hospital"],
+        # Raise max_scorer so primary can reject lib1 then synonym path can score hall1.
+    )
+    result = select_clip(
+        scene, provider, scorer, SelectClipConfig(lex_floor=0.6, max_scorer_calls=8)
+    )
+    assert result.hit.id == "hall1"
+    assert result.fallback_tier == "synonym_queries"
+
+
+def test_relaxed_tier_requires_vision_score_8(caplog: pytest.LogCaptureFixture) -> None:
+    select_clip, SelectClipConfig = _require_select_clip()
+    weak = FakeHit("h1", tags="hospital, ward, medical")  # lex 0.5 vs corridor
+    strong = FakeHit("h2", tags="hospital, clinic, medical")
+    provider = FakeProvider({"hospital corridor": [weak, strong]})
+    scorer = FixtureMapScorer({"h1": 6.0, "h2": 9.0})
+    scene = _scene(
+        visual_query="hospital corridor",
+        visual_queries=["hospital corridor"],
+        main_subject="hospital corridor",
+        must_show=["hospital"],
+    )
+    with caplog.at_level("INFO"):
+        result = select_clip(
+            scene,
+            provider,
+            scorer,
+            SelectClipConfig(lex_floor=0.6, score_floor=6.0, max_scorer_calls=8),
+        )
+    assert result.hit.id == "h2"
+    assert result.fallback_tier == "relaxed"
+    assert result.score == 9.0
+    assert any("stock_select" in rec.message and "relaxed" in rec.message for rec in caplog.records)
+
+
+def test_soft_select_sets_review_required(caplog: pytest.LogCaptureFixture) -> None:
+    select_clip, SelectClipConfig = _require_select_clip()
+    only = FakeHit("soft1", tags="hospital, corridor, abandoned")
+    provider = FakeProvider({"hospital corridor": [only]})
+    scorer = FixtureMapScorer({"soft1": 3.0})
+    scene = _scene(
+        visual_query="hospital corridor",
+        visual_queries=["hospital corridor"],
+        main_subject="hospital corridor",
+        must_show=["hospital corridor"],
+    )
+    with caplog.at_level("INFO"):
+        result = select_clip(scene, provider, scorer, SelectClipConfig())
+    assert result.hit.id == "soft1"
+    assert result.fallback_tier == "soft_select"
+    assert result.review_required is True
+    assert any("REVIEW_REQUIRED" in rec.message for rec in caplog.records)
+
+
 def test_must_not_show_truck_rejects_before_download(caplog: pytest.LogCaptureFixture) -> None:
     select_clip, SelectClipConfig = _require_select_clip()
     truck = FakeHit("truck1", tags="oil, tanker, truck, accident, fuel")

@@ -1490,6 +1490,7 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             '      "visual_queries": ["oil tanker at sea", "crude tanker ship", "oil tanker port"],\n'
             '      "must_show": ["oil tanker ship", "sea or harbor"],\n'
             '      "must_not_show": ["truck", "trailer", "road accident", "lipstick"],\n'
+            '      "tag_synonyms": {"tanker": ["ship", "vessel"], "cap": ["hat", "mortarboard"]},\n'
             '      "exclude_terms": ["truck", "trailer", "accident"],\n'
             '      "reason": "explanation for visual choice",\n'
             '      "continuity_group": "main"\n'
@@ -1509,6 +1510,8 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             "- must_show: 1-3 concrete visible elements the clip MUST contain.\n"
             "- must_not_show: concrete confusions to forbid (e.g. truck for ship tanker). "
             "Also copy must_not_show into exclude_terms for tag filtering.\n"
+            "- tag_synonyms: map each important subject term to 1-3 Pixabay tag aliases "
+            "(e.g. cap→hat/mortarboard, corridor→hallway). Empty object when none needed.\n"
             "- The first visual_queries entry must equal main_subject exactly; the second may add "
             "one visual modifier. Keep queries at most four words. Avoid filler like 'close up', "
             "'concept', 'increase', 'distant', or full sentence descriptions.\n"
@@ -1536,7 +1539,7 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             user += (
                 "\nEvery scene needs visual_query (equal to first visual_queries entry), "
                 "main_subject, sentence, context, shot_size, exclude_terms, must_show, "
-                "must_not_show, beat_id, section_id. Optional card_kind and card_text. "
+                "must_not_show, tag_synonyms, beat_id, section_id. Optional card_kind and card_text. "
                 "must_not_show must also appear in exclude_terms."
             )
             user += "\nStyle pacing limits: " + json.dumps((request.params or {}).get("pacing", {}))
@@ -1575,6 +1578,22 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                         for phrase in must_not_show:
                             if phrase not in merged_exclude:
                                 merged_exclude.append(phrase)
+                        raw_syn = sc.get("tag_synonyms") or {}
+                        tag_synonyms: dict[str, tuple[str, ...]] = {}
+                        if isinstance(raw_syn, dict):
+                            for key, values in raw_syn.items():
+                                term = str(key).strip().lower()
+                                if not term:
+                                    continue
+                                syns = tuple(
+                                    str(v).strip().lower()
+                                    for v in (
+                                        values if isinstance(values, (list, tuple)) else [values]
+                                    )
+                                    if str(v).strip()
+                                )
+                                if syns:
+                                    tag_synonyms[term] = syns
                         parsed_scenes.append(
                             SceneShot(
                                 scene_id=str(sc.get("scene_id", f"scene_{len(parsed_scenes)+1}")),
@@ -1588,6 +1607,7 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                                 exclude_terms=tuple(merged_exclude),
                                 must_show=must_show,
                                 must_not_show=must_not_show,
+                                tag_synonyms=tag_synonyms,
                                 beat_id=str(sc.get("beat_id") or ""),
                                 section_id=str(sc.get("section_id") or ""),
                                 card_kind=str(sc.get("card_kind") or ""),

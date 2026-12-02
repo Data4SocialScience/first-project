@@ -160,13 +160,53 @@ def usable_subject_terms(main_subject: str) -> bool:
     return bool(normalize_subject_terms(main_subject))
 
 
-def token_coverage(terms: list[str], tags: str) -> float:
-    """|terms ∩ tag_tokens| / |terms| — tag length must not punish good clips."""
+def scene_tag_synonyms(scene: dict[str, Any] | None) -> dict[str, tuple[str, ...]]:
+    """Normalize planner tag_synonyms to term -> synonym tokens."""
+    raw = (scene or {}).get("tag_synonyms") or {}
+    out: dict[str, tuple[str, ...]] = {}
+    if not isinstance(raw, dict):
+        return out
+    for key, values in raw.items():
+        term = str(key).strip().lower()
+        if not term:
+            continue
+        syns = tuple(
+            str(v).strip().lower()
+            for v in (values if isinstance(values, (list, tuple)) else [values])
+            if str(v).strip()
+        )
+        if syns:
+            out[term] = syns
+    return out
+
+
+def _term_tag_match(term: str, tag_set: set[str], synonyms: dict[str, tuple[str, ...]]) -> bool:
+    """True when term or any planner synonym appears as a tag token."""
+    variants = {term, *synonyms.get(term, ())}
+    return bool(variants & tag_set)
+
+
+def token_coverage(
+    terms: list[str],
+    tags: str,
+    *,
+    synonyms: dict[str, tuple[str, ...]] | None = None,
+) -> float:
+    """|matched terms| / |terms|; a synonym counts as a match for that term."""
     if not terms:
         return 0.0
     tag_set = set(re.findall(r"[a-z]+", str(tags).lower()))
-    term_set = set(terms)
-    return len(term_set & tag_set) / len(term_set)
+    syns = synonyms or {}
+    matched = sum(1 for term in terms if _term_tag_match(term, tag_set, syns))
+    return matched / len(terms)
+
+
+TIER_PRIMARY = "primary"
+TIER_SYNONYM_QUERIES = "synonym_queries"
+TIER_RELAXED = "relaxed"
+TIER_SOFT_SELECT = "soft_select"
+RELAXED_LEX_FLOOR = 0.4
+RELAXED_SCORE_FLOOR = 8.0
 
 
 def excluded(tags: str, exclude_terms: list[str] | tuple[str, ...] | None) -> bool:
@@ -490,6 +530,8 @@ class Selection:
     attempt: int
     lexical: float = 0.0
     data: bytes = b""
+    fallback_tier: str = TIER_PRIMARY
+    review_required: bool = False
 
 
 class ClipScorer(Protocol):
@@ -528,6 +570,12 @@ def _log_stock_reject(reason: str, **fields: Any) -> None:
     """Structured reject log so gate effectiveness is measurable from run logs."""
     payload = {"stock_reject_reason": reason, **fields}
     _LOG.info("stock_reject %s", json.dumps(payload, default=str, sort_keys=True))
+
+
+def _log_stock_select(**fields: Any) -> None:
+    """Structured selection log including fallback_tier for report/rejects capture."""
+    payload = {"stock_select": True, **fields}
+    _LOG.info("stock_select %s", json.dumps(payload, default=str, sort_keys=True))
 
 
 def _judge_clip(
@@ -779,6 +827,38 @@ def query_ladder(scene: dict[str, Any]) -> list[str]:
     return parts
 
 
+def synonym_query_ladder(scene: dict[str, Any]) -> list[str]:
+    """Fail-closed-only search variants: swap subject terms for planner synonyms."""
+    synonyms = scene_tag_synonyms(scene)
+    if not synonyms:
+        return []
+    base = query_ladder(scene)
+    variants: list[str] = []
+
+    def _add(text: str) -> None:
+        q = text.strip()
+        if q and q not in base and q not in variants:
+            variants.append(q)
+
+    for query in base:
+        tokens = tokenize_words(query)
+        if not tokens:
+            continue
+        for idx, tok in enumerate(tokens):
+            for syn in synonyms.get(tok, ()):
+                replaced = list(tokens)
+                replaced[idx] = syn
+                _add(" ".join(replaced))
+    main = str(scene.get("main_subject") or "").strip()
+    if main:
+        for tok, syns in synonyms.items():
+            if tok in tokenize_words(main):
+                for syn in syns:
+                    _add(main.lower().replace(tok, syn))
+                    _add(f'"{main.lower().replace(tok, syn)}"')
+    return variants
+
+
 def _hit_id(hit: Any) -> str:
     if hasattr(hit, "id"):
         return str(hit.id)
@@ -941,10 +1021,18 @@ def select_clip(
     scorer: ClipScorer,
     cfg: SelectClipConfig | None = None,
 ) -> Selection:
-    """Retrieve → exclude → coverage rank → score best-of-K → download gates; fail closed."""
+    """Retrieve → exclude → coverage rank → score best-of-K → download gates; fail closed.
+
+    Fallback tiers (global lex_floor stays 0.6):
+      1. primary planned queries
+      2. synonym_queries (fail-closed-only)
+      3. relaxed (lex 0.4, vision >= 8, must_show via matches_topic)
+      4. soft_select (best remaining, REVIEW flag — never auto-accept)
+    """
     cfg = cfg or SelectClipConfig()
     terms = subject_terms(scene)
     scene_id = str(scene.get("scene_id") or "")
+    synonyms = scene_tag_synonyms(scene)
     if not terms:
         raise PipelineFailure(
             FailureType.INTEGRITY_FAILED,
@@ -955,48 +1043,77 @@ def select_clip(
     scorer_calls = 0
     downloads = 0
     excludes = effective_exclude_terms(scene)
-    ladder = query_ladder(scene)[: cfg.max_queries]
-    if not ladder:
+    primary_ladder = query_ladder(scene)[: cfg.max_queries]
+    if not primary_ladder:
         raise PipelineFailure(
             FailureType.INTEGRITY_FAILED,
             f"No search queries for scene {scene_id}",
             {"scene_id": scene_id},
         )
+    # Soft pool: scored clips that passed must_not_show (for Approval-2 REVIEW).
+    soft_pool: list[tuple[float, float, VisionJudgement, Any, str, int]] = []
+    # Deferred for relaxed tier: passed excludes, lex in [0.4, primary_floor).
+    deferred_relaxed: list[tuple[float, Any, str]] = []
+    download_failed: set[str] = set()
 
-    for attempt, query in enumerate(ladder):
-        candidates: list[tuple[float, Any]] = []
-        for hit in provider.search(query):
-            hit_id = _hit_id(hit)
-            if not hit_id or hit_id in seen:
-                continue
-            seen.add(hit_id)
-            tags = _hit_tags(hit)
-            if not mechanical_ok(hit, scene):
-                continue
-            if excluded(tags, excludes):
-                if excluded(tags, scene.get("must_not_show") or ()):
-                    _log_stock_reject(
-                        "must_not_show",
-                        scene_id=scene_id,
-                        clip_id=hit_id,
-                        query=query,
-                        detail="tag",
-                    )
-                continue
-            lexical = token_coverage(terms, tags)
-            if lexical < cfg.lex_floor:
-                _log_stock_reject(
-                    "tag_floor",
-                    scene_id=scene_id,
-                    clip_id=hit_id,
-                    query=query,
-                    lexical=round(lexical, 4),
-                    lex_floor=cfg.lex_floor,
-                )
-                continue
-            candidates.append((lexical, hit))
-        candidates.sort(key=lambda item: item[0], reverse=True)
+    def _accept_download(
+        *,
+        hit: Any,
+        score: float,
+        lexical: float,
+        query: str,
+        attempt: int,
+        tier: str,
+        review_required: bool,
+    ) -> Selection | None:
+        nonlocal downloads
+        hit_id = _hit_id(hit)
+        if hit_id in download_failed:
+            return None
+        if downloads >= cfg.max_downloads and tier != TIER_SOFT_SELECT:
+            return None
+        data = provider.download(hit)
+        downloads += 1
+        reject = _post_download_reject(hit, data, cfg, scene, scene_id=scene_id, query=query)
+        if reject is not None:
+            if hit_id:
+                download_failed.add(hit_id)
+            return None
+        selection = Selection(
+            hit=hit,
+            score=float(score),
+            query=query,
+            attempt=attempt,
+            lexical=lexical,
+            data=data,
+            fallback_tier=tier,
+            review_required=review_required,
+        )
+        _log_stock_select(
+            scene_id=scene_id,
+            clip_id=_hit_id(hit),
+            query=query,
+            score=float(score),
+            lexical=round(lexical, 4),
+            fallback_tier=tier,
+            review_required=review_required,
+            detail=(
+                "REVIEW_REQUIRED: soft-select for Approval 2; never auto-accept"
+                if review_required
+                else ""
+            ),
+        )
+        return selection
 
+    def _score_candidates(
+        candidates: list[tuple[float, Any]],
+        *,
+        query: str,
+        attempt: int,
+        tier: str,
+        score_floor: float,
+    ) -> Selection | None:
+        nonlocal scorer_calls
         scored: list[tuple[float, float, VisionJudgement, Any]] = []
         for lexical, hit in candidates[: cfg.top_k]:
             if scorer_calls >= cfg.max_scorer_calls:
@@ -1018,6 +1135,7 @@ def select_clip(
                     clip_id=hit_id,
                     query=query,
                     detail="unscored",
+                    fallback_tier=tier,
                 )
                 continue
             if what_i_see_violates_must_not(
@@ -1030,17 +1148,23 @@ def select_clip(
                     query=query,
                     detail=judgement.what_i_see,
                     score=judgement.score,
+                    fallback_tier=tier,
                 )
                 continue
-            if judgement.score < cfg.score_floor:
+            if judgement.score < score_floor:
+                if judgement.what_i_see.strip() and not judgement.has_text_or_logo:
+                    soft_pool.append(
+                        (judgement.score, lexical, judgement, hit, query, attempt)
+                    )
                 _log_stock_reject(
                     "vision_score",
                     scene_id=scene_id,
                     clip_id=hit_id,
                     query=query,
                     score=judgement.score,
-                    score_floor=cfg.score_floor,
+                    score_floor=score_floor,
                     detail=judgement.reason,
+                    fallback_tier=tier,
                 )
                 continue
             if not judgement.matches_topic:
@@ -1051,6 +1175,7 @@ def select_clip(
                     query=query,
                     score=judgement.score,
                     detail=judgement.reason or judgement.what_i_see,
+                    fallback_tier=tier,
                 )
                 continue
             if judgement.has_text_or_logo:
@@ -1061,28 +1186,155 @@ def select_clip(
                     query=query,
                     score=judgement.score,
                     detail=judgement.reason,
+                    fallback_tier=tier,
                 )
                 continue
             scored.append((judgement.score, lexical, judgement, hit))
-
-        # Best-of-K among floor-passing thumbs before any download.
         scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
         for score, lexical, _judgement, hit in scored:
-            if downloads >= cfg.max_downloads:
-                break
-            data = provider.download(hit)
-            downloads += 1
-            reject = _post_download_reject(hit, data, cfg, scene, scene_id=scene_id, query=query)
-            if reject is not None:
-                continue
-            return Selection(
+            selection = _accept_download(
                 hit=hit,
-                score=float(score),
+                score=score,
+                lexical=lexical,
                 query=query,
                 attempt=attempt,
-                lexical=lexical,
-                data=data,
+                tier=tier,
+                review_required=False,
             )
+            if selection is not None:
+                return selection
+        return None
+
+    def _run_queries(
+        ladder: list[str],
+        *,
+        tier: str,
+        lex_floor: float,
+        score_floor: float,
+        attempt_offset: int,
+        defer_near_misses: bool,
+    ) -> Selection | None:
+        for local_i, query in enumerate(ladder):
+            attempt = attempt_offset + local_i
+            candidates: list[tuple[float, Any]] = []
+            for hit in provider.search(query):
+                hit_id = _hit_id(hit)
+                if not hit_id or hit_id in seen:
+                    continue
+                seen.add(hit_id)
+                tags = _hit_tags(hit)
+                if not mechanical_ok(hit, scene):
+                    continue
+                if excluded(tags, excludes):
+                    if excluded(tags, scene.get("must_not_show") or ()):
+                        _log_stock_reject(
+                            "must_not_show",
+                            scene_id=scene_id,
+                            clip_id=hit_id,
+                            query=query,
+                            detail="tag",
+                            fallback_tier=tier,
+                        )
+                    continue
+                lexical = token_coverage(terms, tags, synonyms=synonyms)
+                if lexical < lex_floor:
+                    if (
+                        defer_near_misses
+                        and lexical >= RELAXED_LEX_FLOOR
+                        and lexical < cfg.lex_floor
+                    ):
+                        deferred_relaxed.append((lexical, hit, query))
+                    _log_stock_reject(
+                        "tag_floor",
+                        scene_id=scene_id,
+                        clip_id=hit_id,
+                        query=query,
+                        lexical=round(lexical, 4),
+                        lex_floor=lex_floor,
+                        fallback_tier=tier,
+                    )
+                    continue
+                candidates.append((lexical, hit))
+            candidates.sort(key=lambda item: item[0], reverse=True)
+            selection = _score_candidates(
+                candidates,
+                query=query,
+                attempt=attempt,
+                tier=tier,
+                score_floor=score_floor,
+            )
+            if selection is not None:
+                return selection
+        return None
+
+    # Tier 1 — primary planned queries at global floors.
+    chosen = _run_queries(
+        primary_ladder,
+        tier=TIER_PRIMARY,
+        lex_floor=cfg.lex_floor,
+        score_floor=cfg.score_floor,
+        attempt_offset=0,
+        defer_near_misses=True,
+    )
+    if chosen is not None:
+        return chosen
+
+    # Tier 2 — synonym search queries only after primary ladder fails.
+    syn_ladder = synonym_query_ladder(scene)[: cfg.max_queries]
+    if syn_ladder and scorer_calls < cfg.max_scorer_calls:
+        chosen = _run_queries(
+            syn_ladder,
+            tier=TIER_SYNONYM_QUERIES,
+            lex_floor=cfg.lex_floor,
+            score_floor=cfg.score_floor,
+            attempt_offset=len(primary_ladder),
+            defer_near_misses=True,
+        )
+        if chosen is not None:
+            return chosen
+
+    # Tier 3 — deferred near-misses at lex 0.4 with vision >= 8 + must_show.
+    if deferred_relaxed and scorer_calls < cfg.max_scorer_calls:
+        deferred_relaxed.sort(key=lambda item: item[0], reverse=True)
+        # Group by query so top_k applies per original search bucket.
+        by_query: dict[str, list[tuple[float, Any]]] = {}
+        for lexical, hit, query in deferred_relaxed:
+            by_query.setdefault(query, []).append((lexical, hit))
+        attempt = len(primary_ladder) + len(syn_ladder)
+        for query, group in by_query.items():
+            group.sort(key=lambda item: item[0], reverse=True)
+            selection = _score_candidates(
+                group,
+                query=query,
+                attempt=attempt,
+                tier=TIER_RELAXED,
+                score_floor=RELAXED_SCORE_FLOOR,
+            )
+            attempt += 1
+            if selection is not None:
+                return selection
+
+    # Tier 4 — soft-select best remaining for Approval 2 REVIEW (never auto-accept).
+    soft_pool.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    soft_seen: set[str] = set()
+    for score, lexical, judgement, hit, query, attempt in soft_pool:
+        hit_id = _hit_id(hit)
+        if not hit_id or hit_id in soft_seen:
+            continue
+        soft_seen.add(hit_id)
+        if judgement.has_text_or_logo:
+            continue
+        selection = _accept_download(
+            hit=hit,
+            score=score,
+            lexical=lexical,
+            query=query,
+            attempt=attempt,
+            tier=TIER_SOFT_SELECT,
+            review_required=True,
+        )
+        if selection is not None:
+            return selection
 
     raise PipelineFailure(
         FailureType.INTEGRITY_FAILED,
@@ -1091,7 +1343,8 @@ def select_clip(
         {
             "scene_id": scene_id,
             "main_subject": scene.get("main_subject"),
-            "queries": ladder,
+            "queries": primary_ladder,
+            "synonym_queries": syn_ladder,
         },
     )
 
@@ -1488,6 +1741,8 @@ class PixabayStock:
                         "lexical": chosen.lexical,
                         "vision_score": chosen.score,
                         "query_attempt": chosen.attempt,
+                        "fallback_tier": chosen.fallback_tier,
+                        "review_required": chosen.review_required,
                     },
                 )
                 art_ref = _artifact_ref(art)
@@ -1509,6 +1764,8 @@ class PixabayStock:
                         relevance_score=chosen.lexical,
                         visual_score=chosen.score,
                         tags=_hit_tags(hit),
+                        fallback_tier=chosen.fallback_tier,
+                        review_required=chosen.review_required,
                     )
                 )
                 selected_for_query += 1
@@ -2053,6 +2310,8 @@ class PixabayStock:
                         "lexical": chosen.lexical,
                         "vision_score": chosen.score,
                         "query_attempt": chosen.attempt,
+                        "fallback_tier": chosen.fallback_tier,
+                        "review_required": chosen.review_required,
                     },
                 )
                 art_ref = _artifact_ref(art)
@@ -2076,6 +2335,8 @@ class PixabayStock:
                         visual_score=chosen.score,
                         tags=_hit_tags(hit),
                         uploader=str(hit.get("user") or ""),
+                        fallback_tier=chosen.fallback_tier,
+                        review_required=chosen.review_required,
                     )
                 )
                 selected += 1
