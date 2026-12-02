@@ -1,8 +1,4 @@
-"""Topic-agnostic Pixabay select_clip contract (retrieve → rank → score → requery).
-
-Commit 1: these document the target behaviour. They are xfail(strict) until
-select_clip is landed and denylists are removed.
-"""
+"""Topic-agnostic Pixabay select_clip contract (retrieve → rank → score → requery)."""
 
 from __future__ import annotations
 

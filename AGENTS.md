@@ -52,6 +52,10 @@ Keep this file current in the same commit as behaviour changes.
   Strict visual selection requires subject/context score >=8, no confusions and
   the requested shot size. Unique Pixabay identities are checked in compiler/QC;
   only an explicit owner curation override permits reuse and is flagged at gate 2.
+- Live Pixabay selection goes through topic-agnostic `select_clip` (lexical tag
+  coverage → scorer → motion). Under `allow_listed`, `VisionScorer` uses Ollama
+  Cloud (`gemma4:31b`); under `deny`, `FixtureScorer` is used. Topic denylists
+  are not part of this path. An OpenAI vision scorer is a separate follow-up.
 - To replace a pending/rejected preview, `uv run vp resume <job> --retry-edit`
   preserves a checkpoint snapshot, supersedes that preview review, revalidates
   approval 1 and reruns edit/QC; approval 2 must be granted again for the new hash.
