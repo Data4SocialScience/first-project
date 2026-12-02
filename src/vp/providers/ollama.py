@@ -613,11 +613,12 @@ class OllamaCloudResearch(OllamaCloudBase):
         )
 
         verified = [s for s in source_records if s.excerpt_ref is not None and s.content_sha256]
+        source_ids = tuple(s.identifier for s in verified if s.identifier is not None)
         claim_map = [
             ClaimMapEntry(
                 claim_id="c1",
                 status=ClaimStatus.SUPPORTED if verified else ClaimStatus.UNSUPPORTED,
-                source_ids=[s.identifier for s in verified],
+                source_ids=source_ids,
                 note=f"Grounded in {len(verified)} verified Ollama web sources for {topic}",
             )
         ]
@@ -1704,7 +1705,7 @@ class OllamaCloudMetadata(OllamaCloudBase):
         lang_val = getattr(request, "language", None)
         lang_str = (
             lang_val.value
-            if hasattr(lang_val, "value")
+            if lang_val is not None and hasattr(lang_val, "value")
             else str(lang_val or "ur")
         )
 
@@ -1886,13 +1887,14 @@ class OllamaCloudEvidenceReview:
             required_secrets=("OLLAMA_API_KEY",),
             network=NetworkPolicy(
                 allowed_hosts=("ollama.com", "api.ollama.com", "localhost", "127.0.0.1"),
-                allow_egress=True,
+                redirect_policy="same_host",
+                data_retention="provider-side; see Ollama privacy policy",
+                owner_media_leaves_machine=False,
             ),
             provider=ProviderIdentity(
                 provider_id="ollama_cloud",
                 model_id="gemma4:31b",
-                commercial_use="permitted",
-                licence="Gemma Terms of Use",
+                revision_resolution="pinned",
             ),
             bench_only=False,
         )
