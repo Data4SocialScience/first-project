@@ -14,24 +14,18 @@ def git(*args: str) -> str:
 
 
 def commit_exists(revision: str) -> bool:
-    return (
-        subprocess.run(
-            ["git", "cat-file", "-e", f"{revision}^{{commit}}"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            check=False,
-        ).returncode
-        == 0
-    )
+    try:
+        git("cat-file", "-e", revision)
+    except subprocess.CalledProcessError:
+        return False
+    return True
 
 
 def base_revision() -> str:
     event_path = os.environ.get("GITHUB_EVENT_PATH")
     event = json.loads(Path(event_path).read_text(encoding="utf-8")) if event_path else {}
     if "pull_request" in event:
-        base = event["pull_request"]["base"]["sha"]
-        if commit_exists(base):
-            return git("merge-base", base, "HEAD")
+        return git("merge-base", event["pull_request"]["base"]["sha"], "HEAD")
     before = event.get("before", "")
     if before and set(before) != {"0"} and commit_exists(before):
         return before
