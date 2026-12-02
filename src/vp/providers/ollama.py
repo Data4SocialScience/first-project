@@ -613,11 +613,12 @@ class OllamaCloudResearch(OllamaCloudBase):
         )
 
         verified = [s for s in source_records if s.excerpt_ref is not None and s.content_sha256]
+        source_ids = tuple(s.identifier for s in verified if s.identifier is not None)
         claim_map = [
             ClaimMapEntry(
                 claim_id="c1",
                 status=ClaimStatus.SUPPORTED if verified else ClaimStatus.UNSUPPORTED,
-                source_ids=[s.identifier for s in verified],
+                source_ids=source_ids,
                 note=f"Grounded in {len(verified)} verified Ollama web sources for {topic}",
             )
         ]
@@ -1497,9 +1498,11 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             "- visual_source MUST be 'stock'.\n"
             "- visual_query MUST be a concise English search query describing real representational imagery.\n"
             "- Give each scene 2-3 concrete English visual_queries naming the same visible main_subject.\n"
-            "- main_subject must name a common visible object in 1-3 words, not an abstract concept, "
-            "price, political situation or geographical region. Use generic representative imagery, "
-            "not location-specific streets, landmarks or identifiable people.\n"
+            "- main_subject must name a common visible object in 1-3 words (examples: "
+            "'oil tanker', 'bride and groom', 'green leaf'), not an abstract concept "
+            "like success/growth/mindset, nor a price, political situation or geographical region. "
+            "Use generic representative imagery, not location-specific streets, landmarks or "
+            "identifiable people.\n"
             "- The first visual_queries entry must equal main_subject exactly; the second may add "
             "one visual modifier. Keep queries at most four words. Avoid filler like 'close up', "
             "'concept', 'increase', 'distant', or full sentence descriptions.\n"
@@ -1702,7 +1705,7 @@ class OllamaCloudMetadata(OllamaCloudBase):
         lang_val = getattr(request, "language", None)
         lang_str = (
             lang_val.value
-            if hasattr(lang_val, "value")
+            if lang_val is not None and hasattr(lang_val, "value")
             else str(lang_val or "ur")
         )
 
@@ -1884,13 +1887,14 @@ class OllamaCloudEvidenceReview:
             required_secrets=("OLLAMA_API_KEY",),
             network=NetworkPolicy(
                 allowed_hosts=("ollama.com", "api.ollama.com", "localhost", "127.0.0.1"),
-                allow_egress=True,
+                redirect_policy="same_host",
+                data_retention="provider-side; see Ollama privacy policy",
+                owner_media_leaves_machine=False,
             ),
             provider=ProviderIdentity(
                 provider_id="ollama_cloud",
                 model_id="gemma4:31b",
-                commercial_use="permitted",
-                licence="Gemma Terms of Use",
+                revision_resolution="pinned",
             ),
             bench_only=False,
         )
