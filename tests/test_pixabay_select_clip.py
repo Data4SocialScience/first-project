@@ -316,6 +316,29 @@ def test_matches_topic_false_never_downloads() -> None:
     assert provider.downloads == []
 
 
+def test_must_not_show_truck_rejects_before_download(caplog: pytest.LogCaptureFixture) -> None:
+    select_clip, SelectClipConfig = _require_select_clip()
+    truck = FakeHit("truck1", tags="oil, tanker, truck, accident, fuel")
+    ship = FakeHit("ship1", tags="oil, tanker, ship, sea, harbor")
+    provider = FakeProvider({"oil tanker": [truck, ship]})
+    scorer = FixtureMapScorer({"truck1": 10.0, "ship1": 9.0})
+    scene = _scene(
+        visual_query="oil tanker",
+        visual_queries=["oil tanker"],
+        main_subject="oil tanker",
+        must_show=["oil tanker ship"],
+        must_not_show=["truck", "accident"],
+        exclude_terms=[],
+        sentence="An oil tanker crosses the strait.",
+        context="large cargo ship carrying crude oil at sea",
+    )
+    with caplog.at_level("INFO"):
+        result = select_clip(scene, provider, scorer, SelectClipConfig())
+    assert result.hit.id == "ship1"
+    assert provider.downloads == ["ship1"]
+    assert any("must_not_show" in rec.message for rec in caplog.records)
+
+
 def test_ocr_burned_text_reject_tries_next(caplog: pytest.LogCaptureFixture) -> None:
     select_clip, SelectClipConfig = _require_select_clip()
     bad = FakeHit("texty", tags="leaf, plant", has_burned_text=True)

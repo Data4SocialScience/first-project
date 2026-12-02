@@ -207,6 +207,8 @@ class SceneShot(BaseModel):
     context: str = ""
     shot_size: str = ""
     exclude_terms: tuple[str, ...] = ()
+    must_show: tuple[str, ...] = ()
+    must_not_show: tuple[str, ...] = ()
     beat_id: str = ""
     section_id: str = ""
     card_kind: str = ""

@@ -31,6 +31,16 @@ def validate_intents(scenes: list[dict[str, Any]], script: dict[str, Any]) -> No
             "Visual intent sentence must occur in the approved narration",
         )
         require(2 <= len(scene.get("visual_queries", [])) <= 3, "Visual intent needs 2-3 queries")
+        require(
+            isinstance(scene.get("must_show"), (list, tuple)), "Visual intent needs must_show list"
+        )
+        require(
+            isinstance(scene.get("must_not_show"), (list, tuple)),
+            "Visual intent needs must_not_show list",
+        )
+        require(
+            len(scene.get("must_show") or ()) >= 1, "Visual intent needs at least one must_show"
+        )
         if scene.get("card_text"):
             require(
                 scene["card_text"] in scene["sentence"],
@@ -69,9 +79,13 @@ def validate_picture(item: dict[str, Any]) -> dict[str, Any]:
         isinstance(item.get("has_text_or_logo"), bool),
         "Picture review omitted text/logo verdict",
     )
+    require(
+        isinstance(item.get("what_i_see"), str) and bool(str(item.get("what_i_see") or "").strip()),
+        "Picture review omitted what_i_see description",
+    )
     score = float(item["score"])
     require(0 <= score <= 10, "Invalid picture score")
-    return {**item, "score": score}
+    return {**item, "score": score, "what_i_see": str(item["what_i_see"]).strip()}
 
 
 def source_key(ref: dict[str, Any]) -> str:

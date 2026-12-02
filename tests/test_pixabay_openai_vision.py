@@ -18,6 +18,9 @@ from vp.providers.pixabay import (
     _image_data_url,
     _openai_message_content,
     _stock_scorer_for,
+    build_stock_vision_prompt,
+    effective_exclude_terms,
+    what_i_see_violates_must_not,
 )
 
 
@@ -63,6 +66,7 @@ class RecordingClient:
                 "scores": [
                     {
                         "id": "42",
+                        "what_i_see": "a green leaf with water droplets",
                         "score": 8.5,
                         "matches_topic": True,
                         "has_text_or_logo": False,
@@ -79,6 +83,47 @@ class RecordingClient:
             },
         )
         return self.vision
+
+
+def test_build_stock_vision_prompt_includes_full_intent() -> None:
+    prompt = build_stock_vision_prompt(
+        clip_id="384054",
+        terms=["oil", "tanker"],
+        scene={
+            "main_subject": "oil tanker",
+            "context": "large cargo ship carrying crude oil at sea",
+            "sentence": "An oil tanker crosses the strait.",
+            "must_show": ["ship at sea", "tanker vessel"],
+            "must_not_show": ["truck", "accident", "road"],
+        },
+    )
+    assert "shot_description: large cargo ship carrying crude oil at sea" in prompt
+    assert "script_line: An oil tanker crosses the strait." in prompt
+    assert "must_show" in prompt and "ship at sea" in prompt
+    assert "must_not_show" in prompt and "truck" in prompt
+    assert "what_i_see" in prompt
+    assert "exactly matches" in prompt
+    assert "do not default to 10" in prompt
+
+
+def test_effective_exclude_merges_must_not_show() -> None:
+    merged = effective_exclude_terms(
+        {"exclude_terms": ["lipstick"], "must_not_show": ["truck", "lipstick"]}
+    )
+    assert merged == ["lipstick", "truck"]
+
+
+def test_what_i_see_must_not_word_boundary_and_negation() -> None:
+    assert what_i_see_violates_must_not("road fuel truck and crash debris", ["truck", "accident"])
+    assert not what_i_see_violates_must_not(
+        "Snow-covered mountain peaks with clear sky. No forests, cities, or studio elements visible.",
+        ["forest only", "city skyline"],
+    )
+    assert not what_i_see_violates_must_not(
+        "cargo ship at sea; no truck or road in frame",
+        ["truck", "road"],
+    )
+    assert what_i_see_violates_must_not("dense forest canopy over a trail", ["forest"])
 
 
 def test_image_data_url_defaults_and_normalizes_mime() -> None:
@@ -167,16 +212,26 @@ def test_vision_scorer_judge_parses_topic_and_logo(monkeypatch: pytest.MonkeyPat
         "https://cdn.pixabay.com/thumb.jpg",
         ["green", "leaf"],
         clip_id="42",
+        scene={
+            "main_subject": "green leaf",
+            "sentence": "A green leaf catches the morning light.",
+            "context": "close botanical detail of a green leaf",
+            "must_show": ["green leaf"],
+            "must_not_show": ["lipstick", "makeup"],
+        },
     )
     assert judgement is not None
     assert judgement.score == 8.5
     assert judgement.matches_topic is True
     assert judgement.has_text_or_logo is False
+    assert "leaf" in judgement.what_i_see.lower()
     body = vision_client.calls[0][2]
     assert body is not None
     prompt = body["messages"][0]["content"][0]["text"]
-    assert "matches_topic" in prompt
-    assert "has_text_or_logo" in prompt
+    assert "what_i_see" in prompt
+    assert "must_show" in prompt
+    assert "script_line" in prompt
+    assert "exactly matches" in prompt
 
 
 def test_vision_scorer_429_backoff(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -223,6 +278,7 @@ def test_parse_stock_picture_judgements_fail_closed() -> None:
                 "scores": [
                     {
                         "id": "1",
+                        "what_i_see": "an oil tanker ship at sea",
                         "score": 7,
                         "matches_topic": True,
                         "has_text_or_logo": False,
@@ -234,9 +290,26 @@ def test_parse_stock_picture_judgements_fail_closed() -> None:
         ["1"],
     )
     assert ok["1"].score == 7.0
+    assert "tanker" in ok["1"].what_i_see
     with pytest.raises(ValueError):
         parse_stock_picture_judgements(
             json.dumps({"scores": [{"id": "1", "score": 7, "matches_topic": True}]}),
+            ["1"],
+        )
+    with pytest.raises(ValueError):
+        parse_stock_picture_judgements(
+            json.dumps(
+                {
+                    "scores": [
+                        {
+                            "id": "1",
+                            "score": 7,
+                            "matches_topic": True,
+                            "has_text_or_logo": False,
+                        }
+                    ]
+                }
+            ),
             ["1"],
         )
 

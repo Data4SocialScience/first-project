@@ -56,12 +56,15 @@ Keep this file current in the same commit as behaviour changes.
   `ClipScorer` interface (lexical tag floor → `judge` / best-of-K → download →
   resolution/aspect → FFmpeg scene-change multi-cut → OCR frames → motion).
   Every reject reason is structured-logged (`tag_floor`, `vision_score`,
-  `matches_topic`, `has_text_or_logo`, `resolution`, `multi_cut`, `ocr`,
-  `motion`). Under `allow_listed`, `VisionScorer` uses OpenAI vision (`gpt-4o`,
-  `OPENAI_API_KEY`) with topic/logo JSON and 429 backoff; under `deny`,
-  `FixtureScorer` is used. Post-download OCR samples 2–3 frames via FFmpeg and
-  runs `tesseract` when available (`VP_STOCK_OCR=0` disables); missing tesseract
-  is logged as `ocr_unavailable` and does not invent detections. Gemini and CLIP
+  `matches_topic`, `has_text_or_logo`, `must_not_show`, `resolution`,
+  `multi_cut`, `ocr`, `motion`). Under `allow_listed`, `VisionScorer` uses
+  OpenAI vision (`gpt-4o`, `OPENAI_API_KEY`) with full shot intent (script line,
+  shot description, `must_show` / `must_not_show`), `what_i_see` before score,
+  topic/logo JSON and 429 backoff; under `deny`, `FixtureScorer` is used.
+  Planner emits `must_show` / `must_not_show` and merges the latter into
+  `exclude_terms`. Post-download OCR samples 2-3 frames via FFmpeg and runs
+  `tesseract` when available (`VP_STOCK_OCR=0` disables); missing tesseract is
+  logged as `ocr_unavailable` and does not invent detections. Gemini and CLIP
   are not wired. Topic denylists are not part of this path. Strict Task 16
   picture review uses the same OpenAI vision path and the same post-download
   geometry/multi-cut/OCR/motion gates.

@@ -52,6 +52,9 @@ def intents():
             shot_size=size,
             sentence="The tanker crosses the strait.",
             visual_queries=["oil tanker strait", "oil tanker aerial"],
+            must_show=["oil tanker ship", "water"],
+            must_not_show=["truck", "trailer", "accident"],
+            exclude_terms=["truck", "trailer", "accident", "yacht"],
         )
         for i, size in enumerate(("wide", "medium", "close"))
     ]
@@ -116,6 +119,7 @@ def test_item2_exact_subject_exclusions_and_picture_verdict(monkeypatch):
     assert (
         validate_picture(
             {
+                "what_i_see": "an oil tanker at sea",
                 "score": 9,
                 "obviously_else": False,
                 "shot_size": "wide",
@@ -129,7 +133,13 @@ def test_item2_exact_subject_exclusions_and_picture_verdict(monkeypatch):
         validate_picture({"score": 9})
     with pytest.raises(PipelineFailure):
         validate_picture(
-            {"score": 9, "obviously_else": False, "shot_size": "wide", "matches_topic": True}
+            {
+                "score": 9,
+                "obviously_else": False,
+                "shot_size": "wide",
+                "matches_topic": True,
+                "has_text_or_logo": False,
+            }
         )
 
     from vp.contracts.capabilities import StockSearchRequest
@@ -172,6 +182,7 @@ def test_item2_exact_subject_exclusions_and_picture_verdict(monkeypatch):
                                 "message": {
                                     "content": json.dumps(
                                         {
+                                            "what_i_see": "an oil tanker ship in a strait",
                                             "score": 9,
                                             "obviously_else": False,
                                             "shot_size": "wide",
