@@ -23,6 +23,13 @@ from vp.providers.pixabay import PixabayStock
 
 def test_pixabay_duplicate_clip_across_queries_downloaded_once(monkeypatch) -> None:
     monkeypatch.setattr("vp.providers.pixabay.stock_video_has_motion", lambda data: True)
+    monkeypatch.setattr("vp.providers.pixabay.stock_video_geometry_ok", lambda data, **kwargs: True)
+    monkeypatch.setattr(
+        "vp.providers.pixabay.stock_video_scene_cut_count", lambda data, **kwargs: 0
+    )
+    monkeypatch.setattr(
+        "vp.providers.pixabay.stock_video_has_burned_text", lambda data, **kwargs: False
+    )
     """When two different queries return the same Pixabay clip (same item ID),
 
     it must be downloaded only once.
@@ -90,12 +97,14 @@ def test_pixabay_duplicate_clip_across_queries_downloaded_once(monkeypatch) -> N
         tenant_id = "t1"
         stage_ctx = type("SC", (), {"run_id": "r_1"})()
 
-        def write_artifact(self, data, media_type=None, adapter_id=None, adapter_version=None, exact_params=None):
+        def write_artifact(
+            self, data, media_type=None, adapter_id=None, adapter_version=None, exact_params=None
+        ):
             art = ArtifactRef(
-                artifact_id=f"art_{len(written_artifacts)+1}",
+                artifact_id=f"art_{len(written_artifacts) + 1}",
                 tenant_id="t1",
-                object_key=f"t1/art_{len(written_artifacts)+1}.mp4",
-                sha256=f"hash_{len(written_artifacts)+1}",
+                object_key=f"t1/art_{len(written_artifacts) + 1}.mp4",
+                sha256=f"hash_{len(written_artifacts) + 1}",
                 media_type=media_type or "video/mp4",
                 schema_version="1",
                 size_bytes=len(data),
@@ -107,6 +116,7 @@ def test_pixabay_duplicate_clip_across_queries_downloaded_once(monkeypatch) -> N
     adapter.ctx = FakeCtx()
 
     import vp.providers.pixabay as pix_mod
+
     monkeypatch.setattr(pix_mod, "ProviderHTTPClient", FakeClient)
     orig_cache = dict(pix_mod._SEARCH_CACHE)
     pix_mod._SEARCH_CACHE.clear()
@@ -123,7 +133,9 @@ def test_pixabay_duplicate_clip_across_queries_downloaded_once(monkeypatch) -> N
 
         # 12345 must only be downloaded ONCE
         dls_12345 = [u for u in download_urls_called if "12345" in u]
-        assert len(dls_12345) == 1, f"Expected 1 download for clip 12345, got {len(dls_12345)}: {download_urls_called}"
+        assert len(dls_12345) == 1, (
+            f"Expected 1 download for clip 12345, got {len(dls_12345)}: {download_urls_called}"
+        )
 
         # 67890 must be downloaded ONCE
         dls_67890 = [u for u in download_urls_called if "67890" in u]
@@ -182,7 +194,9 @@ def test_pipeline_caps_stock_downloads_at_12(tmp_path: Path) -> None:
         script_row = art_store.put(
             tenant_id="tenant_default",
             job_id=job_id,
-            data=json.dumps({"segments": [{"segment_id": "s1", "text": "اردو متن"}]}).encode("utf-8"),
+            data=json.dumps({"segments": [{"segment_id": "s1", "text": "اردو متن"}]}).encode(
+                "utf-8"
+            ),
             media_type="application/json",
         )
         script_ref = art_store.ref_dict(script_row.artifact_id)
@@ -225,7 +239,9 @@ def test_pipeline_caps_stock_downloads_at_12(tmp_path: Path) -> None:
             "language": "ur",
             "target_duration_s": 150,
             "style_name": "fast_explainer",
-            "style_profile": load_style_profile(Path("config/style_profiles/fast_explainer.yaml")).model_dump(mode="json"),
+            "style_profile": load_style_profile(
+                Path("config/style_profiles/fast_explainer.yaml")
+            ).model_dump(mode="json"),
             "profile_hashes": {"style_profile": "hash1", "stack_profile": "hash2"},
             "stack_profile_name": "offline_fake",
             "render_shorts": False,
@@ -237,6 +253,7 @@ def test_pipeline_caps_stock_downloads_at_12(tmp_path: Path) -> None:
         )
 
         from vp.approvals import create_approval, decide
+
         apr1 = create_approval(
             session,
             tenant_id="tenant_default",
@@ -280,13 +297,23 @@ def test_pipeline_caps_stock_downloads_at_12(tmp_path: Path) -> None:
                 language="ur",
                 fmt="long_form",
                 style=load_style_profile(Path("config/style_profiles/fast_explainer.yaml")),
-                targets=type("Targets", (), {
-                    "proxy_width": 1280, "proxy_height": 720,
-                    "long_width": 1920, "long_height": 1080, "long_fps": 30,
-                    "long_target_duration_s": 150, "shorts_target_duration_s": 20,
-                    "gen_footage_max_long_s": 30.0, "gen_footage_max_short_s": 10.0,
-                    "loudness_lufs": -14.0, "true_peak_dbtp": -1.0,
-                })(),
+                targets=type(
+                    "Targets",
+                    (),
+                    {
+                        "proxy_width": 1280,
+                        "proxy_height": 720,
+                        "long_width": 1920,
+                        "long_height": 1080,
+                        "long_fps": 30,
+                        "long_target_duration_s": 150,
+                        "shorts_target_duration_s": 20,
+                        "gen_footage_max_long_s": 30.0,
+                        "gen_footage_max_short_s": 10.0,
+                        "loudness_lufs": -14.0,
+                        "true_peak_dbtp": -1.0,
+                    },
+                )(),
                 brief=checkpoint_data["brief"],
                 owner_inserts=[],
                 t1=0.0,

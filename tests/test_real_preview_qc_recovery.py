@@ -35,7 +35,9 @@ class _Session:
 
 def _make_video(path: Path, *, seconds: int, frozen: bool) -> bytes:
     source = (
-        f"color=c=red:s=64x64:r=5:d={seconds}" if frozen else f"testsrc2=s=64x64:r=5:d={seconds}"
+        f"color=c=red:s=1280x720:r=5:d={seconds}"
+        if frozen
+        else f"testsrc2=s=1280x720:r=5:d={seconds}"
     )
     subprocess.run(
         [

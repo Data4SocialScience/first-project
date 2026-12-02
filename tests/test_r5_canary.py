@@ -74,23 +74,6 @@ class MockCanaryTransport(httpx.BaseTransport):
                     200,
                     json={"title": "Oil Article", "content": "Global crude oil prices rose."},
                 )
-            # Vision scoring for stock thumbnails uses /api/chat with images.
-            try:
-                payload = json.loads(request.content.decode("utf-8")) if request.content else {}
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                payload = {}
-            messages = payload.get("messages") or []
-            if messages and messages[0].get("images"):
-                clip_id = "9999"
-                return httpx.Response(
-                    200,
-                    json={
-                        "message": {
-                            "role": "assistant",
-                            "content": json.dumps({"scores": [{"id": clip_id, "score": 9}]}),
-                        }
-                    },
-                )
             return httpx.Response(
                 200,
                 json={"message": {"role": "assistant", "content": "تیل کی قیمتوں پر تجزیہ"}},
@@ -150,6 +133,27 @@ class MockCanaryTransport(httpx.BaseTransport):
                 )
 
         if "api.openai.com" in url_str:
+            try:
+                payload = json.loads(request.content.decode("utf-8")) if request.content else {}
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                payload = {}
+            messages = payload.get("messages") or []
+            content = messages[0].get("content") if messages else None
+            # Stock vision posts multimodal content with a data-URL thumbnail.
+            if isinstance(content, list):
+                return httpx.Response(
+                    200,
+                    json={
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": json.dumps({"scores": [{"id": "9999", "score": 9}]})
+                                }
+                            }
+                        ],
+                        "usage": {"prompt_tokens": 20, "completion_tokens": 10},
+                    },
+                )
             return httpx.Response(
                 200,
                 json={
@@ -193,6 +197,13 @@ class MockCanaryTransport(httpx.BaseTransport):
 
 def test_canary_leakage_audit_across_all_providers(monkeypatch, tmp_path: Path, caplog) -> None:
     monkeypatch.setattr("vp.providers.pixabay.stock_video_has_motion", lambda data: True)
+    monkeypatch.setattr("vp.providers.pixabay.stock_video_geometry_ok", lambda data, **kwargs: True)
+    monkeypatch.setattr(
+        "vp.providers.pixabay.stock_video_scene_cut_count", lambda data, **kwargs: 0
+    )
+    monkeypatch.setattr(
+        "vp.providers.pixabay.stock_video_has_burned_text", lambda data, **kwargs: False
+    )
     """Execute all providers with distinctive canary keys and audit every log, artifact, and DB row."""
     caplog.set_level(logging.DEBUG)
 
