@@ -17,7 +17,10 @@ class FakeHit:
     thumb_url: str = "https://cdn.pixabay.com/thumb.jpg"
     duration: float = 10.0
     width: int = 1920
+    height: int = 1080
     moving: bool = True
+    cut_count: int = 0
+    has_burned_text: bool = False
 
 
 @dataclass
@@ -242,3 +245,86 @@ def test_offline_fixture_scorer_is_deterministic() -> None:
     r2 = select_clip(scene, provider2, FixtureMapScorer({"a": 8.0}), cfg)
     assert r1.hit.id == r2.hit.id == "a"
     assert r1.score == r2.score == 8.0
+
+
+def test_best_of_k_downloads_highest_vision_score_first() -> None:
+    select_clip, SelectClipConfig = _require_select_clip()
+    low = FakeHit("low", tags="leaf, plant, foliage")
+    high = FakeHit("high", tags="leaf, plant, garden")
+    provider = FakeProvider({"leaf": [low, high]})
+    scorer = FixtureMapScorer({"low": 6.5, "high": 9.5})
+    scene = _scene(visual_query="leaf", visual_queries=["leaf"], main_subject="leaf")
+    result = select_clip(scene, provider, scorer, SelectClipConfig(top_k=4, max_downloads=2))
+    assert result.hit.id == "high"
+    assert result.score == 9.5
+    assert provider.downloads[0] == "high"
+
+
+def test_has_text_or_logo_reject_skips_download(caplog: pytest.LogCaptureFixture) -> None:
+    from vp.providers.pixabay import FixtureScorer, VisionJudgement
+
+    select_clip, SelectClipConfig = _require_select_clip()
+    hit = FakeHit("logo", tags="leaf, plant, foliage")
+    provider = FakeProvider({"leaf": [hit], '"leaf"': [hit]})
+    scorer = FixtureScorer(
+        judgements={
+            "logo": VisionJudgement(
+                score=9.0, matches_topic=True, has_text_or_logo=True, reason="watermark"
+            )
+        }
+    )
+    scene = _scene(visual_query="leaf", visual_queries=["leaf"], main_subject="leaf")
+    with caplog.at_level("INFO"), pytest.raises(PipelineFailure):
+        select_clip(scene, provider, scorer, SelectClipConfig())
+    assert provider.downloads == []
+    assert any("has_text_or_logo" in rec.message for rec in caplog.records)
+
+
+def test_resolution_and_multi_cut_rejects(caplog: pytest.LogCaptureFixture) -> None:
+    select_clip, SelectClipConfig = _require_select_clip()
+    tiny = FakeHit("tiny", tags="leaf, plant", width=640, height=360)
+    cuts = FakeHit("cuts", tags="leaf, foliage", cut_count=5)
+    good = FakeHit("good", tags="leaf, garden")
+    provider = FakeProvider({"leaf": [tiny, cuts, good]})
+    scorer = FixtureMapScorer({"tiny": 9.0, "cuts": 9.0, "good": 8.0})
+    scene = _scene(visual_query="leaf", visual_queries=["leaf"], main_subject="leaf")
+    with caplog.at_level("INFO"):
+        result = select_clip(scene, provider, scorer, SelectClipConfig(top_k=4, max_downloads=3))
+    assert result.hit.id == "good"
+    assert provider.downloads == ["tiny", "cuts", "good"]
+    messages = " ".join(rec.message for rec in caplog.records)
+    assert "resolution" in messages
+    assert "multi_cut" in messages
+
+
+def test_matches_topic_false_never_downloads() -> None:
+    from vp.providers.pixabay import FixtureScorer, VisionJudgement
+
+    select_clip, SelectClipConfig = _require_select_clip()
+    hit = FakeHit("off", tags="leaf, plant, foliage")
+    provider = FakeProvider({"leaf": [hit], '"leaf"': [hit]})
+    scorer = FixtureScorer(
+        judgements={
+            "off": VisionJudgement(
+                score=9.0, matches_topic=False, has_text_or_logo=False, reason="lipstick"
+            )
+        }
+    )
+    scene = _scene(visual_query="leaf", visual_queries=["leaf"], main_subject="leaf")
+    with pytest.raises(PipelineFailure):
+        select_clip(scene, provider, scorer, SelectClipConfig())
+    assert provider.downloads == []
+
+
+def test_ocr_burned_text_reject_tries_next(caplog: pytest.LogCaptureFixture) -> None:
+    select_clip, SelectClipConfig = _require_select_clip()
+    bad = FakeHit("texty", tags="leaf, plant", has_burned_text=True)
+    good = FakeHit("clean", tags="leaf, foliage")
+    provider = FakeProvider({"leaf": [bad, good]})
+    scorer = FixtureMapScorer({"texty": 9.0, "clean": 8.5})
+    scene = _scene(visual_query="leaf", visual_queries=["leaf"], main_subject="leaf")
+    with caplog.at_level("INFO"):
+        result = select_clip(scene, provider, scorer, SelectClipConfig(top_k=4, max_downloads=2))
+    assert result.hit.id == "clean"
+    assert provider.downloads == ["texty", "clean"]
+    assert any("ocr" in rec.message for rec in caplog.records)

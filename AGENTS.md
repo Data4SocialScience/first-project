@@ -52,10 +52,19 @@ Keep this file current in the same commit as behaviour changes.
   Strict visual selection requires subject/context score >=8, no confusions and
   the requested shot size. Unique Pixabay identities are checked in compiler/QC;
   only an explicit owner curation override permits reuse and is flagged at gate 2.
-- Live Pixabay selection goes through topic-agnostic `select_clip` (lexical tag
-  coverage → scorer → motion). Under `allow_listed`, `VisionScorer` uses Ollama
-  Cloud (`gemma4:31b`); under `deny`, `FixtureScorer` is used. Topic denylists
-  are not part of this path. An OpenAI vision scorer is a separate follow-up.
+- Live Pixabay selection goes through topic-agnostic `select_clip` via the
+  `ClipScorer` interface (lexical tag floor → `judge` / best-of-K → download →
+  resolution/aspect → FFmpeg scene-change multi-cut → OCR frames → motion).
+  Every reject reason is structured-logged (`tag_floor`, `vision_score`,
+  `matches_topic`, `has_text_or_logo`, `resolution`, `multi_cut`, `ocr`,
+  `motion`). Under `allow_listed`, `VisionScorer` uses OpenAI vision (`gpt-4o`,
+  `OPENAI_API_KEY`) with topic/logo JSON and 429 backoff; under `deny`,
+  `FixtureScorer` is used. Post-download OCR samples 2–3 frames via FFmpeg and
+  runs `tesseract` when available (`VP_STOCK_OCR=0` disables); missing tesseract
+  is logged as `ocr_unavailable` and does not invent detections. Gemini and CLIP
+  are not wired. Topic denylists are not part of this path. Strict Task 16
+  picture review uses the same OpenAI vision path and the same post-download
+  geometry/multi-cut/OCR/motion gates.
 - To replace a pending/rejected preview, `uv run vp resume <job> --retry-edit`
   preserves a checkpoint snapshot, supersedes that preview review, revalidates
   approval 1 and reruns edit/QC; approval 2 must be granted again for the new hash.

@@ -64,6 +64,11 @@ def hard_tag_match(hit: dict[str, Any], subject: str, excludes: list[str]) -> bo
 def validate_picture(item: dict[str, Any]) -> dict[str, Any]:
     require(isinstance(item.get("obviously_else"), bool), "Picture review omitted mismatch verdict")
     require(item.get("shot_size") in SIZES, "Picture review omitted actual shot size")
+    require(isinstance(item.get("matches_topic"), bool), "Picture review omitted topic match")
+    require(
+        isinstance(item.get("has_text_or_logo"), bool),
+        "Picture review omitted text/logo verdict",
+    )
     score = float(item["score"])
     require(0 <= score <= 10, "Invalid picture score")
     return {**item, "score": score}
