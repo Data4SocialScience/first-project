@@ -324,6 +324,25 @@ def test_parse_stock_picture_judgements_fail_closed() -> None:
     assert "tanker" in ok["1"].what_i_see
     assert ok["1"].footage_type == "live_action"
     assert ok["1"].must_show_found[0].found is True
+    bare = parse_stock_picture_judgements(
+        json.dumps(
+            [
+                {
+                    "id": "9",
+                    "what_i_see": "a green mountain valley",
+                    "footage_type": "live_action",
+                    "color_mode": "color",
+                    "score": 8,
+                    "matches_topic": True,
+                    "has_overlay_or_watermark": False,
+                    "incidental_text": False,
+                    "reason": "valley",
+                }
+            ]
+        ),
+        ["9"],
+    )
+    assert bare["9"].score == 8.0
     # Legacy has_text_or_logo still parses as overlay.
     legacy = parse_stock_picture_judgements(
         json.dumps(

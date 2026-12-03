@@ -481,13 +481,31 @@ def _parse_must_show_found(raw: Any) -> tuple[MustShowFinding, ...]:
     return tuple(findings)
 
 
+def _vision_score_rows(payload: Any) -> list[Any]:
+    """Accept {"scores": [...]} or a bare list. Gemini sometimes returns the array."""
+    if isinstance(payload, dict):
+        rows = payload.get("scores")
+    elif isinstance(payload, list):
+        if (
+            len(payload) == 1
+            and isinstance(payload[0], dict)
+            and isinstance(payload[0].get("scores"), list)
+        ):
+            rows = payload[0]["scores"]
+        else:
+            rows = payload
+    else:
+        rows = None
+    if not isinstance(rows, list):
+        raise ValueError("Missing or invalid image scores")
+    return rows
+
+
 def parse_stock_picture_judgements(content: str, ids: list[str]) -> dict[str, VisionJudgement]:
     """Parse vision JSON with what_i_see, score, style, and topic/logo flags (fail-closed)."""
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip(), flags=re.IGNORECASE)
     payload = json.loads(cleaned)
-    rows = payload.get("scores")
-    if not isinstance(rows, list):
-        raise ValueError("Missing or invalid image scores")
+    rows = _vision_score_rows(payload)
     judgements: dict[str, VisionJudgement] = {}
     for item in rows:
         if not isinstance(item, dict):
