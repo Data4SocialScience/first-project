@@ -1,0 +1,76 @@
+# M1: brief, research and script
+
+M1 ends at Approval 1: the owner reads a script and its sources and approves or sends it back.
+Nothing after Approval 1 (voice, stock, presenter, edit) is touched here.
+
+## Brief fields
+
+`vp run` / `vp rehearse` validate the brief before creating a job, so a bad brief never reaches a
+provider. Code: [src/vp/brief.py](../src/vp/brief.py).
+
+| Field | Notes |
+|---|---|
+| `topic` | required |
+| `language` | `ur` or `en` (default `ur`) |
+| `format` | `long_form` (16:9) or `shorts` (9:16) |
+| `target_duration_s` | 5 to 900 s; shorts at most 180 s |
+| `script_style` | `news`, `explainer` or `marketing`. Optional: a brief without it keeps the old behaviour (Urdu news guide for Urdu, none for English) |
+| `presenter` | `off` (default), `footage` or `photo`. `off` together with a `lipsync` request is rejected |
+| `audience_region` | news: needed for the viewer-impact beat (warns when missing) |
+| `topic_en` | optional English search phrase for a non-English topic |
+| `offer_facts`, `cta` | marketing: `offer_facts` required; `cta` is the single closing action |
+| `music_mood` | optional, free text up to 40 characters |
+
+`style` still means the edit look (`config/style_profiles/`). When it is omitted, `script_style` picks a
+default: news uses `task15_news`; explainer and marketing use `fast_explainer`.
+
+## Script styles
+
+Guides live in `config/style_guides/script_<style>_<lang>.md` (six files). Each states the hook in the
+first 5 seconds, the beats and the ending. News is the storytelling guide promoted from
+[docs/guides/SCRIPT_STORYTELLING_GUIDE.md](guides/SCRIPT_STORYTELLING_GUIDE.md) (the draft stays as the
+owner's source). The loader and the outline beats are in [src/vp/script_styles.py](../src/vp/script_styles.py);
+the prompt is built in [src/vp/providers/ollama.py](../src/vp/providers/ollama.py).
+
+- News: hook, stakes, three beats (fact, meaning, consequence), turn, close.
+- Explainer: the viewer's question, a one-sentence short answer, three steps, one example, takeaway.
+- Marketing: the viewer's problem, the offer, three benefits (offer fact first), call to action. Only
+  the supplied `offer_facts` may be stated as fact; they are the research sources (`src_offer_N`,
+  publisher `owner_brief`) and no web search runs.
+
+Prompt versions are `<style>_<lang>_v1`, so cached scripts for old briefs are not reused. The script
+adapter accepts a segment `kind` (`hook`, `narration`, `cta`, `chapter`) and shows it in Approval 1.
+
+## Research (when `script_style` is set)
+
+- Queries: English and script-language, plus region and fact-check angles (`expanded_research_queries`).
+- Each publisher is capped at two fetched pages so one site cannot fill the source list.
+- Dates: a confirmed date comes from the fetched page, then the search hit. A date found only in the
+  URL stays `inferred_publication_date` and is never shown as confirmed.
+- `research_summary` (in the research artifact and Approval 1) lists queries, distinct domains and how
+  many sources have a confirmed date, a URL-only date or no date. Approval 1 also lists
+  single-source factual claims (not for marketing).
+
+## Offline proof
+
+`tests/test_m1_offline_approval1.py` runs `examples/m1/{news_urdu,explainer_english,marketing_english}.yaml`
+through the fake pipeline to Approval 1 and checks the style guide and prompt version reach the script
+stage. `tests/test_m1_script_styles.py` and `tests/test_m1_research.py` use recorded fixtures only.
+
+## Live proof (owner step)
+
+The live profile needs a run approval written by the owner (the budget gate), so these steps are yours.
+The three jobs below were created with `vp run` and are waiting; they make no provider calls until
+the approval file exists. Ollama Cloud is recorded at $0, and nothing before Approval 1 uses ElevenLabs
+or Pixabay.
+
+```bash
+export VP_RUN_APPROVALS_DIR="$PWD/work/m1-live/run_approvals"
+mkdir -p "$VP_RUN_APPROVALS_DIR"
+# For each job id (printed by `vp run`), write the approval file shown in its output, then:
+VP_NETWORK_POLICY=allow_listed uv run vp resume <job_id>      # stops at Approval 1
+uv run vp approvals show <job_id> approval1                  # read the script, sources, coverage
+```
+
+Create a fresh job with `uv run vp run examples/m1/<brief>.yaml --work-dir work/m1-live/<name>
+--db-url sqlite:///$PWD/work/m1-live/<name>/jobs.db`. Approve or send back with `vp approve` only after reading.

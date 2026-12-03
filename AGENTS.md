@@ -40,6 +40,14 @@ Keep this file current in the same commit as behaviour changes.
 ## Test discipline
 
 - Before changing script prompts, read `docs/guides/SCRIPT_STORYTELLING_GUIDE.md`.
+- M1 (brief, research, script; details in `docs/M1_BRIEF_RESEARCH_SCRIPT.md`): `vp run` validates
+  briefs via `src/vp/brief.py` before any provider call. `script_style` (`news`, `explainer`,
+  `marketing`) selects `config/style_guides/script_<style>_<lang>.md`, the outline beats and prompt
+  version `<style>_<lang>_v1` (`src/vp/script_styles.py`); briefs without it keep the legacy Urdu news
+  guide. Marketing sources are the brief's `offer_facts` (`src_offer_N`, no web search). Research with a
+  `script_style` uses bilingual/region/fact-check queries, caps two pages per publisher, treats only
+  page or search-hit dates as confirmed, and records `research_summary` (shown at Approval 1). The
+  owner writes the run approval for live runs; never mint it.
 - Before changing footage selection or editing, read `docs/guides/VISUAL_EDITING_TASK.md`.
 - A pipeline change is complete only after a real run produces a video and the owner approves both gates.
 - `uv run pytest -q` must pass with no local services running (unit/schema/

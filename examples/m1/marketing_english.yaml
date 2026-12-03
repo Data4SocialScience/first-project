@@ -1,0 +1,18 @@
+# M1 gate brief: marketing, English, 16:9. Stops at Approval 1 (script + offer facts for the owner to read).
+# "Noor Tea Co." is a made-up example offer; replace offer_facts and cta with the real offer before a real run.
+topic: "Noor Tea Co. monthly green tea box"
+language: "en"
+format: "long_form"
+target_duration_s: 45
+script_style: "marketing"
+presenter: "off"
+cta: "Start your first box at example.com/noor"
+offer_facts:
+  - "Noor Tea Co. ships a box of three single-origin green teas every month."
+  - "Each box includes a printed card describing where each tea was grown."
+  - "Members can pause or cancel before the next shipment with one click."
+  - "The first box ships free."
+music_mood: "upbeat"
+profile: "ollama_cloud_elevenlabs_pixabay"
+render_short: false
+synthetic_disclosure: true
