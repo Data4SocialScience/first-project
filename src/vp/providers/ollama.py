@@ -34,6 +34,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from vp.observability import get_logger
+from vp.script_styles import outline_spec_for
 
 _logger = get_logger("vp.providers.ollama")
 
@@ -121,7 +122,14 @@ def normalize_publication_date(value: Any) -> str | None:
     return parsed.date().isoformat() if parsed else None
 
 
-_DATE_KEYS = ("publication_date", "published_date", "published", "date", "datePublished", "published_time")
+_DATE_KEYS = (
+    "publication_date",
+    "published_date",
+    "published",
+    "date",
+    "datePublished",
+    "published_time",
+)
 
 
 def resolve_publication_date(
@@ -184,7 +192,13 @@ def summarize_research(
                 "domain": source_domain(s.url),
                 "publication_date": s.publication_date,
                 "date_source": date_sources.get(s.identifier or "")
-                or ("page" if s.publication_date else "url" if s.inferred_publication_date else "unknown"),
+                or (
+                    "page"
+                    if s.publication_date
+                    else "url"
+                    if s.inferred_publication_date
+                    else "unknown"
+                ),
                 "status": s.status,
             }
             for s in source_records
@@ -421,7 +435,6 @@ from vp.hashing import sha256_hex
 from vp.providers.config import get_provider_config
 from vp.providers.http import ProviderHTTPClient
 from vp.providers.secrets import resolve_secret
-from vp.script_styles import outline_spec_for
 
 MODEL_LICENCES: dict[str, dict[str, str]] = {
     "gemma4:31b": {
@@ -609,7 +622,9 @@ class OllamaCloudResearch(OllamaCloudBase):
 
         script_style = str(format_policy.get("script_style") or "")
         topic_en = str(format_policy.get("topic_en") or "")
-        offer_facts = [str(f).strip() for f in (format_policy.get("offer_facts") or ()) if str(f).strip()]
+        offer_facts = [
+            str(f).strip() for f in (format_policy.get("offer_facts") or ()) if str(f).strip()
+        ]
         expanded = bool(script_style)
 
         source_records: list[SourceRecord] = []
@@ -620,7 +635,11 @@ class OllamaCloudResearch(OllamaCloudBase):
 
         if script_style == "marketing" and offer_facts and not getattr(request, "queries", None):
             records = offer_fact_sources(
-                ctx, offer_facts, adapter_id=self.adapter_id, adapter_version=self.version, now_iso=now_iso
+                ctx,
+                offer_facts,
+                adapter_id=self.adapter_id,
+                adapter_version=self.version,
+                now_iso=now_iso,
             )
             summary = summarize_research(records, [], {})
             payload = {
@@ -762,8 +781,12 @@ class OllamaCloudResearch(OllamaCloudBase):
                         fetch_data, search_hits.get(url), url
                     )
                 else:
-                    page_date = fetch_data.get("publication_date") or fetch_data.get("published_date")
-                    date_origin = "page" if page_date else ("url" if url_inferred_date(url) else "unknown")
+                    page_date = fetch_data.get("publication_date") or fetch_data.get(
+                        "published_date"
+                    )
+                    date_origin = (
+                        "page" if page_date else ("url" if url_inferred_date(url) else "unknown")
+                    )
                 if not content or not content.strip():
                     err_msg = f"Article fetch returned empty content for {url}"
                     unresolved_risks_all.append(err_msg)
@@ -861,7 +884,7 @@ class OllamaCloudResearch(OllamaCloudBase):
             ClaimMapEntry(
                 claim_id="c1",
                 status=ClaimStatus.SUPPORTED if verified else ClaimStatus.UNSUPPORTED,
-                source_ids=[s.identifier for s in verified],
+                source_ids=tuple(identifier for s in verified if (identifier := s.identifier)),
                 note=f"Grounded in {len(verified)} verified Ollama web sources for {topic}",
             )
         ]
@@ -1038,7 +1061,11 @@ class OllamaCloudScript(OllamaCloudBase):
                 outline_user = (
                     f"Topic: {topic}\n"
                     + (f"Audience region: {audience_region}\n" if audience_region else "")
-                    + (f"Call to action: {cta_text}\n" if cta_text and script_style == "marketing" else "")
+                    + (
+                        f"Call to action: {cta_text}\n"
+                        if cta_text and script_style == "marketing"
+                        else ""
+                    )
                     + f"Target {narration_label} narration: {min_chars_hint}-{max_chars_hint} characters overall; "
                     f"section targets: {json.dumps(section_chars)}.\n"
                     f"{sources_context_str}\nReturn the JSON outline only."
@@ -1105,7 +1132,9 @@ class OllamaCloudScript(OllamaCloudBase):
         if script_style:
             style_lines = f"Script style: {script_style}\n"
             if script_style == "marketing":
-                style_lines += f"Call to action: {cta_text or 'none supplied; end with a soft invitation'}\n"
+                style_lines += (
+                    f"Call to action: {cta_text or 'none supplied; end with a soft invitation'}\n"
+                )
         user = (
             f"Topic: {topic}\n"
             f"{style_lines}"
@@ -1979,7 +2008,7 @@ class OllamaCloudMetadata(OllamaCloudBase):
         lang_val = getattr(request, "language", None)
         lang_str = (
             lang_val.value
-            if hasattr(lang_val, "value")
+            if lang_val is not None and hasattr(lang_val, "value")
             else str(lang_val or "ur")
         )
 
@@ -2161,13 +2190,12 @@ class OllamaCloudEvidenceReview:
             required_secrets=("OLLAMA_API_KEY",),
             network=NetworkPolicy(
                 allowed_hosts=("ollama.com", "api.ollama.com", "localhost", "127.0.0.1"),
-                allow_egress=True,
+                redirect_policy="same_host",
             ),
             provider=ProviderIdentity(
                 provider_id="ollama_cloud",
                 model_id="gemma4:31b",
-                commercial_use="permitted",
-                licence="Gemma Terms of Use",
+                revision_resolution="pinned",
             ),
             bench_only=False,
         )

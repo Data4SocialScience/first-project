@@ -576,7 +576,9 @@ def approvals_show(
                         f"{summary.get('undated', 0)} unknown"
                     )
                     if summary.get("queries"):
-                        lines.append("Search queries: " + " | ".join(str(q) for q in summary["queries"]))
+                        lines.append(
+                            "Search queries: " + " | ".join(str(q) for q in summary["queries"])
+                        )
                 single_source = bundle.get("single_source_factual_claims") or []
                 if single_source:
                     lines.append(f"Single-source factual claims: {len(single_source)}")

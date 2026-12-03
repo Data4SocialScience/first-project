@@ -831,7 +831,9 @@ class OfflinePipeline:
                     "source_ids": list(getattr(c, "source_ids", ()) or ()),
                 }
                 for c in claim_map_entries
-                if (getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or "").lower()
+                if (
+                    getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or ""
+                ).lower()
                 not in ("opinion", "not_applicable")
                 and len(set(getattr(c, "source_ids", ()) or ())) < 2
             ]
