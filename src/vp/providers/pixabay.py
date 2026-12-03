@@ -776,7 +776,7 @@ def resolve_stock_vision_backend() -> tuple[str, str, str, str]:
     cfg = get_provider_config(name)
     override = os.environ.get("VP_STOCK_VISION_MODEL", "").strip()
     if name == "gemini":
-        model = override or "gemini-2.0-flash"
+        model = override or "gemini-3-flash-preview"
         base = os.environ.get("VP_GEMINI_API_BASE", cfg.base_url).rstrip("/")
     else:
         model = override or VISION_MODEL
@@ -842,6 +842,20 @@ def build_stock_vision_http(
     }
     headers = _openai_vision_headers(secret_env)
     return url, body, headers
+
+
+def _vision_error_detail(response: Any) -> str:
+    """Short provider error text for logs. Never includes request headers."""
+    try:
+        payload = response.json()
+    except (ValueError, TypeError, AttributeError):
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    error = payload.get("error")
+    if isinstance(error, dict):
+        return str(error.get("message") or error.get("status") or "")[:300]
+    return ""
 
 
 def extract_stock_vision_text(provider: str, payload: dict[str, Any]) -> str:
@@ -1333,13 +1347,20 @@ class VisionScorer:
                     provider_id=provider,
                 )
                 if response.status in (400, 404, 415, 422):
+                    _LOG.warning(
+                        "stock vision %s rejected image status=%s detail=%s",
+                        provider,
+                        response.status,
+                        _vision_error_detail(response),
+                    )
                     return None
-                if response.status == 429:
+                if response.status in (429, 503):
                     if attempt + 1 < VISION_429_ATTEMPTS:
                         time.sleep(VISION_429_BACKOFF_S * (2**attempt))
                         continue
                     raise PipelineFailure(
-                        FailureType.RATE_LIMITED, f"{provider} vision rate limited"
+                        FailureType.RATE_LIMITED,
+                        f"{provider} vision unavailable (HTTP {response.status})",
                     )
                 if response.status != 200:
                     if attempt + 1 < VISION_429_ATTEMPTS:
