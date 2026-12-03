@@ -563,6 +563,25 @@ def approvals_show(
 
                 # 2. Research & Sources
                 lines.append("\n--- RESEARCH & SOURCES ---")
+                if bundle.get("script_style"):
+                    lines.append(f"Script style: {bundle['script_style']}")
+                summary = bundle.get("research_summary")
+                if isinstance(summary, dict):
+                    lines.append(
+                        f"Research coverage: {summary.get('sources_verified', 0)} verified of "
+                        f"{summary.get('sources_total', 0)} sources | "
+                        f"{summary.get('distinct_domain_count', 0)} distinct domains | "
+                        f"dates: {summary.get('dated_confirmed', 0)} confirmed, "
+                        f"{summary.get('dated_from_url_only', 0)} from URL only, "
+                        f"{summary.get('undated', 0)} unknown"
+                    )
+                    if summary.get("queries"):
+                        lines.append("Search queries: " + " | ".join(str(q) for q in summary["queries"]))
+                single_source = bundle.get("single_source_factual_claims") or []
+                if single_source:
+                    lines.append(f"Single-source factual claims: {len(single_source)}")
+                    for sc in single_source:
+                        lines.append(f"  - [{sc.get('claim_id', '')}] {sc.get('statement', '')}")
                 sources = bundle.get("sources", [])
                 findings = bundle.get("research_findings", "")
                 if findings:
@@ -1095,10 +1114,23 @@ def run_job(
         typer.echo("Error: 'topic' is required in brief file", err=True)
         raise typer.Exit(1)
 
+    from vp.brief import DEFAULT_EDIT_STYLE_FOR_SCRIPT_STYLE, validate_brief
+
+    brief_check = validate_brief(data)
+    for message in brief_check.warnings:
+        typer.echo(f"Warning: {message}", err=True)
+    if not brief_check.ok:
+        for message in brief_check.errors:
+            typer.echo(f"Error: {message}", err=True)
+        raise typer.Exit(1)
+
     language = str(data.get("language", "ur")).strip()
     fmt = str(data.get("format", "long_form")).strip()
     duration = float(data.get("target_duration_s", 150))
-    style_name = str(data.get("style", "fast_explainer")).strip()
+    default_edit_style = DEFAULT_EDIT_STYLE_FOR_SCRIPT_STYLE.get(
+        brief_check.script_style or "", "fast_explainer"
+    )
+    style_name = str(data.get("style", default_edit_style)).strip()
     profile_name = str(data.get("profile", "ollama_cloud_elevenlabs_pixabay")).strip()
     render_short = bool(data.get("render_short", True))
     time_sensitive = bool(data.get("time_sensitive", False))
@@ -1216,6 +1248,8 @@ def run_job(
     typer.echo(f"Format: {fmt} ({duration}s)")
     typer.echo(f"Profile: {profile_name}")
     typer.echo(f"Style: {style_name}")
+    if brief_check.script_style:
+        typer.echo(f"Script style: {brief_check.script_style}")
     typer.echo(f"Time-sensitive: {time_sensitive}")
     typer.echo(f"Render Short: {render_short}")
 
@@ -1264,6 +1298,7 @@ def run_job(
             for field in ("supplied_narration", "lipsync"):
                 if field in data:
                     brief_payload[field] = data[field]
+            brief_payload.update(brief_check.fields())
             if audience_region:
                 brief_payload["audience_region"] = audience_region
             if target_overrides:
