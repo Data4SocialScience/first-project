@@ -613,11 +613,12 @@ class OllamaCloudResearch(OllamaCloudBase):
         )
 
         verified = [s for s in source_records if s.excerpt_ref is not None and s.content_sha256]
+        source_ids = tuple(s.identifier for s in verified if s.identifier is not None)
         claim_map = [
             ClaimMapEntry(
                 claim_id="c1",
                 status=ClaimStatus.SUPPORTED if verified else ClaimStatus.UNSUPPORTED,
-                source_ids=[s.identifier for s in verified],
+                source_ids=source_ids,
                 note=f"Grounded in {len(verified)} verified Ollama web sources for {topic}",
             )
         ]
@@ -1487,6 +1488,10 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             f'      "visual_query": "{query_hint}",\n'
             '      "main_subject": "oil tanker",\n'
             '      "visual_queries": ["oil tanker at sea", "crude tanker ship", "oil tanker port"],\n'
+            '      "must_show": ["oil tanker ship", "sea or harbor"],\n'
+            '      "must_not_show": ["truck", "trailer", "road accident", "lipstick"],\n'
+            '      "tag_synonyms": {"tanker": ["ship", "vessel"], "cap": ["hat", "mortarboard"]},\n'
+            '      "exclude_terms": ["truck", "trailer", "accident"],\n'
             '      "reason": "explanation for visual choice",\n'
             '      "continuity_group": "main"\n'
             '    }\n'
@@ -1497,9 +1502,16 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             "- visual_source MUST be 'stock'.\n"
             "- visual_query MUST be a concise English search query describing real representational imagery.\n"
             "- Give each scene 2-3 concrete English visual_queries naming the same visible main_subject.\n"
-            "- main_subject must name a common visible object in 1-3 words, not an abstract concept, "
-            "price, political situation or geographical region. Use generic representative imagery, "
-            "not location-specific streets, landmarks or identifiable people.\n"
+            "- main_subject must name a common visible object in 1-3 words (examples: "
+            "'oil tanker', 'bride and groom', 'green leaf'), not an abstract concept "
+            "like success/growth/mindset, nor a price, political situation or geographical region. "
+            "Use generic representative imagery, not location-specific streets, landmarks or "
+            "identifiable people.\n"
+            "- must_show: 1-3 concrete visible elements the clip MUST contain.\n"
+            "- must_not_show: concrete confusions to forbid (e.g. truck for ship tanker). "
+            "Also copy must_not_show into exclude_terms for tag filtering.\n"
+            "- tag_synonyms: map each important subject term to 1-3 Pixabay tag aliases "
+            "(e.g. cap→hat/mortarboard, corridor→hallway). Empty object when none needed.\n"
             "- The first visual_queries entry must equal main_subject exactly; the second may add "
             "one visual modifier. Keep queries at most four words. Avoid filler like 'close up', "
             "'concept', 'increase', 'distant', or full sentence descriptions.\n"
@@ -1524,7 +1536,12 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             user += "\nReturn all visual-intent fields on every scene. Plan each beat as wide, medium, close."
             user += f"\nNarration target: {brief_data.get('target_duration_s')} seconds. Choose enough beats for this duration."
             user += "\nTypical style maximum is 4 seconds: plan wide 4s, medium 3-4s, close 2-3s."
-            user += "\nEvery scene needs visual_query (equal to first visual_queries entry), main_subject, sentence, context, shot_size, exclude_terms, beat_id, section_id. Optional card_kind and card_text."
+            user += (
+                "\nEvery scene needs visual_query (equal to first visual_queries entry), "
+                "main_subject, sentence, context, shot_size, exclude_terms, must_show, "
+                "must_not_show, tag_synonyms, beat_id, section_id. Optional card_kind and card_text. "
+                "must_not_show must also appear in exclude_terms."
+            )
             user += "\nStyle pacing limits: " + json.dumps((request.params or {}).get("pacing", {}))
             user += "\nScript outline (use these section changes): " + json.dumps(script_data.get("outline"), ensure_ascii=False)
 
@@ -1547,6 +1564,40 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                         subject = str(sc.get("main_subject") or "").strip()
                         if require_subject_queries and (not subject or not 2 <= len(queries) <= 3):
                             return None
+                        must_show = tuple(
+                            str(x).strip() for x in (sc.get("must_show") or ()) if str(x).strip()
+                        )
+                        must_not_show = tuple(
+                            str(x).strip()
+                            for x in (sc.get("must_not_show") or ())
+                            if str(x).strip()
+                        )
+                        exclude = tuple(
+                            str(x).strip()
+                            for x in (sc.get("exclude_terms") or ())
+                            if str(x).strip()
+                        )
+                        # Feed must_not_show into exclude_terms for tag filtering.
+                        merged_exclude = list(exclude)
+                        for phrase in must_not_show:
+                            if phrase not in merged_exclude:
+                                merged_exclude.append(phrase)
+                        raw_syn = sc.get("tag_synonyms") or {}
+                        tag_synonyms: dict[str, tuple[str, ...]] = {}
+                        if isinstance(raw_syn, dict):
+                            for key, values in raw_syn.items():
+                                term = str(key).strip().lower()
+                                if not term:
+                                    continue
+                                syns = tuple(
+                                    str(v).strip().lower()
+                                    for v in (
+                                        values if isinstance(values, (list, tuple)) else [values]
+                                    )
+                                    if str(v).strip()
+                                )
+                                if syns:
+                                    tag_synonyms[term] = syns
                         parsed_scenes.append(
                             SceneShot(
                                 scene_id=str(sc.get("scene_id", f"scene_{len(parsed_scenes)+1}")),
@@ -1557,7 +1608,10 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                                 sentence=str(sc.get("sentence") or ""),
                                 context=str(sc.get("context") or ""),
                                 shot_size=str(sc.get("shot_size") or ""),
-                                exclude_terms=tuple(str(x) for x in sc.get("exclude_terms", ())),
+                                exclude_terms=tuple(merged_exclude),
+                                must_show=must_show,
+                                must_not_show=must_not_show,
+                                tag_synonyms=tag_synonyms,
                                 beat_id=str(sc.get("beat_id") or ""),
                                 section_id=str(sc.get("section_id") or ""),
                                 card_kind=str(sc.get("card_kind") or ""),
@@ -1702,7 +1756,7 @@ class OllamaCloudMetadata(OllamaCloudBase):
         lang_val = getattr(request, "language", None)
         lang_str = (
             lang_val.value
-            if hasattr(lang_val, "value")
+            if lang_val is not None and hasattr(lang_val, "value")
             else str(lang_val or "ur")
         )
 
@@ -1884,13 +1938,14 @@ class OllamaCloudEvidenceReview:
             required_secrets=("OLLAMA_API_KEY",),
             network=NetworkPolicy(
                 allowed_hosts=("ollama.com", "api.ollama.com", "localhost", "127.0.0.1"),
-                allow_egress=True,
+                redirect_policy="same_host",
+                data_retention="provider-side; see Ollama privacy policy",
+                owner_media_leaves_machine=False,
             ),
             provider=ProviderIdentity(
                 provider_id="ollama_cloud",
                 model_id="gemma4:31b",
-                commercial_use="permitted",
-                licence="Gemma Terms of Use",
+                revision_resolution="pinned",
             ),
             bench_only=False,
         )

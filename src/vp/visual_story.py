@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from vp.failures import FailureType, PipelineFailure
 
@@ -14,11 +15,11 @@ def require(condition: bool, message: str) -> None:
         raise PipelineFailure(FailureType.INTEGRITY_FAILED, message)
 
 
-def validate_intents(scenes: list[dict], script: dict) -> None:
+def validate_intents(scenes: list[dict[str, Any]], script: dict[str, Any]) -> None:
     text = " ".join(str(s.get("text", "")) for s in script.get("segments", []))
     require(bool(scenes), "Visual story contains no shots")
     beats: dict[str, list[str]] = {}
-    seen_beats = []
+    seen_beats: list[str] = []
     for scene in scenes:
         require(
             bool(scene.get("main_subject") and scene.get("context") and scene.get("beat_id")),
@@ -30,6 +31,20 @@ def validate_intents(scenes: list[dict], script: dict) -> None:
             "Visual intent sentence must occur in the approved narration",
         )
         require(2 <= len(scene.get("visual_queries", [])) <= 3, "Visual intent needs 2-3 queries")
+        require(
+            isinstance(scene.get("must_show"), (list, tuple)), "Visual intent needs must_show list"
+        )
+        require(
+            isinstance(scene.get("must_not_show"), (list, tuple)),
+            "Visual intent needs must_not_show list",
+        )
+        require(
+            len(scene.get("must_show") or ()) >= 1, "Visual intent needs at least one must_show"
+        )
+        require(
+            isinstance(scene.get("tag_synonyms", {}), dict),
+            "Visual intent tag_synonyms must be a dict of term -> synonym list",
+        )
         if scene.get("card_text"):
             require(
                 scene["card_text"] in scene["sentence"],
@@ -52,27 +67,37 @@ def validate_intents(scenes: list[dict], script: dict) -> None:
         )
 
 
-def hard_tag_match(hit: dict, subject: str, excludes: list[str]) -> bool:
-    tags = set(re.findall(r"[a-z0-9]+", str(hit.get("tags", "")).lower()))
-    tokens = set(re.findall(r"[a-z0-9]+", subject.lower())) - {"in", "at", "on", "the", "of"}
-    forbidden = {t for phrase in excludes for t in re.findall(r"[a-z0-9]+", phrase.lower())}
-    return bool(tokens) and tokens <= tags and not bool(tags & forbidden)
+def hard_tag_match(hit: dict[str, Any], subject: str, excludes: list[str]) -> bool:
+    from vp.providers.pixabay import excluded, tokenize_words
+
+    tags = set(tokenize_words(str(hit.get("tags", ""))))
+    tokens = set(tokenize_words(subject)) - {"in", "at", "on", "the", "of"}
+    return bool(tokens) and tokens <= tags and not excluded(str(hit.get("tags", "")), excludes)
 
 
-def validate_picture(item: dict) -> dict:
+def validate_picture(item: dict[str, Any]) -> dict[str, Any]:
     require(isinstance(item.get("obviously_else"), bool), "Picture review omitted mismatch verdict")
     require(item.get("shot_size") in SIZES, "Picture review omitted actual shot size")
+    require(isinstance(item.get("matches_topic"), bool), "Picture review omitted topic match")
+    require(
+        isinstance(item.get("has_text_or_logo"), bool),
+        "Picture review omitted text/logo verdict",
+    )
+    require(
+        isinstance(item.get("what_i_see"), str) and bool(str(item.get("what_i_see") or "").strip()),
+        "Picture review omitted what_i_see description",
+    )
     score = float(item["score"])
     require(0 <= score <= 10, "Invalid picture score")
-    return {**item, "score": score}
+    return {**item, "score": score, "what_i_see": str(item["what_i_see"]).strip()}
 
 
-def source_key(ref: dict) -> str:
+def source_key(ref: dict[str, Any]) -> str:
     # Photo and video namespaces differ at Pixabay; media type is part of identity.
     return f"{ref.get('media_kind', 'video')}:{ref['provider_clip_id']}"
 
 
-def story_plan(scenes: list[dict], params: dict) -> list[dict]:
+def story_plan(scenes: list[dict[str, Any]], params: dict[str, Any]) -> list[dict[str, Any]]:
     """Choose legal pause boundaries while preserving requested visual order."""
     total = float(params["total_duration_s"])
     pacing = params["pacing"]
@@ -106,7 +131,9 @@ def story_plan(scenes: list[dict], params: dict) -> list[dict]:
         if scene.get("card_kind") == "number" and scene.get("card_text"):
             number = re.search(r"\d+(?:[.,]\d+)*", scene["card_text"])
             require(number is not None, "Number card lacks spoken figure")
-            matches = [float(w["start_s"]) for w in words if number.group() in str(w["word"])]
+            assert number is not None
+            figure = number.group()
+            matches = [float(w["start_s"]) for w in words if figure in str(w["word"])]
             require(
                 len(matches) == 1, "Number card timing ambiguous or figure not in word alignment"
             )
@@ -148,7 +175,7 @@ def story_plan(scenes: list[dict], params: dict) -> list[dict]:
     return result
 
 
-def visual_story_rows(timeline: dict) -> tuple[list[dict], bool]:
+def visual_story_rows(timeline: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
     rows = [c["visual_intent"] for c in timeline.get("video_clips", []) if c.get("visual_intent")]
     ids = [r["source_key"] for r in rows if r.get("provider") == "pixabay"]
     return rows, len(ids) == len(set(ids))
