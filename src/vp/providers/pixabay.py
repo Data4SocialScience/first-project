@@ -815,7 +815,7 @@ def build_stock_vision_http(
     """Request URL, JSON body, and headers for the active vision backend."""
     if provider == "gemini":
         url = f"{base_url.rstrip('/')}/models/{model}:generateContent"
-        body = {
+        gemini_body: dict[str, Any] = {
             "contents": [
                 {
                     "role": "user",
@@ -839,9 +839,9 @@ def build_stock_vision_http(
             "x-goog-api-key": resolve_secret(secret_env),
             "Content-Type": "application/json",
         }
-        return url, body, headers
+        return url, gemini_body, headers
     url = f"{base_url.rstrip('/')}/chat/completions"
-    body = {
+    openai_body: dict[str, Any] = {
         "model": model,
         "temperature": VISION_TEMPERATURE,
         "response_format": {"type": "json_object"},
@@ -859,7 +859,7 @@ def build_stock_vision_http(
         ],
     }
     headers = _openai_vision_headers(secret_env)
-    return url, body, headers
+    return url, openai_body, headers
 
 
 def _vision_error_detail(response: Any) -> str:
