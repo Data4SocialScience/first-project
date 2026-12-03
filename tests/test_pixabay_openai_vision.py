@@ -395,7 +395,7 @@ def test_gemini_backend_swaps_request_shape(monkeypatch: pytest.MonkeyPatch) -> 
     provider, base, secret, model = resolve_stock_vision_backend()
     assert provider == "gemini"
     assert secret == "GEMINI_API_KEY"
-    assert model == "gemini-3.6-flash"
+    assert model == "gemini-3.5-flash-lite"
     assert "generativelanguage.googleapis.com" in base
     url, body, headers = build_stock_vision_http(
         provider=provider,
@@ -406,7 +406,7 @@ def test_gemini_backend_swaps_request_shape(monkeypatch: pytest.MonkeyPatch) -> 
         image_bytes=b"\xff\xd8jpeg",
         mime="image/jpeg",
     )
-    assert url.endswith("/models/gemini-3.6-flash:generateContent")
+    assert url.endswith("/models/gemini-3.5-flash-lite:generateContent")
     assert "key=" not in url
     assert headers["x-goog-api-key"] == "gemini-test-key"
     assert body["contents"][0]["parts"][1]["inline_data"]["mime_type"] == "image/jpeg"
@@ -426,7 +426,7 @@ def test_stock_scorer_for_allow_listed_can_use_gemini(monkeypatch: pytest.Monkey
     scorer = _stock_scorer_for(ctx, RecordingClient())  # type: ignore[arg-type]
     assert isinstance(scorer, VisionScorer)
     assert scorer.provider_id == "gemini"
-    assert scorer.model == "gemini-3.6-flash"
+    assert scorer.model == "gemini-3.5-flash-lite"
     assert scorer.secret_env == "GEMINI_API_KEY"
 
 
@@ -466,7 +466,7 @@ def test_vision_scorer_parses_gemini_candidates(monkeypatch: pytest.MonkeyPatch)
         vision_client=vision,
         base_url="https://generativelanguage.googleapis.com/v1beta",
         secret_env="GEMINI_API_KEY",
-        model="gemini-3.6-flash",
+        model="gemini-3.5-flash-lite",
         provider_id="gemini",
     )
     assert scorer.score("https://cdn.pixabay.com/thumb.jpg", ["green", "leaf"], clip_id="42") == 9.0

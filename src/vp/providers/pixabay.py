@@ -794,7 +794,7 @@ def resolve_stock_vision_backend() -> tuple[str, str, str, str]:
     cfg = get_provider_config(name)
     override = os.environ.get("VP_STOCK_VISION_MODEL", "").strip()
     if name == "gemini":
-        model = override or "gemini-3.6-flash"
+        model = override or "gemini-3.5-flash-lite"
         base = os.environ.get("VP_GEMINI_API_BASE", cfg.base_url).rstrip("/")
     else:
         model = override or VISION_MODEL
@@ -2586,6 +2586,7 @@ def _stock_scorer_for(ctx: AdapterRunContext, client: ProviderHTTPClient) -> Cli
         redirect_policy="same_host",
         run_id=ctx.extra.get("run_id") or ctx.job_id,
         transport=ctx.extra.get("http_transport"),
+        timeout_s=180.0,
     )
     return VisionScorer(
         client=client,
@@ -2936,6 +2937,7 @@ class PixabayStock:
             redirect_policy="same_host",
             run_id=ctx.extra.get("run_id") or ctx.job_id,
             transport=ctx.extra.get("http_transport"),
+            timeout_s=180.0,
         )
 
         def search(query: str, kind: str, page: int) -> list[dict[str, Any]]:
