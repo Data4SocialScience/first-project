@@ -57,6 +57,27 @@ adapter accepts a segment `kind` (`hook`, `narration`, `cta`, `chapter`) and sho
 through the fake pipeline to Approval 1 and checks the style guide and prompt version reach the script
 stage. `tests/test_m1_script_styles.py` and `tests/test_m1_research.py` use recorded fixtures only.
 
+## Text provider
+
+Research, script, script review, evidence review, shot planning, and metadata use one text provider.
+
+```bash
+export VP_M1_PROVIDER=ollama   # or gemini, or openai (openapi is accepted)
+export VP_M1_MODEL=            # optional; unset uses the default below
+```
+
+| Provider | Key | Default model |
+|---|---|---|
+| ollama | `OLLAMA_API_KEY` | profile model `gemma4:31b` |
+| gemini | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` |
+| openai | `OPENAI_API_KEY` | `gpt-4o-mini` |
+
+When `VP_M1_PROVIDER` is unset, Ollama stays selected if its key is set, including on a machine that also has Gemini or OpenAI keys. Gemini is used only when the Ollama key is absent and `GEMINI_API_KEY` is set; otherwise OpenAI. A 402 or other failure does not switch providers. Set `VP_M1_PROVIDER` and resume.
+
+Gemini and OpenAI research call that provider's web search. They do not download arbitrary article URLs. A date is confirmed only when the tool result includes one. Gemini calls are stored at 0 minor because the response has no invoice amount. OpenAI ledger rows use token counts from the response when those fields are present. A missing usage field is not turned into a made-up bill.
+
+`vp run` and `vp resume` print `Text model:` for the Ollama profile before any provider call.
+
 ## Live proof (owner step)
 
 The live profile needs a run approval written by the owner (the budget gate), so these steps are yours.

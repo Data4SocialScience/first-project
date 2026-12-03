@@ -47,7 +47,10 @@ Keep this file current in the same commit as behaviour changes.
   guide. Marketing sources are the brief's `offer_facts` (`src_offer_N`, no web search). Research with a
   `script_style` uses bilingual/region/fact-check queries, caps two pages per publisher, treats only
   page or search-hit dates as confirmed, and records `research_summary` (shown at Approval 1). The
-  owner writes the run approval for live runs; never mint it.
+  owner writes the run approval for live runs; never mint it. Text stages follow `VP_M1_PROVIDER`
+  (`ollama`, `gemini`, or `openai`; `openapi` means OpenAI). Unset keeps Ollama when `OLLAMA_API_KEY`
+  is set. Gemini and OpenAI research use that provider's search tool and do not fetch other hosts.
+  `VP_M1_MODEL` overrides the model. A failed provider is not swapped automatically.
 - Before changing footage selection or editing, read `docs/guides/VISUAL_EDITING_TASK.md`.
 - A pipeline change is complete only after a real run produces a video and the owner approves both gates.
 - `uv run pytest -q` must pass with no local services running (unit/schema/
