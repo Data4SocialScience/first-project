@@ -10,6 +10,13 @@ providers:
       - "api.openai.com"
     documentation: "https://platform.openai.com/docs/api-reference"
 
+  gemini:
+    base_url: "https://generativelanguage.googleapis.com/v1beta"
+    secret_env: "GEMINI_API_KEY"
+    allowed_hosts:
+      - "generativelanguage.googleapis.com"
+    documentation: "https://ai.google.dev/api/generate-content"
+
   huggingface:
     base_url: "https://router.huggingface.co/openai/v1"
     secret_env: "HF_TOKEN"

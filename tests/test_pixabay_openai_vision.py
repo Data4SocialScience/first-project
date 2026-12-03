@@ -18,8 +18,11 @@ from vp.providers.pixabay import (
     _image_data_url,
     _openai_message_content,
     _stock_scorer_for,
+    build_stock_vision_http,
     build_stock_vision_prompt,
     effective_exclude_terms,
+    extract_stock_vision_text,
+    resolve_stock_vision_backend,
     what_i_see_violates_must_not,
 )
 
@@ -364,6 +367,100 @@ def test_parse_stock_picture_judgements_fail_closed() -> None:
             ),
             ["1"],
         )
+
+
+def test_gemini_backend_swaps_request_shape(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VP_STOCK_VISION_PROVIDER", "gemini")
+    monkeypatch.delenv("VP_STOCK_VISION_MODEL", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-test-key")
+    provider, base, secret, model = resolve_stock_vision_backend()
+    assert provider == "gemini"
+    assert secret == "GEMINI_API_KEY"
+    assert model == "gemini-2.0-flash"
+    assert "generativelanguage.googleapis.com" in base
+    url, body, headers = build_stock_vision_http(
+        provider=provider,
+        base_url=base,
+        model=model,
+        secret_env=secret,
+        prompt="judge this frame",
+        image_bytes=b"\xff\xd8jpeg",
+        mime="image/jpeg",
+    )
+    assert url.endswith("/models/gemini-2.0-flash:generateContent")
+    assert "key=" not in url
+    assert headers["x-goog-api-key"] == "gemini-test-key"
+    assert body["contents"][0]["parts"][1]["inline_data"]["mime_type"] == "image/jpeg"
+    text = extract_stock_vision_text(
+        "gemini",
+        {"candidates": [{"content": {"parts": [{"text": '{"scores":[]}'}]}}]},
+    )
+    assert "scores" in text
+    assert extract_stock_vision_text("gemini", {}) == ""
+
+
+def test_stock_scorer_for_allow_listed_can_use_gemini(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("VP_STOCK_VISION_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-test-key")
+    ctx = SimpleNamespace(extra={}, job_id="j1")
+    scorer = _stock_scorer_for(ctx, RecordingClient())  # type: ignore[arg-type]
+    assert isinstance(scorer, VisionScorer)
+    assert scorer.provider_id == "gemini"
+    assert scorer.model == "gemini-2.0-flash"
+    assert scorer.secret_env == "GEMINI_API_KEY"
+
+
+def test_vision_scorer_parses_gemini_candidates(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "gemini-test-key")
+    content = json.dumps(
+        {
+            "scores": [
+                {
+                    "id": "42",
+                    "what_i_see": "a green leaf with water droplets",
+                    "footage_type": "live_action",
+                    "color_mode": "color",
+                    "score": 9,
+                    "matches_topic": True,
+                    "has_overlay_or_watermark": False,
+                    "incidental_text": False,
+                    "reason": "leaf",
+                }
+            ]
+        }
+    )
+
+    class GeminiClient(RecordingClient):
+        def request(self, method: str, url: str, **kwargs: Any) -> FakeCall:
+            self.calls.append((method, url, kwargs.get("json_body")))
+            if "pixabay" in url or url.endswith(".jpg"):
+                return self.thumb
+            return FakeCall(
+                status=200,
+                _json={"candidates": [{"content": {"parts": [{"text": content}]}}]},
+            )
+
+    vision = GeminiClient()
+    scorer = VisionScorer(
+        client=GeminiClient(),
+        vision_client=vision,
+        base_url="https://generativelanguage.googleapis.com/v1beta",
+        secret_env="GEMINI_API_KEY",
+        model="gemini-2.0-flash",
+        provider_id="gemini",
+    )
+    assert scorer.score("https://cdn.pixabay.com/thumb.jpg", ["green", "leaf"], clip_id="42") == 9.0
+    assert ":generateContent" in vision.calls[0][1]
+
+
+def test_unknown_vision_provider_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from vp.failures import FailureType, PipelineFailure
+
+    monkeypatch.setenv("VP_STOCK_VISION_PROVIDER", "claude")
+    with pytest.raises(PipelineFailure) as exc:
+        resolve_stock_vision_backend()
+    assert exc.value.failure_type == FailureType.POLICY_BLOCKED
 
 
 def test_stock_ocr_disabled_or_missing_tesseract(monkeypatch: pytest.MonkeyPatch) -> None:

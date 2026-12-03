@@ -81,8 +81,11 @@ Keep this file current in the same commit as behaviour changes.
   Approval 2 (never auto-accept). Each selection logs `fallback_tier` via
   `stock_select`. Post-download OCR samples 2-3 frames via FFmpeg and runs
   `tesseract` when available (`VP_STOCK_OCR=0` disables); missing tesseract is
-  logged as `ocr_unavailable` and does not invent detections. Gemini and CLIP
-  are not wired. Topic denylists are not part of this path. Strict Task 16
+  logged as `ocr_unavailable` and does not invent detections. Live stock vision
+  defaults to OpenAI. Set `VP_STOCK_VISION_PROVIDER=gemini` to swap in Gemini
+  (`GEMINI_API_KEY`, default model `gemini-2.0-flash`, override with
+  `VP_STOCK_VISION_MODEL`) using the same prompt and fail-closed JSON parse.
+  CLIP is not wired. Topic denylists are not part of this path. Strict Task 16
   picture review uses the same OpenAI vision path and the same post-download
   geometry/multi-cut/OCR/motion gates.
 - To replace a pending/rejected preview, `uv run vp resume <job> --retry-edit`
