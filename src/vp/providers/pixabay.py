@@ -248,9 +248,7 @@ def query_tags_relevant(query: str, tags: str) -> bool:
     return hits >= 2
 
 
-FOOTAGE_TYPES = frozenset(
-    {"live_action", "animation", "illustration", "ai_generated", "unclear"}
-)
+FOOTAGE_TYPES = frozenset({"live_action", "animation", "illustration", "ai_generated", "unclear"})
 COLOR_MODES = frozenset({"color", "grayscale"})
 DEFAULT_FOOTAGE_TYPE = "live_action"
 DEFAULT_COLOR_MODE = "color"
@@ -282,9 +280,7 @@ class VisionJudgement:
     must_show_found: tuple[MustShowFinding, ...] = ()
 
 
-def must_show_all_found(
-    judgement: VisionJudgement, required: list[str] | tuple[str, ...]
-) -> bool:
+def must_show_all_found(judgement: VisionJudgement, required: list[str] | tuple[str, ...]) -> bool:
     """Hard gate: every required must_show item must be found when listed."""
     items = [str(x).strip() for x in required if str(x).strip()]
     if not items:
@@ -321,12 +317,18 @@ def preferred_stock_style(scene: dict[str, Any] | None) -> tuple[str, str]:
         style = rules.get("stock_style") if isinstance(rules, dict) else {}
     if not isinstance(style, dict):
         style = {}
-    footage = str(
-        style.get("footage_type") or scene.get("preferred_footage_type") or DEFAULT_FOOTAGE_TYPE
-    ).strip().lower()
-    color = str(
-        style.get("color_mode") or scene.get("preferred_color_mode") or DEFAULT_COLOR_MODE
-    ).strip().lower()
+    footage = (
+        str(
+            style.get("footage_type") or scene.get("preferred_footage_type") or DEFAULT_FOOTAGE_TYPE
+        )
+        .strip()
+        .lower()
+    )
+    color = (
+        str(style.get("color_mode") or scene.get("preferred_color_mode") or DEFAULT_COLOR_MODE)
+        .strip()
+        .lower()
+    )
     if footage not in FOOTAGE_TYPES:
         footage = DEFAULT_FOOTAGE_TYPE
     if color not in COLOR_MODES:
@@ -790,10 +792,14 @@ def assert_stock_allows_paid_narration(candidates: list[Any] | tuple[Any, ...]) 
 
     def _flag(candidate: Any) -> bool:
         if isinstance(candidate, dict):
-            return bool(candidate.get("review_required")) or candidate.get("fallback_tier") == TIER_SOFT_SELECT
-        return bool(getattr(candidate, "review_required", False)) or getattr(
-            candidate, "fallback_tier", ""
-        ) == TIER_SOFT_SELECT
+            return (
+                bool(candidate.get("review_required"))
+                or candidate.get("fallback_tier") == TIER_SOFT_SELECT
+            )
+        return (
+            bool(getattr(candidate, "review_required", False))
+            or getattr(candidate, "fallback_tier", "") == TIER_SOFT_SELECT
+        )
 
     def _clip_id(candidate: Any) -> str:
         if isinstance(candidate, dict):
@@ -1091,9 +1097,9 @@ class VisionScorer:
     ) -> VisionJudgement | None:
         cid = clip_id or "0"
         prompt = build_stock_vision_prompt(clip_id=cid, terms=terms, scene=scene)
-        intent_fingerprint = sha256_hex(f"{prompt}:{cache_suffix}:{sha256_hex(image_bytes)[:16]}".encode())[
-            :24
-        ]
+        intent_fingerprint = sha256_hex(
+            f"{prompt}:{cache_suffix}:{sha256_hex(image_bytes)[:16]}".encode()
+        )[:24]
         last_error: Exception | None = None
         for attempt in range(VISION_429_ATTEMPTS):
             try:
@@ -1856,9 +1862,7 @@ def select_clip(
             eff = effective_vision_score(judgement)
             if eff < score_floor:
                 if judgement.what_i_see.strip():
-                    soft_pool.append(
-                        (eff, lexical, judgement, hit, query, attempt)
-                    )
+                    soft_pool.append((eff, lexical, judgement, hit, query, attempt))
                 _log_stock_reject(
                     "vision_score",
                     scene_id=scene_id,

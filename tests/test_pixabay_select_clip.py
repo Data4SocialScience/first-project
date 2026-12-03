@@ -629,7 +629,9 @@ def test_ai_generated_tag_rejected_for_live_action_brief(caplog: pytest.LogCaptu
         result = select_clip(scene, provider, scorer, SelectClipConfig())
     assert result.hit.id == "r1"
     assert provider.downloads == ["r1"]
-    assert any("style_mismatch" in rec.message and "ai_generated" in rec.message for rec in caplog.records)
+    assert any(
+        "style_mismatch" in rec.message and "ai_generated" in rec.message for rec in caplog.records
+    )
 
 
 def test_pixabay_api_animation_flag_rejected_for_live_action() -> None:
@@ -641,7 +643,12 @@ def test_pixabay_api_animation_flag_rejected_for_live_action() -> None:
     assert hit_conflicts_live_action({"tags": "graduation, hat, cartoon", "type": "animation"}) == (
         "api:type=animation"
     )
-    assert hit_conflicts_live_action({"tags": "wedding, bride", "type": "film", "isAiGenerated": False}) is None
+    assert (
+        hit_conflicts_live_action(
+            {"tags": "wedding, bride", "type": "film", "isAiGenerated": False}
+        )
+        is None
+    )
 
 
 def test_soft_select_blocks_paid_narration_and_approval_unlock() -> None:

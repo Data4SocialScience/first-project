@@ -1572,7 +1572,11 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                             for x in (sc.get("must_not_show") or ())
                             if str(x).strip()
                         )
-                        exclude = tuple(str(x).strip() for x in (sc.get("exclude_terms") or ()) if str(x).strip())
+                        exclude = tuple(
+                            str(x).strip()
+                            for x in (sc.get("exclude_terms") or ())
+                            if str(x).strip()
+                        )
                         # Feed must_not_show into exclude_terms for tag filtering.
                         merged_exclude = list(exclude)
                         for phrase in must_not_show:
