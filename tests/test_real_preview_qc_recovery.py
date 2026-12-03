@@ -177,6 +177,20 @@ def test_pixabay_curated_ids_skip_unrelated_video_before_download(
 
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
+        if "id=42" in url and "q=" not in url:
+            return httpx.Response(
+                200,
+                json={
+                    "hits": [
+                        {
+                            "id": 42,
+                            "duration": 20,
+                            "tags": "oil, market, trading",
+                            "videos": {"medium": {"url": "https://cdn.pixabay.com/market.mp4"}},
+                        }
+                    ]
+                },
+            )
         if "q=" in url:
             return httpx.Response(
                 200,

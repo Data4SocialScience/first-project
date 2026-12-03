@@ -289,28 +289,112 @@ def test_incidental_text_is_soft_penalty_not_hard_reject() -> None:
     from vp.providers.pixabay import FixtureScorer, MustShowFinding, VisionJudgement
 
     select_clip, SelectClipConfig = _require_select_clip()
-    hit = FakeHit("book1", tags="book, open, pages, reading")
-    provider = FakeProvider({"open book": [hit]})
+    # Clothing print is incidental and NOT implied by the shot → soft -1.
+    hit = FakeHit("leaf1", tags="leaf, plant, garden, green")
+    provider = FakeProvider({"green leaf": [hit]})
     scorer = FixtureScorer(
         judgements={
-            "book1": VisionJudgement(
+            "leaf1": VisionJudgement(
                 score=8.0,
                 matches_topic=True,
                 incidental_text=True,
-                what_i_see="open book with printed pages",
-                must_show_found=(MustShowFinding("open book", True, "book pages visible"),),
+                what_i_see="green leaf with a small clothing tag text in corner",
+                must_show_found=(MustShowFinding("green leaf", True, "leaf visible"),),
             )
         }
     )
+    scene = _scene(
+        visual_query="green leaf",
+        visual_queries=["green leaf"],
+        main_subject="green leaf",
+        must_show=["green leaf"],
+    )
+    result = select_clip(scene, provider, scorer, SelectClipConfig(score_floor=7.0))
+    assert result.hit.id == "leaf1"
+    assert result.score == 7.0  # 8 - 1 incidental soft penalty
+
+
+def test_incidental_text_waived_when_shot_implies_text() -> None:
+    from vp.providers.pixabay import (
+        FixtureScorer,
+        MustShowFinding,
+        VisionJudgement,
+        effective_vision_score,
+        shot_implies_text,
+    )
+
+    select_clip, SelectClipConfig = _require_select_clip()
+    hit = FakeHit("book1", tags="book, open, pages, reading")
+    provider = FakeProvider({"open book": [hit]})
+    judgement = VisionJudgement(
+        score=7.0,
+        matches_topic=True,
+        incidental_text=True,
+        what_i_see="open book with printed pages",
+        must_show_found=(MustShowFinding("open book", True, "book pages visible"),),
+    )
+    scorer = FixtureScorer(judgements={"book1": judgement})
     scene = _scene(
         visual_query="open book",
         visual_queries=["open book"],
         main_subject="open book",
         must_show=["open book"],
+        context="open book on a desk as learning metaphor",
     )
+    assert shot_implies_text(scene) is True
+    assert effective_vision_score(judgement, scene) == 7.0  # no -1 for books
     result = select_clip(scene, provider, scorer, SelectClipConfig(score_floor=7.0))
     assert result.hit.id == "book1"
-    assert result.score == 7.0  # 8 - 1 incidental soft penalty
+    assert result.score == 7.0
+
+
+def test_near_floor_triple_median_can_flip_accept(caplog: pytest.LogCaptureFixture) -> None:
+    """Scores within 1 of the floor are judged 3x; median can flip reject->accept."""
+    from vp.providers.pixabay import MustShowFinding, VisionJudgement
+
+    select_clip, SelectClipConfig = _require_select_clip()
+
+    @dataclass
+    class FlipScorer:
+        calls: int = 0
+
+        def judge(
+            self,
+            thumb_url: str,
+            terms: list[str],
+            *,
+            clip_id: str = "",
+            tags: str = "",
+            scene: dict[str, Any] | None = None,
+            cache_suffix: str = "",
+        ) -> VisionJudgement:
+            del thumb_url, terms, tags, scene
+            self.calls += 1
+            # First look 6 (reject), retries 8 and 7 → median 7 accept.
+            score = {"": 6.0, "near-floor-1": 8.0, "near-floor-2": 7.0}.get(cache_suffix, 6.0)
+            return VisionJudgement(
+                score=score,
+                matches_topic=True,
+                what_i_see="green leaf close up",
+                must_show_found=(MustShowFinding("green leaf", True, "leaf"),),
+            )
+
+    hit = FakeHit("leaf1", tags="leaf, plant, garden, green")
+    provider = FakeProvider({"green leaf": [hit]})
+    scorer = FlipScorer()
+    scene = _scene(
+        visual_query="green leaf",
+        visual_queries=["green leaf"],
+        main_subject="green leaf",
+        must_show=["green leaf"],
+    )
+    with caplog.at_level("INFO"):
+        result = select_clip(scene, provider, scorer, SelectClipConfig(score_floor=7.0))
+    assert result.hit.id == "leaf1"
+    assert result.score == 7.0
+    assert scorer.calls == 3
+    assert any("near_floor_triple" in rec.message for rec in caplog.records)
+    assert any("outcome_flipped" in rec.message for rec in caplog.records)
 
 
 def test_must_show_found_false_hard_rejects() -> None:
@@ -629,7 +713,9 @@ def test_ai_generated_tag_rejected_for_live_action_brief(caplog: pytest.LogCaptu
         result = select_clip(scene, provider, scorer, SelectClipConfig())
     assert result.hit.id == "r1"
     assert provider.downloads == ["r1"]
-    assert any("style_mismatch" in rec.message and "ai_generated" in rec.message for rec in caplog.records)
+    assert any(
+        "style_mismatch" in rec.message and "ai_generated" in rec.message for rec in caplog.records
+    )
 
 
 def test_pixabay_api_animation_flag_rejected_for_live_action() -> None:
@@ -641,7 +727,12 @@ def test_pixabay_api_animation_flag_rejected_for_live_action() -> None:
     assert hit_conflicts_live_action({"tags": "graduation, hat, cartoon", "type": "animation"}) == (
         "api:type=animation"
     )
-    assert hit_conflicts_live_action({"tags": "wedding, bride", "type": "film", "isAiGenerated": False}) is None
+    assert (
+        hit_conflicts_live_action(
+            {"tags": "wedding, bride", "type": "film", "isAiGenerated": False}
+        )
+        is None
+    )
 
 
 def test_soft_select_blocks_paid_narration_and_approval_unlock() -> None:

@@ -66,8 +66,11 @@ Keep this file current in the same commit as behaviour changes.
   (`gpt-4o`, temperature 0, `OPENAI_API_KEY`) with full shot intent, per-item
   must_show evidence, overlay vs incidental_text, `footage_type` /
   `color_mode` vs brief `stock_style` (default live_action+color;
-  animation/AI hard-reject, grayscale demoted, incidental text soft-penalized),
-  and 429 backoff; under `deny`, `FixtureScorer` is used. Soft-select
+  animation/AI hard-reject, grayscale demoted, incidental text soft-penalized
+  unless the shot/must_show implies text — book, screen, sign, document, ticker,
+  etc. waive the -1), and 429 backoff; under `deny`, `FixtureScorer` is used.
+  Candidates within 1 point of the vision floor are scored 3x (distinct cache
+  suffixes) and the median effective score is used. Soft-select
   `review_required` stock never unlocks paid narration.
   Planner emits `must_show` / `must_not_show` / `tag_synonyms` and merges
   must_not into `exclude_terms`. Tag-floor coverage (global lex 0.6) counts
