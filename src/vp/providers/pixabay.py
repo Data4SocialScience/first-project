@@ -1354,7 +1354,19 @@ class VisionScorer:
                         _vision_error_detail(response),
                     )
                     return None
-                if response.status in (429, 503):
+                if response.status == 503:
+                    # Demand spikes are common. Retry this image, then skip it
+                    # so one busy response does not stop the whole scene.
+                    if attempt + 1 < VISION_429_ATTEMPTS:
+                        time.sleep(4 * (2**attempt))
+                        continue
+                    _LOG.warning(
+                        "stock vision %s busy status=503 detail=%s",
+                        provider,
+                        _vision_error_detail(response),
+                    )
+                    return None
+                if response.status == 429:
                     if attempt + 1 < VISION_429_ATTEMPTS:
                         time.sleep(VISION_429_BACKOFF_S * (2**attempt))
                         continue
