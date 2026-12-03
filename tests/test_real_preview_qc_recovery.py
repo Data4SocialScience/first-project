@@ -35,7 +35,9 @@ class _Session:
 
 def _make_video(path: Path, *, seconds: int, frozen: bool) -> bytes:
     source = (
-        f"color=c=red:s=64x64:r=5:d={seconds}" if frozen else f"testsrc2=s=64x64:r=5:d={seconds}"
+        f"color=c=red:s=1280x720:r=5:d={seconds}"
+        if frozen
+        else f"testsrc2=s=1280x720:r=5:d={seconds}"
     )
     subprocess.run(
         [
@@ -99,11 +101,13 @@ def test_pixabay_skips_frozen_candidate_and_keeps_moving_clip(tmp_path: Path, mo
                         {
                             "id": 1,
                             "duration": 10,
+                            "tags": "oil, refinery, industry",
                             "videos": {"medium": {"url": "https://cdn.pixabay.com/frozen.mp4"}},
                         },
                         {
                             "id": 2,
                             "duration": 20,
+                            "tags": "oil, refinery, industry",
                             "videos": {"medium": {"url": "https://cdn.pixabay.com/moving.mp4"}},
                         },
                     ]
@@ -121,10 +125,16 @@ def test_pixabay_skips_frozen_candidate_and_keeps_moving_clip(tmp_path: Path, mo
         profile_hashes={},
         run_id="job_stock",
     )
+    from vp.providers.pixabay import FixtureScorer
+
     ctx = AdapterRunContext(
         stage_ctx=sctx,
         stage_run_id="run_stock",
-        extra={"run_id": "job_stock", "http_transport": httpx.MockTransport(handler)},
+        extra={
+            "run_id": "job_stock",
+            "http_transport": httpx.MockTransport(handler),
+            "stock_scorer": FixtureScorer({"1": 9.0, "2": 9.0}),
+        },
     )
     result = PixabayStock(ctx).execute(
         StockSearchRequest(
@@ -167,6 +177,20 @@ def test_pixabay_curated_ids_skip_unrelated_video_before_download(
 
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
+        if "id=42" in url and "q=" not in url:
+            return httpx.Response(
+                200,
+                json={
+                    "hits": [
+                        {
+                            "id": 42,
+                            "duration": 20,
+                            "tags": "oil, market, trading",
+                            "videos": {"medium": {"url": "https://cdn.pixabay.com/market.mp4"}},
+                        }
+                    ]
+                },
+            )
         if "q=" in url:
             return httpx.Response(
                 200,
@@ -175,11 +199,13 @@ def test_pixabay_curated_ids_skip_unrelated_video_before_download(
                         {
                             "id": 17,
                             "duration": 10,
+                            "tags": "oil, market, unrelated",
                             "videos": {"medium": {"url": "https://cdn.pixabay.com/unrelated.mp4"}},
                         },
                         {
                             "id": 42,
                             "duration": 20,
+                            "tags": "oil, market, trading",
                             "videos": {"medium": {"url": "https://cdn.pixabay.com/market.mp4"}},
                         },
                     ]
@@ -198,10 +224,16 @@ def test_pixabay_curated_ids_skip_unrelated_video_before_download(
         profile_hashes={},
         run_id="job_curated",
     )
+    from vp.providers.pixabay import FixtureScorer
+
     ctx = AdapterRunContext(
         stage_ctx=sctx,
         stage_run_id="run_curated",
-        extra={"run_id": "job_curated", "http_transport": httpx.MockTransport(handler)},
+        extra={
+            "run_id": "job_curated",
+            "http_transport": httpx.MockTransport(handler),
+            "stock_scorer": FixtureScorer({"42": 9.0}),
+        },
     )
     result = PixabayStock(ctx).execute(
         StockSearchRequest(

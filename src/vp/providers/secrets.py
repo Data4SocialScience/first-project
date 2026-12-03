@@ -5,6 +5,7 @@ Secrets come ONLY from environment variables read at call time:
 - ELEVENLABS_API_KEY
 - PIXABAY_API_KEY
 - OPENAI_API_KEY
+- GEMINI_API_KEY
 - HF_TOKEN
 
 Profiles and manifests name the variable, never the value.
@@ -20,16 +21,19 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from vp.failures import FailureType, PipelineFailure
 
-ALLOWED_SECRET_ENV_VARS: frozenset[str] = frozenset({
-    "OLLAMA_API_KEY",
-    "ELEVENLABS_API_KEY",
-    "PIXABAY_API_KEY",
-    "OPENAI_API_KEY",
-    "HF_TOKEN",
-    "YOUTUBE_CLIENT_ID",
-    "YOUTUBE_CLIENT_SECRET",
-    "YOUTUBE_REFRESH_TOKEN",
-})
+ALLOWED_SECRET_ENV_VARS: frozenset[str] = frozenset(
+    {
+        "OLLAMA_API_KEY",
+        "ELEVENLABS_API_KEY",
+        "PIXABAY_API_KEY",
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+        "HF_TOKEN",
+        "YOUTUBE_CLIENT_ID",
+        "YOUTUBE_CLIENT_SECRET",
+        "YOUTUBE_REFRESH_TOKEN",
+    }
+)
 
 _SENSITIVE_PARAM_PATTERN = re.compile(
     r"(?i)^(key|api[-_]?key|token|secret|auth|authorization|access[-_]?token)$"

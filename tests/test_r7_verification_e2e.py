@@ -121,6 +121,23 @@ def test_news_middle_east_oil_urdu_e2e_verification(tmp_path: Path, monkeypatch)
     monkeypatch.setenv("OLLAMA_API_KEY", "mock_ollama_key_secret_123")
     monkeypatch.setenv("PIXABAY_API_KEY", "mock_pixabay_key_secret_456")
     monkeypatch.setenv("ELEVENLABS_API_KEY", "mock_elevenlabs_key_secret_789")
+    monkeypatch.setenv("OPENAI_API_KEY", "mock_openai_key_secret_012")
+
+    from vp.providers.pixabay import FixtureScorer
+
+    # E2E mocks have no OpenAI vision thumbnails; stock selection still must succeed.
+    monkeypatch.setattr(
+        "vp.providers.pixabay._stock_scorer_for",
+        lambda ctx, client: FixtureScorer(),
+    )
+    monkeypatch.setattr("vp.providers.pixabay.stock_video_has_motion", lambda data: True)
+    monkeypatch.setattr("vp.providers.pixabay.stock_video_geometry_ok", lambda data, **kwargs: True)
+    monkeypatch.setattr(
+        "vp.providers.pixabay.stock_video_scene_cut_count", lambda data, **kwargs: 0
+    )
+    monkeypatch.setattr(
+        "vp.providers.pixabay.stock_video_has_burned_text", lambda data, **kwargs: False
+    )
 
     appr_dir = tmp_path / "run_approvals"
     appr_dir.mkdir(parents=True, exist_ok=True)

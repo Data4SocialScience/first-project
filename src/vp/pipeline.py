@@ -1145,6 +1145,10 @@ class OfflinePipeline:
 
         stock_refs = [_as_ref(self.store.ref_dict(art.artifact_id)) for art in stock_res.artifacts]
         stock_cands = list(getattr(stock_res, "candidates", ()))
+        from vp.providers.pixabay import assert_stock_allows_paid_narration
+
+        # Soft-select REVIEW clips never unlock paid narration / further gates.
+        assert_stock_allows_paid_narration(stock_cands)
         if visual_story:
             candidate_by_scene = {c.scene_id: c for c in stock_cands}
             for scene in shots["scenes"]:

@@ -52,6 +52,42 @@ Keep this file current in the same commit as behaviour changes.
   Strict visual selection requires subject/context score >=8, no confusions and
   the requested shot size. Unique Pixabay identities are checked in compiler/QC;
   only an explicit owner curation override permits reuse and is flagged at gate 2.
+-   Live Pixabay selection goes through topic-agnostic `select_clip` via the
+  `ClipScorer` interface (lexical tag floor → `judge` / best-of-K → download →
+  resolution/aspect → FFmpeg scene-change multi-cut → OCR frames → motion).
+  Primary vision score floor defaults to 7 (floor 8 left too many live scenes
+  soft/failing; override with `VP_STOCK_SCORE_FLOOR`). Per-item
+  `must_show_found` is a hard reject at every tier including soft-select.
+  Post-download samples at 25/50/75% are re-scored; median or weakest below
+  the floor rejects the clip. Every reject reason is structured-logged
+  (`tag_floor`, `vision_score`, `matches_topic`, `has_overlay_or_watermark`,
+  `frame_check`, `must_not_show`, `style_mismatch`, `resolution`, `multi_cut`,
+  `ocr`, `motion`). Under `allow_listed`, `VisionScorer` uses OpenAI vision
+  (`gpt-4o`, temperature 0, `OPENAI_API_KEY`) with full shot intent, per-item
+  must_show evidence, overlay vs incidental_text, `footage_type` /
+  `color_mode` vs brief `stock_style` (default live_action+color;
+  animation/AI hard-reject, grayscale demoted, incidental text soft-penalized
+  unless the shot/must_show implies text — book, screen, sign, document, ticker,
+  etc. waive the -1), and 429 backoff; under `deny`, `FixtureScorer` is used.
+  Candidates within 1 point of the vision floor are scored 3x (distinct cache
+  suffixes) and the median effective score is used. Soft-select
+  `review_required` stock never unlocks paid narration.
+  Planner emits `must_show` / `must_not_show` / `tag_synonyms` and merges
+  must_not into `exclude_terms`. Tag-floor coverage (global lex 0.6) counts
+  synonym matches; synonym search queries run only after the planned ladder
+  fails. Then a relaxed retry (lex 0.4, vision >= 8, must_show via
+  matches_topic, must_not_show still enforced) may select; if still empty,
+  soft-select surfaces the best remaining clip with `review_required` for
+  Approval 2 (never auto-accept). Each selection logs `fallback_tier` via
+  `stock_select`. Post-download OCR samples 2-3 frames via FFmpeg and runs
+  `tesseract` when available (`VP_STOCK_OCR=0` disables); missing tesseract is
+  logged as `ocr_unavailable` and does not invent detections. Live stock vision
+  defaults to OpenAI. Set `VP_STOCK_VISION_PROVIDER=gemini` to swap in Gemini
+  (`GEMINI_API_KEY`, default model `gemini-3.5-flash-lite`, override with
+  `VP_STOCK_VISION_MODEL`) using the same prompt and fail-closed JSON parse.
+  CLIP is not wired. Topic denylists are not part of this path. Strict Task 16
+  picture review uses the same OpenAI vision path and the same post-download
+  geometry/multi-cut/OCR/motion gates.
 - To replace a pending/rejected preview, `uv run vp resume <job> --retry-edit`
   preserves a checkpoint snapshot, supersedes that preview review, revalidates
   approval 1 and reruns edit/QC; approval 2 must be granted again for the new hash.

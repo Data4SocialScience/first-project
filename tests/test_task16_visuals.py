@@ -52,6 +52,9 @@ def intents():
             shot_size=size,
             sentence="The tanker crosses the strait.",
             visual_queries=["oil tanker strait", "oil tanker aerial"],
+            must_show=["oil tanker ship", "water"],
+            must_not_show=["truck", "trailer", "accident"],
+            exclude_terms=["truck", "trailer", "accident", "yacht"],
         )
         for i, size in enumerate(("wide", "medium", "close"))
     ]
@@ -114,10 +117,30 @@ def test_item2_exact_subject_exclusions_and_picture_verdict(monkeypatch):
     assert not hard_tag_match({"tags": "oil, tanker, yacht"}, "oil tanker", ["yacht"])
     assert not hard_tag_match({"tags": "ship, sea"}, "oil tanker", [])
     assert (
-        validate_picture({"score": 9, "obviously_else": False, "shot_size": "wide"})["score"] == 9
+        validate_picture(
+            {
+                "what_i_see": "an oil tanker at sea",
+                "score": 9,
+                "obviously_else": False,
+                "shot_size": "wide",
+                "matches_topic": True,
+                "has_text_or_logo": False,
+            }
+        )["score"]
+        == 9
     )
     with pytest.raises(PipelineFailure):
         validate_picture({"score": 9})
+    with pytest.raises(PipelineFailure):
+        validate_picture(
+            {
+                "score": 9,
+                "obviously_else": False,
+                "shot_size": "wide",
+                "matches_topic": True,
+                "has_text_or_logo": False,
+            }
+        )
 
     from vp.contracts.capabilities import StockSearchRequest
     from vp.providers import pixabay
@@ -147,20 +170,33 @@ def test_item2_exact_subject_exclusions_and_picture_verdict(monkeypatch):
         def request(self, method, url, **kwargs):
             if method == "POST":
                 body = kwargs["json_body"]
-                assert "IN CONTEXT strait" in body["messages"][0]["content"]
-                assert body["messages"][0]["images"]
+                content = body["messages"][0]["content"]
+                assert isinstance(content, list)
+                assert "IN CONTEXT strait" in content[0]["text"]
+                assert content[1]["type"] == "image_url"
                 return SimpleNamespace(
                     status=200,
                     json=lambda: {
-                        "message": {
-                            "content": json.dumps(
-                                {"score": 9, "obviously_else": False, "shot_size": "wide"}
-                            )
-                        }
+                        "choices": [
+                            {
+                                "message": {
+                                    "content": json.dumps(
+                                        {
+                                            "what_i_see": "an oil tanker ship in a strait",
+                                            "score": 9,
+                                            "obviously_else": False,
+                                            "shot_size": "wide",
+                                            "matches_topic": True,
+                                            "has_text_or_logo": False,
+                                        }
+                                    )
+                                }
+                            }
+                        ]
                     },
                 )
             downloaded.append(url)
-            return SimpleNamespace(status=200, body=b"test image")
+            return SimpleNamespace(status=200, body=b"test image", headers={})
 
     monkeypatch.setattr(pixabay, "ProviderHTTPClient", Client)
     monkeypatch.setattr(pixabay, "resolve_secret", lambda name: "mock")
