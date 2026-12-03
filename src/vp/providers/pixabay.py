@@ -794,7 +794,7 @@ def resolve_stock_vision_backend() -> tuple[str, str, str, str]:
     cfg = get_provider_config(name)
     override = os.environ.get("VP_STOCK_VISION_MODEL", "").strip()
     if name == "gemini":
-        model = override or "gemini-3-flash-preview"
+        model = override or "gemini-3.6-flash"
         base = os.environ.get("VP_GEMINI_API_BASE", cfg.base_url).rstrip("/")
     else:
         model = override or VISION_MODEL
@@ -1386,7 +1386,14 @@ class VisionScorer:
                     return None
                 if response.status == 429:
                     if attempt + 1 < VISION_429_ATTEMPTS:
-                        time.sleep(VISION_429_BACKOFF_S * (2**attempt))
+                        # Gemini free-tier limits are per minute. The short OpenAI
+                        # backoff retries the same window and then aborts the scene.
+                        delay = (
+                            20 * (attempt + 1)
+                            if provider == "gemini"
+                            else VISION_429_BACKOFF_S * (2**attempt)
+                        )
+                        time.sleep(delay)
                         continue
                     raise PipelineFailure(
                         FailureType.RATE_LIMITED,

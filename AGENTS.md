@@ -83,7 +83,7 @@ Keep this file current in the same commit as behaviour changes.
   `tesseract` when available (`VP_STOCK_OCR=0` disables); missing tesseract is
   logged as `ocr_unavailable` and does not invent detections. Live stock vision
   defaults to OpenAI. Set `VP_STOCK_VISION_PROVIDER=gemini` to swap in Gemini
-  (`GEMINI_API_KEY`, default model `gemini-3-flash-preview`, override with
+  (`GEMINI_API_KEY`, default model `gemini-3.6-flash`, override with
   `VP_STOCK_VISION_MODEL`) using the same prompt and fail-closed JSON parse.
   CLIP is not wired. Topic denylists are not part of this path. Strict Task 16
   picture review uses the same OpenAI vision path and the same post-download
