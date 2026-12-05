@@ -834,7 +834,7 @@ class EditPlanCompiler:
                         ),
                         animation="word_highlight",
                         font_asset_id=p.get("font_asset"),
-                        font_size_px=int(p.get("font_size_px", 160)),
+                        font_size_px=int(p.get("font_size_px", 54)),
                         timeline_start_s=chunk[0]["start_s"],
                         timeline_end_s=chunk[-1]["end_s"],
                     )
@@ -943,7 +943,7 @@ class FakeReframing:
                         else:
                             nc[k] = shorts_cap[k]
             else:
-                nc["font_size_px"] = max(160, int(c.get("font_size_px", 160)))
+                nc["font_size_px"] = max(64, int(c.get("font_size_px", 64)))
             new_captions.append(nc)
         data["caption_clips"] = new_captions
         derived = Timeline.model_validate(data)

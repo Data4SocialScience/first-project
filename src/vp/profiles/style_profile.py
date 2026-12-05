@@ -39,7 +39,7 @@ class CaptionStyle(BaseModel):
 
     style: str = "word_highlight"
     font: str = "bundled/NotoNastaliqUrdu-Regular.ttf"  # explicit bundled fonts dir only (§3)
-    font_size_px: int = Field(default=160, ge=8)
+    font_size_px: int = Field(default=54, ge=8)
     position: str = "lower_third"
     max_chars_per_line: int = Field(default=28, ge=4)
     safe_area_margin_pct: float = Field(default=0.08, ge=0.0, lt=0.5)

@@ -10,11 +10,16 @@ import pytest
 from vp.adapters.builtins.edit_adapters import (
     EditPlanCompiler,
     FakeEditPlanner,
+    FakeReframing,
     pause_aligned_cut_times,
 )
 from vp.adapters.context import AdapterRunContext, StageContext
 from vp.contracts.base import ArtifactRef
-from vp.contracts.capabilities import EditPlanningRequest, TimelineBuildingRequest
+from vp.contracts.capabilities import (
+    EditPlanningRequest,
+    ReframingRequest,
+    TimelineBuildingRequest,
+)
 from vp.profiles.style_profile import CeCutPolicy, ce_cut_policy_enabled, load_style_profile
 from vp.storage import ArtifactStore, FilesystemObjectStore
 
@@ -172,14 +177,89 @@ def test_flag_off_keeps_equal_span(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert plan["boundary_mode"] == "equal_span"
 
 
-@pytest.mark.xfail(
-    reason="shot_sequence_pattern schema field on SceneShot envelope not enforced yet", strict=False
-)
-def test_shot_plan_requires_shot_sequence_pattern_schema(tmp_path: Path) -> None:
-    # Placeholder for a future pydantic ShotPlanDocument — expected fail/xfail.
-    from vp.contracts.capabilities import ShotPlanningResult
+def test_caption_size_stays_in_profiles_when_flag_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    from vp.profiles.style_profile import CaptionStyle
 
-    assert hasattr(ShotPlanningResult, "shot_sequence_pattern")
+    monkeypatch.delenv("VP_CE_CUT_POLICY", raising=False)
+    assert CaptionStyle().font_size_px == 54
+    teaching = load_style_profile(Path("config/style_profiles/teaching_calm_shorts.yaml"))
+    documentary = load_style_profile(Path("config/style_profiles/calm_documentary.yaml"))
+    assert teaching.captions.font_size_px == 160
+    assert teaching.shorts_captions is not None
+    assert teaching.shorts_captions.font_size_px == 220
+    assert documentary.captions.font_size_px == 48
+
+
+def test_shorts_reframe_floor_stays_64_without_style_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("VP_CE_CUT_POLICY", raising=False)
+    store = ArtifactStore(_Session(), FilesystemObjectStore(tmp_path / "objects"))
+    ctx = AdapterRunContext(
+        stage_ctx=StageContext("t", "j_cap", "reframing", store, {}, run_id="j_cap"),
+        stage_run_id="run_cap",
+    )
+    timeline = {
+        "timeline_id": "tl_1",
+        "job_id": "j_cap",
+        "tenant_id": "t",
+        "version": 1,
+        "fps": 25,
+        "width": 1920,
+        "height": 1080,
+        "aspect_ratio": "16:9",
+        "tracks": [{"track_id": "V1", "kind": "video"}, {"track_id": "C1", "kind": "caption"}],
+        "video_clips": [
+            {
+                "clip_id": "v1",
+                "track_id": "V1",
+                "kind": "video",
+                "artifact": {
+                    "artifact_id": "a1",
+                    "tenant_id": "t",
+                    "object_key": "k",
+                    "sha256": "0" * 64,
+                    "media_type": "video/mp4",
+                    "schema_version": "1",
+                    "size_bytes": 1,
+                    "synthetic": True,
+                },
+                "source_in_s": 0.0,
+                "source_out_s": 2.0,
+                "timeline_start_s": 0.0,
+            }
+        ],
+        "audio_clips": [],
+        "caption_clips": [
+            {
+                "clip_id": "cap_0",
+                "track_id": "C1",
+                "language": "en",
+                "text": "hello",
+                "timeline_start_s": 0.0,
+                "timeline_end_s": 1.0,
+                "font_size_px": 54,
+            }
+        ],
+        "transitions": [],
+        "duration_s": 2.0,
+    }
+    art = ctx.write_artifact(
+        json.dumps(timeline).encode(),
+        media_type="application/json",
+        adapter_id="t",
+        adapter_version="1",
+    )
+    result = FakeReframing(ctx).execute(
+        ReframingRequest(
+            tenant_id="t",
+            job_id="j_cap",
+            timeline_ref=ArtifactRef.model_validate(art),
+            target_aspect="9:16",
+        )
+    )
+    derived = json.loads(ctx.read_bytes(result["artifacts"][0]["artifact_id"]))
+    assert derived["caption_clips"][0]["font_size_px"] == 64
 
 
 def test_pause_aligned_helper_smoke() -> None:
