@@ -81,6 +81,32 @@ def select_stock_video(videos: dict[str, Any]) -> dict[str, Any]:
     return max(variants, key=lambda video: int(video.get("width") or 0), default={})
 
 
+def _card_canvas(aspect_ratio: str) -> tuple[int, int]:
+    """Match information-card stills to the brief canvas (16:9 or 9:16)."""
+    if str(aspect_ratio or "").strip() in {"9:16", "9x16"}:
+        return 1080, 1920
+    return 1920, 1080
+
+
+def _title_card_quote(scene: dict[str, Any]) -> str:
+    """Quote the sourced sentence; trim long lines at a word boundary."""
+    sentence = str(scene.get("sentence") or "").strip()
+    text = str(scene.get("card_text") or "").strip()
+    if text and text in sentence:
+        return text
+    if len(sentence) <= 80:
+        return sentence
+    cut = sentence[:80].rsplit(" ", 1)[0].strip()
+    return cut or sentence[:80]
+
+
+def _resolve_card_kind(scene: dict[str, Any]) -> str:
+    kind = str(scene.get("card_kind") or "").strip().lower()
+    if kind in {"map", "number", "title"}:
+        return kind
+    return "title"
+
+
 # Weak/generic terms that must not alone justify a Pixabay hit (lipstick≠leaf, skyline≠seedling).
 _QUERY_STOP = frozenset(
     {
@@ -2861,13 +2887,16 @@ class PixabayStock:
                         break
                 if selected:
                     break
-            if not selected and scene.get("card_kind") in ("map", "number"):
-                kind = scene["card_kind"]
-                text = scene.get("card_text", "")
+            if not selected:
+                kind = _resolve_card_kind(scene)
+                text = (
+                    _title_card_quote(scene) if kind != "map" else str(scene.get("card_text") or "")
+                )
                 require(
                     bool(text) and text in scene["sentence"],
                     "Information card must quote the sourced sentence",
                 )
+                width, height = _card_canvas(getattr(request, "aspect_ratio", "") or "")
                 with tempfile.TemporaryDirectory(prefix="vp_card_") as directory:
                     root = Path(directory)
                     if kind == "map":
@@ -2880,25 +2909,32 @@ class PixabayStock:
                             "image/png" if map_path.suffix.lower() == ".png" else "image/jpeg"
                         )
                     else:
-                        require(bool(re.search(r"\d", text)), "Number card has no sourced figure")
+                        if kind == "number":
+                            require(
+                                bool(re.search(r"\d", text)), "Number card has no sourced figure"
+                            )
                         from vp.domain.timeline import CaptionClip, Timeline, Track, TrackKind
                         from vp.media.captions import build_ass
 
+                        font_size = 72 if kind == "title" else 100
                         timeline = Timeline(
                             timeline_id="card",
                             job_id=ctx.job_id,
                             tenant_id=ctx.tenant_id,
                             duration_s=1,
+                            width=width,
+                            height=height,
+                            aspect_ratio="9:16" if (width, height) == (1080, 1920) else "16:9",
                             tracks=(Track(track_id="C1", kind=TrackKind.CAPTION),),
                             caption_clips=(
                                 CaptionClip(
-                                    clip_id="number",
+                                    clip_id=kind,
                                     track_id="C1",
                                     language="ur",
                                     direction="rtl",
                                     text=text.replace("{", "").replace("}", "").replace("\\", ""),
                                     position="center",
-                                    font_size_px=100,
+                                    font_size_px=font_size,
                                     timeline_start_s=0,
                                     timeline_end_s=1,
                                 ),
@@ -2907,7 +2943,7 @@ class PixabayStock:
                         font_dir = Path(__file__).resolve().parents[3] / "config/fonts"
                         ass = root / "card.ass"
                         ass.write_text(
-                            build_ass(timeline, font_dir, "NotoNastaliqUrdu-VF.ttf", 100),
+                            build_ass(timeline, font_dir, "NotoNastaliqUrdu-VF.ttf", font_size),
                             encoding="utf-8",
                         )
                         output = root / "card.png"
@@ -2916,7 +2952,7 @@ class PixabayStock:
                                 "-f",
                                 "lavfi",
                                 "-i",
-                                "color=c=0x102030:s=1920x1080:d=1",
+                                f"color=c=0x102030:s={width}x{height}:d=1",
                                 "-vf",
                                 f"subtitles=filename='{ass_escape_path(ass)}':fontsdir='{ass_escape_path(font_dir)}'",
                                 "-frames:v",
@@ -2925,6 +2961,11 @@ class PixabayStock:
                             ]
                         )
                         data, media_type = output.read_bytes(), "image/png"
+                licence = {
+                    "map": "owner-supplied map",
+                    "number": "sourced figure card",
+                    "title": "local title card",
+                }[kind]
                 art = ctx.write_artifact(
                     data,
                     media_type=media_type,
@@ -2937,7 +2978,7 @@ class PixabayStock:
                     clip=art_ref,
                     clip_ref=art_ref,
                     provider="local_card",
-                    licence_type="owner-supplied map" if kind == "map" else "commercial",
+                    licence_type=licence,
                     attribution_required=False,
                     retrieval_date=datetime.now(UTC).isoformat(),
                     duration_s=6,

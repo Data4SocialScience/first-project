@@ -326,3 +326,101 @@ def test_item5_approval_rows_keep_sentence_source_and_actual_size():
     }
     rows, unique = visual_story_rows({"video_clips": [{"visual_intent": row}]})
     assert unique and rows == [row]
+
+
+def test_title_card_fills_sentence_when_video_and_photo_miss(monkeypatch) -> None:
+    from pathlib import Path
+
+    from vp.contracts.capabilities import StockSearchRequest
+    from vp.providers import pixabay
+
+    ctx = MemoryContext()
+    ffmpeg_calls: list[list[str]] = []
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        def request_json(self, method, url, **kwargs):
+            return {"hits": []}, None
+
+        def request(self, method, url, **kwargs):
+            raise AssertionError("empty search must not download")
+
+    def fake_ffmpeg(args, **kwargs):
+        ffmpeg_calls.append(list(args))
+        Path(args[-1]).write_bytes(b"\x89PNG\r\n\x1a\n")
+        return ""
+
+    monkeypatch.setattr(pixabay, "ProviderHTTPClient", Client)
+    monkeypatch.setattr(pixabay, "resolve_secret", lambda name: "mock")
+    monkeypatch.setattr(pixabay, "_check_rate_limit", lambda: None)
+    monkeypatch.setattr(pixabay, "_SEARCH_CACHE", {})
+    monkeypatch.setattr(pixabay, "run_ffmpeg", fake_ffmpeg)
+    scene = {**intents()[0], "visual_query": "oil tanker strait", "card_kind": ""}
+    result = pixabay.PixabayStock(ctx).execute(
+        StockSearchRequest(
+            tenant_id=ctx.tenant_id,
+            job_id=ctx.job_id,
+            queries=("oil tanker strait",),
+            aspect_ratio="16:9",
+            scenes=(scene,),
+        )
+    )
+    cand = result["candidates"][0]
+    assert cand.media_kind == "card"
+    assert cand.provider == "local_card"
+    assert cand.licence_type == "local title card"
+    assert any("1920x1080" in arg for call in ffmpeg_calls for arg in call)
+
+
+def test_number_card_uses_portrait_canvas_for_9_16(monkeypatch) -> None:
+    from pathlib import Path
+
+    from vp.contracts.capabilities import StockSearchRequest
+    from vp.providers import pixabay
+
+    ctx = MemoryContext()
+    ffmpeg_calls: list[list[str]] = []
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        def request_json(self, method, url, **kwargs):
+            return {"hits": []}, None
+
+        def request(self, method, url, **kwargs):
+            raise AssertionError("empty search must not download")
+
+    def fake_ffmpeg(args, **kwargs):
+        ffmpeg_calls.append(list(args))
+        Path(args[-1]).write_bytes(b"\x89PNG\r\n\x1a\n")
+        return ""
+
+    monkeypatch.setattr(pixabay, "ProviderHTTPClient", Client)
+    monkeypatch.setattr(pixabay, "resolve_secret", lambda name: "mock")
+    monkeypatch.setattr(pixabay, "_check_rate_limit", lambda: None)
+    monkeypatch.setattr(pixabay, "_SEARCH_CACHE", {})
+    monkeypatch.setattr(pixabay, "run_ffmpeg", fake_ffmpeg)
+    scene = {
+        **intents()[0],
+        "visual_query": "oil tanker strait",
+        "sentence": "Brent was $117 in the sourced report.",
+        "card_kind": "number",
+        "card_text": "$117",
+    }
+    result = pixabay.PixabayStock(ctx).execute(
+        StockSearchRequest(
+            tenant_id=ctx.tenant_id,
+            job_id=ctx.job_id,
+            queries=("oil tanker strait",),
+            aspect_ratio="9:16",
+            scenes=(scene,),
+        )
+    )
+    cand = result["candidates"][0]
+    assert cand.media_kind == "card"
+    assert cand.licence_type == "sourced figure card"
+    assert any("1080x1920" in arg for call in ffmpeg_calls for arg in call)
+    assert not any("1920x1080" in arg for call in ffmpeg_calls for arg in call)

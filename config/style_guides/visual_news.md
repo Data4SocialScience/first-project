@@ -16,4 +16,6 @@ No repeated Pixabay IDs. Prefer another query/page, then a photo. For a
 number card, provide `card_text` copied exactly from the sourced sentence
 and `card_kind: number`. Never invent figures. A map requires an owner-supplied
 map; never manufacture geography or use an unrelated map. Use `card_kind: map`
-only when the brief provides an owner map. Cards are fallbacks, not filler.
+only when the brief provides an owner map. After video then photo miss, fill
+the sentence with a title card that quotes the sourced line (`card_kind: title`
+or omit card_kind). Cards are fallbacks, not filler. Match 16:9 or 9:16.
