@@ -776,6 +776,14 @@ class OfflinePipeline:
                 )
 
         # 4. shot plan ----------------------------------------------------------
+        shot_params: dict[str, Any] = {
+            "pacing": style.pacing.model_dump(mode="json"),
+            "portrait_layout": getattr(style, "portrait_layout", "full_frame"),
+        }
+        if str(brief.get("script_style") or "") in ("", "news"):
+            shot_params["visual_news_guide"] = (
+                _config_dir() / "style_guides" / "visual_news.md"
+            ).read_text(encoding="utf-8")
         shots_res = self._run(
             C("shot_planning"),
             request=ShotPlanningRequest(
@@ -783,13 +791,7 @@ class OfflinePipeline:
                 job_id=job.id,
                 script_ref=script_ref,
                 brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
-                params={
-                    "visual_news_guide": (
-                        _config_dir() / "style_guides" / "visual_news.md"
-                    ).read_text(encoding="utf-8"),
-                    "pacing": style.pacing.model_dump(mode="json"),
-                    "portrait_layout": getattr(style, "portrait_layout", "full_frame"),
-                },
+                params=shot_params,
             ),
             result_type=ShotPlanningResult,
         )

@@ -49,6 +49,14 @@ def test_each_style_reaches_approval_1_offline_with_its_guide(
         return original(self, request)
 
     monkeypatch.setattr(fake_script, "execute", spy)
+    fake_shots = BUILTIN_ADAPTERS["fake_shot_planner"]
+    original_shots = fake_shots.execute
+
+    def spy_shots(self, request):
+        seen["shot_params"] = dict(request.params or {})
+        return original_shots(self, request)
+
+    monkeypatch.setattr(fake_shots, "execute", spy_shots)
 
     registry = AdapterRegistry()
     for cls in BUILTIN_ADAPTERS.values():
@@ -87,6 +95,10 @@ def test_each_style_reaches_approval_1_offline_with_its_guide(
     assert params["style_guide"] == guide.text
     assert params["script_prompt_version"] == guide.prompt_version
     assert params["script_style"] == style
+    if style == "news":
+        assert "visual_news_guide" in seen["shot_params"]
+    else:
+        assert "visual_news_guide" not in seen["shot_params"]
 
     bundle = pipeline._load_checkpoint(report.job_id)["approval1_bundle"]
     assert bundle["script_style"] == style
