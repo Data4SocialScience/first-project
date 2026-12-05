@@ -19,12 +19,15 @@ import httpx
 import pytest
 
 from vp.contracts.base import ArtifactRef
-from vp.contracts.capabilities import ScriptSegment, ScriptWritingRequest
+from vp.contracts.capabilities import EvidenceReviewRequest, ScriptSegment, ScriptWritingRequest
 from vp.failures import FailureType, PipelineFailure
 from vp.profiles.targets import ResolvedTargets, load_targets_document, resolve_targets
 from vp.providers.ollama import (
+    OllamaCloudEvidenceReview,
     OllamaCloudScript,
     apply_default_segment_kinds,
+    classify_offer_fact_claim,
+    drop_short_spoken_segments,
     script_json_for_repair,
     spoken_char_budget,
     trim_segments_to_max_chars,
@@ -412,6 +415,105 @@ def test_repair_turn_does_not_repeat_the_outline_call(
         )
     )
     assert len(requests_received) == 1
+
+
+def test_drop_short_spoken_segments_removes_trim_leftovers() -> None:
+    kept = drop_short_spoken_segments(
+        [
+            {"segment_id": "a", "text": "First box ships free every month"},
+            {"segment_id": "b", "text": "Fi"},
+        ]
+    )
+    assert [s["segment_id"] for s in kept] == ["a"]
+
+
+def test_offer_fact_paraphrase_is_supported_without_new_numbers() -> None:
+    sources = {
+        "src_offer_4": {"content": "The first box is sent free."},
+    }
+    assert (
+        classify_offer_fact_claim(
+            {
+                "statement": "You can start without paying for the first box",
+                "source_ids": ["src_offer_4"],
+            },
+            sources,
+        )
+        == "supported"
+    )
+    assert (
+        classify_offer_fact_claim(
+            {"statement": "Half price this week, 50% off", "source_ids": ["src_offer_4"]},
+            sources,
+        )
+        == "unsupported"
+    )
+    assert (
+        classify_offer_fact_claim(
+            {"statement": "Our monthly box gives you special flavours"},
+            sources,
+        )
+        == "opinion"
+    )
+
+
+def test_marketing_offer_facts_are_classified_without_a_model_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
+    requests_received: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests_received.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(500, json={"error": "no model call expected"})
+
+    ctx = _make_ctx(
+        tmp_path, "run_ev_offer", httpx.MockTransport(handler), monkeypatch=monkeypatch
+    )
+    research_art = ctx.write_artifact(
+        json.dumps({
+            "sources": [{
+                "identifier": "src_offer_1",
+                "title": "Offer 1",
+                "url": "brief:offer_1",
+                "content": "The first box is sent free.",
+            }]
+        }).encode("utf-8"),
+        media_type="application/json",
+    )
+    claims_art = ctx.write_artifact(
+        json.dumps({
+            "segments": [
+                {
+                    "segment_id": "seg_1",
+                    "text": "You can start without paying for the first box.",
+                    "source_ids": ["src_offer_1"],
+                    "is_opinion": False,
+                },
+                {
+                    "segment_id": "seg_2",
+                    "text": "Special flavours just for you.",
+                    "source_ids": [],
+                    "is_opinion": False,
+                },
+            ]
+        }).encode("utf-8"),
+        media_type="application/json",
+    )
+    res = OllamaCloudEvidenceReview(ctx).execute(
+        EvidenceReviewRequest(
+            tenant_id="tenant_test",
+            job_id="job_test",
+            claims_ref=claims_art,
+            sources_ref=research_art,
+            allow_repair=False,
+        )
+    )
+    assert requests_received == []
+    by_status = {str(c.status): c.statement for c in res["claim_map"]}
+    assert "without paying" in by_status["supported"]
+    assert "Special flavours" in by_status["opinion"]
 
 
 def test_script_json_for_repair_keeps_spoken_text_and_citations() -> None:

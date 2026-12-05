@@ -551,6 +551,70 @@ def script_json_for_repair(segments: list[Any]) -> str:
     return json.dumps({"segments": rows}, ensure_ascii=False)
 
 
+def drop_short_spoken_segments(
+    segments: list[Any], min_chars: int = 8
+) -> list[dict[str, Any]]:
+    """Drop leftover fragments such as a 3-character trim of a CTA."""
+    kept: list[dict[str, Any]] = []
+    for seg in segments:
+        if not isinstance(seg, dict):
+            continue
+        if len(str(seg.get("text") or "").strip()) >= min_chars:
+            kept.append(seg)
+    return kept
+
+
+def sources_are_offer_facts(sources: list[dict[str, Any]]) -> bool:
+    """True when every source is a brief offer fact (marketing; no web search)."""
+    idents = [
+        str(s.get("identifier") or s.get("source_id") or s.get("id") or "")
+        for s in sources
+        if isinstance(s, dict)
+    ]
+    return bool(idents) and all(ident.startswith("src_offer_") for ident in idents)
+
+
+def _looks_like_question(text: str) -> bool:
+    stripped = text.strip()
+    return stripped.endswith("?") or stripped.endswith("؟") or stripped.startswith("کیا ")
+
+
+def _inventable_tokens(text: str) -> set[str]:
+    nums = set(re.findall(r"\d+(?:\.\d+)?%?", text))
+    urls = {m.lower() for m in re.findall(r"[a-z0-9.-]+\.[a-z]{2,}(?:/\S*)?", text, re.I)}
+    return nums | urls
+
+
+def classify_offer_fact_claim(
+    claim: dict[str, Any], sources_by_id: dict[str, dict[str, Any]]
+) -> str:
+    """Classify a marketing claim against offer facts without an LLM."""
+    statement = str(claim.get("statement") or "")
+    if claim.get("is_opinion") or _looks_like_question(statement):
+        return "opinion"
+    src_ids = [str(x) for x in (claim.get("source_ids") or [])]
+    if not src_ids:
+        return "opinion"
+    if any(sid not in sources_by_id for sid in src_ids):
+        return "unsupported"
+    cited = " ".join(
+        str(
+            sources_by_id[sid].get("content")
+            or sources_by_id[sid].get("excerpt")
+            or sources_by_id[sid].get("text")
+            or sources_by_id[sid].get("snippet")
+            or sources_by_id[sid].get("title")
+            or ""
+        )
+        for sid in src_ids
+        if sid in sources_by_id
+    )
+    extra = _inventable_tokens(statement) - _inventable_tokens(cited)
+    if extra:
+        return "unsupported"
+    return "supported"
+
+
 def apply_default_segment_kinds(
     segments: list[ScriptSegment], script_style: str
 ) -> list[ScriptSegment]:
@@ -617,7 +681,7 @@ def trim_segments_to_max_chars(
     out: list[ScriptSegment] = []
     for seg, text in zip(segments, texts, strict=True):
         cleaned = text.strip()
-        if not cleaned:
+        if len(cleaned) < 8:
             continue
         if cleaned != seg.text:
             out.append(seg.model_copy(update={"text": cleaned}))
@@ -2721,6 +2785,7 @@ class OllamaCloudEvidenceReview:
 
             if source_content:
                 s["content_sha256"] = sha256_hex(source_content.encode("utf-8"))
+                s["content"] = source_content
 
             if source_content:
                 sources_summary.append(
@@ -2733,6 +2798,92 @@ class OllamaCloudEvidenceReview:
                 sources_summary.append(
                     f"- [{ident}] '{title}' (URL: {url}, Publication Date: {pub_date})"
                 )
+
+        known_sources_by_id = {s.get("identifier"): s for s in raw_sources if s.get("identifier")}
+        if sources_are_offer_facts(raw_sources):
+            offer_claim_map: list[ClaimMapEntry] = []
+            offer_risks: list[str] = []
+            unsupported_count = 0
+            conflicting_count = 0
+            for idx, orig in enumerate(claims_to_check, start=1):
+                status = classify_offer_fact_claim(orig, known_sources_by_id)
+                st = ClaimStatus(status)
+                src_ids = tuple(str(x) for x in (orig.get("source_ids") or []))
+                matched_src = known_sources_by_id.get(src_ids[0]) if src_ids else None
+                note = {
+                    "supported": "Matches an offer fact in the brief",
+                    "opinion": "Promotional or uncited wording; not checked as a fact",
+                    "unsupported": "Adds a figure or URL that is not in the cited offer fact",
+                }[status]
+                quote = None
+                if st == ClaimStatus.SUPPORTED and matched_src:
+                    quote = str(matched_src.get("content") or "").strip()[:200] or None
+                entry = ClaimMapEntry(
+                    claim_id=str(orig.get("claim_id") or f"c{idx}"),
+                    status=st,
+                    source_ids=src_ids,
+                    statement=str(orig.get("statement") or ""),
+                    source=(matched_src.get("title") if matched_src else None),
+                    source_url=(matched_src.get("url") if matched_src else None),
+                    publication_date=(
+                        (matched_src.get("publication_date") if matched_src else None) or "unknown"
+                    ),
+                    note=note,
+                    quote=quote,
+                    segment_id=orig.get("segment_id"),
+                    sentence=orig.get("sentence"),
+                )
+                offer_claim_map.append(entry)
+                if st == ClaimStatus.UNSUPPORTED:
+                    unsupported_count += 1
+                    offer_risks.append(
+                        f"Claim {entry.claim_id} is unsupported: {entry.note or entry.statement}"
+                    )
+            payload = {
+                "claim_map": [c.model_dump(mode="json") for c in offer_claim_map],
+                "unresolved_risks": offer_risks,
+                "raw": "[]",
+                "provider_request_id": None,
+                "model_id": "offer_facts",
+            }
+            art = ctx.write_artifact(
+                json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8"),
+                media_type="application/json; charset=utf-8",
+                adapter_id=self.adapter_id,
+                adapter_version=self.version,
+                exact_params={
+                    "model_id": "offer_facts",
+                    "repair_attempt": getattr(request, "repair_attempt", 0),
+                    "schema_version": "offer_facts_v1",
+                },
+            )
+            allow_repair = bool(
+                getattr(request, "allow_repair", False)
+                or (getattr(request, "params", {}) or {}).get("allow_repair", False)
+            )
+            if (unsupported_count > 0 or conflicting_count > 0) and not allow_repair:
+                raise PipelineFailure(
+                    FailureType.POLICY_BLOCKED,
+                    f"Evidence review failed closed: factual claims unverified or conflicting "
+                    f"({unsupported_count} unsupported, {conflicting_count} conflicting claims) (§5.9)",
+                    {
+                        "provider": "offer_facts",
+                        "unsupported_count": unsupported_count,
+                        "conflicting_count": conflicting_count,
+                        "unresolved_risks": offer_risks,
+                    },
+                )
+            return _result(
+                request,
+                ctx,
+                adapter_id=self.adapter_id,
+                version=self.version,
+                artifacts=[art],
+                extra={
+                    "claim_map": tuple(offer_claim_map),
+                    "unresolved_risks": tuple(offer_risks),
+                },
+            )
 
         opinion_claims = [c for c in claims_to_check if bool(c.get("is_opinion"))]
         factual_claims = [c for c in claims_to_check if not bool(c.get("is_opinion"))]

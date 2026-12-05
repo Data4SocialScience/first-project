@@ -507,7 +507,11 @@ class OfflinePipeline:
             target_s = float(brief.get("target_duration_s") or 0.0)
             rate = float(getattr(targets, "urdu_chars_per_second", 12.0) or 12.0)
             tol = float(getattr(targets, "spoken_duration_tolerance_pct", 0.15) or 0.15)
-            from vp.providers.ollama import script_json_for_repair, spoken_char_budget
+            from vp.providers.ollama import (
+                drop_short_spoken_segments,
+                script_json_for_repair,
+                spoken_char_budget,
+            )
 
             needed_chars, min_chars, max_chars = (
                 spoken_char_budget(target_s, rate, tol) if target_s and rate else (0, 0, 0)
@@ -669,6 +673,23 @@ class OfflinePipeline:
                     json.loads(repaired_script_raw.decode("utf-8")) if repaired_script_raw else {}
                 )
                 repaired_segs = repaired_script_data.get("segments", [])
+                cleaned_segs = drop_short_spoken_segments(repaired_segs)
+                if cleaned_segs != repaired_segs:
+                    repaired_script_data = dict(repaired_script_data)
+                    repaired_script_data["segments"] = cleaned_segs
+                    cleaned_row = self.store.put(
+                        tenant_id=tenant_id,
+                        job_id=job.id,
+                        data=json.dumps(
+                            repaired_script_data, ensure_ascii=False, indent=2
+                        ).encode("utf-8"),
+                        media_type="application/json; charset=utf-8",
+                        adapter_id="offline_pipeline",
+                        adapter_version="1.0.0",
+                        exact_params={"job_id": job.id, "drop_short_segments": True},
+                    )
+                    script_ref = _as_ref(self.store.ref_dict(cleaned_row.artifact_id))
+                    repaired_segs = cleaned_segs
 
                 repaired_sentences = pair_repaired_segments(initial_segs, repaired_segs)
 
