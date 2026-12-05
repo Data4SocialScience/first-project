@@ -53,7 +53,7 @@ def load_script_style_guide(
         script_style,
         language,
         path.read_text(encoding="utf-8"),
-        f"{script_style}_{language}_v1",
+        f"{script_style}_{language}_v2",
         name,
     )
 

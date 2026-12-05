@@ -31,7 +31,7 @@ LANGS = ("ur", "en")
 def test_every_style_and_language_has_a_guide_with_hook_and_ending(style: str, lang: str):
     guide = load_script_style_guide(CONFIG, style, lang)
     assert guide.guide_file == guide_filename(style, lang)
-    assert guide.prompt_version == f"{style}_{lang}_v1"
+    assert guide.prompt_version == f"{style}_{lang}_v2"
     text = guide.text.lower()
     assert "hook" in text
     assert "first 5" in text

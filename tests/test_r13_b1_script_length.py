@@ -19,10 +19,15 @@ import httpx
 import pytest
 
 from vp.contracts.base import ArtifactRef
-from vp.contracts.capabilities import ScriptWritingRequest
+from vp.contracts.capabilities import ScriptSegment, ScriptWritingRequest
 from vp.failures import FailureType, PipelineFailure
 from vp.profiles.targets import ResolvedTargets, load_targets_document, resolve_targets
-from vp.providers.ollama import OllamaCloudScript
+from vp.providers.ollama import (
+    OllamaCloudScript,
+    apply_default_segment_kinds,
+    spoken_char_budget,
+    trim_segments_to_max_chars,
+)
 
 
 # Exact 1,151-character Urdu script from the real run job_ee8175271776
@@ -322,3 +327,97 @@ def test_declared_duration_is_information_only(tmp_path: Path, monkeypatch: pyte
     assert len(requests_received) == 1
     segs = res["segments"]
     assert segs[0].target_duration_s == 50.0  # preserved as information
+
+
+def test_spoken_char_budget_max_stays_inside_the_duration_band() -> None:
+    _, min_chars, max_chars = spoken_char_budget(45.0, 12.0, 0.15)
+    assert (min_chars, max_chars) == (459, 621)
+
+
+def test_trim_cuts_a_few_extra_characters_from_narration_not_hook() -> None:
+    segments = [
+        ScriptSegment(segment_id="h", text="HOOK line.", kind="hook"),
+        ScriptSegment(segment_id="n", text="Narration sentence one. Extra words here.", kind="narration"),
+        ScriptSegment(segment_id="c", text="Call today.", kind="cta"),
+    ]
+    total = sum(len(s.text) for s in segments)
+    out = trim_segments_to_max_chars(segments, total - 4)
+    assert sum(len(s.text) for s in out) <= total - 4
+    assert out[0].kind == "hook" and out[0].text == "HOOK line."
+    assert out[-1].kind == "cta"
+
+
+def test_missing_kind_becomes_hook_and_marketing_cta() -> None:
+    segs = [
+        ScriptSegment(segment_id="a", text="Hello there.", kind="narration"),
+        ScriptSegment(segment_id="b", text="Buy now please.", kind="narration"),
+    ]
+    out = apply_default_segment_kinds(segs, "marketing")
+    assert out[0].kind == "hook"
+    assert out[-1].kind == "cta"
+
+
+def test_four_characters_over_max_is_trimmed_without_a_repair_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Live marketing miss: 625 chars vs max 621 for a 45s target at 12 chars/s."""
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
+    over = ("چائے باکس " * 80)[:625]
+    assert len(over) == 625
+    requests_received: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests_received.append(json.loads(request.content.decode("utf-8")))
+        payload = {
+            "segments": [
+                {
+                    "segment_id": "seg_1",
+                    "text": over[:200],
+                    "target_duration_s": 15.0,
+                    "kind": "hook",
+                    "source_ids": ["src_1"],
+                    "is_opinion": False,
+                },
+                {
+                    "segment_id": "seg_2",
+                    "text": over[200:],
+                    "target_duration_s": 30.0,
+                    "kind": "cta",
+                    "source_ids": ["src_1"],
+                    "is_opinion": False,
+                },
+            ]
+        }
+        return httpx.Response(
+            200,
+            json={"message": {"role": "assistant", "content": json.dumps(payload, ensure_ascii=False)}},
+        )
+
+    ctx = _make_ctx(tmp_path, "run_b1_trim_over", httpx.MockTransport(handler), monkeypatch=monkeypatch)
+    brief_art = ctx.write_artifact(
+        json.dumps({"topic": "Tea box", "language": "ur", "target_duration_s": 45.0}).encode("utf-8"),
+        media_type="application/json",
+    )
+    research_art = ctx.write_artifact(
+        json.dumps({
+            "sources": [{
+                "identifier": "src_1",
+                "title": "Offer",
+                "url": "https://example.com/tea",
+                "content": over,
+            }]
+        }).encode("utf-8"),
+        media_type="application/json",
+    )
+    res = OllamaCloudScript(ctx).execute(
+        ScriptWritingRequest(
+            tenant_id="tenant_test",
+            job_id="job_test",
+            brief_ref=brief_art,
+            research_ref=research_art,
+        )
+    )
+    assert len(requests_received) == 1
+    total = sum(len(s.text) for s in res["segments"])
+    assert 459 <= total <= 621
