@@ -70,7 +70,7 @@ def select_stock_video(videos: dict[str, Any]) -> dict[str, Any]:
     return max(variants, key=lambda video: int(video.get("width") or 0), default={})
 
 
-# Weak/generic terms that must not alone justify a Pixabay hit (lipstick≠leaf, skyline≠seedling).
+# Weak/generic terms that must not alone justify a Pixabay hit.
 _QUERY_STOP = frozenset(
     {
         "a",
@@ -135,44 +135,6 @@ def _token_in_tag_set(token: str, tag_set: set[str]) -> bool:
     )
 
 
-_BOTANICAL_QUERY = frozenset(
-    {
-        "plant",
-        "plants",
-        "leaf",
-        "leaves",
-        "foliage",
-        "seedling",
-        "seedlings",
-        "garden",
-        "canopy",
-        "moss",
-        "houseplant",
-        "algae",
-        "pondweed",
-    }
-)
-_BOTANICAL_CONFLICT_TAGS = frozenset(
-    {
-        "lipstick",
-        "makeup",
-        "bride",
-        "wedding",
-        "cosmetics",
-        "seoul",
-        "skyline",
-        "cityscape",
-        "timelapse",
-        "neon",
-        "vj",
-        "koi",
-        "goldfish",
-        "aquarium",
-        "fish",
-    }
-)
-
-
 def query_tags_relevant(query: str, tags: str) -> bool:
     """Require the query's head noun (and usually a second token) to appear in tags."""
     if not query or str(query).startswith("id:"):
@@ -185,10 +147,6 @@ def query_tags_relevant(query: str, tags: str) -> bool:
     if not tokens:
         return True
     tag_set = set(re.findall(r"[a-z0-9]+", str(tags).lower()))
-    if any(_light_stem(t) in _BOTANICAL_QUERY or t in _BOTANICAL_QUERY for t in tokens) and (
-        tag_set & _BOTANICAL_CONFLICT_TAGS
-    ):
-        return False
     if not _token_in_tag_set(tokens[0], tag_set):
         return False
     if len(tokens) == 1:
@@ -220,7 +178,10 @@ def rank_pixabay_hits(
     }
     ranked: list[tuple[dict[str, Any], float]] = []
     for hit in hits:
-        tags = {token for token in re.findall(r"[a-z]+", str(hit.get("tags", "")).lower())}
+        tags_raw = str(hit.get("tags", ""))
+        if not query_tags_relevant(main_subject, tags_raw):
+            continue
+        tags = {token for token in re.findall(r"[a-z]+", tags_raw.lower())}
         if tags & {
             "accident",
             "crash",
@@ -644,6 +605,7 @@ class PixabayStock:
                             h
                             for h in search(query, kind, page)
                             if (kind, str(h.get("id"))) not in used
+                            and query_tags_relevant(query, str(h.get("tags") or ""))
                             and hard_tag_match(
                                 h, scene["main_subject"], list(scene.get("exclude_terms", []))
                             )
