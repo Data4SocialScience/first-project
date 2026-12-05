@@ -2,6 +2,9 @@
 
 Concise rules and the actual commands. Detailed architecture lives in `docs/`.
 Keep this file current in the same commit as behaviour changes.
+Update `docs/PROGRESS.md` in every PR: each task status, real-run rows, blockers
+or decisions needed, and a dated newest-first line of what changed. Do not invent
+owner scores or grant Approval 1 or 2.
 
 ## Ground rules
 
