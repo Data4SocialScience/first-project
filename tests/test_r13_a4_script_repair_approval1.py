@@ -59,11 +59,18 @@ def test_approval1_bundle_retries_unsupported_claims_then_presents_complete_bund
     db_url = f"sqlite:///{(work / 'job.db').resolve().as_posix()}"
     engine = make_engine(db_url)
     from vp.db.base import Base
+
     Base.metadata.create_all(engine)
 
     job_id = "job_a4_retry"
     with session_scope(engine) as session:
-        job = Job(id=job_id, tenant_id="tenant_default", state="created", format="long_form", language="ur")
+        job = Job(
+            id=job_id,
+            tenant_id="tenant_default",
+            state="created",
+            format="long_form",
+            language="ur",
+        )
         session.add(job)
 
     script_attempts: list[dict[str, Any]] = []
@@ -218,14 +225,19 @@ def test_approval1_bundle_retries_unsupported_claims_then_presents_complete_bund
         reg.register(cls.manifest(), cls)
 
     reg.register(make_manifest("mock_script_writer", Capability.SCRIPT_WRITING), MockScriptWriter)
-    reg.register(make_manifest("mock_evidence_reviewer", Capability.EVIDENCE_REVIEW), MockEvidenceReviewer)
+    reg.register(
+        make_manifest("mock_evidence_reviewer", Capability.EVIDENCE_REVIEW), MockEvidenceReviewer
+    )
 
     from vp.profiles.stack_profile import CapabilityBinding, load_stack_profile
+
     root_cfg = Path(__file__).resolve().parents[1] / "config"
     prof = load_stack_profile(root_cfg / "profiles" / "offline_fake.yaml")
     new_bindings = dict(prof.bindings)
     new_bindings["script_writing"] = CapabilityBinding(adapter="mock_script_writer", version="*")
-    new_bindings["evidence_review"] = CapabilityBinding(adapter="mock_evidence_reviewer", version="*")
+    new_bindings["evidence_review"] = CapabilityBinding(
+        adapter="mock_evidence_reviewer", version="*"
+    )
     profile_doc = prof.model_copy(update={"bindings": new_bindings})
 
     with session_scope(engine) as session:
@@ -275,7 +287,9 @@ def test_approval1_bundle_retries_unsupported_claims_then_presents_complete_bund
 
     # Verify `vp approvals show <job_id> approval1` displays all components to the human in one approval step
     runner = CliRunner()
-    res = runner.invoke(app, ["approvals", "show", job_id, "approval1", "--db-url", db_url, "--work-dir", str(work)])
+    res = runner.invoke(
+        app, ["approvals", "show", job_id, "approval1", "--db-url", db_url, "--work-dir", str(work)]
+    )
     assert res.exit_code == 0, res.stdout
     assert "APPROVAL 1 REVIEW" in res.stdout
     assert "RESEARCH" in res.stdout
@@ -297,11 +311,18 @@ def test_approval1_bundle_flags_unsupported_claims_when_retry_fails(
     db_url = f"sqlite:///{(work / 'job2.db').resolve().as_posix()}"
     engine = make_engine(db_url)
     from vp.db.base import Base
+
     Base.metadata.create_all(engine)
 
     job_id = "job_a4_flag"
     with session_scope(engine) as session:
-        job = Job(id=job_id, tenant_id="tenant_default", state="created", format="long_form", language="ur")
+        job = Job(
+            id=job_id,
+            tenant_id="tenant_default",
+            state="created",
+            format="long_form",
+            language="ur",
+        )
         session.add(job)
 
     script_attempts: list[dict[str, Any]] = []
@@ -395,15 +416,26 @@ def test_approval1_bundle_flags_unsupported_claims_when_retry_fails(
     for _adapter_id, cls in BUILTIN_ADAPTERS.items():
         reg.register(cls.manifest(), cls)
 
-    reg.register(make_manifest("mock_persistent_bad_script", Capability.SCRIPT_WRITING), MockPersistentUnsupportedScriptWriter)
-    reg.register(make_manifest("mock_persistent_bad_evidence", Capability.EVIDENCE_REVIEW), MockPersistentUnsupportedEvidenceReviewer)
+    reg.register(
+        make_manifest("mock_persistent_bad_script", Capability.SCRIPT_WRITING),
+        MockPersistentUnsupportedScriptWriter,
+    )
+    reg.register(
+        make_manifest("mock_persistent_bad_evidence", Capability.EVIDENCE_REVIEW),
+        MockPersistentUnsupportedEvidenceReviewer,
+    )
 
     from vp.profiles.stack_profile import CapabilityBinding, load_stack_profile
+
     root_cfg = Path(__file__).resolve().parents[1] / "config"
     prof = load_stack_profile(root_cfg / "profiles" / "offline_fake.yaml")
     new_bindings = dict(prof.bindings)
-    new_bindings["script_writing"] = CapabilityBinding(adapter="mock_persistent_bad_script", version="*")
-    new_bindings["evidence_review"] = CapabilityBinding(adapter="mock_persistent_bad_evidence", version="*")
+    new_bindings["script_writing"] = CapabilityBinding(
+        adapter="mock_persistent_bad_script", version="*"
+    )
+    new_bindings["evidence_review"] = CapabilityBinding(
+        adapter="mock_persistent_bad_evidence", version="*"
+    )
     profile_doc = prof.model_copy(update={"bindings": new_bindings})
 
     from vp.failures import FailureType, PipelineFailure
@@ -422,7 +454,10 @@ def test_approval1_bundle_flags_unsupported_claims_when_retry_fails(
             )
 
     assert exc_info.value.failure_type == FailureType.POLICY_BLOCKED
-    assert "unsupported" in exc_info.value.message.lower() or "repair round" in exc_info.value.message.lower()
+    assert (
+        "unsupported" in exc_info.value.message.lower()
+        or "repair round" in exc_info.value.message.lower()
+    )
     # Must have attempted script repair
     assert len(script_attempts) == 2
 
@@ -437,11 +472,18 @@ def test_supplemental_research_includes_neutral_disconfirming_query_and_resolves
     db_url = f"sqlite:///{(work / 'job_supp.db').resolve().as_posix()}"
     engine = make_engine(db_url)
     from vp.db.base import Base
+
     Base.metadata.create_all(engine)
 
     job_id = "job_a4_supp"
     with session_scope(engine) as session:
-        job = Job(id=job_id, tenant_id="tenant_default", state="created", format="long_form", language="ur")
+        job = Job(
+            id=job_id,
+            tenant_id="tenant_default",
+            state="created",
+            format="long_form",
+            language="ur",
+        )
         session.add(job)
 
     research_queries_seen: list[tuple[str, ...]] = []
@@ -629,15 +671,23 @@ def test_supplemental_research_includes_neutral_disconfirming_query_and_resolves
         reg.register(cls.manifest(), cls)
 
     reg.register(make_manifest("mock_research_supp", Capability.RESEARCH), MockSupplementalResearch)
-    reg.register(make_manifest("mock_progressive_evidence", Capability.EVIDENCE_REVIEW), MockProgressiveEvidenceReviewer)
-    reg.register(make_manifest("mock_script_supp", Capability.SCRIPT_WRITING), MockScriptWriterForSupp)
+    reg.register(
+        make_manifest("mock_progressive_evidence", Capability.EVIDENCE_REVIEW),
+        MockProgressiveEvidenceReviewer,
+    )
+    reg.register(
+        make_manifest("mock_script_supp", Capability.SCRIPT_WRITING), MockScriptWriterForSupp
+    )
 
     from vp.profiles.stack_profile import CapabilityBinding, load_stack_profile
+
     root_cfg = Path(__file__).resolve().parents[1] / "config"
     prof = load_stack_profile(root_cfg / "profiles" / "offline_fake.yaml")
     new_bindings = dict(prof.bindings)
     new_bindings["research"] = CapabilityBinding(adapter="mock_research_supp", version="*")
-    new_bindings["evidence_review"] = CapabilityBinding(adapter="mock_progressive_evidence", version="*")
+    new_bindings["evidence_review"] = CapabilityBinding(
+        adapter="mock_progressive_evidence", version="*"
+    )
     new_bindings["script_writing"] = CapabilityBinding(adapter="mock_script_supp", version="*")
     profile_doc = prof.model_copy(update={"bindings": new_bindings})
 
@@ -655,7 +705,10 @@ def test_supplemental_research_includes_neutral_disconfirming_query_and_resolves
     # 1. Verify supplemental research was run with at least one neutral or disconfirming query
     assert len(research_queries_seen) >= 1, "Supplemental research should have been executed"
     all_supp_queries = " ".join(research_queries_seen[0]).lower()
-    assert any(kw in all_supp_queries for kw in ("controversy", "dispute", "fact check", "debunked", "refuted", "false")), (
+    assert any(
+        kw in all_supp_queries
+        for kw in ("controversy", "dispute", "fact check", "debunked", "refuted", "false")
+    ), (
         f"Supplemental queries must include at least one neutral or disconfirming query, saw: {research_queries_seen[0]}"
     )
 
@@ -676,7 +729,9 @@ def test_supplemental_research_includes_neutral_disconfirming_query_and_resolves
 
     # 4. Verify CLI output shows Supplemental Sources Used
     runner = CliRunner()
-    res = runner.invoke(app, ["approvals", "show", job_id, "approval1", "--db-url", db_url, "--work-dir", str(work)])
+    res = runner.invoke(
+        app, ["approvals", "show", job_id, "approval1", "--db-url", db_url, "--work-dir", str(work)]
+    )
     assert res.exit_code == 0, res.stdout
     assert "Supplemental Sources Used:" in res.stdout
     assert "https://example.com/supplemental-solar" in res.stdout
@@ -704,21 +759,202 @@ def test_approval1_bound_to_script_and_evidence_hashes(tmp_path: Path) -> None:
     with session_scope(engine) as session:
         job = Job(id="job_hb1", tenant_id="t1", state="running", format="long_form", language="ur")
         session.add(job)
-        apr1 = create_approval(session, tenant_id="t1", job_id="job_hb1", kind="approval1", bundle=bundle)
+        apr1 = create_approval(
+            session, tenant_id="t1", job_id="job_hb1", kind="approval1", bundle=bundle
+        )
         apr1.decision = "approved"
         apr1.decided_by = "owner"
         session.commit()
 
         # Passes when bundle hash matches
-        require_approved(session, job_id="job_hb1", kind="approval1", current_bundle_hash=canonical_hash(bundle))
+        require_approved(
+            session, job_id="job_hb1", kind="approval1", current_bundle_hash=canonical_hash(bundle)
+        )
 
         # Fails if script_sha256 changes
         tampered_script_bundle = dict(bundle, script_sha256="script_sha_tampered")
         from vp.approvals import ApprovalError
+
         with pytest.raises(ApprovalError):
-            require_approved(session, job_id="job_hb1", kind="approval1", current_bundle_hash=canonical_hash(tampered_script_bundle))
+            require_approved(
+                session,
+                job_id="job_hb1",
+                kind="approval1",
+                current_bundle_hash=canonical_hash(tampered_script_bundle),
+            )
 
         # Fails if evidence_sha256 changes
         tampered_ev_bundle = dict(bundle, evidence_sha256="evidence_sha_tampered")
         with pytest.raises(ApprovalError):
-            require_approved(session, job_id="job_hb1", kind="approval1", current_bundle_hash=canonical_hash(tampered_ev_bundle))
+            require_approved(
+                session,
+                job_id="job_hb1",
+                kind="approval1",
+                current_bundle_hash=canonical_hash(tampered_ev_bundle),
+            )
+
+
+def test_a4_strips_leftover_unsupported_clauses_after_llm_rewrite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If the rewrite still contains an unsupported clause, drop it locally and pass."""
+    work = tmp_path / "work_strip"
+    work.mkdir(parents=True, exist_ok=True)
+    store = FilesystemObjectStore(work / "objects")
+    db_url = f"sqlite:///{(work / 'job.db').resolve().as_posix()}"
+    engine = make_engine(db_url)
+    from vp.db.base import Base
+
+    Base.metadata.create_all(engine)
+    job_id = "job_a4_strip"
+    with session_scope(engine) as session:
+        session.add(
+            Job(
+                id=job_id,
+                tenant_id="tenant_default",
+                state="created",
+                format="long_form",
+                language="ur",
+            )
+        )
+
+    sourced = "بجلی کی قیمتوں میں 2 روپے 6 پیسے فی یونٹ کا اضافہ کیا گیا ہے۔"
+    impact = "اس اضافے کا براہ راست اثر عوام کی زندگیوں پر پڑے گا۔"
+
+    class MockStickyScript:
+        def __init__(self, ctx=None):
+            self.ctx = ctx
+            self.adapter_id = "mock_sticky_script"
+            self.version = "1.0.0"
+
+        def execute(self, req: ScriptWritingRequest) -> dict[str, Any]:
+            raw = json.dumps(
+                {
+                    "segments": [
+                        {
+                            "segment_id": "seg_1",
+                            "text": f"{sourced} {impact}",
+                            "target_duration_s": 75.0,
+                            "source_ids": ["src_1"],
+                            "is_opinion": False,
+                        }
+                    ]
+                }
+            ).encode("utf-8")
+            art = self.ctx.write_artifact(
+                raw,
+                media_type="application/json; charset=utf-8",
+                adapter_id=self.adapter_id,
+                adapter_version=self.version,
+            )
+            return {
+                "contract_version": "1",
+                "request_id": "req_script",
+                "artifacts": [art],
+                "metrics": (),
+                "adapter_id": self.adapter_id,
+                "adapter_version": self.version,
+            }
+
+    class MockTextSensitiveEvidence:
+        def __init__(self, ctx=None):
+            self.ctx = ctx
+            self.adapter_id = "mock_text_evidence"
+            self.version = "1.0.0"
+
+        def execute(self, req: EvidenceReviewRequest) -> dict[str, Any]:
+            s_data = json.loads(self.ctx.read_bytes(req.claims_ref.artifact_id).decode("utf-8"))
+            spoken = " ".join(seg.get("text", "") for seg in s_data.get("segments", []))
+            claims = [
+                ClaimMapEntry(
+                    claim_id="c1",
+                    status=ClaimStatus.SUPPORTED,
+                    statement=sourced,
+                    source="Tariff notice",
+                )
+            ]
+            if impact in spoken:
+                claims.append(
+                    ClaimMapEntry(
+                        claim_id="c2",
+                        status=ClaimStatus.UNSUPPORTED,
+                        statement=impact,
+                        note="No source names household impact",
+                    )
+                )
+            payload = {"claim_map": [c.model_dump(mode="json") for c in claims]}
+            art = self.ctx.write_artifact(
+                json.dumps(payload).encode("utf-8"),
+                media_type="application/json",
+                adapter_id=self.adapter_id,
+                adapter_version=self.version,
+            )
+            return {
+                "contract_version": "1",
+                "request_id": "req_ev",
+                "artifacts": [art],
+                "metrics": (),
+                "adapter_id": self.adapter_id,
+                "adapter_version": self.version,
+                "claim_map": claims,
+                "unresolved_risks": (),
+            }
+
+    from vp.adapters.builtins import BUILTIN_ADAPTERS
+    from vp.adapters.manifest import AdapterManifest, LicenceInfo
+    from vp.adapters.registry import AdapterRegistry
+    from vp.contracts.base import CONTRACT_SCHEMA_VERSION, Capability
+    from vp.profiles.stack_profile import CapabilityBinding, load_stack_profile
+    from vp.profiles.style_profile import StyleProfile
+
+    def make_manifest(aid: str, cap: Capability) -> AdapterManifest:
+        return AdapterManifest(
+            adapter_id=aid,
+            version="1.0.0",
+            capability=cap,
+            supported_contract_versions=(CONTRACT_SCHEMA_VERSION,),
+            licences=LicenceInfo(code="MIT", commercial_use_status="cleared"),
+            deterministic=True,
+        )
+
+    (work / "outputs").mkdir(parents=True, exist_ok=True)
+    paths = PipelinePaths(work_dir=work, outputs_dir=work / "outputs")
+    reg = AdapterRegistry()
+    for _adapter_id, cls in BUILTIN_ADAPTERS.items():
+        reg.register(cls.manifest(), cls)
+    reg.register(make_manifest("mock_sticky_script", Capability.SCRIPT_WRITING), MockStickyScript)
+    reg.register(
+        make_manifest("mock_text_evidence", Capability.EVIDENCE_REVIEW),
+        MockTextSensitiveEvidence,
+    )
+    root_cfg = Path(__file__).resolve().parents[1] / "config"
+    prof = load_stack_profile(root_cfg / "profiles" / "offline_fake.yaml")
+    new_bindings = dict(prof.bindings)
+    new_bindings["script_writing"] = CapabilityBinding(adapter="mock_sticky_script", version="*")
+    new_bindings["evidence_review"] = CapabilityBinding(adapter="mock_text_evidence", version="*")
+    profile_doc = prof.model_copy(update={"bindings": new_bindings})
+
+    with session_scope(engine) as session:
+        pipeline = OfflinePipeline(session, reg, store, paths)
+        report = pipeline.run(
+            brief={
+                "topic": "پاکستان میں بجلی کے نرخوں میں اضافہ",
+                "language": "ur",
+                "target_duration_s": 150,
+                "script_style": "news",
+            },
+            owner_inserts=[],
+            style=StyleProfile(name="test"),
+            auto_approve=False,
+            existing_job_id=job_id,
+            stack_profile=profile_doc,
+        )
+
+    assert report.status == "waiting_approval"
+    ckpt = json.loads(store.get(f"checkpoints/{job_id}.json").decode("utf-8"))
+    script = json.loads(store.get(ckpt["script_ref"]["object_key"]).decode("utf-8"))
+    spoken = " ".join(seg.get("text", "") for seg in script["segments"])
+    assert sourced in spoken
+    assert impact not in spoken
+    bundle = ckpt["approval1_bundle"]
+    assert any(impact in row.get("before", "") for row in bundle.get("repaired_sentences", []))

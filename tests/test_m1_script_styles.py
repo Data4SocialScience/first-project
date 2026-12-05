@@ -31,7 +31,7 @@ LANGS = ("ur", "en")
 def test_every_style_and_language_has_a_guide_with_hook_and_ending(style: str, lang: str):
     guide = load_script_style_guide(CONFIG, style, lang)
     assert guide.guide_file == guide_filename(style, lang)
-    assert guide.prompt_version == f"{style}_{lang}_v2"
+    assert guide.prompt_version == f"{style}_{lang}_v3"
     text = guide.text.lower()
     assert "hook" in text
     assert "first 5" in text
@@ -71,8 +71,13 @@ def test_missing_guide_fails_closed(tmp_path: Path):
 
 def test_outline_beats_differ_by_style_and_default_to_news():
     assert outline_spec_for(None) is OUTLINE_SPECS["news"]
-    assert "audience_impact" in OUTLINE_SPECS["news"].keys
+    assert (
+        "audience_impact (omit when sources do not state a local or household effect)"
+        in OUTLINE_SPECS["news"].keys
+    )
     assert "short_answer" in OUTLINE_SPECS["explainer"].keys
+    assert "example (omit when the sources give none)" in OUTLINE_SPECS["explainer"].keys
+    assert "what you would notice" not in OUTLINE_SPECS["explainer"].keys
     assert "call_to_action" in OUTLINE_SPECS["marketing"].keys
     for spec in OUTLINE_SPECS.values():
         assert "key_points (exactly 3" in spec.keys
@@ -225,7 +230,7 @@ def test_legacy_script_prompt_is_unchanged_without_a_script_style(
     )
     system = seen[0]["messages"][0]["content"]
     assert system.startswith(
-        "Build a source-grounded news-video outline. Return strict JSON with hook, context, key_points (exactly 3), audience_impact, close."
+        "Build a source-grounded news-video outline. Return strict JSON with hook, context, key_points (exactly 3), audience_impact (omit when sources do not state a local or household effect), close."
     )
     script_system = seen[1]["messages"][0]["content"]
     assert "SCRIPT STYLE" not in script_system

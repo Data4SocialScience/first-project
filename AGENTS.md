@@ -43,10 +43,15 @@ Keep this file current in the same commit as behaviour changes.
 - M1 (brief, research, script; details in `docs/M1_BRIEF_RESEARCH_SCRIPT.md`): `vp run` validates
   briefs via `src/vp/brief.py` before any provider call. `script_style` (`news`, `explainer`,
   `marketing`) selects `config/style_guides/script_<style>_<lang>.md`, the outline beats and prompt
-  version `<style>_<lang>_v2` (`src/vp/script_styles.py`); briefs without it keep the legacy Urdu news
-  guide. Marketing sources are the brief's `offer_facts` (`src_offer_N`, no web search). Research with a
-  `script_style` uses bilingual/region/fact-check queries, caps two pages per publisher, treats only
-  page or search-hit dates as confirmed, and records `research_summary` (shown at Approval 1). The
+  version `<style>_<lang>_v3` (`src/vp/script_styles.py`); briefs without it keep the legacy Urdu news
+  guide. News omits `audience_impact` when sources do not name a local or household effect; explainer
+  omits the everyday example when the excerpts give none. Marketing sources are the brief's
+  `offer_facts` (`src_offer_N`, no web search). Research with a
+  `script_style` uses bilingual/region/fact-check queries (explainer skips the local-impact angle),
+  caps two pages per publisher, treats only
+  page or search-hit dates as confirmed, and records `research_summary` (shown at Approval 1).
+  Evidence review marks questions as opinion without a model call; A4 then strips leftover
+  unsupported clauses before fail-closed. The
   owner writes the run approval for live runs; never mint it. Text stages follow `VP_M1_PROVIDER`
   (`ollama`, `gemini`, or `openai`; `openapi` means OpenAI). Unset keeps Ollama when `OLLAMA_API_KEY`
   is set. Gemini and OpenAI research use that provider's search tool and do not fetch other hosts.
