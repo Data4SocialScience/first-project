@@ -209,6 +209,28 @@ def test_marketing_research_uses_offer_facts_without_any_network_call(
     assert len(result["sources"]) == 2
 
 
+def test_marketing_does_not_search_even_when_repair_queries_are_supplied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError(f"unexpected network call to {request.url}")
+
+    payload, result = _research(
+        tmp_path,
+        monkeypatch,
+        {
+            "topic": "Summer sale",
+            "language": "en",
+            "script_style": "marketing",
+            "offer_facts": ["Free shipping over $50", "30-day returns"],
+        },
+        handler,
+        queries=("Free shipping over $50 controversy fact check refuted false debunked",),
+    )
+    assert [s["identifier"] for s in payload["sources"]] == ["src_offer_1", "src_offer_2"]
+    assert len(result["sources"]) == 2
+
+
 def test_legacy_research_still_uses_the_original_four_queries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

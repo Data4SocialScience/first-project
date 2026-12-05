@@ -25,6 +25,7 @@ Cost and limits:
 from __future__ import annotations
 
 import json
+import math
 import re
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -51,18 +52,22 @@ ALLOWED_SEGMENT_KINDS = frozenset({"narration", "hook", "cta", "chapter"})
 SCRIPT_STYLE_DIRECTIVES: dict[str, str] = {
     "news": (
         "SCRIPT STYLE: news. Follow the style guide's arc. Mark the opening segment "
-        "'kind': 'hook' and the rest 'kind': 'narration'.\n"
+        "'kind': 'hook' and the rest 'kind': 'narration'. State only facts that appear in the "
+        "excerpts. Skip stakes, consequence, or household impact when the sources do not name them. "
+        "Do not invent hardship, budget burden, or public reaction.\n"
     ),
     "explainer": (
         "SCRIPT STYLE: explainer. Answer one question: hook, one-sentence short answer, exactly three "
-        "steps, one example, takeaway. Mark the opening segment 'kind': 'hook' and the rest 'kind': 'narration'.\n"
+        "steps, one example, takeaway. Mark the opening segment 'kind': 'hook' and the rest 'kind': 'narration'. "
+        "Explain the mechanism only as the excerpts state it. Do not add physics, causes, or everyday "
+        "examples from general knowledge.\n"
     ),
     "marketing": (
         "SCRIPT STYLE: marketing. The verified sources are the owner's offer facts; every checkable "
         "claim about the offer must cite one. Never invent prices, discounts, statistics, testimonials or "
         "guarantees. Promotional framing that is not a checkable fact must be marked 'is_opinion': true. "
-        "Mark the opening segment 'kind': 'hook' and the final segment 'kind': 'cta' (the brief's single "
-        "call to action); all others 'kind': 'narration'.\n"
+        "Do not fetch or invent web facts. Mark the opening segment 'kind': 'hook' and the final segment "
+        "'kind': 'cta' (the brief's single call to action); all others 'kind': 'narration'.\n"
     ),
 }
 
@@ -507,6 +512,182 @@ MODEL_LICENCES: dict[str, dict[str, str]] = {
 }
 
 
+def spoken_char_budget(target_s: float, rate: float, tol_pct: float) -> tuple[int, int, int]:
+    """Return target, min, and max spoken characters for a duration band.
+
+    min/max are the inclusive character counts whose unrounded duration still
+    sits inside ``target_s ± tol_pct``. Rounding the duration first can put the
+    advertised max_chars just outside the band (the 621-char / 45s miss).
+    """
+    min_s = target_s * (1.0 - tol_pct)
+    max_s = target_s * (1.0 + tol_pct)
+    target_chars = round(target_s * rate)
+    min_chars = max(1, math.ceil(min_s * rate - 1e-9))
+    max_chars = math.floor(max_s * rate + 1e-9)
+    if max_chars < min_chars:
+        max_chars = min_chars
+    return target_chars, min_chars, max_chars
+
+
+def script_json_for_repair(segments: list[Any]) -> str:
+    """Compact segment JSON so a repair turn edits the current script instead of starting over."""
+    rows: list[dict[str, Any]] = []
+    for s in segments:
+        if hasattr(s, "model_dump"):
+            data = s.model_dump(mode="json")
+        elif isinstance(s, dict):
+            data = s
+        else:
+            continue
+        rows.append(
+            {
+                "segment_id": data.get("segment_id"),
+                "text": data.get("text"),
+                "kind": data.get("kind") or "narration",
+                "source_ids": list(data.get("source_ids") or []),
+                "is_opinion": bool(data.get("is_opinion")),
+            }
+        )
+    return json.dumps({"segments": rows}, ensure_ascii=False)
+
+
+def drop_short_spoken_segments(segments: list[Any], min_chars: int = 8) -> list[dict[str, Any]]:
+    """Drop leftover fragments such as a 3-character trim of a CTA."""
+    kept: list[dict[str, Any]] = []
+    for seg in segments:
+        if not isinstance(seg, dict):
+            continue
+        if len(str(seg.get("text") or "").strip()) >= min_chars:
+            kept.append(seg)
+    return kept
+
+
+def sources_are_offer_facts(sources: list[dict[str, Any]]) -> bool:
+    """True when every source is a brief offer fact (marketing; no web search)."""
+    idents = [
+        str(s.get("identifier") or s.get("source_id") or s.get("id") or "")
+        for s in sources
+        if isinstance(s, dict)
+    ]
+    return bool(idents) and all(ident.startswith("src_offer_") for ident in idents)
+
+
+def _looks_like_question(text: str) -> bool:
+    stripped = text.strip()
+    return stripped.endswith("?") or stripped.endswith("؟") or stripped.startswith("کیا ")
+
+
+def _inventable_tokens(text: str) -> set[str]:
+    nums = set(re.findall(r"\d+(?:\.\d+)?%?", text))
+    urls = {m.lower() for m in re.findall(r"[a-z0-9.-]+\.[a-z]{2,}(?:/\S*)?", text, re.I)}
+    return nums | urls
+
+
+def classify_offer_fact_claim(
+    claim: dict[str, Any], sources_by_id: dict[str, dict[str, Any]]
+) -> str:
+    """Classify a marketing claim against offer facts without an LLM."""
+    statement = str(claim.get("statement") or "")
+    if claim.get("is_opinion") or _looks_like_question(statement):
+        return "opinion"
+    src_ids = [str(x) for x in (claim.get("source_ids") or [])]
+    if not src_ids:
+        return "opinion"
+    if any(sid not in sources_by_id for sid in src_ids):
+        return "unsupported"
+    cited = " ".join(
+        str(
+            sources_by_id[sid].get("content")
+            or sources_by_id[sid].get("excerpt")
+            or sources_by_id[sid].get("text")
+            or sources_by_id[sid].get("snippet")
+            or sources_by_id[sid].get("title")
+            or ""
+        )
+        for sid in src_ids
+        if sid in sources_by_id
+    )
+    extra = _inventable_tokens(statement) - _inventable_tokens(cited)
+    if extra:
+        return "unsupported"
+    return "supported"
+
+
+def apply_default_segment_kinds(
+    segments: list[ScriptSegment], script_style: str
+) -> list[ScriptSegment]:
+    """Label the opening hook (and marketing CTA) when the model omitted ``kind``."""
+    if not segments or not script_style:
+        return segments
+    out = list(segments)
+    if out[0].kind == "narration":
+        out[0] = out[0].model_copy(update={"kind": "hook"})
+    if script_style == "marketing" and len(out) > 1 and out[-1].kind == "narration":
+        out[-1] = out[-1].model_copy(update={"kind": "cta"})
+    return out
+
+
+def trim_segments_to_max_chars(
+    segments: list[ScriptSegment], max_chars: int
+) -> list[ScriptSegment]:
+    """Cut spoken text from the end until ``max_chars``, preferring narration over hook/CTA."""
+    if max_chars < 1 or not segments:
+        return segments
+    texts = [s.text for s in segments]
+    if sum(len(t) for t in texts) <= max_chars:
+        return list(segments)
+
+    def total() -> int:
+        return sum(len(t) for t in texts)
+
+    def cut_end(text: str, remove: int) -> str:
+        if remove <= 0 or not text:
+            return text
+        target_len = max(0, len(text) - remove)
+        head = text[:target_len]
+        last_stop = -1
+        for match in re.finditer("[\u06d4!\u061f.?!]", head):
+            last_stop = match.end()
+        if last_stop >= max(1, int(target_len * 0.4)):
+            return head[:last_stop].rstrip()
+        trimmed = head.rsplit(" ", 1)[0] if " " in head else head
+        return trimmed.rstrip(" \t\u060c,.-")
+
+    narration = [i for i, s in enumerate(segments) if s.kind == "narration"]
+    other = [i for i, s in enumerate(segments) if s.kind not in {"narration", "hook", "cta"}]
+    cta = [i for i, s in enumerate(segments) if s.kind == "cta"]
+    hook = [i for i, s in enumerate(segments) if s.kind == "hook"]
+    order = list(reversed(narration)) + list(reversed(other)) + list(reversed(cta))
+    if order:
+        order.extend(reversed(hook))
+    else:
+        order = list(reversed(range(len(segments))))
+
+    for idx in order:
+        while total() > max_chars and texts[idx]:
+            need = total() - max_chars
+            nxt = cut_end(texts[idx], need)
+            if nxt == texts[idx]:
+                texts[idx] = texts[idx][: max(0, len(texts[idx]) - need)].rstrip()
+            else:
+                texts[idx] = nxt
+            if not texts[idx]:
+                break
+        if total() <= max_chars:
+            break
+
+    out: list[ScriptSegment] = []
+    for seg, text in zip(segments, texts, strict=True):
+        cleaned = text.strip()
+        if len(cleaned) < 8:
+            continue
+        if cleaned != seg.text:
+            out.append(seg.model_copy(update={"text": cleaned}))
+        else:
+            out.append(seg)
+    return out or list(segments)
+
+
 def _get_ollama_client(ctx: AdapterRunContext) -> tuple[ProviderHTTPClient, str, str]:
     """Client for the selected text provider. Ollama still fails closed on its key."""
     provider = resolve_m1_provider()
@@ -810,7 +991,7 @@ class OllamaCloudResearch(OllamaCloudBase):
         date_sources: dict[str, str] = {}
         search_hits: dict[str, dict[str, Any]] = {}
 
-        if script_style == "marketing" and offer_facts and not getattr(request, "queries", None):
+        if script_style == "marketing" and offer_facts:
             records = offer_fact_sources(
                 ctx,
                 offer_facts,
@@ -1242,15 +1423,20 @@ class OllamaCloudScript(OllamaCloudBase):
         guide = str(params.get("style_guide") or "")
         prompt_version = str(params.get("script_prompt_version") or SCRIPT_PROMPT_VERSION)
         script_style = str(params.get("script_style") or script_style)
+        repair_inst = params.get("repair_instruction")
         outline_spec = outline_spec_for(script_style or None)
         rate_hint = float(params.get("urdu_chars_per_second") or 12.0)
         tolerance_hint = float(params.get("spoken_duration_tolerance_pct") or 0.15)
-        target_chars = round(target_s * rate_hint)
-        min_chars_hint = round(target_chars * (1 - tolerance_hint))
-        max_chars_hint = round(target_chars * (1 + tolerance_hint))
+        target_chars, min_chars_hint, max_chars_hint = spoken_char_budget(
+            target_s, rate_hint, tolerance_hint
+        )
         outline: dict[str, Any] | None = None
         outline_needs_region = script_style in ("", "news")
-        if sources_context_str and (audience_region or not outline_needs_region):
+        if (
+            sources_context_str
+            and (audience_region or not outline_needs_region)
+            and not repair_inst
+        ):
             section_chars = {
                 name: round(target_chars * weight) for name, weight in outline_spec.weights.items()
             }
@@ -1330,6 +1516,7 @@ class OllamaCloudScript(OllamaCloudBase):
             f"2. Opinion, interpretation, and analysis are allowed, but MUST be explicitly marked with 'is_opinion': true.\n"
             f"3. Every factual sentence ('is_opinion': false) MUST specify 'source_ids': ['src_...'] citing the sources it relies on.\n"
             f"4. Citation markers (e.g. [src_...]) MUST NEVER appear inside the narration text itself. The narration text is spoken directly by voice synthesis and must be 100% natural narration without markup.\n"
+            f"5. If a beat (stakes, consequence, physics, everyday example) is not in the excerpts, skip it. Never fill gaps from general knowledge.\n"
             f"You must output strict JSON with a list of segments. Each segment must specify 'segment_id', "
             f"'text', 'target_duration_s', 'source_ids' (list of cited source IDs), 'is_opinion' (boolean), and optionally 'sentences'. "
             f"The sum of 'target_duration_s' across all segments must equal {target_s} seconds (within ±10%). "
@@ -1339,8 +1526,7 @@ class OllamaCloudScript(OllamaCloudBase):
             f"{style_directive}"
             f"Style guide (prompt {prompt_version}):\n{guide}"
         )
-        repair_inst = (getattr(request, "params", {}) or {}).get("repair_instruction")
-        unsupported_claims = (getattr(request, "params", {}) or {}).get("unsupported_claims")
+        unsupported_claims = params.get("unsupported_claims")
         repair_context_str = ""
         if repair_inst:
             repair_context_str = f"\n\nSCRIPT REPAIR INSTRUCTION (§A4):\n{repair_inst}\n"
@@ -1364,7 +1550,9 @@ class OllamaCloudScript(OllamaCloudBase):
             f"Target total duration: {target_s} seconds\n"
             f"Language: {lang}\n"
             f"Measured-rate character range: {min_chars_hint}-{max_chars_hint} overall "
-            f"({target_chars} target at {rate_hint:.1f} characters/second).\n"
+            f"({target_chars} target at {rate_hint:.1f} characters/second). "
+            f"HARD LIMIT: spoken text across all segments must stay inside that range. "
+            f"Never exceed {max_chars_hint} characters.\n"
             f"Audience region: {audience_region or 'not specified'}\n"
             f"Source-grounded outline: {json.dumps(outline, ensure_ascii=False) if outline else 'not supplied'}\n"
             f"{sources_context_str}"
@@ -1444,7 +1632,7 @@ class OllamaCloudScript(OllamaCloudBase):
                             )
                         )
                     if segs:
-                        return segs
+                        return apply_default_segment_kinds(segs, script_style)
             except Exception:
                 pass
             return None
@@ -1521,31 +1709,37 @@ class OllamaCloudScript(OllamaCloudBase):
         else:
             tol_pct = float(tol_pct)
 
-        char_count = sum(len(s.text) for s in segments)
-        est_duration = round(char_count / rate, 1) if rate > 0 else 0.0
-        allowed_margin_s = tol_pct * target_s
+        needed_chars, min_chars, max_chars = spoken_char_budget(target_s, rate, tol_pct)
         min_allowed_s = target_s * (1.0 - tol_pct)
         max_allowed_s = target_s * (1.0 + tol_pct)
-        min_chars = int(round(min_allowed_s * rate))
-        max_chars = int(round(max_allowed_s * rate))
-        needed_chars = int(round(target_s * rate))
+        if sum(len(s.text) for s in segments) > max_chars:
+            segments = trim_segments_to_max_chars(segments, max_chars)
+        char_count = sum(len(s.text) for s in segments)
+        est_duration = round(char_count / rate, 1) if rate > 0 else 0.0
+
+        def _in_char_band(n: int) -> bool:
+            return min_chars <= n <= max_chars
 
         script_warnings: list[str] = []
-        if est_duration < min_allowed_s or est_duration > max_allowed_s:
+        if not _in_char_band(char_count):
             # Send ONE repair request stating current length and length needed (§B1)
             first_text = text
             first_call = call
             first_duration = est_duration
             first_chars = char_count
-            action = "lengthen" if est_duration < target_s else "shorten"
+            action = "lengthen" if char_count < min_chars else "shorten"
 
+            current_script_json = script_json_for_repair(segments)
             repair_user = (
                 f"{user}\n\nSCRIPT LENGTH REPAIR REQUIRED (§B1):\n"
                 f"The previous script has {first_chars} characters, which gives an estimated spoken duration of {first_duration:.1f} seconds "
                 f"at {rate:.1f} characters/second. This misses the target duration of {target_s:.1f} seconds "
-                f"(allowed range: {min_allowed_s:.1f}s - {max_allowed_s:.1f}s, or approximately {min_chars} - {max_chars} characters).\n"
+                f"(allowed range: {min_allowed_s:.1f}s - {max_allowed_s:.1f}s, or {min_chars} - {max_chars} characters).\n"
+                f"Edit this current script JSON; do not start from scratch:\n{current_script_json}\n"
                 f"Please {action} the script text so that it contains approximately {needed_chars} characters "
-                f"({target_s:.1f} seconds of natural spoken narration in {lang}).\n"
+                f"({target_s:.1f} seconds of natural spoken narration in {lang}). "
+                f"Count every character in every segment text field, including spaces and punctuation. "
+                f"Do not exceed {max_chars} characters. Do not go below {min_chars} characters.\n"
                 f"You must output valid strict JSON matching format:\n"
                 f'{{"segments": [{{"segment_id": "seg_1", "text": "...", "target_duration_s": <seconds>, "source_ids": ["src_..."], "is_opinion": false}}]}}'
             )
@@ -1560,10 +1754,12 @@ class OllamaCloudScript(OllamaCloudBase):
                 format="json",
             )
             segments2 = _try_parse(text2)
+            if segments2 and sum(len(s.text) for s in segments2) > max_chars:
+                segments2 = trim_segments_to_max_chars(segments2, max_chars)
             char_count2 = sum(len(s.text) for s in segments2) if segments2 else 0
             est_duration2 = round(char_count2 / rate, 1) if (segments2 and rate > 0) else 0.0
 
-            if segments2 and (min_allowed_s <= est_duration2 <= max_allowed_s):
+            if segments2 and _in_char_band(char_count2):
                 # Successfully repaired
                 segments = segments2
                 text = text2
@@ -1668,9 +1864,13 @@ class OllamaCloudScript(OllamaCloudBase):
             for s in segs:
                 words = re.findall(r"\b[A-Za-z]+(?:\.[A-Za-z]+)*\b", s.text)
                 for w in words:
-                    if w not in allowlist_set and w.lower() not in allowlist_norm and w.upper() not in allowlist_norm:
-                        if w not in flagged:
-                            flagged.append(w)
+                    if (
+                        w not in allowlist_set
+                        and w.lower() not in allowlist_norm
+                        and w.upper() not in allowlist_norm
+                        and w not in flagged
+                    ):
+                        flagged.append(w)
             return flagged
 
         flagged_latin = _get_flagged_latin(segments) if lang == "ur" else []
@@ -2583,6 +2783,7 @@ class OllamaCloudEvidenceReview:
 
             if source_content:
                 s["content_sha256"] = sha256_hex(source_content.encode("utf-8"))
+                s["content"] = source_content
 
             if source_content:
                 sources_summary.append(
@@ -2596,7 +2797,98 @@ class OllamaCloudEvidenceReview:
                     f"- [{ident}] '{title}' (URL: {url}, Publication Date: {pub_date})"
                 )
 
-        claims_summary = "\n".join(f"- [{c['claim_id']}] {c['statement']}" for c in claims_to_check)
+        known_sources_by_id = {s.get("identifier"): s for s in raw_sources if s.get("identifier")}
+        if sources_are_offer_facts(raw_sources):
+            offer_claim_map: list[ClaimMapEntry] = []
+            offer_risks: list[str] = []
+            unsupported_count = 0
+            conflicting_count = 0
+            for idx, orig in enumerate(claims_to_check, start=1):
+                status = classify_offer_fact_claim(orig, known_sources_by_id)
+                st = ClaimStatus(status)
+                src_ids = tuple(str(x) for x in (orig.get("source_ids") or []))
+                matched_src = known_sources_by_id.get(src_ids[0]) if src_ids else None
+                note = {
+                    "supported": "Matches an offer fact in the brief",
+                    "opinion": "Promotional or uncited wording; not checked as a fact",
+                    "unsupported": "Adds a figure or URL that is not in the cited offer fact",
+                }[status]
+                quote = None
+                if st == ClaimStatus.SUPPORTED and matched_src:
+                    quote = str(matched_src.get("content") or "").strip()[:200] or None
+                entry = ClaimMapEntry(
+                    claim_id=str(orig.get("claim_id") or f"c{idx}"),
+                    status=st,
+                    source_ids=src_ids,
+                    statement=str(orig.get("statement") or ""),
+                    source=(matched_src.get("title") if matched_src else None),
+                    source_url=(matched_src.get("url") if matched_src else None),
+                    publication_date=(
+                        (matched_src.get("publication_date") if matched_src else None) or "unknown"
+                    ),
+                    note=note,
+                    quote=quote,
+                    segment_id=orig.get("segment_id"),
+                    sentence=orig.get("sentence"),
+                )
+                offer_claim_map.append(entry)
+                if st == ClaimStatus.UNSUPPORTED:
+                    unsupported_count += 1
+                    offer_risks.append(
+                        f"Claim {entry.claim_id} is unsupported: {entry.note or entry.statement}"
+                    )
+            payload = {
+                "claim_map": [c.model_dump(mode="json") for c in offer_claim_map],
+                "unresolved_risks": offer_risks,
+                "raw": "[]",
+                "provider_request_id": None,
+                "model_id": "offer_facts",
+            }
+            art = ctx.write_artifact(
+                json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8"),
+                media_type="application/json; charset=utf-8",
+                adapter_id=self.adapter_id,
+                adapter_version=self.version,
+                exact_params={
+                    "model_id": "offer_facts",
+                    "repair_attempt": getattr(request, "repair_attempt", 0),
+                    "schema_version": "offer_facts_v1",
+                },
+            )
+            allow_repair = bool(
+                getattr(request, "allow_repair", False)
+                or (getattr(request, "params", {}) or {}).get("allow_repair", False)
+            )
+            if (unsupported_count > 0 or conflicting_count > 0) and not allow_repair:
+                raise PipelineFailure(
+                    FailureType.POLICY_BLOCKED,
+                    f"Evidence review failed closed: factual claims unverified or conflicting "
+                    f"({unsupported_count} unsupported, {conflicting_count} conflicting claims) (§5.9)",
+                    {
+                        "provider": "offer_facts",
+                        "unsupported_count": unsupported_count,
+                        "conflicting_count": conflicting_count,
+                        "unresolved_risks": offer_risks,
+                    },
+                )
+            return _result(
+                request,
+                ctx,
+                adapter_id=self.adapter_id,
+                version=self.version,
+                artifacts=[art],
+                extra={
+                    "claim_map": tuple(offer_claim_map),
+                    "unresolved_risks": tuple(offer_risks),
+                },
+            )
+
+        opinion_claims = [c for c in claims_to_check if bool(c.get("is_opinion"))]
+        factual_claims = [c for c in claims_to_check if not bool(c.get("is_opinion"))]
+        claims_to_review = factual_claims
+        claims_summary = "\n".join(
+            f"- [{c['claim_id']}] {c['statement']}" for c in claims_to_review
+        )
 
         system_prompt = (
             "You are an expert news evidence and claims reviewer. Evaluate each factual claim "
@@ -2614,7 +2906,9 @@ class OllamaCloudEvidenceReview:
         user_prompt = (
             f"Verified Sources:\n" + "\n".join(sources_summary) + "\n\n"
             f"Factual Claims:\n{claims_summary}\n\n"
-            "Evaluate each claim and return the JSON array:"
+            "Mark interpretation, speculation, promotional framing, and viewer-impact without a "
+            "sourced figure as 'opinion', not 'unsupported'. "
+            "Evaluate each remaining factual claim and return the JSON array:"
         )
 
         model = (
@@ -2635,16 +2929,6 @@ class OllamaCloudEvidenceReview:
             schema_version=schema_version,
         )
 
-        text, call = _call_ollama_chat(
-            client,
-            base_url,
-            key,
-            system_prompt,
-            user_prompt,
-            model,
-            idempotency_key=idempotency_key,
-        )
-
         def _parse_claims_json(raw_text: str) -> list[dict[str, Any]] | None:
             try:
                 cleaned = raw_text.strip()
@@ -2661,38 +2945,56 @@ class OllamaCloudEvidenceReview:
                 pass
             return None
 
-        parsed_claims = _parse_claims_json(text)
-        if parsed_claims is None:
-            # 1. One retry allowed on unparseable output
-            retry_prompt = (
-                user_prompt + "\n\nCRITICAL: Your previous response was not a valid JSON array. "
-                "Respond ONLY with a valid JSON array of objects with keys: "
-                "claim_id, statement, status, source_ids, note. Do not return prose or markdown formatting."
-            )
-            retry_text, retry_call = _call_ollama_chat(
+        class _SkippedEvidenceCall:
+            provider_request_id = None
+
+        text = "[]"
+        call: Any = _SkippedEvidenceCall()
+        parsed_claims: list[dict[str, Any]] | None = []
+        if claims_to_review:
+            text, call = _call_ollama_chat(
                 client,
                 base_url,
                 key,
                 system_prompt,
-                retry_prompt,
+                user_prompt,
                 model,
-                idempotency_key=f"ollama_ev_r:{sha256_hex((request.job_id + claims_summary).encode('utf-8'))[:24]}",
+                idempotency_key=idempotency_key,
             )
-            parsed_claims = _parse_claims_json(retry_text)
-            if parsed_claims is not None:
-                text = retry_text
-                call = retry_call
+            parsed_claims = _parse_claims_json(text)
+            if parsed_claims is None:
+                # 1. One retry allowed on unparseable output
+                retry_prompt = (
+                    user_prompt
+                    + "\n\nCRITICAL: Your previous response was not a valid JSON array. "
+                    "Respond ONLY with a valid JSON array of objects with keys: "
+                    "claim_id, statement, status, source_ids, note. Do not return prose or markdown formatting."
+                )
+                retry_text, retry_call = _call_ollama_chat(
+                    client,
+                    base_url,
+                    key,
+                    system_prompt,
+                    retry_prompt,
+                    model,
+                    idempotency_key=f"ollama_ev_r:{sha256_hex((request.job_id + claims_summary).encode('utf-8'))[:24]}",
+                )
+                parsed_claims = _parse_claims_json(retry_text)
+                if parsed_claims is not None:
+                    text = retry_text
+                    call = retry_call
 
-        if parsed_claims is None:
-            raise PipelineFailure(
-                FailureType.INTEGRITY_FAILED,
-                "Evidence review response could not be parsed as a JSON array",
-                {"raw": text, "provider": "ollama_cloud"},
-            )
+            if parsed_claims is None:
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    "Evidence review response could not be parsed as a JSON array",
+                    {"raw": text, "provider": "ollama_cloud"},
+                )
 
         # 2. Every claim sent must come back exactly once, or review fails
-        expected_ids = {c["claim_id"] for c in claims_to_check}
-        returned_ids = [str(item.get("claim_id", "")) for item in parsed_claims]
+        reviewed_claims = parsed_claims or []
+        expected_ids = {c["claim_id"] for c in claims_to_review}
+        returned_ids = [str(item.get("claim_id", "")) for item in reviewed_claims]
         missing_ids = expected_ids - set(returned_ids)
         if missing_ids or len(returned_ids) != len(expected_ids):
             raise PipelineFailure(
@@ -2716,7 +3018,7 @@ class OllamaCloudEvidenceReview:
         unsupported_count = 0
         conflicting_count = 0
 
-        for item in parsed_claims:
+        for item in reviewed_claims:
             claim_id = str(item.get("claim_id"))
             orig_c = orig_claims_by_id.get(claim_id, {})
             st_raw = str(item.get("status", "unsupported")).lower()
@@ -2777,6 +3079,19 @@ class OllamaCloudEvidenceReview:
                 unresolved_risks.append(
                     f"Claim {entry.claim_id} is conflicting: {entry.note or entry.statement}"
                 )
+
+        for oc in opinion_claims:
+            claim_map_entries.append(
+                ClaimMapEntry(
+                    claim_id=str(oc.get("claim_id") or f"opinion_{len(claim_map_entries) + 1}"),
+                    status=ClaimStatus.OPINION,
+                    source_ids=tuple(str(x) for x in (oc.get("source_ids") or [])),
+                    statement=str(oc.get("statement") or ""),
+                    note="Marked opinion in the script; not checked as a factual claim",
+                    segment_id=oc.get("segment_id"),
+                    sentence=oc.get("sentence"),
+                )
+            )
 
         payload = {
             "claim_map": [c.model_dump(mode="json") for c in claim_map_entries],

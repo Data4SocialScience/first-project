@@ -243,7 +243,11 @@ def test_approval1_bundle_retries_unsupported_claims_then_presents_complete_bund
     # Verify that script generation was retried exactly once with repair instructions
     assert len(script_attempts) == 2, f"Expected 2 script attempts, got {len(script_attempts)}"
     assert "repair_instruction" in script_attempts[1]
-    assert "verified facts" in script_attempts[1]["repair_instruction"].lower()
+    repair_instruction = script_attempts[1]["repair_instruction"]
+    assert "verified facts" in repair_instruction.lower()
+    assert "do not start from scratch" in repair_instruction.lower()
+    assert "Current script JSON:" in repair_instruction
+    assert "پاکستان نے چاند پر نیا خلائی اسٹیشن بنا لیا ہے" in repair_instruction
 
     # Verify that pipeline paused at waiting_approval_1
     with session_scope(engine) as session:

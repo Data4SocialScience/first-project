@@ -36,9 +36,9 @@ the prompt is built in [src/vp/providers/ollama.py](../src/vp/providers/ollama.p
 - Explainer: the viewer's question, a one-sentence short answer, three steps, one example, takeaway.
 - Marketing: the viewer's problem, the offer, three benefits (offer fact first), call to action. Only
   the supplied `offer_facts` may be stated as fact; they are the research sources (`src_offer_N`,
-  publisher `owner_brief`) and no web search runs.
+  publisher `owner_brief`) and no web search runs, including during evidence repair.
 
-Prompt versions are `<style>_<lang>_v1`, so cached scripts for old briefs are not reused. The script
+Prompt versions are `<style>_<lang>_v2`, so cached scripts for old briefs are not reused. The script
 adapter accepts a segment `kind` (`hook`, `narration`, `cta`, `chapter`) and shows it in Approval 1.
 
 ## Research (when `script_style` is set)
