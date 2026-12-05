@@ -32,18 +32,23 @@ first 5 seconds, the beats and the ending. News is the storytelling guide promot
 owner's source). The loader and the outline beats are in [src/vp/script_styles.py](../src/vp/script_styles.py);
 the prompt is built in [src/vp/providers/ollama.py](../src/vp/providers/ollama.py).
 
-- News: hook, stakes, three beats (fact, meaning, consequence), turn, close.
-- Explainer: the viewer's question, a one-sentence short answer, three steps, one example, takeaway.
+- News: hook, stakes, three beats (fact, meaning, consequence), turn, close. The outline omits
+  `audience_impact` when sources do not state a local or household effect.
+- Explainer: the viewer's question, a one-sentence short answer, three steps, takeaway. The outline
+  omits the everyday example when the excerpts give none.
 - Marketing: the viewer's problem, the offer, three benefits (offer fact first), call to action. Only
   the supplied `offer_facts` may be stated as fact; they are the research sources (`src_offer_N`,
   publisher `owner_brief`) and no web search runs, including during evidence repair.
 
-Prompt versions are `<style>_<lang>_v2`, so cached scripts for old briefs are not reused. The script
+Prompt versions are `<style>_<lang>_v3`, so cached scripts for old briefs are not reused. The script
 adapter accepts a segment `kind` (`hook`, `narration`, `cta`, `chapter`) and shows it in Approval 1.
+Evidence review marks questions as opinion without a model call. After the A4 rewrite, leftover
+unsupported clauses are stripped from the script before fail-closed.
 
 ## Research (when `script_style` is set)
 
 - Queries: English and script-language, plus region and fact-check angles (`expanded_research_queries`).
+  Explainer queries ask how the topic works; they do not add a local-impact search.
 - Each publisher is capped at two fetched pages so one site cannot fill the source list.
 - Dates: a confirmed date comes from the fetched page, then the search hit. A date found only in the
   URL stays `inferred_publication_date` and is never shown as confirmed.

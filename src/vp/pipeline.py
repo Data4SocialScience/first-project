@@ -509,6 +509,7 @@ class OfflinePipeline:
             tol = float(getattr(targets, "spoken_duration_tolerance_pct", 0.15) or 0.15)
             from vp.providers.ollama import (
                 drop_short_spoken_segments,
+                drop_unsupported_clauses,
                 script_json_for_repair,
                 spoken_char_budget,
             )
@@ -693,7 +694,8 @@ class OfflinePipeline:
 
                 repaired_sentences = pair_repaired_segments(initial_segs, repaired_segs)
 
-                # Re-check the claims it affects with repair_attempt=1 (fails closed if still unsupported)
+                # Re-check after the LLM rewrite. allow_repair=True so leftover
+                # unsupported clauses can be stripped locally before fail-closed.
                 evidence_res = self._run(
                     C("evidence"),
                     request=EvidenceReviewRequest(
@@ -701,7 +703,7 @@ class OfflinePipeline:
                         job_id=job.id,
                         claims_ref=script_ref,
                         sources_ref=research_art,
-                        allow_repair=False,
+                        allow_repair=True,
                         repair_attempt=1,
                     ),
                     result_type=EvidenceReviewResult,
@@ -718,28 +720,85 @@ class OfflinePipeline:
                     in ("unsupported", "conflicting")
                 ]
                 if final_unsupported:
-                    claims_list = [
-                        getattr(c, "statement", "") or getattr(c, "claim_id", "")
-                        for c in final_unsupported
+                    stripped_segs = drop_unsupported_clauses(repaired_segs, final_unsupported)
+                    before_keys = [
+                        (str(s.get("segment_id")), str(s.get("text") or ""))
+                        for s in repaired_segs
+                        if isinstance(s, dict)
                     ]
-                    claims_str = "; ".join(claims_list)
-                    ev_warn = f"Evidence review check: {len(final_unsupported)} unsupported or conflicting claim(s) remain (§A4): {claims_str}"
-                    if strict_checks:
-                        raise PipelineFailure(
-                            FailureType.POLICY_BLOCKED,
-                            f"Evidence review failed closed after repair round: {len(final_unsupported)} unsupported or conflicting claim(s) remain (§A4).",
-                            {
-                                "unsupported_claims": claims_list,
-                                "unsupported_count": len(final_unsupported),
-                            },
+                    after_keys = [
+                        (str(s.get("segment_id")), str(s.get("text") or "")) for s in stripped_segs
+                    ]
+                    if stripped_segs and after_keys != before_keys:
+                        stripped_data = dict(repaired_script_data)
+                        stripped_data["segments"] = stripped_segs
+                        stripped_row = self.store.put(
+                            tenant_id=tenant_id,
+                            job_id=job.id,
+                            data=json.dumps(stripped_data, ensure_ascii=False, indent=2).encode(
+                                "utf-8"
+                            ),
+                            media_type="application/json; charset=utf-8",
+                            adapter_id="offline_pipeline",
+                            adapter_version="1.0.0",
+                            exact_params={"job_id": job.id, "drop_unsupported_clauses": True},
                         )
-                    else:
-                        _logger.warning(
-                            "pipeline.strict_checks_relaxed",
-                            check="evidence_review",
-                            warning=ev_warn,
+                        script_ref = _as_ref(self.store.ref_dict(stripped_row.artifact_id))
+                        repaired_sentences.extend(
+                            pair_repaired_segments(repaired_segs, stripped_segs)
                         )
-                        pipeline_relaxed_warnings.append(ev_warn)
+                        repaired_segs = stripped_segs
+                        evidence_res = self._run(
+                            C("evidence"),
+                            request=EvidenceReviewRequest(
+                                tenant_id=tenant_id,
+                                job_id=job.id,
+                                claims_ref=script_ref,
+                                sources_ref=research_art,
+                                allow_repair=False,
+                                repair_attempt=2,
+                            ),
+                            result_type=EvidenceReviewResult,
+                        )
+                        evidence_art = evidence_res.artifacts[0]
+                        claim_map_entries = list(getattr(evidence_res, "claim_map", []))
+                        final_unsupported = [
+                            c
+                            for c in claim_map_entries
+                            if (
+                                getattr(
+                                    getattr(c, "status", None), "value", getattr(c, "status", None)
+                                )
+                                or ""
+                            ).lower()
+                            in ("unsupported", "conflicting")
+                        ]
+                    if final_unsupported:
+                        claims_list = [
+                            getattr(c, "statement", "") or getattr(c, "claim_id", "")
+                            for c in final_unsupported
+                        ]
+                        claims_str = "; ".join(claims_list)
+                        ev_warn = (
+                            f"Evidence review check: {len(final_unsupported)} unsupported "
+                            f"or conflicting claim(s) remain (§A4): {claims_str}"
+                        )
+                        if strict_checks:
+                            raise PipelineFailure(
+                                FailureType.POLICY_BLOCKED,
+                                f"Evidence review failed closed after repair round: {len(final_unsupported)} unsupported or conflicting claim(s) remain (§A4).",
+                                {
+                                    "unsupported_claims": claims_list,
+                                    "unsupported_count": len(final_unsupported),
+                                },
+                            )
+                        else:
+                            _logger.warning(
+                                "pipeline.strict_checks_relaxed",
+                                check="evidence_review",
+                                warning=ev_warn,
+                            )
+                            pipeline_relaxed_warnings.append(ev_warn)
 
         review_res = self._run(
             C("script_review"),

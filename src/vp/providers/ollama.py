@@ -57,10 +57,11 @@ SCRIPT_STYLE_DIRECTIVES: dict[str, str] = {
         "Do not invent hardship, budget burden, or public reaction.\n"
     ),
     "explainer": (
-        "SCRIPT STYLE: explainer. Answer one question: hook, one-sentence short answer, exactly three "
-        "steps, one example, takeaway. Mark the opening segment 'kind': 'hook' and the rest 'kind': 'narration'. "
-        "Explain the mechanism only as the excerpts state it. Do not add physics, causes, or everyday "
-        "examples from general knowledge.\n"
+        "SCRIPT STYLE: explainer. Answer one question: hook, one-sentence short answer, three "
+        "steps from the excerpts, takeaway. Skip the everyday example and any 'what you would notice' "
+        "line when the sources do not give one. Mark the opening segment 'kind': 'hook' and the rest "
+        "'kind': 'narration'. Explain the mechanism only as the excerpts state it. Do not add physics, "
+        "causes, or everyday examples from general knowledge.\n"
     ),
     "marketing": (
         "SCRIPT STYLE: marketing. The verified sources are the owner's offer facts; every checkable "
@@ -88,28 +89,44 @@ def expanded_research_queries(
     time_sensitive: bool,
     topic_en: str = "",
     year: int | None = None,
+    script_style: str = "",
 ) -> list[str]:
     """Several distinct queries in English and the script language, plus region and fact-check angles.
 
     `topic_en` is an optional English search phrase for a non-English topic; without it the
-    topic itself is used for the English queries.
+    topic itself is used for the English queries. Explainer queries ask how the thing works;
+    they do not add a local-impact angle that pulls in off-topic disaster pages.
     """
     english = topic_en.strip() or topic
     when = f" {year}" if (year and time_sensitive) else ""
-    queries = [
-        f"{english} latest news{when}" if time_sensitive else f"{english} recent developments",
-        f"{english} background explained",
-        f"{english} impact on {audience_region}" if audience_region else f"{english} local impact",
-        f"{english} fact check",
-    ]
-    if language == "ur":
-        queries.append(f"{topic} تازہ خبریں")
-        if audience_region:
-            queries.append(f"{topic} {audience_region} اثرات")
+    if script_style == "explainer":
+        queries = [
+            f"{english} how it works",
+            f"{english} mechanism explained",
+            f"{english} fact check",
+        ]
+        if language == "ur":
+            queries.append(f"{topic} وضاحت")
+            queries.append(f"{topic} کیسے")
+        else:
+            queries.append(f"{topic} explained simply")
     else:
-        queries.append(f"{topic} latest analysis")
-        if audience_region:
-            queries.append(f"{topic} {audience_region} news")
+        queries = [
+            f"{english} latest news{when}" if time_sensitive else f"{english} recent developments",
+            f"{english} background explained",
+            f"{english} impact on {audience_region}"
+            if audience_region
+            else f"{english} local impact",
+            f"{english} fact check",
+        ]
+        if language == "ur":
+            queries.append(f"{topic} تازہ خبریں")
+            if audience_region:
+                queries.append(f"{topic} {audience_region} اثرات")
+        else:
+            queries.append(f"{topic} latest analysis")
+            if audience_region:
+                queries.append(f"{topic} {audience_region} news")
     seen: set[str] = set()
     unique: list[str] = []
     for query in queries:
@@ -562,6 +579,69 @@ def drop_short_spoken_segments(segments: list[Any], min_chars: int = 8) -> list[
     return kept
 
 
+def _segment_as_dict(seg: Any) -> dict[str, Any] | None:
+    if hasattr(seg, "model_dump"):
+        data = seg.model_dump(mode="json")
+        return data if isinstance(data, dict) else None
+    if isinstance(seg, dict):
+        return dict(seg)
+    return None
+
+
+def _tidy_spoken_text(text: str) -> str:
+    cleaned = re.sub(r"[ \t]*[،,;؛]+[ \t]*", " ", text)
+    cleaned = re.sub(r"[ \t]+", " ", cleaned)
+    cleaned = re.sub(r"[۔.]{2,}", "۔", cleaned)  # noqa: RUF001
+    cleaned = re.sub(r"[!?]{2,}", "?", cleaned)
+    cleaned = re.sub(r"[؟]{2,}", "؟", cleaned)
+    return cleaned.strip(" ،,;؛")
+
+
+def drop_unsupported_clauses(
+    segments: list[Any], unsupported: list[Any], min_chars: int = 8
+) -> list[dict[str, Any]]:
+    """Remove leftover unsupported clauses after the LLM repair round."""
+    needles: list[str] = []
+    for claim in unsupported:
+        if hasattr(claim, "statement"):
+            stmt = str(getattr(claim, "statement", "") or "").strip()
+            sentence = str(getattr(claim, "sentence", "") or "").strip()
+        elif isinstance(claim, dict):
+            stmt = str(claim.get("statement") or "").strip()
+            sentence = str(claim.get("sentence") or "").strip()
+        else:
+            continue
+        for needle in (stmt, sentence):
+            if needle and needle not in needles:
+                needles.append(needle)
+    if not needles:
+        return [
+            data
+            for seg in segments
+            if (data := _segment_as_dict(seg)) is not None
+            and len(str(data.get("text") or "").strip()) >= min_chars
+        ]
+
+    kept: list[dict[str, Any]] = []
+    for seg in segments:
+        data = _segment_as_dict(seg)
+        if data is None:
+            continue
+        text = str(data.get("text") or "")
+        if not text:
+            continue
+        new_text = text
+        for needle in needles:
+            if needle and needle in new_text:
+                new_text = new_text.replace(needle, "")
+        new_text = _tidy_spoken_text(new_text)
+        if len(new_text) < min_chars:
+            continue
+        data["text"] = new_text
+        kept.append(data)
+    return kept
+
+
 def sources_are_offer_facts(sources: list[dict[str, Any]]) -> bool:
     """True when every source is a brief offer fact (marketing; no web search)."""
     idents = [
@@ -583,12 +663,25 @@ def _inventable_tokens(text: str) -> set[str]:
     return nums | urls
 
 
+def _is_opinion_claim(claim: dict[str, Any]) -> bool:
+    """Questions and explicit opinion flags are not checked as facts.
+
+    Atomic claims strip trailing ``?`` / ``؟``, so the original sentence is
+    checked as well as the clause.
+    """
+    if bool(claim.get("is_opinion")):
+        return True
+    statement = str(claim.get("statement") or "")
+    sentence = str(claim.get("sentence") or "")
+    return _looks_like_question(statement) or _looks_like_question(sentence)
+
+
 def classify_offer_fact_claim(
     claim: dict[str, Any], sources_by_id: dict[str, dict[str, Any]]
 ) -> str:
     """Classify a marketing claim against offer facts without an LLM."""
     statement = str(claim.get("statement") or "")
-    if claim.get("is_opinion") or _looks_like_question(statement):
+    if _is_opinion_claim(claim):
         return "opinion"
     src_ids = [str(x) for x in (claim.get("source_ids") or [])]
     if not src_ids:
@@ -1048,6 +1141,7 @@ class OllamaCloudResearch(OllamaCloudBase):
                 is_time_sensitive,
                 topic_en=topic_en,
                 year=datetime.now(UTC).year,
+                script_style=script_style,
             )
         elif audience_region:
             search_queries = research_queries(topic, language, audience_region, is_time_sensitive)
@@ -2883,8 +2977,8 @@ class OllamaCloudEvidenceReview:
                 },
             )
 
-        opinion_claims = [c for c in claims_to_check if bool(c.get("is_opinion"))]
-        factual_claims = [c for c in claims_to_check if not bool(c.get("is_opinion"))]
+        opinion_claims = [c for c in claims_to_check if _is_opinion_claim(c)]
+        factual_claims = [c for c in claims_to_check if not _is_opinion_claim(c)]
         claims_to_review = factual_claims
         claims_summary = "\n".join(
             f"- [{c['claim_id']}] {c['statement']}" for c in claims_to_review
@@ -2921,7 +3015,7 @@ class OllamaCloudEvidenceReview:
         model = m1_model(resolve_m1_provider(), model)
 
         repair_attempt = getattr(request, "repair_attempt", 0)
-        schema_version = "1.0"
+        schema_version = "1.1"
         ev_key_str, idempotency_key = compute_evidence_request_key(
             claims_to_check,
             raw_sources,
@@ -3081,13 +3175,19 @@ class OllamaCloudEvidenceReview:
                 )
 
         for oc in opinion_claims:
+            statement = str(oc.get("statement") or "")
+            note = (
+                "Question; not checked as a factual claim"
+                if _looks_like_question(statement)
+                else "Marked opinion in the script; not checked as a factual claim"
+            )
             claim_map_entries.append(
                 ClaimMapEntry(
                     claim_id=str(oc.get("claim_id") or f"opinion_{len(claim_map_entries) + 1}"),
                     status=ClaimStatus.OPINION,
                     source_ids=tuple(str(x) for x in (oc.get("source_ids") or [])),
-                    statement=str(oc.get("statement") or ""),
-                    note="Marked opinion in the script; not checked as a factual claim",
+                    statement=statement,
+                    note=note,
                     segment_id=oc.get("segment_id"),
                     sentence=oc.get("sentence"),
                 )

@@ -43,6 +43,22 @@ def test_expanded_queries_for_english_without_region_or_time_sensitivity():
     assert not any("latest news" in q for q in queries)
 
 
+def test_explainer_queries_ask_how_it_works_not_local_impact():
+    queries = expanded_research_queries(
+        "سمندر کی لہریں کیسے بنتی ہیں",
+        "ur",
+        "",
+        False,
+        topic_en="How ocean waves form",
+        script_style="explainer",
+    )
+    assert any(q == "How ocean waves form how it works" for q in queries)
+    assert any("mechanism explained" in q for q in queries)
+    assert any(q.endswith("وضاحت") for q in queries)
+    assert not any("local impact" in q for q in queries)
+    assert not any("اثرات" in q for q in queries)
+
+
 def test_legacy_query_helper_is_unchanged():
     assert len(research_queries("تیل", "ur", "Pakistan", True)) == 4
 

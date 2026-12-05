@@ -53,7 +53,7 @@ def load_script_style_guide(
         script_style,
         language,
         path.read_text(encoding="utf-8"),
-        f"{script_style}_{language}_v2",
+        f"{script_style}_{language}_v3",
         name,
     )
 
@@ -69,7 +69,10 @@ class OutlineSpec:
 
 NEWS_OUTLINE = OutlineSpec(
     description="a source-grounded news-video outline",
-    keys="hook, context, key_points (exactly 3), audience_impact, close",
+    keys=(
+        "hook, context, key_points (exactly 3), "
+        "audience_impact (omit when sources do not state a local or household effect), close"
+    ),
     weights={
         "hook": 0.08,
         "context": 0.15,
@@ -85,8 +88,8 @@ OUTLINE_SPECS: dict[str, OutlineSpec] = {
         description="a source-grounded explainer outline that answers one question",
         keys=(
             "hook (the viewer's question), short_answer (one sentence), "
-            "key_points (exactly 3 steps: what happens, why, what you would notice), "
-            "example (one everyday example), takeaway"
+            "key_points (exactly 3 steps: what happens and why, only as the excerpts state), "
+            "example (omit when the sources give none), takeaway"
         ),
         weights={
             "hook": 0.08,

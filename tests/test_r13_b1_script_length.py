@@ -28,6 +28,7 @@ from vp.providers.ollama import (
     apply_default_segment_kinds,
     classify_offer_fact_claim,
     drop_short_spoken_segments,
+    drop_unsupported_clauses,
     script_json_for_repair,
     spoken_char_budget,
     trim_segments_to_max_chars,
@@ -525,6 +526,30 @@ def test_drop_short_spoken_segments_removes_trim_leftovers() -> None:
     assert [s["segment_id"] for s in kept] == ["a"]
 
 
+def test_drop_unsupported_clauses_removes_flagged_impact_and_keeps_sourced_fact() -> None:
+    kept = drop_unsupported_clauses(
+        [
+            {
+                "segment_id": "a",
+                "text": "بجلی کی قیمتوں میں 2 روپے 6 پیسے فی یونٹ کا اضافہ کیا گیا ہے۔ اس اضافے کا براہ راست اثر عوام کی زندگیوں پر پڑے گا۔",  # noqa: RUF001
+            },
+            {
+                "segment_id": "b",
+                "text": "یہ صورت حال عوامی تعلقات کی بہتری اور اقتصادی ترقی کے لئے ایک چیلنج ہے۔",  # noqa: RUF001
+            },
+        ],
+        [
+            {"statement": "اس اضافے کا براہ راست اثر عوام کی زندگیوں پر پڑے گا۔"},  # noqa: RUF001
+            {
+                "statement": "یہ صورت حال عوامی تعلقات کی بہتری اور اقتصادی ترقی کے لئے ایک چیلنج ہے۔"  # noqa: RUF001
+            },
+        ],
+    )
+    assert [s["segment_id"] for s in kept] == ["a"]
+    assert "2 روپے 6 پیسے" in kept[0]["text"]
+    assert "براہ راست اثر" not in kept[0]["text"]
+
+
 def test_offer_fact_paraphrase_is_supported_without_new_numbers() -> None:
     sources = {
         "src_offer_4": {"content": "The first box is sent free."},
@@ -616,6 +641,88 @@ def test_marketing_offer_facts_are_classified_without_a_model_call(
     by_status = {str(c.status): c.statement for c in res["claim_map"]}
     assert "without paying" in by_status["supported"]
     assert "Special flavours" in by_status["opinion"]
+
+
+def test_evidence_review_marks_questions_as_opinion_without_sending_them_to_the_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
+    sent_prompts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_prompts.append(body["messages"][-1]["content"])
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "content": json.dumps(
+                        [
+                            {
+                                "claim_id": "c2",
+                                "statement": "Wind blowing over the sea surface creates waves.",
+                                "status": "supported",
+                                "source_ids": ["src_1234"],
+                                "quote": "Wind blowing over the sea surface creates waves.",
+                            }
+                        ]
+                    )
+                }
+            },
+        )
+
+    ctx = _make_ctx(tmp_path, "run_ev_q", httpx.MockTransport(handler), monkeypatch=monkeypatch)
+    research_art = ctx.write_artifact(
+        json.dumps(
+            {
+                "sources": [
+                    {
+                        "identifier": "src_1234",
+                        "title": "Ocean waves",
+                        "url": "https://example.org/waves",
+                        "publication_date": "2026-01-01",
+                        "content": "Wind blowing over the sea surface creates waves.",
+                    }
+                ]
+            }
+        ).encode("utf-8"),
+        media_type="application/json",
+    )
+    claims_art = ctx.write_artifact(
+        json.dumps(
+            {
+                "segments": [
+                    {
+                        "segment_id": "seg_1",
+                        "text": "How do ocean waves form?",
+                        "source_ids": [],
+                        "is_opinion": False,
+                    },
+                    {
+                        "segment_id": "seg_2",
+                        "text": "Wind blowing over the sea surface creates waves.",
+                        "source_ids": ["src_1234"],
+                        "is_opinion": False,
+                    },
+                ]
+            }
+        ).encode("utf-8"),
+        media_type="application/json",
+    )
+    res = OllamaCloudEvidenceReview(ctx).execute(
+        EvidenceReviewRequest(
+            tenant_id="tenant_test",
+            job_id="job_test",
+            claims_ref=claims_art,
+            sources_ref=research_art,
+            allow_repair=False,
+        )
+    )
+    assert sent_prompts and "How do ocean waves form?" not in sent_prompts[0]
+    by_id = {c.claim_id: c for c in res["claim_map"]}
+    assert str(by_id["c1"].status) == "opinion"
+    assert str(by_id["c2"].status) == "supported"
 
 
 def test_script_json_for_repair_keeps_spoken_text_and_citations() -> None:
