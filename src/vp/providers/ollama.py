@@ -1361,6 +1361,7 @@ class OllamaCloudScript(OllamaCloudBase):
         guide = str(params.get("style_guide") or "")
         prompt_version = str(params.get("script_prompt_version") or SCRIPT_PROMPT_VERSION)
         script_style = str(params.get("script_style") or script_style)
+        repair_inst = params.get("repair_instruction")
         outline_spec = outline_spec_for(script_style or None)
         rate_hint = float(params.get("urdu_chars_per_second") or 12.0)
         tolerance_hint = float(params.get("spoken_duration_tolerance_pct") or 0.15)
@@ -1369,7 +1370,11 @@ class OllamaCloudScript(OllamaCloudBase):
         )
         outline: dict[str, Any] | None = None
         outline_needs_region = script_style in ("", "news")
-        if sources_context_str and (audience_region or not outline_needs_region):
+        if (
+            sources_context_str
+            and (audience_region or not outline_needs_region)
+            and not repair_inst
+        ):
             section_chars = {
                 name: round(target_chars * weight) for name, weight in outline_spec.weights.items()
             }
@@ -1459,8 +1464,7 @@ class OllamaCloudScript(OllamaCloudBase):
             f"{style_directive}"
             f"Style guide (prompt {prompt_version}):\n{guide}"
         )
-        repair_inst = (getattr(request, "params", {}) or {}).get("repair_instruction")
-        unsupported_claims = (getattr(request, "params", {}) or {}).get("unsupported_claims")
+        unsupported_claims = params.get("unsupported_claims")
         repair_context_str = ""
         if repair_inst:
             repair_context_str = f"\n\nSCRIPT REPAIR INSTRUCTION (§A4):\n{repair_inst}\n"

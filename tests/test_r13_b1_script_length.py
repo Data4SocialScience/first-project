@@ -338,6 +338,82 @@ def test_spoken_char_budget_max_stays_inside_the_duration_band() -> None:
     assert (min_chars, max_chars) == (459, 621)
 
 
+def test_repair_turn_does_not_repeat_the_outline_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
+    spoken = ("Clear spoken words for the viewer. " * 20)[:500]
+    requests_received: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        requests_received.append(body)
+        if body["messages"][0]["content"].startswith("Build "):
+            raise AssertionError("repair turn must not rebuild the outline")
+        payload = {
+            "segments": [
+                {
+                    "segment_id": "seg_1",
+                    "text": spoken,
+                    "kind": "hook",
+                    "source_ids": ["src_offer_1"],
+                    "is_opinion": False,
+                }
+            ]
+        }
+        return httpx.Response(
+            200,
+            json={"message": {"role": "assistant", "content": json.dumps(payload)}},
+        )
+
+    ctx = _make_ctx(
+        tmp_path,
+        "run_b1_repair_no_outline",
+        httpx.MockTransport(handler),
+        monkeypatch=monkeypatch,
+    )
+    brief_art = ctx.write_artifact(
+        json.dumps(
+            {
+                "topic": "Tea box",
+                "language": "en",
+                "target_duration_s": 45.0,
+                "script_style": "marketing",
+            }
+        ).encode("utf-8"),
+        media_type="application/json",
+    )
+    research_art = ctx.write_artifact(
+        json.dumps(
+            {
+                "sources": [
+                    {
+                        "identifier": "src_offer_1",
+                        "title": "Offer",
+                        "url": "https://example.com/tea",
+                        "content": spoken,
+                    }
+                ]
+            }
+        ).encode("utf-8"),
+        media_type="application/json",
+    )
+    OllamaCloudScript(ctx).execute(
+        ScriptWritingRequest(
+            tenant_id="tenant_test",
+            job_id="job_test",
+            brief_ref=brief_art,
+            research_ref=research_art,
+            params={
+                "script_style": "marketing",
+                "repair_instruction": "Edit the current script; do not start from scratch.",
+            },
+        )
+    )
+    assert len(requests_received) == 1
+
+
 def test_script_json_for_repair_keeps_spoken_text_and_citations() -> None:
     payload = script_json_for_repair(
         [
