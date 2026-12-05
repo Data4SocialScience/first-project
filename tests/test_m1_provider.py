@@ -169,6 +169,7 @@ def test_openai_chat_uses_bearer_auth_and_json_object(
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.headers["authorization"] == "Bearer sk-test"
+        assert request.headers["content-type"] == "application/json"
         assert "key" not in request.url.params
         assert str(request.url) == "https://api.openai.com/v1/chat/completions"
         body = json.loads(request.content)

@@ -1314,7 +1314,11 @@ class OllamaCloudScript(OllamaCloudBase):
                 raise PipelineFailure(
                     FailureType.INTEGRITY_FAILED,
                     "Source-grounded outline missing three cited key points",
-                    {"provider": "ollama_cloud", "model": model},
+                    {
+                        "provider": "ollama_cloud",
+                        "model": model,
+                        "outline": outline_text[:400],
+                    },
                 )
 
         style_directive = SCRIPT_STYLE_DIRECTIVES.get(script_style, "")

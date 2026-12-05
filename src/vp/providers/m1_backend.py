@@ -130,7 +130,7 @@ def chat_completion(
         if json_mode:
             body["response_format"] = {"type": "json_object"}
         url = f"{base_url}/chat/completions"
-        headers = {"Authorization": f"Bearer {key}"}
+        headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
         estimated = 5
     else:
         raise PipelineFailure(
