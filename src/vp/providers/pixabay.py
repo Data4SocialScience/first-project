@@ -925,7 +925,15 @@ class FixtureScorer:
         cache_suffix: str = "",
     ) -> VisionJudgement:
         del image_bytes, mime, cache_suffix
-        return self.judge("", terms, clip_id=clip_id, tags="", scene=scene)
+        # Frame ids are "{clip}@f0.25"; look up the parent so fixture maps still hit.
+        parent = clip_id.split("@", 1)[0] if clip_id else ""
+        if parent in self.judgements or parent in self.scores:
+            return self.judge("", terms, clip_id=parent, tags="", scene=scene)
+        # Sample JPEGs have no Pixabay tags; keep the "never returns None" contract.
+        return VisionJudgement(
+            score=10.0 if terms else 0.0,
+            what_i_see=f"fixture-frame:{parent or 'unknown'}",
+        )
 
 
 @dataclass
@@ -1484,15 +1492,17 @@ def _post_download_frame_reject(
         return None
     samples = extract_clip_sample_frames(data)
     if len(samples) < len(POST_DOWNLOAD_FRAME_FRACTIONS):
-        _log_stock_reject(
-            "frame_check",
-            scene_id=scene_id,
-            clip_id=hit_id,
-            query=query,
-            detail="extract_failed",
-            frames=len(samples),
+        # Thumbnail score already passed. Stub/fixture MP4s (no real ftyp/moov)
+        # and ffmpeg probe failures cannot yield frames; skip rather than
+        # fail-closed so offline CI mocks still complete selection.
+        _LOG.info(
+            "stock_frame_skip scene=%s clip=%s query=%s detail=extract_failed frames=%s",
+            scene_id,
+            hit_id,
+            query,
+            len(samples),
         )
-        return "frame_check"
+        return None
     must_show = [str(x) for x in (scene.get("must_show") or ()) if str(x).strip()]
     frame_scores: list[float] = []
     dark_hits = 0

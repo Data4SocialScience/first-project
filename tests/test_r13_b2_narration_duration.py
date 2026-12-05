@@ -134,6 +134,9 @@ def _make_pipeline_with_mocks(
         if stage == "stock":
             res = MagicMock()
             cand = MagicMock(duration_s=audio_duration_s, query="oil trading market")
+            # MagicMock attrs are truthy unless set; soft-select must not trip POLICY_BLOCKED.
+            cand.review_required = False
+            cand.fallback_tier = ""
             res.artifacts = [stock_ref]
             res.candidates = [cand]
             return res
@@ -141,9 +144,7 @@ def _make_pipeline_with_mocks(
             voice_calls += 1
             res = MagicMock()
             res.artifacts = [audio_ref, timings_ref]
-            res.word_timings = [
-                WordTiming(word="لفظ", start_s=0.0, end_s=audio_duration_s)
-            ]
+            res.word_timings = [WordTiming(word="لفظ", start_s=0.0, end_s=audio_duration_s)]
             res.measured_duration_s = audio_duration_s
             return res
         if stage == "edit_planning":
@@ -151,10 +152,18 @@ def _make_pipeline_with_mocks(
             plan_art = ctx.store.put(
                 tenant_id="tenant_default",
                 job_id=job_id,
-                data=json.dumps({
-                    "scenes": [{"scene_id": "s1", "target_duration_s": audio_duration_s, "source_policy": {"primary": "stock"}}],
-                    "audio": {},
-                }).encode("utf-8"),
+                data=json.dumps(
+                    {
+                        "scenes": [
+                            {
+                                "scene_id": "s1",
+                                "target_duration_s": audio_duration_s,
+                                "source_policy": {"primary": "stock"},
+                            }
+                        ],
+                        "audio": {},
+                    }
+                ).encode("utf-8"),
                 media_type="application/json",
             )
             res.artifacts = [_as_ref(ctx.store.ref_dict(plan_art.artifact_id))]
@@ -198,7 +207,9 @@ def _make_pipeline_with_mocks(
     }
 
 
-def test_narration_outside_tolerance_stops_before_rendering_with_typed_failure(tmp_path: Path) -> None:
+def test_narration_outside_tolerance_stops_before_rendering_with_typed_failure(
+    tmp_path: Path,
+) -> None:
     """If ElevenLabs audio duration is outside tolerance, stop before rendering with typed failure showing numbers."""
     from vp.db.session import session_scope
     from vp.db.models import Job
@@ -228,7 +239,9 @@ def test_narration_outside_tolerance_stops_before_rendering_with_typed_failure(t
         )
         pipeline._run = setup["mock_run"]
         pipeline.resolved_bindings = {}
-        pipeline.current_stack_profile = MagicMock(not_used=("avatar", "video_generation", "image_generation", "music", "sfx", "captions"))
+        pipeline.current_stack_profile = MagicMock(
+            not_used=("avatar", "video_generation", "image_generation", "music", "sfx", "captions")
+        )
         report = PipelineReport(job_id=job.id)
 
         with pytest.raises(PipelineFailure) as exc_info:
@@ -302,7 +315,9 @@ def test_narration_within_tolerance_records_duration_and_measured_rate(tmp_path:
         )
         pipeline._run = setup["mock_run"]
         pipeline.resolved_bindings = {}
-        pipeline.current_stack_profile = MagicMock(not_used=("avatar", "video_generation", "image_generation", "music", "sfx", "captions"))
+        pipeline.current_stack_profile = MagicMock(
+            not_used=("avatar", "video_generation", "image_generation", "music", "sfx", "captions")
+        )
         report = PipelineReport(job_id=job.id)
 
         rep_mid = pipeline._run_step5_to_7(

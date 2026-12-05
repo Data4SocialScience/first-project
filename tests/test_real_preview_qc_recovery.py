@@ -177,26 +177,31 @@ def test_pixabay_curated_ids_skip_unrelated_video_before_download(
 
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
-        if "q=" in url:
-            return httpx.Response(
-                200,
-                json={
-                    "hits": [
-                        {
-                            "id": 17,
-                            "duration": 10,
-                            "tags": "oil, market, unrelated",
-                            "videos": {"medium": {"url": "https://cdn.pixabay.com/unrelated.mp4"}},
-                        },
-                        {
-                            "id": 42,
-                            "duration": 20,
-                            "tags": "oil, market, trading",
-                            "videos": {"medium": {"url": "https://cdn.pixabay.com/market.mp4"}},
-                        },
-                    ]
-                },
-            )
+        if "pixabay.com" in url and "cdn.pixabay.com" not in url:
+            if "q=" in url:
+                return httpx.Response(
+                    200,
+                    json={
+                        "hits": [
+                            {
+                                "id": 17,
+                                "duration": 10,
+                                "tags": "oil, market, unrelated",
+                                "videos": {
+                                    "medium": {"url": "https://cdn.pixabay.com/unrelated.mp4"}
+                                },
+                            },
+                            {
+                                "id": 42,
+                                "duration": 20,
+                                "tags": "oil, market, trading",
+                                "videos": {"medium": {"url": "https://cdn.pixabay.com/market.mp4"}},
+                            },
+                        ]
+                    },
+                )
+            # id= lookups must be JSON, not the MP4 body (request_json is UTF-8).
+            return httpx.Response(200, json={"hits": []})
         downloads.append(url)
         return httpx.Response(200, content=moving)
 
