@@ -529,6 +529,28 @@ def spoken_char_budget(target_s: float, rate: float, tol_pct: float) -> tuple[in
     return target_chars, min_chars, max_chars
 
 
+def script_json_for_repair(segments: list[Any]) -> str:
+    """Compact segment JSON so a repair turn edits the current script instead of starting over."""
+    rows: list[dict[str, Any]] = []
+    for s in segments:
+        if hasattr(s, "model_dump"):
+            data = s.model_dump(mode="json")
+        elif isinstance(s, dict):
+            data = s
+        else:
+            continue
+        rows.append(
+            {
+                "segment_id": data.get("segment_id"),
+                "text": data.get("text"),
+                "kind": data.get("kind") or "narration",
+                "source_ids": list(data.get("source_ids") or []),
+                "is_opinion": bool(data.get("is_opinion")),
+            }
+        )
+    return json.dumps({"segments": rows}, ensure_ascii=False)
+
+
 def apply_default_segment_kinds(
     segments: list[ScriptSegment], script_style: str
 ) -> list[ScriptSegment]:
@@ -1641,11 +1663,13 @@ class OllamaCloudScript(OllamaCloudBase):
             first_chars = char_count
             action = "lengthen" if char_count < min_chars else "shorten"
 
+            current_script_json = script_json_for_repair(segments)
             repair_user = (
                 f"{user}\n\nSCRIPT LENGTH REPAIR REQUIRED (§B1):\n"
                 f"The previous script has {first_chars} characters, which gives an estimated spoken duration of {first_duration:.1f} seconds "
                 f"at {rate:.1f} characters/second. This misses the target duration of {target_s:.1f} seconds "
                 f"(allowed range: {min_allowed_s:.1f}s - {max_allowed_s:.1f}s, or {min_chars} - {max_chars} characters).\n"
+                f"Edit this current script JSON; do not start from scratch:\n{current_script_json}\n"
                 f"Please {action} the script text so that it contains approximately {needed_chars} characters "
                 f"({target_s:.1f} seconds of natural spoken narration in {lang}). "
                 f"Count every character in every segment text field, including spaces and punctuation. "

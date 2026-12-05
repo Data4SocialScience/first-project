@@ -507,7 +507,7 @@ class OfflinePipeline:
             target_s = float(brief.get("target_duration_s") or 0.0)
             rate = float(getattr(targets, "urdu_chars_per_second", 12.0) or 12.0)
             tol = float(getattr(targets, "spoken_duration_tolerance_pct", 0.15) or 0.15)
-            from vp.providers.ollama import spoken_char_budget
+            from vp.providers.ollama import script_json_for_repair, spoken_char_budget
 
             needed_chars, min_chars, max_chars = (
                 spoken_char_budget(target_s, rate, tol) if target_s and rate else (0, 0, 0)
@@ -626,9 +626,14 @@ class OfflinePipeline:
                     if script_style == "marketing"
                     else "The following factual claims remain unsupported after supplemental research:"
                 )
+                current_script_json = script_json_for_repair(initial_segs)
                 repair_msg = (
                     f"{repair_prefix} {'; '.join(unsupported_stmts)}. "
-                    f"Please rewrite, qualify, or remove the sentences containing these claims so the script strictly aligns with verified facts."
+                    "Edit the current script; do not start from scratch. "
+                    "Remove or qualify only the unsupported sentences; keep the rest. "
+                    f"Current script JSON:\n{current_script_json}\n"
+                    "Please rewrite, qualify, or remove the sentences containing these claims "
+                    "so the script strictly aligns with verified facts."
                     f"{length_repair_note}"
                 )
                 script_res = self._run(

@@ -25,6 +25,7 @@ from vp.profiles.targets import ResolvedTargets, load_targets_document, resolve_
 from vp.providers.ollama import (
     OllamaCloudScript,
     apply_default_segment_kinds,
+    script_json_for_repair,
     spoken_char_budget,
     trim_segments_to_max_chars,
 )
@@ -265,6 +266,9 @@ def test_short_script_succeeds_when_repaired_to_valid_character_length(tmp_path:
 
     res = adapter.execute(req)
     assert len(requests_received) == 2
+    length_repair_user = requests_received[1]["messages"][-1]["content"]
+    assert "Edit this current script JSON" in length_repair_user
+    assert RAW_1151_URDU_TEXT in length_repair_user
     segs = res["segments"]
     total_chars = sum(len(s.text) for s in segs)
     assert total_chars == 1800
@@ -332,6 +336,23 @@ def test_declared_duration_is_information_only(tmp_path: Path, monkeypatch: pyte
 def test_spoken_char_budget_max_stays_inside_the_duration_band() -> None:
     _, min_chars, max_chars = spoken_char_budget(45.0, 12.0, 0.15)
     assert (min_chars, max_chars) == (459, 621)
+
+
+def test_script_json_for_repair_keeps_spoken_text_and_citations() -> None:
+    payload = script_json_for_repair(
+        [
+            ScriptSegment(
+                segment_id="seg_1",
+                text="First box ships free.",
+                kind="hook",
+                source_ids=("src_offer_4",),
+                is_opinion=False,
+            )
+        ]
+    )
+    data = json.loads(payload)
+    assert data["segments"][0]["text"] == "First box ships free."
+    assert data["segments"][0]["source_ids"] == ["src_offer_4"]
 
 
 def test_trim_cuts_a_few_extra_characters_from_narration_not_hook() -> None:
