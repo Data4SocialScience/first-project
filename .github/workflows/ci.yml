@@ -55,7 +55,35 @@ jobs:
           download-from-astral-mirror: true
       - run: uv sync --frozen
       - name: Install FFmpeg
-        run: choco install ffmpeg --no-progress -y
+        shell: pwsh
+        run: |
+          choco install ffmpeg --no-progress -y
+          $env:Path = [System.Environment]::GetEnvironmentVariable("Path","Machine") + ";" +
+                       [System.Environment]::GetEnvironmentVariable("Path","User") + ";" + $env:Path
+          function Find-Ffmpeg {
+            $cmd = Get-Command ffmpeg -ErrorAction SilentlyContinue
+            if ($cmd) { return $cmd.Source }
+            foreach ($p in @(
+              "C:\ProgramData\chocolatey\bin\ffmpeg.exe",
+              "C:\ProgramData\chocolatey\lib\ffmpeg\tools\ffmpeg\bin\ffmpeg.exe"
+            )) { if (Test-Path $p) { return $p } }
+            return $null
+          }
+          $exe = Find-Ffmpeg
+          if (-not $exe) {
+            $zip = Join-Path $env:RUNNER_TEMP "ffmpeg.zip"
+            $dest = Join-Path $env:RUNNER_TEMP "ffmpeg"
+            Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile $zip
+            Expand-Archive -Path $zip -DestinationPath $dest -Force
+            $exe = (Get-ChildItem -Path $dest -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName
+          }
+          if (-not $exe) { throw "ffmpeg not found after install" }
+          $bin = Split-Path -Parent $exe
+          Add-Content -Path $env:GITHUB_PATH -Value $bin
+          Add-Content -Path $env:GITHUB_ENV -Value "VP_FFMPEG=$exe"
+          $probe = Join-Path $bin "ffprobe.exe"
+          if (Test-Path $probe) { Add-Content -Path $env:GITHUB_ENV -Value "VP_FFPROBE=$probe" }
+          & $exe -hide_banner -version
       - name: Tests (offline)
         run: uv run pytest -q -ra --junitxml=test-results.xml
       - name: Save test counts and failures

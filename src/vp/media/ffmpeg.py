@@ -17,6 +17,13 @@ from pathlib import Path
 
 STACK_FFMPEG = Path(r"C:\Users\L14\tools\content-engine-stack\ffmpeg\bin\ffmpeg.exe")
 
+# Chocolatey layouts used by GitHub windows-latest. choco install can succeed
+# without refreshing PATH for the next workflow step.
+_WINDOWS_FFMPEG_CANDIDATES = (
+    Path(r"C:\ProgramData\chocolatey\bin\ffmpeg.exe"),
+    Path(r"C:\ProgramData\chocolatey\lib\ffmpeg\tools\ffmpeg\bin\ffmpeg.exe"),
+)
+
 
 class FFmpegError(RuntimeError):
     pass
@@ -31,6 +38,9 @@ def ffmpeg_bin() -> str:
     found = shutil.which("ffmpeg")
     if found:
         return found
+    for candidate in _WINDOWS_FFMPEG_CANDIDATES:
+        if candidate.is_file():
+            return str(candidate)
     raise FFmpegError("ffmpeg not found: set VP_FFMPEG or install the content-engine stack")
 
 

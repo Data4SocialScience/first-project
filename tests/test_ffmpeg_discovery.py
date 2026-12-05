@@ -10,6 +10,16 @@ from vp.media import ffmpeg as ffmpeg_module
 from vp.media.ffmpeg import FFmpegError, ffmpeg_bin, ffprobe_bin
 
 
+def test_ffmpeg_bin_finds_chocolatey_layout_when_path_empty(tmp_path, monkeypatch) -> None:
+    exe = tmp_path / "ffmpeg.exe"
+    exe.write_bytes(b"")
+    monkeypatch.delenv("VP_FFMPEG", raising=False)
+    monkeypatch.setattr(ffmpeg_module, "STACK_FFMPEG", tmp_path / "missing.exe")
+    monkeypatch.setattr(ffmpeg_module.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(ffmpeg_module, "_WINDOWS_FFMPEG_CANDIDATES", (exe,))
+    assert ffmpeg_bin() == str(exe)
+
+
 def test_discovered_ffprobe_is_not_ffmpeg() -> None:
     exe = ffprobe_bin()
     assert Path(exe).name.lower() in {"ffprobe", "ffprobe.exe"}
