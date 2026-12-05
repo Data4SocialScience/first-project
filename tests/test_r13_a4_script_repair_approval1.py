@@ -818,8 +818,8 @@ def test_a4_strips_leftover_unsupported_clauses_after_llm_rewrite(
             )
         )
 
-    sourced = "بجلی کی قیمتوں میں 2 روپے 6 پیسے فی یونٹ کا اضافہ کیا گیا ہے۔"
-    impact = "اس اضافے کا براہ راست اثر عوام کی زندگیوں پر پڑے گا۔"
+    sourced = "بجلی کی قیمتوں میں 2 روپے 6 پیسے فی یونٹ کا اضافہ کیا گیا ہے۔"  # noqa: RUF001
+    impact = "اس اضافے کا براہ راست اثر عوام کی زندگیوں پر پڑے گا۔"  # noqa: RUF001
 
     class MockStickyScript:
         def __init__(self, ctx=None):

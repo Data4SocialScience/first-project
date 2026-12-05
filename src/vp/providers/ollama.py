@@ -589,12 +589,12 @@ def _segment_as_dict(seg: Any) -> dict[str, Any] | None:
 
 
 def _tidy_spoken_text(text: str) -> str:
-    cleaned = re.sub(r"[ \t]*[،,;؛]+[ \t]*", " ", text)  # noqa: RUF001
+    cleaned = re.sub(r"[ \t]*[،,;؛]+[ \t]*", " ", text)
     cleaned = re.sub(r"[ \t]+", " ", cleaned)
     cleaned = re.sub(r"[۔.]{2,}", "۔", cleaned)  # noqa: RUF001
     cleaned = re.sub(r"[!?]{2,}", "?", cleaned)
-    cleaned = re.sub(r"[؟]{2,}", "؟", cleaned)  # noqa: RUF001
-    return cleaned.strip(" ،,;؛")  # noqa: RUF001
+    cleaned = re.sub(r"[؟]{2,}", "؟", cleaned)
+    return cleaned.strip(" ،,;؛")
 
 
 def drop_unsupported_clauses(
