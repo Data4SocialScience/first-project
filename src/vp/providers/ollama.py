@@ -551,9 +551,7 @@ def script_json_for_repair(segments: list[Any]) -> str:
     return json.dumps({"segments": rows}, ensure_ascii=False)
 
 
-def drop_short_spoken_segments(
-    segments: list[Any], min_chars: int = 8
-) -> list[dict[str, Any]]:
+def drop_short_spoken_segments(segments: list[Any], min_chars: int = 8) -> list[dict[str, Any]]:
     """Drop leftover fragments such as a 3-character trim of a CTA."""
     kept: list[dict[str, Any]] = []
     for seg in segments:

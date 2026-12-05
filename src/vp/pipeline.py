@@ -680,9 +680,9 @@ class OfflinePipeline:
                     cleaned_row = self.store.put(
                         tenant_id=tenant_id,
                         job_id=job.id,
-                        data=json.dumps(
-                            repaired_script_data, ensure_ascii=False, indent=2
-                        ).encode("utf-8"),
+                        data=json.dumps(repaired_script_data, ensure_ascii=False, indent=2).encode(
+                            "utf-8"
+                        ),
                         media_type="application/json; charset=utf-8",
                         adapter_id="offline_pipeline",
                         adapter_version="1.0.0",
