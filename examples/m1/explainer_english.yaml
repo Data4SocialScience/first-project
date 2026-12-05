@@ -1,0 +1,12 @@
+# M1 gate brief: explainer, English, 16:9. Stops at Approval 1 (script + sources for the owner to read).
+topic: "How ocean tides work"
+language: "en"
+format: "long_form"
+target_duration_s: 90
+script_style: "explainer"
+presenter: "off"
+time_sensitive: false
+topic_category: "science_explainer"
+profile: "ollama_cloud_elevenlabs_pixabay"
+render_short: false
+synthetic_disclosure: true

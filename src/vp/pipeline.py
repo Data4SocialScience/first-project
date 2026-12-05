@@ -88,6 +88,7 @@ from vp.profiles.targets import (
     resolve_targets,
     targets_hash,
 )
+from vp.script_styles import load_script_style_guide
 from vp.stages import StageContext, StageRunner
 from vp.storage import ArtifactStore, ObjectStore
 
@@ -402,6 +403,9 @@ class OfflinePipeline:
             "audience_region": brief.get("audience_region", ""),
             "language": language,
         }
+        for key in ("script_style", "topic_en", "offer_facts"):
+            if brief.get(key):
+                format_policy[key] = brief[key]
         research_res = self._run(
             C("research"),
             request=ResearchRequest(
@@ -418,14 +422,17 @@ class OfflinePipeline:
         # 3. script + evidence review + script review --------------------------
         t1 = time.monotonic()
         strict_checks = bool(brief.get("strict_checks", True))
-        style_guide_path = _config_dir() / "style_guides" / "urdu_news.md"
-        style_guide = style_guide_path.read_text(encoding="utf-8") if language == "ur" and style_guide_path.exists() else ""
-        script_params = {
+        guide = load_script_style_guide(
+            _config_dir(), str(brief.get("script_style") or "") or None, language
+        )
+        script_params: dict[str, Any] = {
             "urdu_chars_per_second": targets.urdu_chars_per_second,
             "spoken_duration_tolerance_pct": targets.spoken_duration_tolerance_pct,
-            "style_guide": style_guide,
-            "script_prompt_version": "urdu_outline_v1",
+            "style_guide": guide.text,
+            "script_prompt_version": guide.prompt_version,
         }
+        if guide.script_style:
+            script_params["script_style"] = guide.script_style
         if supplied:
             script_params["supplied_narration"] = supplied
         pipeline_relaxed_warnings: list[str] = []
@@ -815,6 +822,22 @@ class OfflinePipeline:
             and (not getattr(c, "publication_date", None) or getattr(c, "publication_date", None) == "unknown")
         ]
 
+        single_source_claims_list: list[dict[str, Any]] = []
+        if brief.get("script_style") != "marketing":
+            single_source_claims_list = [
+                {
+                    "claim_id": getattr(c, "claim_id", ""),
+                    "statement": getattr(c, "statement", ""),
+                    "source_ids": list(getattr(c, "source_ids", ()) or ()),
+                }
+                for c in claim_map_entries
+                if (
+                    getattr(getattr(c, "status", None), "value", getattr(c, "status", None)) or ""
+                ).lower()
+                not in ("opinion", "not_applicable")
+                and len(set(getattr(c, "source_ids", ()) or ())) < 2
+            ]
+
         evidence_raw = self.store.get_bytes(evidence_art.artifact_id)
         evidence_sha256 = sha256_hex(evidence_raw) if evidence_raw else getattr(evidence_art, "sha256", evidence_art.artifact_id)
 
@@ -838,6 +861,9 @@ class OfflinePipeline:
             "time_sensitive": is_time_sensitive,
             "undated_factual_claims": undated_factual_claims_list,
             "has_undated_factual_claims": len(undated_factual_claims_list) > 0,
+            "single_source_factual_claims": single_source_claims_list,
+            "research_summary": research_data.get("research_summary"),
+            "script_style": brief.get("script_style"),
             "flagged_latin_words": flagged_latin_words,
             "has_flagged_latin_words": len(flagged_latin_words) > 0,
             "review_verdict": getattr(review_res, "verdict", "approve"),

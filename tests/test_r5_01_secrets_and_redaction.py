@@ -30,6 +30,7 @@ def test_allowed_secret_env_vars():
         "ELEVENLABS_API_KEY",
         "PIXABAY_API_KEY",
         "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
         "HF_TOKEN",
         "YOUTUBE_CLIENT_ID",
         "YOUTUBE_CLIENT_SECRET",
@@ -66,7 +67,9 @@ def test_resolve_secret_fails_closed_when_empty_or_whitespace(monkeypatch):
 
 
 def test_redact_url_scrubs_pixabay_key():
-    raw_url = "https://pixabay.com/api/videos/?key=super_secret_pixabay_key_999&q=oil+war&per_page=5"
+    raw_url = (
+        "https://pixabay.com/api/videos/?key=super_secret_pixabay_key_999&q=oil+war&per_page=5"
+    )
     clean = redact_url(raw_url)
     assert "super_secret_pixabay_key_999" not in clean
     assert "key=%3CREDACTED%3E" in clean or "key=<REDACTED>" in clean
@@ -123,12 +126,14 @@ def test_provider_http_client_redacts_urls_in_calls_and_exceptions(monkeypatch, 
     approvals_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
     (approvals_dir / "run_sec_test.json").write_text(
-        __import__("json").dumps({
-            "provider": "pixabay.com",
-            "max_budget_minor": 10000,
-            "currency": "USD",
-            "approved_by": "test",
-        }),
+        __import__("json").dumps(
+            {
+                "provider": "pixabay.com",
+                "max_budget_minor": 10000,
+                "currency": "USD",
+                "approved_by": "test",
+            }
+        ),
         encoding="utf-8",
     )
 

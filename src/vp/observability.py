@@ -25,7 +25,7 @@ from vp.redaction import (
     _REDACT_URL_QUERY,
     _SENSITIVE_DICT_KEY,
     _redact,
-    install_redacting_filter,
+    install_redacting_filter as install_redacting_filter,
 )
 
 # Install globally on import so third-party loggers (e.g. httpx, urllib3) are filtered
@@ -41,7 +41,7 @@ def _redacting_handler_handle(self: logging.Handler, record: logging.LogRecord) 
 
 
 if logging.Handler.handle != _redacting_handler_handle:
-    logging.Handler.handle = _redacting_handler_handle
+    logging.Handler.handle = _redacting_handler_handle  # type: ignore[method-assign]
 
 # Set third-party HTTP transport loggers to WARNING by default
 logging.getLogger("httpx").setLevel(logging.WARNING)

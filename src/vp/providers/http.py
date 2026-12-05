@@ -236,16 +236,22 @@ def extract_actual_usage_cost(
     if "pixabay.com" in url_str or "pixabay" in provider_id_str:
         return 0, "included usage (from pixabay api free tier)"
 
+    # Gemini generateContent has no invoice amount in the body. Record 0; do not invent a rate.
+    if "generativelanguage.googleapis.com" in url_str:
+        return (
+            0,
+            "Gemini response has no billed amount; recorded at 0 minor, not a settled invoice",
+        )
+
     # 4. YouTube Data API zero cost in ledger (NEXT_DEV_TASK_9.md §3)
     if "googleapis.com" in url_str or "youtube" in provider_id_str:
         return 0, "included usage (from youtube data api quota)"
 
-
     # 4. OpenAI-compatible usage reporting (§5.11, Requirement 6)
     if json_data and "usage" in json_data and isinstance(json_data["usage"], dict):
         usage = json_data["usage"]
-        prompt_tokens = int(usage.get("prompt_tokens", 0) or 0)
-        completion_tokens = int(usage.get("completion_tokens", 0) or 0)
+        prompt_tokens = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+        completion_tokens = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
         model = str(json_data.get("model", "")).lower()
         if "mini" in model or "gpt-4o-mini" in model:
             # gpt-4o-mini: $0.15/1M prompt, $0.60/1M completion
@@ -274,7 +280,10 @@ def extract_actual_usage_cost(
                 actual_minor = round(chars * 0.03)
                 if chars > 0 and actual_minor == 0:
                     actual_minor = 1
-                return actual_minor, f"elevenlabs characters billed: characters={chars} (from header '{h}')"
+                return (
+                    actual_minor,
+                    f"elevenlabs characters billed: characters={chars} (from header '{h}')",
+                )
 
     if json_data:
         if "character_cost" in json_data:
@@ -283,14 +292,24 @@ def extract_actual_usage_cost(
                 actual_minor = round(chars * 0.03)
                 if chars > 0 and actual_minor == 0:
                     actual_minor = 1
-                return actual_minor, f"elevenlabs characters billed: characters={chars} (from response body 'character_cost')"
+                return (
+                    actual_minor,
+                    f"elevenlabs characters billed: characters={chars} (from response body 'character_cost')",
+                )
         alignment = json_data.get("alignment")
-        if isinstance(alignment, dict) and "characters" in alignment and isinstance(alignment["characters"], list):
+        if (
+            isinstance(alignment, dict)
+            and "characters" in alignment
+            and isinstance(alignment["characters"], list)
+        ):
             chars = len(alignment["characters"])
             actual_minor = round(chars * 0.03)
             if chars > 0 and actual_minor == 0:
                 actual_minor = 1
-            return actual_minor, f"elevenlabs characters billed: characters={chars} (from response body alignment.characters)"
+            return (
+                actual_minor,
+                f"elevenlabs characters billed: characters={chars} (from response body alignment.characters)",
+            )
 
     if ("/text-to-speech/" in url_str or "/tts" in url_str) and request_body:
         with contextlib.suppress(Exception):
@@ -300,7 +319,10 @@ def extract_actual_usage_cost(
                 actual_minor = round(chars * 0.03)
                 if chars > 0 and actual_minor == 0:
                     actual_minor = 1
-                return actual_minor, f"elevenlabs characters billed: characters={chars} (from request payload text)"
+                return (
+                    actual_minor,
+                    f"elevenlabs characters billed: characters={chars} (from request payload text)",
+                )
 
     # 4. GPU seconds / predict_time (Modal, Replicate, RunPod)
     if json_data:
@@ -583,10 +605,11 @@ class ProviderHTTPClient:
         if (
             body is not None
             and len(body) > MAX_REQUEST_BYTES
-            and not ("upload/youtube" in url or "uploadType=resumable" in url or "upload_id=" in url)
+            and not (
+                "upload/youtube" in url or "uploadType=resumable" in url or "upload_id=" in url
+            )
         ):
             raise PipelineFailure(FailureType.POLICY_BLOCKED, "request body exceeds size limit")
-
 
         # Reserve before sending in ledger and enforce approval budget amount (§4.2, §5.11, F02, Task 11 Item 2)
         base_idem = idempotency_key or f"{self.run_id}:{new_id('call')}"
@@ -596,11 +619,12 @@ class ProviderHTTPClient:
         ledger_entry = None
         target_approval_id = getattr(self, "approval_id", None) or self.run_id
         approval = getattr(self, "_bound_approval", None)
-        if not approval:
+        approval_key = target_approval_id if isinstance(target_approval_id, str) else None
+        if not approval and approval_key is not None:
             try:
-                approval = run_approval(target_approval_id, for_run=self.run_id)
+                approval = run_approval(approval_key, for_run=self.run_id)
             except TypeError:
-                approval = run_approval(target_approval_id)
+                approval = run_approval(approval_key)
         max_budget_minor = approval.get("max_budget_minor", 0) if approval else 0
         job_id = self.job_id or self.run_id
 
@@ -623,9 +647,9 @@ class ProviderHTTPClient:
                 .all()
             )
             latest_entry = existing_entries[0] if existing_entries else None
-            is_paid = (
-                estimated_minor > 0
-                or (latest_entry is not None and (latest_entry.estimated_minor > 0 or latest_entry.settled_minor > 0))
+            is_paid = estimated_minor > 0 or (
+                latest_entry is not None
+                and (latest_entry.estimated_minor > 0 or latest_entry.settled_minor > 0)
             )
 
             if latest_entry is not None:
@@ -639,14 +663,22 @@ class ProviderHTTPClient:
                         raise PipelineFailure(
                             FailureType.FATAL,
                             f"Idempotency key {base_idem!r} has already SETTLED in ledger entry {latest_entry.id!r}, but no stored result is available to reuse.",
-                            {"idempotency_key": base_idem, "ledger_entry_id": latest_entry.id, "state": state},
+                            {
+                                "idempotency_key": base_idem,
+                                "ledger_entry_id": latest_entry.id,
+                                "state": state,
+                            },
                         )
                     elif state in ("RECONCILING", "UNKNOWN"):
                         # previous attempt RECONCILING or UNKNOWN: do not send. Fail with UNKNOWN_OUTCOME until reconciled
                         raise PipelineFailure(
                             FailureType.UNKNOWN_OUTCOME,
                             f"Previous attempt for idempotency key {base_idem!r} is in state {state}; refusing to resend until outcome is reconciled.",
-                            {"idempotency_key": base_idem, "ledger_entry_id": latest_entry.id, "state": state},
+                            {
+                                "idempotency_key": base_idem,
+                                "ledger_entry_id": latest_entry.id,
+                                "state": state,
+                            },
                         )
                     elif state == "SUBMITTED":
                         if (self.tenant_id, base_idem) in _SUBMITTED_CALLS:
@@ -654,7 +686,11 @@ class ProviderHTTPClient:
                             raise PipelineFailure(
                                 FailureType.UNKNOWN_OUTCOME,
                                 f"Previous attempt for idempotency key {base_idem!r} is in state SUBMITTED; refusing to resend until outcome is reconciled.",
-                                {"idempotency_key": base_idem, "ledger_entry_id": latest_entry.id, "state": state},
+                                {
+                                    "idempotency_key": base_idem,
+                                    "ledger_entry_id": latest_entry.id,
+                                    "state": state,
+                                },
                             )
                     elif state in ("FAILED", "RELEASED"):
                         # previous attempt FAILED or RELEASED: a new attempt is allowed, as a new ledger entry, counted against budget
@@ -783,7 +819,9 @@ class ProviderHTTPClient:
                             f"redirect to non-allowlisted host {target.host!r} refused",
                             {"url": redact_url(url), "target": redact_url(str(target))},
                         )
-                    resp = client.request(method, str(target), content=body, headers=outbound_headers)
+                    resp = client.request(
+                        method, str(target), content=body, headers=outbound_headers
+                    )
             except httpx.HTTPError as exc:
                 exc_msg = redact_text(repr(exc))
                 if ledger and ledger_entry:
