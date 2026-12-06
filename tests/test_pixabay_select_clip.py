@@ -394,6 +394,22 @@ def test_resolution_and_multi_cut_rejects(caplog: pytest.LogCaptureFixture) -> N
     assert "multi_cut" in messages
 
 
+def test_portrait_brief_accepts_1080x1920_and_rejects_landscape() -> None:
+    select_clip, SelectClipConfig = _require_select_clip()
+    portrait = FakeHit("portrait", tags="oil, tanker", width=1080, height=1920)
+    landscape = FakeHit("landscape", tags="oil, tanker", width=1920, height=1080)
+    provider = FakeProvider({"oil tanker": [landscape, portrait]})
+    scorer = FixtureMapScorer({"portrait": 9.0, "landscape": 9.0})
+    scene = _scene(
+        visual_query="oil tanker",
+        visual_queries=["oil tanker"],
+        main_subject="oil tanker",
+        aspect_ratio="9:16",
+    )
+    result = select_clip(scene, provider, scorer, SelectClipConfig(top_k=4, max_downloads=2))
+    assert result.hit.id == "portrait"
+
+
 def test_matches_topic_false_never_downloads() -> None:
     from vp.providers.pixabay import FixtureScorer, VisionJudgement
 

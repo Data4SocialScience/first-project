@@ -1340,12 +1340,28 @@ def _aspect_ok(width: int, height: int, aspect: str | None) -> bool:
     return True
 
 
+def _frame_geometry_ok(width: int, height: int, *, min_long_edge: int, aspect: str | None) -> bool:
+    """1080p-class gate: long edge for portrait, width for landscape."""
+    normalized = (aspect or "").strip().lower()
+    if normalized in {"9:16", "portrait"}:
+        return height >= min_long_edge and _aspect_ok(width, height, aspect)
+    if normalized in {"16:9", "landscape"}:
+        return width >= min_long_edge and _aspect_ok(width, height, aspect)
+    return width >= min_long_edge
+
+
+def _scene_for_aspect(scene: dict[str, Any], aspect_ratio: str) -> dict[str, Any]:
+    if scene.get("aspect_ratio") or scene.get("aspect") or not aspect_ratio:
+        return scene
+    return {**scene, "aspect_ratio": str(aspect_ratio)}
+
+
 def _geometry_ok(hit: Any, data: bytes, cfg: SelectClipConfig, scene: dict[str, Any]) -> bool:
     aspect = str(scene.get("aspect_ratio") or scene.get("aspect") or "") or None
     if hasattr(hit, "width"):
         width = int(hit.width)
-        height = int(getattr(hit, "height", 1080) or 1080)
-        return width >= cfg.min_width and _aspect_ok(width, height, aspect)
+        height = int(getattr(hit, "height", 0) or 0)
+        return _frame_geometry_ok(width, height, min_long_edge=cfg.min_width, aspect=aspect)
     return stock_video_geometry_ok(data, min_width=cfg.min_width, aspect=aspect)
 
 
@@ -2223,9 +2239,12 @@ def stock_video_geometry_ok(
             probe = ffprobe(path)
             if not probe.has_video or probe.width is None or probe.height is None:
                 return False
-            if int(probe.width) < min_width:
-                return False
-            return _aspect_ok(int(probe.width), int(probe.height), aspect)
+            return _frame_geometry_ok(
+                int(probe.width),
+                int(probe.height),
+                min_long_edge=min_width,
+                aspect=aspect,
+            )
         except FFmpegError:
             return False
 
@@ -2447,7 +2466,11 @@ class PixabayStock:
             else None
         )
 
-        scenes = getattr(request, "scenes", ()) or ()
+        aspect = str(getattr(request, "aspect_ratio", "") or "")
+        scenes = tuple(
+            _scene_for_aspect(dict(scene), aspect)
+            for scene in (getattr(request, "scenes", ()) or ())
+        )
         if scenes and all(s.get("context") and s.get("shot_size") for s in scenes):
             return self._execute_visual_scenes(request, ctx, client, base_url, key, scenes)
         if scenes:
@@ -2476,6 +2499,7 @@ class PixabayStock:
                 "main_subject": str(query).strip('"'),
                 "exclude_terms": list(rules_map.get("default_exclude_terms") or ()),
                 "min_duration_s": 4.0,
+                "aspect_ratio": aspect,
             }
             selected_for_query = 0
             while len(candidates) < max_candidates and selected_for_query < per_query_limit:
@@ -2565,6 +2589,7 @@ class PixabayStock:
                         or "clip",
                         "exclude_terms": [],
                         "min_duration_s": 4.0,
+                        "aspect_ratio": aspect,
                     }
                     id_provider = _LivePixabayProvider(
                         client=client,
@@ -3070,6 +3095,7 @@ class PixabayStock:
                     or {"footage_type": DEFAULT_FOOTAGE_TYPE, "color_mode": DEFAULT_COLOR_MODE}
                 ),
                 "min_duration_s": 4.0,
+                "aspect_ratio": str(scene.get("aspect_ratio") or scene.get("aspect") or ""),
             }
             selected = 0
             while selected < max_per_scene:

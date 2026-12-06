@@ -54,6 +54,8 @@ Keep this file current in the same commit as behaviour changes.
   only an explicit owner curation override permits reuse and is flagged at gate 2.
   When video then photo miss, a local title card (or planned number/map card)
   fills the sentence; card stills use the brief canvas 1920x1080 or 1080x1920.
+  A 9:16 brief accepts portrait stock whose height is at least 1280; 16:9 still
+  requires width at least 1280.
 -   Live Pixabay selection goes through topic-agnostic `select_clip` via the
   `ClipScorer` interface (lexical tag floor → `judge` / best-of-K → download →
   resolution/aspect → FFmpeg scene-change multi-cut → OCR frames → motion).
