@@ -54,8 +54,9 @@ class BriefCheck:
         out: dict[str, Any] = {}
         if self.script_style:
             out["script_style"] = self.script_style
-        if self.presenter != "off":
-            out["presenter"] = self.presenter
+        # Always carry presenter, including off. Dropping off made the shot
+        # planner treat a missing key as permission to add avatar.
+        out["presenter"] = self.presenter
         if self.offer_facts:
             out["offer_facts"] = list(self.offer_facts)
         if self.cta:
@@ -69,6 +70,13 @@ class BriefCheck:
 
 def _text(value: Any) -> str:
     return "" if value is None else str(value).strip()
+
+
+def _presenter_value(data: Mapping[str, Any]) -> str:
+    """YAML reads an unquoted off as False. The brief stores the word off."""
+    if "presenter" not in data or data.get("presenter") is None or data.get("presenter") is False:
+        return "off"
+    return (_text(data.get("presenter")) or "off").lower()
 
 
 def validate_brief(data: Mapping[str, Any]) -> BriefCheck:
@@ -107,7 +115,7 @@ def validate_brief(data: Mapping[str, Any]) -> BriefCheck:
         else:
             check.script_style = style_text
 
-    presenter = _text(data.get("presenter", "off")) or "off"
+    presenter = _presenter_value(data)
     if presenter not in PRESENTERS:
         err(f"'presenter' must be one of {', '.join(PRESENTERS)} (got {presenter!r})")
     else:

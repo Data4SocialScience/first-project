@@ -132,6 +132,7 @@ def test_provider_http_client_redacts_urls_in_calls_and_exceptions(monkeypatch, 
                 "max_budget_minor": 10000,
                 "currency": "USD",
                 "approved_by": "test",
+                "expires_at": "2099-01-01T00:00:00Z",
             }
         ),
         encoding="utf-8",

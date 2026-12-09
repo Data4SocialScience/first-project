@@ -35,6 +35,7 @@ def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport, monke
             "currency": "USD",
             "purpose": "Test latin script detection",
             "approved_by": "owner",
+            "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )

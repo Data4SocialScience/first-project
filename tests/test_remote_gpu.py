@@ -112,6 +112,7 @@ def test_remote_gpu_client_end_to_end_flow(monkeypatch: pytest.MonkeyPatch, tmp_
                 "currency": "USD",
                 "purpose": "test remote gpu",
                 "approved_by": "test_fixture",
+                "expires_at": "2099-01-01T00:00:00Z",
             }
             if r == "run_gpu_test"
             else None

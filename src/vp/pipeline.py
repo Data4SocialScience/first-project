@@ -168,6 +168,18 @@ class PipelineReport:
         return json.dumps({k: v for k, v in self.__dict__.items()}, indent=2, ensure_ascii=False)
 
 
+_AVATAR_PRESENTERS = frozenset({"photo", "footage"})
+
+
+def planned_visual_sources(presenter: object, *, avatar_enabled: bool) -> list[str]:
+    """Stock, plus avatar only for an explicit photo or footage presenter."""
+    text = presenter.strip().lower() if isinstance(presenter, str) else ""
+    sources = ["stock"]
+    if text in _AVATAR_PRESENTERS and avatar_enabled:
+        sources.append("avatar")
+    return sources
+
+
 def visual_source_error(source: object, allowed: object) -> str:
     """Reject a planned source that sits outside the list sent to the planner."""
     if not isinstance(allowed, list):
@@ -892,12 +904,10 @@ class OfflinePipeline:
                 or cap in getattr(self.current_stack_profile, "not_used", ())
             )
 
-        presenter = brief.get("presenter")
-        explicit_off = isinstance(presenter, str) and presenter.strip().lower() == "off"
-        allowed_sources = ["stock"]
-        if not explicit_off and _shot_source_allowed("avatar"):
-            allowed_sources.append("avatar")
-        shot_params["allowed_visual_sources"] = allowed_sources
+        shot_params["allowed_visual_sources"] = planned_visual_sources(
+            brief.get("presenter"),
+            avatar_enabled=_shot_source_allowed("avatar"),
+        )
         if str(brief.get("script_style") or "") in ("", "news"):
             shot_params["visual_news_guide"] = (
                 _config_dir() / "style_guides" / "visual_news.md"

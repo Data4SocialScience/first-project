@@ -38,6 +38,7 @@ def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport, artif
             "currency": "USD",
             "purpose": "Test script review",
             "approved_by": "owner",
+            "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )
@@ -338,6 +339,7 @@ def test_reject_reply_stops_run_before_gate_1_with_reasons_visible(tmp_path: Pat
             "currency": "USD",
             "purpose": "Test reject review",
             "approved_by": "owner",
+            "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )
@@ -535,6 +537,7 @@ def test_reviewed_script_hash_matches_script_in_bundle(tmp_path: Path, monkeypat
             "currency": "USD",
             "purpose": "Test approve review",
             "approved_by": "owner",
+            "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )

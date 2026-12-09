@@ -315,7 +315,7 @@ class ElevenLabsVoice:
                 json_body=body,
                 headers=headers,
                 idempotency_key=f"el_tts:{request.text_ref.sha256[:20]}_c{chunk_idx}",
-                estimated_minor=round(len(chunk_text) * 0.03),
+                estimated_minor=max(1, round(len(chunk_text) * 0.03)),
                 provider_id="elevenlabs",
             )
 

@@ -58,7 +58,11 @@ licence, and the bundle hash. A gate that shows `WARNING` accepts only the word
 `yes`. `vp approve --seen-hash` checks that the checkpoint still matches the
 hash on screen. That check detects drift. It is not proof the person read the
 screen, and a manual `vp approve` without the flag still works. The session
-stops when the spend file has under 20 minutes left. A face profile asks for the
+stops when the spend file has under 20 minutes left. A paid call also refuses a spend
+file with no `expires_at`. Avatar is planned only when the brief says presenter
+`photo` or `footage`. OpenAI and Gemini calls reserve a worst case that includes
+web search, and the ledger records the token and character credits for every
+call that can spend. A face profile asks for the
 presenter before the resume that can dispatch one, and a GPU capacity failure
 does not start a second paid job.
 
