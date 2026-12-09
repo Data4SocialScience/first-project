@@ -174,8 +174,8 @@ def test_happy_path_records_the_person_and_never_auto_approves(tmp_path: Path) -
     assert spend["max_budget_minor"] == 250
     assert spend["confirmed_with"] == "name"
     assert spend["tty"] is True
-    assert spend["text_provider"] == "openai"
-    assert spend["text_model"] == "gpt-4o"
+    assert spend["text_provider"] == ""
+    assert spend["text_model"] == ""
     created = datetime.fromisoformat(spend["created_at"].replace("Z", "+00:00"))
     expires = datetime.fromisoformat(spend["expires_at"].replace("Z", "+00:00"))
     assert expires - created == timedelta(hours=3)
@@ -339,7 +339,7 @@ def test_offline_profile_uses_fixtures_and_strips_paid_keys(tmp_path: Path) -> N
 
 
 def test_production_run_uses_allow_listed_when_the_shell_denies_network(tmp_path: Path) -> None:
-    profile = _profile(tmp_path / "owner.yaml")
+    profile = _profile(tmp_path / "owner.yaml", stack_profile="openai_elevenlabs_pixabay")
     seen: dict[str, str] = {}
 
     def runner(argv: list[str], env: dict[str, str]) -> CommandResult:

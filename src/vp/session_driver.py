@@ -112,7 +112,7 @@ class StdinAnswers:
 
 _PROGRESS_LINE = re.compile(
     r"^[A-Za-z][\w .'-]*: (started|finished|failed|cached)"
-    r"( in \d+(?:\.\d+)?s)?(?: \([^)]+\))?$"
+    r"( in \d+(?:\.\d+)?s)?(?: \([^)]+\))?(?: — .*)?$"
 )
 _PAID_ENV = (
     "VP_M1_PROVIDER",
@@ -408,10 +408,12 @@ def _run_job(
             return SessionResult("need_cap", "No spend cap was given. The run was not started.")
         # A real profile calls the text model, ElevenLabs, and Pixabay. The process default is deny.
         env["VP_NETWORK_POLICY"] = "allow_listed"
-        # The stack name still says ollama because voice and stock stay on that profile.
-        # Text stages follow VP_M1_PROVIDER. This session uses OpenAI gpt-4o.
-        env["VP_M1_PROVIDER"] = "openai"
-        env["VP_M1_MODEL"] = "gpt-4o"
+        # The registered profile names the text provider. This session does not pick one itself.
+        text_provider, text_model = _profile_text(resolved.stack_profile)
+        if text_provider:
+            env["VP_M1_PROVIDER"] = text_provider
+        if text_model:
+            env["VP_M1_MODEL"] = text_model
     confirm = answers.ask(
         _confirm_text(
             resolved,
@@ -520,7 +522,8 @@ def _run_job(
             retry_edit = False
         resumed = _vp(runner, calls, resume_argv, env)
         if resumed.returncode != 0:
-            return _with_job(job_id, spend_path, "failed", _failure_text(resumed))
+            status, message = _evidence_failure(work_dir, _failure_text(resumed))
+            return _with_job(job_id, spend_path, status, message)
         combined = resumed.stdout + resumed.stderr
         if "CAPACITY_UNAVAILABLE" in combined:
             return _with_job(
@@ -725,6 +728,17 @@ def _spend_prompt(resolved: _Resolved, cap: int, text_provider: str, text_model:
     )
 
 
+def _profile_text(stack_profile: str) -> tuple[str, str]:
+    path = Path(__file__).resolve().parents[2] / "config" / "profiles" / f"{stack_profile}.yaml"
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except OSError:
+        return "", ""
+    if not isinstance(data, dict):
+        return "", ""
+    return str(data.get("text_provider") or "").strip(), str(data.get("text_model") or "").strip()
+
+
 def _media_sources(stack_profile: str) -> tuple[str, str]:
     path = Path(__file__).resolve().parents[2] / "config" / "profiles" / f"{stack_profile}.yaml"
     voice, stock = "unspecified voice", "unspecified stock"
@@ -766,6 +780,30 @@ def _authorization_status(path: Path) -> tuple[str, str]:
         return "", "The spend authorization expired. No further stage was started."
     minutes = max(1, int(left.total_seconds() // 60))
     return f"Spend authorization has {minutes} minutes left.", ""
+
+
+def _evidence_failure(work_dir: Path, message: str) -> tuple[str, str]:
+    path = work_dir / "evidence-claims.json"
+    if not path.is_file() and "EVIDENCE_UNVERIFIED" not in message:
+        return "failed", message
+    lines = [message]
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            data = {}
+        claims = data.get("claims") if isinstance(data, dict) else None
+        if isinstance(claims, list):
+            for claim in claims:
+                if not isinstance(claim, dict):
+                    continue
+                statement = str(claim.get("statement") or claim.get("claim_id") or "").strip()
+                note = str(claim.get("note") or "").strip()
+                if statement and note:
+                    lines.append(f"{statement} — {note}")
+                elif statement:
+                    lines.append(statement)
+    return "evidence_stopped", "\n".join(lines)
 
 
 def _stamp(when: datetime) -> str:

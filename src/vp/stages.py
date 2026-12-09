@@ -10,6 +10,7 @@ is stored with the entry so multi-artifact results round-trip exactly.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from typing import Any
@@ -99,6 +100,9 @@ def _result_note(result: BaseModel) -> str:
     risks = getattr(result, "unresolved_risks", None)
     if isinstance(risks, list | tuple) and risks:
         notes.append(f"{len(risks)} risks")
+    repair = getattr(result, "repair_attempt", None)
+    if isinstance(repair, int) and claim_map:
+        notes.append(f"repair round {repair}")
     if not notes:
         artifacts = getattr(result, "artifacts", None)
         if isinstance(artifacts, list | tuple) and artifacts:
@@ -108,6 +112,25 @@ def _result_note(result: BaseModel) -> str:
 
 def _seconds(started: float) -> str:
     return f"{time.monotonic() - started:.1f}s"
+
+
+def _finished_state(word: str, elapsed: float, adapter_id: str, result: BaseModel) -> str:
+    if word == "cached":
+        state = f"cached ({adapter_id})"
+    else:
+        state = f"finished in {elapsed:.1f}s ({adapter_id})"
+    note = _result_note(result)
+    if note:
+        state = f"{state} — {note}"
+    return state
+
+
+def _text_identity() -> dict[str, str]:
+    provider = os.environ.get("VP_M1_PROVIDER", "").strip()
+    model = os.environ.get("VP_M1_MODEL", "").strip()
+    if not provider and not model:
+        return {}
+    return {"text_provider": provider, "text_model": model}
 
 
 __all__ = ["StageContext", "StageRunner", "content_view"]
@@ -170,6 +193,7 @@ class StageRunner:
             quality_params={
                 "parents": sorted(parent_artifact_ids),
                 "params": request.model_dump(mode="json").get("params", {}),
+                **_text_identity(),
             },
             seed=seed,
             language=str(getattr(request, "language", "") or "") or None,
@@ -194,10 +218,7 @@ class StageRunner:
                     cache_key=key,
                     artifact_id=art.artifact_id,
                 )
-                _announce(ctx.stage, f"cached ({manifest.adapter_id})")
-                note = _result_note(cached)
-                if note:
-                    _emit("note", note)
+                _announce(ctx.stage, _finished_state("cached", 0.0, manifest.adapter_id, cached))
                 return run, cached
 
         if manifest.network.owner_media_leaves_machine:
@@ -275,10 +296,10 @@ class StageRunner:
         run.status = "succeeded"
         run.ended_at = utcnow()
         _logger.info("stage.succeeded", stage=ctx.stage, job_id=ctx.job_id, stage_run_id=run.id)
-        _announce(ctx.stage, f"finished in {_seconds(started)} ({manifest.adapter_id})")
-        note = _result_note(result)
-        if note:
-            _emit("note", note)
+        _announce(
+            ctx.stage,
+            _finished_state("finished", time.monotonic() - started, manifest.adapter_id, result),
+        )
 
         # Record cache entry with the full (volatile-field-stripped) result.
         payload = json.loads(result.model_dump_json(exclude={"request_id"}))

@@ -54,6 +54,8 @@ def main(argv: list[str] | None = None) -> int:
         print(result.master_path)
         return 0
     print(result.message, file=sys.stderr)
+    if result.status == "evidence_stopped":
+        return 3
     if result.status in _STOPPED:
         return 2
     return 1

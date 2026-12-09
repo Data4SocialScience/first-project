@@ -784,13 +784,44 @@ class OfflinePipeline:
                             f"or conflicting claim(s) remain (§A4): {claims_str}"
                         )
                         if strict_checks:
+                            claim_rows = []
+                            for claim in final_unsupported:
+                                status = (
+                                    getattr(
+                                        getattr(claim, "status", None),
+                                        "value",
+                                        getattr(claim, "status", ""),
+                                    )
+                                    or ""
+                                )
+                                claim_rows.append(
+                                    {
+                                        "claim_id": getattr(claim, "claim_id", ""),
+                                        "statement": getattr(claim, "statement", ""),
+                                        "status": str(status).lower(),
+                                        "note": getattr(claim, "note", ""),
+                                    }
+                                )
+                            evidence_report = {
+                                "code": "EVIDENCE_UNVERIFIED",
+                                "unsupported_count": sum(
+                                    1 for row in claim_rows if row["status"] == "unsupported"
+                                ),
+                                "conflicting_count": sum(
+                                    1 for row in claim_rows if row["status"] == "conflicting"
+                                ),
+                                "repair_attempt": 2,
+                                "claims": claim_rows,
+                            }
+                            (self.paths.work_dir / "evidence-claims.json").write_text(
+                                json.dumps(evidence_report, indent=2, ensure_ascii=False) + "\n",
+                                encoding="utf-8",
+                            )
                             raise PipelineFailure(
                                 FailureType.POLICY_BLOCKED,
-                                f"Evidence review failed closed after repair round: {len(final_unsupported)} unsupported or conflicting claim(s) remain (§A4).",
-                                {
-                                    "unsupported_claims": claims_list,
-                                    "unsupported_count": len(final_unsupported),
-                                },
+                                "EVIDENCE_UNVERIFIED: evidence review failed closed after the "
+                                f"repair round ({len(final_unsupported)} unsupported or conflicting).",
+                                evidence_report,
                             )
                         else:
                             _logger.warning(
