@@ -12,7 +12,6 @@ from vp.session_driver import (
     ScriptedAnswers,
     _failure_text,
     run_once,
-    subprocess_runner,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -280,28 +279,45 @@ def test_rehearsal_requires_deny_and_uses_rehearse(tmp_path: Path) -> None:
     assert list((tmp_path / "allowed").glob("run_approvals/*.json")) == []
 
 
-def test_offline_fake_run_is_refused_without_a_spend_file_or_auto_approve(tmp_path: Path) -> None:
-    profile = _profile(
-        tmp_path / "owner.yaml", stack_profile="offline_fake", style="fast_explainer"
-    )
-    calls: list[list[str]] = []
+def test_offline_profile_uses_fixtures_and_strips_paid_keys(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml", offline=True)
+    seen: dict[str, object] = {}
 
     def recording(argv: list[str], env: dict[str, str]) -> CommandResult:
-        calls.append(list(argv))
-        return subprocess_runner(argv, env)
+        seen["argv"] = list(argv)
+        seen["env"] = dict(env)
+        return CommandResult(2, "", "error: stopped before any fixture stage\n")
 
     result = run_once(
-        "Oil market spike",
+        "Green tea harvest in Hunza",
         profile_path=profile,
         work_dir=tmp_path / "work",
         answers=ScriptedAnswers(["yes"]),
         runner=recording,
-        env={"VP_NETWORK_POLICY": "deny"},
+        env={
+            "VP_NETWORK_POLICY": "allow_listed",
+            "VP_M1_PROVIDER": "openai",
+            "VP_M1_MODEL": "gpt-4o",
+            "OPENAI_API_KEY": "sk-test",
+            "ELEVENLABS_API_KEY": "voice",
+            "PIXABAY_API_KEY": "stock",
+        },
     )
+    argv = seen["argv"]
+    env = seen["env"]
+    assert isinstance(argv, list)
+    assert isinstance(env, dict)
+    assert argv[:2] == ["demo", "offline-e2e"]
+    assert "--topic" in argv and "Green tea harvest in Hunza" in argv
+    assert "--no-shorts" in argv
+    assert "--auto-approve" not in argv
+    assert env["VP_NETWORK_POLICY"] == "deny"
+    assert "VP_M1_PROVIDER" not in env
+    assert "OPENAI_API_KEY" not in env
+    assert "ELEVENLABS_API_KEY" not in env
+    assert "PIXABAY_API_KEY" not in env
     assert result.status == "failed"
-    assert "production" in result.message.lower()
-    assert calls and calls[0][0] == "run"
-    _no_auto(calls)
+    assert "stopped before any fixture stage" in result.message
     assert list((tmp_path / "work").glob("run_approvals/*.json")) == []
 
 
@@ -382,6 +398,24 @@ def test_unquoted_presenter_off_is_written_as_the_word_off(tmp_path: Path) -> No
     assert brief["presenter"] == "off"
     assert isinstance(brief["presenter"], str)
     assert result.status == "failed"
+
+
+def test_failure_text_prefers_the_stage_error_lines() -> None:
+    message = _failure_text(
+        CommandResult(
+            1,
+            "",
+            "Evidence review: failed after 1.2s (ollama_cloud_evidence_review)\n"
+            "error: Evidence review failed closed: 3 unsupported, 0 conflicting claims\n"
+            "error: Claim c2 is unsupported: no source for the harvest figure\n"
+            "Traceback (most recent call last):\n"
+            '  File "pipeline.py", line 1, in run\n',
+        )
+    )
+    assert "3 unsupported, 0 conflicting claims" in message
+    assert "Claim c2 is unsupported: no source for the harvest figure" in message
+    assert "Traceback" not in message
+    assert "pipeline.py" not in message
 
 
 def test_failure_text_keeps_the_unsupported_claims() -> None:

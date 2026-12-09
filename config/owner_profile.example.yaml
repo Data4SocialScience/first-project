@@ -1,6 +1,8 @@
 # Copy to config/owner_profile.yaml and edit. That copy is not committed.
-# Leave max_budget_minor unset to be asked each session. A sentence can override
-# any field: "English shorts, 60s, audience Pakistan, profile ollama_cloud_elevenlabs_pixabay, $2, approver Shoaib".
+# offline: true runs local fixtures and makes no provider calls. Omit it, or
+# set it false, for a paid run. Leave max_budget_minor unset to be asked each
+# paid session. A sentence can override any field, for example
+# "English shorts, 60s, audience Pakistan, profile ollama_cloud_elevenlabs_pixabay, $2, approver Shoaib".
 language: ur
 audience_region: Pakistan
 format: long_form

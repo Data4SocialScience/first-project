@@ -84,6 +84,7 @@ class _Resolved:
     presenter: str
     cap_minor: int | None
     approver: str
+    offline: bool = False
 
 
 class ScriptedAnswers:
@@ -108,12 +109,29 @@ class StdinAnswers:
         return line.strip()
 
 
-_PROGRESS_LINE = re.compile(r"^[A-Za-z][\w .'-]*: (started|finished|failed|cached)$")
+_PROGRESS_LINE = re.compile(
+    r"^[A-Za-z][\w .'-]*: (started|finished|failed|cached)"
+    r"( in \d+(?:\.\d+)?s)?(?: \([^)]+\))?$"
+)
+_PAID_ENV = (
+    "VP_M1_PROVIDER",
+    "VP_M1_MODEL",
+    "OPENAI_API_KEY",
+    "ELEVENLABS_API_KEY",
+    "PIXABAY_API_KEY",
+    "OLLAMA_API_KEY",
+    "GEMINI_API_KEY",
+)
 
 
 def _echo_progress(line: str) -> None:
     text = line.strip()
-    if _PROGRESS_LINE.match(text) or text.startswith("Text model:"):
+    if (
+        _PROGRESS_LINE.match(text)
+        or text.startswith("Text model:")
+        or text.startswith("note:")
+        or text.startswith("error:")
+    ):
         print(text, file=sys.stderr, flush=True)
 
 
@@ -196,7 +214,7 @@ def run_once(
     if resolved is None:
         return SessionResult("failed", error or "The prompt could not be read.")
 
-    if resolved.cap_minor is None:
+    if not resolved.offline and resolved.cap_minor is None:
         amount = parse_dollars(answers.ask("Spend cap in USD (for example 2.00)?"))
         if amount is None:
             return SessionResult(
@@ -263,6 +281,10 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
         duration = float(duration_match.group(1))
         topic = _cut(topic, duration_match.span())
 
+    offline = (
+        _as_bool(profile.get("offline"))
+        or _text(profile.get("stack_profile"), "") == "offline_fake"
+    )
     stack = _text(profile.get("stack_profile"), "")
     profile_match = _PROFILE.search(topic)
     if profile_match:
@@ -326,6 +348,7 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
             presenter=presenter,
             cap_minor=cap,
             approver=approver,
+            offline=offline,
         ),
         "",
     )
@@ -342,14 +365,21 @@ def _run_job(
     calls: list[list[str]],
 ) -> SessionResult:
     cap = resolved.cap_minor
-    assert cap is not None
     entry = _entrypoint(resolved.stack_profile)
-    if entry == "rehearse" and env.get("VP_NETWORK_POLICY") != "deny":
+    if resolved.offline:
+        # Fixtures only. Strip paid keys so a parent shell cannot spend them.
+        env["VP_NETWORK_POLICY"] = "deny"
+        for key in _PAID_ENV:
+            env.pop(key, None)
+        entry = "offline"
+    elif entry == "rehearse" and env.get("VP_NETWORK_POLICY") != "deny":
         return SessionResult(
             "failed",
             "Offline rehearsal requires VP_NETWORK_POLICY=deny. No job was started.",
         )
-    if entry == "run":
+    elif entry == "run":
+        if cap is None:
+            return SessionResult("need_cap", "No spend cap was given. The run was not started.")
         # A real profile calls the text model, ElevenLabs, and Pixabay. The process default is deny.
         env["VP_NETWORK_POLICY"] = "allow_listed"
         # The stack name still says ollama because voice and stock stay on that profile.
@@ -371,40 +401,63 @@ def _run_job(
 
     work_dir.mkdir(parents=True, exist_ok=True)
     approvals = work_dir / "run_approvals"
-    approvals.mkdir(parents=True, exist_ok=True)
-    if "artifacts" in approvals.parts:
-        return SessionResult("failed", "Refusing to write a spend file inside artifacts/.")
-    env["VP_RUN_APPROVALS_DIR"] = str(approvals)
+    if not resolved.offline:
+        approvals.mkdir(parents=True, exist_ok=True)
+        if "artifacts" in approvals.parts:
+            return SessionResult("failed", "Refusing to write a spend file inside artifacts/.")
+        env["VP_RUN_APPROVALS_DIR"] = str(approvals)
     db_url = "sqlite:///" + str((work_dir / "jobs.db").resolve())
     brief_path = work_dir / "brief.yaml"
     brief_path.write_text(_brief_yaml(resolved, topic), encoding="utf-8")
 
-    created = _vp(
-        runner,
-        calls,
-        [
+    if resolved.offline:
+        create_argv = [
+            "demo",
+            "offline-e2e",
+            "--topic",
+            topic,
+            "--language",
+            resolved.language,
+            "--format",
+            resolved.format,
+            "--duration",
+            str(int(resolved.duration_s)),
+            "--style",
+            resolved.style,
+            "--db-url",
+            db_url,
+            "--work-dir",
+            str(work_dir),
+        ]
+        if resolved.format != "shorts":
+            create_argv.append("--no-shorts")
+    else:
+        create_argv = [
             "run" if entry == "run" else "rehearse",
             str(brief_path),
             "--db-url",
             db_url,
             "--work-dir",
             str(work_dir),
-        ],
-        env,
-    )
+        ]
+    created = _vp(runner, calls, create_argv, env)
     if created.returncode != 0:
         return SessionResult("failed", _failure_text(created))
     job_match = _JOB_ID.search(created.stdout)
     if job_match is None:
         return SessionResult("failed", "vp did not report a job id. No spend file was written.")
     job_id = job_match.group(1)
-    spend_path = _write_spend_file(
-        approvals / f"{job_id}.json",
-        provider=resolved.stack_profile,
-        cap_minor=cap,
-        purpose=f"Video run: {topic[:50]}",
-        approved_by=resolved.approver,
-    )
+    if resolved.offline:
+        spend_path = work_dir / "offline.txt"
+    else:
+        assert cap is not None
+        spend_path = _write_spend_file(
+            approvals / f"{job_id}.json",
+            provider=resolved.stack_profile,
+            cap_minor=cap,
+            purpose=f"Video run: {topic[:50]}",
+            approved_by=resolved.approver,
+        )
 
     needs_presenter = _needs_presenter(resolved)
     retry_edit = False
@@ -516,6 +569,7 @@ def _vp(
         note = {
             "run": "Creating the job",
             "rehearse": "Creating the rehearsal",
+            "demo": "Creating the offline job. No API calls.",
             "resume": "Continuing the pipeline",
             "approvals": "Reading the gate",
             "approve": "Recording the approval",
@@ -555,7 +609,7 @@ def _brief_yaml(resolved: _Resolved, topic: str) -> str:
         "language": resolved.language,
         "format": resolved.format,
         "target_duration_s": resolved.duration_s,
-        "profile": resolved.stack_profile,
+        "profile": "offline_fake" if resolved.offline else resolved.stack_profile,
         "style": resolved.style,
         "presenter": resolved.presenter,
         "strict_checks": True,
@@ -570,25 +624,28 @@ def _brief_yaml(resolved: _Resolved, topic: str) -> str:
 def _confirm_text(
     resolved: _Resolved,
     topic: str,
-    cap: int,
+    cap: int | None,
     network: str,
     text_provider: str,
     text_model: str,
 ) -> str:
-    dollars = f"{cap / 100:.2f}"
-    model_line = ""
-    if text_provider and text_model:
-        model_line = f"Text model: {text_provider} ({text_model})\n"
+    if resolved.offline:
+        mode = "Mode: offline fixtures (no API calls)\nProfile: offline_fake\nSpend: none\n"
+    else:
+        assert cap is not None
+        dollars = f"{cap / 100:.2f}"
+        model_line = ""
+        if text_provider and text_model:
+            model_line = f"Text model: {text_provider} ({text_model})\n"
+        mode = f"Profile: {resolved.stack_profile}\n{model_line}Cap: ${dollars} ({cap} cents)\n"
     return (
         f"Topic: {topic}\n"
         f"Language: {resolved.language}\n"
         f"Format: {resolved.format}\n"
         f"Length: {resolved.duration_s:g}s\n"
-        f"Profile: {resolved.stack_profile}\n"
+        f"{mode}"
         f"Presenter: {resolved.presenter} (off, footage, or photo)\n"
-        f"{model_line}"
         f"Network: {network}\n"
-        f"Cap: ${dollars} ({cap} cents)\n"
         f"Approver: {resolved.approver}\n"
         "Start this run? yes/no"
     )
@@ -660,23 +717,24 @@ def _report(stdout: str) -> dict[str, object]:
 
 def _failure_text(result: CommandResult) -> str:
     lines = (result.stderr or result.stdout).splitlines()
+    errors = [line.strip()[6:].strip() for line in lines if line.strip().startswith("error:")]
+    if errors:
+        return "\n".join(errors)
     for index, line in enumerate(lines):
         stripped = line.strip()
         if not stripped.startswith("PipelineFailure:"):
             continue
-        message = stripped.split(":", 1)[1].strip()
-        claims: list[str] = []
-        for follow in lines[index + 1 : index + 10]:
+        block = [stripped.split(":", 1)[1].strip()]
+        for follow in lines[index + 1 : index + 12]:
             text = follow.strip()
-            if text.startswith("Claim ") or text.startswith("- Claim"):
-                claims.append(text.lstrip("- ").strip())
-            elif not text or text.startswith(("│", "╭", "╰", "Traceback")):
+            if not text or text.startswith(("│", "╭", "╰", "Traceback", "File ", "raise ")):
+                if text.startswith("Traceback"):
+                    break
                 continue
-            else:
+            if _PROGRESS_LINE.match(text) or text.startswith(("error:", "note:")):
                 break
-        if claims:
-            return message + "\n" + "\n".join(claims)
-        return message
+            block.append(text.lstrip("- ").strip())
+        return "\n".join(block)
     detail = (result.stderr or result.stdout).strip()
     if not detail:
         return f"vp exited {result.returncode}"
@@ -707,6 +765,14 @@ def _presenter_choice(value: object) -> str:
     if value is True:
         return "on"
     return _text(value, "off").lower()
+
+
+def _as_bool(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return False
 
 
 def _text(value: object, default: str) -> str:
