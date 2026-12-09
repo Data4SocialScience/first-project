@@ -1,0 +1,305 @@
+"""The one-prompt driver stops without a cap or a yes, and never passes --auto-approve."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import yaml
+
+from vp.session_driver import CommandResult, ScriptedAnswers, run_once, subprocess_runner
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _profile(path: Path, **overrides: object) -> Path:
+    data: dict[str, object] = {
+        "language": "ur",
+        "audience_region": "Pakistan",
+        "format": "long_form",
+        "target_duration_s": 90,
+        "stack_profile": "ollama_cloud_elevenlabs_pixabay",
+        "script_style": "news",
+        "style": "task15_news",
+        "presenter": "off",
+        "approver": "Shoaib",
+        "max_budget_minor": 200,
+    }
+    data.update(overrides)
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return path
+
+
+def _paused(job: str, gate: str) -> CommandResult:
+    text = (
+        '{"status": "waiting_approval"}\n'
+        "PIPELINE PAUSED: PENDING HUMAN APPROVAL\n"
+        f"Job ID: {job}\n"
+        f"  vp approve {job} {gate} --by <your-name>\n"
+    )
+    return CommandResult(0, text, "")
+
+
+class _FakeVp:
+    def __init__(self, job: str = "job_test") -> None:
+        self.job = job
+        self.calls: list[list[str]] = []
+        self.approved: set[str] = set()
+        self.fail_capacity = False
+
+    def __call__(self, argv: list[str], env: dict[str, str]) -> CommandResult:
+        del env
+        self.calls.append(list(argv))
+        command = argv[0]
+        if command in {"run", "rehearse"}:
+            return CommandResult(0, f"Job ID: {self.job}\n", "")
+        if command == "approvals":
+            return CommandResult(0, f"GATE {argv[3]}\n", "")
+        if command == "approve":
+            if argv[2] not in self.approved and self.fail_capacity and argv[2] == "approval1":
+                pass
+            self.approved.add(argv[2])
+            return CommandResult(0, f"Approved {argv[2]}\n", "")
+        if command == "resume":
+            if "--retry-edit" in argv:
+                return _paused(self.job, "approval2")
+            if "approval1" not in self.approved:
+                return _paused(self.job, "approval1")
+            if self.fail_capacity and "approval2" not in self.approved:
+                return CommandResult(0, "CAPACITY_UNAVAILABLE\n", "")
+            if "approval2" not in self.approved:
+                return _paused(self.job, "approval2")
+            body = json.dumps(
+                {"status": "completed", "outputs": {"master": "/tmp/session-master.mp4"}}
+            )
+            return CommandResult(0, body + "\n", "")
+        return CommandResult(1, "", f"unexpected {' '.join(argv)}")
+
+
+def _no_auto(argv_lists: list[list[str]]) -> None:
+    assert all("--auto-approve" not in argv for argv in argv_lists)
+
+
+def test_missing_cap_does_not_start_a_job(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml", max_budget_minor=None)
+    fake = _FakeVp()
+    result = run_once(
+        "Green tea harvest",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers([]),
+        runner=fake,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "need_cap"
+    assert result.commands == []
+    assert fake.calls == []
+    assert not (tmp_path / "work" / "run_approvals").exists()
+
+
+def test_missing_brief_yes_writes_no_spend_file(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml")
+    fake = _FakeVp()
+    result = run_once(
+        "Green tea harvest",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["no"]),
+        runner=fake,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "stopped"
+    assert result.commands == []
+    assert list((tmp_path / "work").glob("**/run_approvals/*.json")) == []
+
+
+def test_missing_approval_yes_does_not_approve_or_auto_approve(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml")
+    fake = _FakeVp()
+    result = run_once(
+        "Green tea harvest",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes", ""]),
+        runner=fake,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "stopped"
+    assert not any(argv[0] == "approve" for argv in result.commands)
+    _no_auto(result.commands)
+    assert [argv[0] for argv in result.commands] == ["run", "resume", "approvals"]
+
+
+def test_happy_path_records_the_person_and_never_auto_approves(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml")
+    fake = _FakeVp()
+    result = run_once(
+        "A 60s English shorts video about green tea, audience Pakistan, $2.50, approver Shoaib",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes", "yes", "yes"]),
+        runner=fake,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "delivered"
+    assert result.master_path == "/tmp/session-master.mp4"
+    _no_auto(result.commands)
+    assert [argv[0] for argv in result.commands] == [
+        "run",
+        "resume",
+        "approvals",
+        "approve",
+        "resume",
+        "approvals",
+        "approve",
+        "resume",
+    ]
+    spend = json.loads(Path(result.spend_path).read_text(encoding="utf-8"))
+    assert spend["approved_by"] == "Shoaib"
+    assert spend["max_budget_minor"] == 250
+    assert spend["provider"] == "ollama_cloud_elevenlabs_pixabay"
+    assert spend["currency"] == "USD"
+    brief = yaml.safe_load((tmp_path / "work" / "brief.yaml").read_text(encoding="utf-8"))
+    assert brief["language"] == "en"
+    assert brief["format"] == "shorts"
+    assert brief["target_duration_s"] == 60
+    assert "green tea" in brief["topic"]
+    assert "artifacts" not in Path(result.spend_path).parts
+
+
+def test_picture_change_retries_the_edit_without_auto_approve(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml")
+    fake = _FakeVp()
+    result = run_once(
+        "Green tea harvest",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes", "yes", "change the pictures", "yes"]),
+        runner=fake,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "delivered"
+    retry = [argv for argv in result.commands if "--retry-edit" in argv]
+    assert len(retry) == 1
+    assert retry[0][0] == "resume"
+    _no_auto(result.commands)
+
+
+def test_approval1_correction_needs_a_new_yes(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml")
+    fake = _FakeVp()
+    result = run_once(
+        "Green tea harvest",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes", "shorter opening", "no"]),
+        runner=fake,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "stopped"
+    assert [argv[0] for argv in result.commands].count("run") == 1
+    assert not any(argv[0] == "approve" for argv in result.commands)
+
+
+def test_face_profile_stops_without_presenter_yes(tmp_path: Path) -> None:
+    profile = _profile(
+        tmp_path / "owner.yaml",
+        stack_profile="ollama_cloud_elevenlabs_pixabay_lipsync",
+        presenter="photo",
+    )
+    fake = _FakeVp()
+    result = run_once(
+        "Green tea harvest",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes", "yes", "no"]),
+        runner=fake,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "need_presenter"
+    resumes = [argv for argv in result.commands if argv[0] == "resume"]
+    assert len(resumes) == 1
+    _no_auto(result.commands)
+
+
+def test_capacity_failure_does_not_submit_another_job(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml", presenter="photo")
+    fake = _FakeVp()
+    fake.fail_capacity = True
+    result = run_once(
+        "Green tea harvest",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes", "yes", "yes"]),
+        runner=fake,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "capacity_unavailable"
+    assert [argv[0] for argv in result.commands].count("run") == 1
+    _no_auto(result.commands)
+
+
+def test_rehearsal_requires_deny_and_uses_rehearse(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml", stack_profile="offline_lipsync_rehearsal")
+    blocked = run_once(
+        "Green tea harvest",
+        profile_path=profile,
+        work_dir=tmp_path / "blocked",
+        answers=ScriptedAnswers(["yes"]),
+        runner=_FakeVp(),
+        env={"VP_NETWORK_POLICY": "allow_listed"},
+    )
+    assert blocked.status == "failed"
+    assert blocked.commands == []
+
+    fake = _FakeVp()
+
+    def fail_rehearse(argv: list[str], env: dict[str, str]) -> CommandResult:
+        if argv[0] == "rehearse":
+            fake.calls.append(argv)
+            return CommandResult(2, "", "rehearsal stopped in the test")
+        return fake(argv, env)
+
+    allowed = run_once(
+        "Green tea harvest",
+        profile_path=profile,
+        work_dir=tmp_path / "allowed",
+        answers=ScriptedAnswers(["yes"]),
+        runner=fail_rehearse,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert allowed.status == "failed"
+    assert fake.calls[0][0] == "rehearse"
+    assert "--auto-approve" not in fake.calls[0]
+    assert list((tmp_path / "allowed").glob("run_approvals/*.json")) == []
+
+
+def test_offline_fake_run_is_refused_without_a_spend_file_or_auto_approve(tmp_path: Path) -> None:
+    profile = _profile(
+        tmp_path / "owner.yaml", stack_profile="offline_fake", style="fast_explainer"
+    )
+    calls: list[list[str]] = []
+
+    def recording(argv: list[str], env: dict[str, str]) -> CommandResult:
+        calls.append(list(argv))
+        return subprocess_runner(argv, env)
+
+    result = run_once(
+        "Oil market spike",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes"]),
+        runner=recording,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "failed"
+    assert "production" in result.message.lower()
+    assert calls and calls[0][0] == "run"
+    _no_auto(calls)
+    assert list((tmp_path / "work").glob("run_approvals/*.json")) == []
+
+
+def test_example_profile_does_not_grant_a_cap_or_a_name() -> None:
+    data = yaml.safe_load((ROOT / "config/owner_profile.example.yaml").read_text(encoding="utf-8"))
+    assert "max_budget_minor" not in data
+    assert data["approver"] == "Your Name"
