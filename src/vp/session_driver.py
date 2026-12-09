@@ -34,6 +34,8 @@ _FORMAT = re.compile(r"\b(shorts|long[\s_-]?form)\b", re.IGNORECASE)
 _PROFILE = re.compile(r"\bprofile\s+([a-z0-9_]+)\b", re.IGNORECASE)
 _AUDIENCE = re.compile(r"\baudience\s+([^,.$]{1,60})", re.IGNORECASE)
 _APPROVER = re.compile(r"\b(?:approver|i am)\s+([A-Za-z][\w.' -]{0,40})", re.IGNORECASE)
+_PRESENTER = re.compile(r"\bpresenter\s+(off|footage|photo)\b", re.IGNORECASE)
+_PRESENTER_CHOICES = frozenset({"off", "footage", "photo"})
 _DOLLARS = re.compile(r"\$(\d+(?:\.\d{1,2})?)")
 _CENTS = re.compile(r"\b(\d+)\s*cents\b", re.IGNORECASE)
 _JOB_ID = re.compile(r"Job ID:\s*(\S+)")
@@ -247,6 +249,13 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
         topic = _cut(topic, audience_match.span())
 
     approver = _text(profile.get("approver"), "")
+    presenter = _presenter_choice(profile.get("presenter"))
+    presenter_match = _PRESENTER.search(topic)
+    if presenter_match:
+        presenter = presenter_match.group(1).lower()
+        topic = _cut(topic, presenter_match.span())
+    if presenter not in _PRESENTER_CHOICES:
+        return None, "presenter must be off, footage, or photo."
     approver_match = _APPROVER.search(topic)
     if approver_match:
         approver = approver_match.group(1).strip()
@@ -285,7 +294,7 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
             style=_text(profile.get("style"), "fast_explainer"),
             script_style=_text(profile.get("script_style"), ""),
             audience_region=audience,
-            presenter=_text(profile.get("presenter"), "off"),
+            presenter=presenter,
             cap_minor=cap,
             approver=approver,
         ),
@@ -512,6 +521,7 @@ def _confirm_text(resolved: _Resolved, topic: str, cap: int) -> str:
         f"Format: {resolved.format}\n"
         f"Length: {resolved.duration_s:g}s\n"
         f"Profile: {resolved.stack_profile}\n"
+        f"Presenter: {resolved.presenter} (off, footage, or photo)\n"
         f"Cap: ${dollars} ({cap} cents)\n"
         f"Approver: {resolved.approver}\n"
         "Start this run? yes/no"
@@ -604,6 +614,15 @@ def _with_job(
         master_path=master_path,
         spend_path=str(spend_path),
     )
+
+
+def _presenter_choice(value: object) -> str:
+    """YAML reads an unquoted off as False. The brief needs the word off."""
+    if value is False:
+        return "off"
+    if value is True:
+        return "on"
+    return _text(value, "off").lower()
 
 
 def _text(value: object, default: str) -> str:

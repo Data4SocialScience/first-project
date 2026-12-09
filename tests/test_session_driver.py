@@ -299,6 +299,59 @@ def test_offline_fake_run_is_refused_without_a_spend_file_or_auto_approve(tmp_pa
     assert list((tmp_path / "work").glob("run_approvals/*.json")) == []
 
 
+def test_unquoted_presenter_off_is_written_as_the_word_off(tmp_path: Path) -> None:
+    profile = tmp_path / "owner.yaml"
+    profile.write_text(
+        "language: ur\n"
+        "format: long_form\n"
+        "target_duration_s: 90\n"
+        "stack_profile: ollama_cloud_elevenlabs_pixabay\n"
+        "style: task15_news\n"
+        "script_style: news\n"
+        "presenter: off\n"
+        "approver: Shoaib\n"
+        "max_budget_minor: 180\n",
+        encoding="utf-8",
+    )
+    seen: dict[str, object] = {}
+
+    def runner(argv: list[str], env: dict[str, str]) -> CommandResult:
+        del env
+        if argv[0] == "run":
+            seen["brief"] = yaml.safe_load(Path(argv[1]).read_text(encoding="utf-8"))
+            return CommandResult(2, "", "stop after the brief")
+        return CommandResult(1, "", "unexpected")
+
+    result = run_once(
+        "Green tea harvest in Hunza presenter photo",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes"]),
+        runner=runner,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "failed"
+    brief = seen["brief"]
+    assert isinstance(brief, dict)
+    assert brief["presenter"] == "photo"
+    assert isinstance(brief["presenter"], str)
+
+    seen.clear()
+    result = run_once(
+        "Green tea harvest in Hunza",
+        profile_path=profile,
+        work_dir=tmp_path / "plain",
+        answers=ScriptedAnswers(["yes"]),
+        runner=runner,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    brief = seen["brief"]
+    assert isinstance(brief, dict)
+    assert brief["presenter"] == "off"
+    assert isinstance(brief["presenter"], str)
+    assert result.status == "failed"
+
+
 def test_example_profile_does_not_grant_a_cap_or_a_name() -> None:
     data = yaml.safe_load((ROOT / "config/owner_profile.example.yaml").read_text(encoding="utf-8"))
     assert "max_budget_minor" not in data
