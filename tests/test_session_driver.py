@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import json
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -20,10 +20,12 @@ from vp.session_driver import (
     CommandResult,
     InjectedAnswersError,
     ScriptedAnswers,
+    _authorization_status,
     _failure_text,
     _gate_summary,
     _Resolved,
     exact_yes,
+    gate_accepted,
     interactive_terminal,
     run_once,
     spend_authorized,
@@ -529,10 +531,15 @@ def test_exact_yes_and_spend_match_only_the_typed_value() -> None:
     assert not exact_yes("yes, but remove X")
     assert not exact_yes("")
     assert spend_authorized("$2.00", "Shoaib", 200)
+    assert not spend_authorized("$2", "Shoaib", 200)
+    assert not spend_authorized("$2.0", "Shoaib", 200)
     assert not spend_authorized("Shoaib", "Shoaib", 200)
     assert not spend_authorized("2.00", "Shoaib", 200)
     assert not spend_authorized("yes", "Shoaib", 200)
     assert not spend_authorized("", "Shoaib", 200)
+    assert gate_accepted("y", "Approve the preview? yes")
+    assert gate_accepted("yes", "WARNING  only 12 of 34")
+    assert not gate_accepted("y", "WARNING  only 12 of 34")
 
 
 def test_a_pipe_is_not_a_terminal() -> None:
@@ -616,6 +623,7 @@ def test_english_inside_the_topic_is_not_a_language_override(tmp_path: Path) -> 
     log = (tmp_path / "work" / "session.jsonl").read_text(encoding="utf-8")
     assert "From your sentence: none" in log
     assert "Language: ur" in log
+    assert (tmp_path / "work" / "session.jsonl").stat().st_mode & 0o777 == 0o600
 
 
 def test_overrides_before_the_delimiter_are_kept(tmp_path: Path) -> None:
@@ -694,6 +702,7 @@ def test_an_unrecognized_lead_is_rejected(tmp_path: Path) -> None:
     assert result.status == "failed"
     assert result.commands == []
     assert "not a recognized override" in result.message
+    assert "Put the topic after |" in result.message
     assert "Imran" in result.message
 
 
@@ -765,6 +774,7 @@ def test_approval2_summary_names_the_proxy_and_the_warning(tmp_path: Path) -> No
     assert "12 downloaded for 34 scenes" in text
     assert "WARNING  only 12 of 34 stock scenes" in text
     assert "needs 17" in text
+    assert "type the word yes" in text
     assert "⚠" not in text
 
 
@@ -805,3 +815,107 @@ def test_an_unsupported_fixture_stops_the_driver(tmp_path: Path) -> None:
     assert result.status == "evidence_stopped"
     assert "The fixture claim has no source." in result.message
     assert "fixture unsupported" in result.message
+
+
+def test_approval1_summary_names_the_hook_and_flagged_claims(tmp_path: Path) -> None:
+    shown = "\n".join(
+        [
+            "[1] Segment ID: seg_1 | Kind: hook",
+            "    Tea prices rose overnight.",
+            "Single-source factual claims: 1",
+            "  - [c1] One paper reported the rise.",
+            "Sources Used:",
+            "  - Daily: https://example.test",
+            "*** WARNING: UNSUPPORTED CLAIMS DETECTED ***",
+            "  - [c2] Shipping stayed open.",
+            "    Failure Reason: no source",
+            "Claim 1:",
+            "  Statement:        Tea prices rose overnight.",
+            "  Status:           NO SOURCE",
+        ]
+    )
+    text = _gate_summary(
+        "approval1",
+        "job_test",
+        shown,
+        tmp_path / "approval1.md",
+        _resolved(),
+        None,
+        "",
+    )
+    assert "Hook     Tea prices rose overnight." in text
+    assert "[c1] One paper reported the rise." in text
+    assert "[c2] Shipping stayed open." in text
+    assert "Tea prices rose overnight. (NO SOURCE)" in text
+    assert "https://example.test" not in text
+    assert "type the word yes" in text
+
+
+def test_a_warning_rejects_a_bare_y(tmp_path: Path) -> None:
+    shown = "\n".join(
+        [
+            "[1] Segment ID: seg_1 | Kind: hook",
+            "    Tea prices rose overnight.",
+            "NO SOURCE",
+        ]
+    )
+
+    def runner(argv: list[str], env: dict[str, str]) -> CommandResult:
+        del env
+        if argv[0] == "demo":
+            return CommandResult(0, "Job ID: job_warn\n", "")
+        if argv[0] == "approvals":
+            return CommandResult(0, shown, "")
+        if argv[0] == "resume":
+            return _paused("job_warn", "approval1")
+        return CommandResult(1, "", "unexpected")
+
+    result = run_once(
+        "Green tea harvest",
+        profile_path=_profile(tmp_path / "owner.yaml", offline=True),
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes", "y"]),
+        runner=runner,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "stopped"
+    assert "Type the word yes" in result.message
+
+
+def test_spend_under_twenty_minutes_stops_the_next_command(tmp_path: Path) -> None:
+    soon = tmp_path / "job.json"
+    soon.write_text(
+        json.dumps({"expires_at": (datetime.now(UTC) + timedelta(minutes=10)).isoformat()}),
+        encoding="utf-8",
+    )
+    note, error = _authorization_status(soon)
+    assert note == ""
+    assert "20 minutes" in error
+    later = tmp_path / "later.json"
+    later.write_text(
+        json.dumps({"expires_at": (datetime.now(UTC) + timedelta(hours=2)).isoformat()}),
+        encoding="utf-8",
+    )
+    note, error = _authorization_status(later)
+    assert error == ""
+    assert "minutes left" in note
+    offline = tmp_path / "offline.txt"
+    offline.write_text("offline", encoding="utf-8")
+    assert _authorization_status(offline) == ("", "")
+
+
+def _resolved() -> _Resolved:
+    return _Resolved(
+        topic="tea",
+        language="en",
+        format="long_form",
+        duration_s=90,
+        stack_profile="offline_fake",
+        style="fast_explainer",
+        script_style="",
+        audience_region="",
+        presenter="off",
+        cap_minor=None,
+        approver="Shoaib",
+        offline=True,
+    )

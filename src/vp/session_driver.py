@@ -205,6 +205,13 @@ def exact_yes(reply: str) -> bool:
     return reply.strip().lower() in _YES
 
 
+def gate_accepted(reply: str, prompt: str) -> bool:
+    """A warning on screen needs the word yes. A clean gate also accepts y."""
+    if "WARNING" in prompt:
+        return reply.strip().lower() == "yes"
+    return exact_yes(reply)
+
+
 def interactive_terminal(stdin: TextIO, stdout: TextIO) -> bool:
     """A piped yes is not a person at the keyboard."""
     return bool(stdin.isatty() and stdout.isatty())
@@ -341,7 +348,8 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
         leftover = _unrecognized_lead(lead)
         if leftover:
             return None, (
-                f"The words before | are not a recognized override: {leftover}. No job was started."
+                f"The words before | are not a recognized override: {leftover}. "
+                "Put the topic after |. No job was started."
             )
     else:
         lead, topic = "", text
@@ -614,9 +622,8 @@ def _run_job(
             audit,
         )
         report_path = _write_gate_report(work_dir, gate, shown.stdout, resolved.language)
-        reply = answers.ask(
-            _gate_summary(gate, job_id, shown.stdout, report_path, resolved, cap, spend_note)
-        )
+        summary = _gate_summary(gate, job_id, shown.stdout, report_path, resolved, cap, spend_note)
+        reply = answers.ask(summary)
         lowered = reply.strip().lower()
         if gate == "approval2" and "change the pictures" in lowered:
             picture_retries += 1
@@ -629,7 +636,15 @@ def _run_job(
                 )
             retry_edit = True
             continue
-        if not exact_yes(reply):
+        if not gate_accepted(reply, summary):
+            if "WARNING" in summary and lowered == "y":
+                return _with_job(
+                    job_id,
+                    spend_path,
+                    "stopped",
+                    "A warning is on screen. Type the word yes to accept it. "
+                    "The pipeline was not continued.",
+                )
             if gate == "approval1" and reply.strip() and lowered not in _NO:
                 result = _with_job(
                     job_id,
@@ -869,6 +884,10 @@ def _authorization_status(path: Path) -> tuple[str, str]:
     left = expires - datetime.now(UTC)
     if left.total_seconds() <= 0:
         return "", "The spend authorization expired. No further stage was started."
+    if left < timedelta(minutes=20):
+        return "", (
+            "The spend authorization has under 20 minutes left. No further stage was started."
+        )
     minutes = max(1, int(left.total_seconds() // 60))
     return f"Spend authorization has {minutes} minutes left.", ""
 
@@ -904,8 +923,16 @@ class _AuditLog:
     def event(self, kind: str, fields: Mapping[str, object]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         row = {"at": _stamp(datetime.now(UTC)), "event": kind, **dict(fields)}
-        with self.path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+        payload = (json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8")
+        descriptor = os.open(self.path, os.O_CREAT | os.O_APPEND | os.O_WRONLY, 0o600)
+        try:
+            os.chmod(self.path, 0o600)
+            view = memoryview(payload)
+            while view:
+                written = os.write(descriptor, view)
+                view = view[written:]
+        finally:
+            os.close(descriptor)
 
 
 class _LoggingAnswers:
@@ -1030,6 +1057,7 @@ def _gate_summary(
             title,
             f"  Script   {timing}",
             f"  Claims   {claim_line}",
+            *_approval1_review_lines(shown),
             f"  Shots    {shot_line}",
             f"  Cost     {dollars}",
             f"  Full report: {report_path}",
@@ -1085,8 +1113,59 @@ def _gate_summary(
         body.append(f"  Report   {report_path}")
     if spend_note.strip():
         body.append(spend_note.strip())
+    if any("WARNING" in line for line in body):
+        question += " A warning is on screen, so type the word yes."
     body.append(question)
     return "\n".join(body)
+
+
+def _approval1_review_lines(shown: str) -> list[str]:
+    """Hook text, plus unsupported and single-source claims already printed by vp."""
+    rows = shown.splitlines()
+    hook = ""
+    for index, line in enumerate(rows):
+        if re.search(r"\|\s*Kind:\s*hook\b", line, re.IGNORECASE):
+            if index + 1 < len(rows):
+                hook = rows[index + 1].strip()
+            break
+    flagged: list[str] = []
+    mode = ""
+    statement = ""
+    for line in rows:
+        stripped = line.strip()
+        if stripped.startswith("Single-source factual claims:"):
+            mode = "single"
+            continue
+        if "UNSUPPORTED CLAIMS" in line:
+            mode = "unsupported"
+            continue
+        if stripped.startswith("---") or (stripped.startswith("***") and "UNSUPPORTED" not in line):
+            mode = ""
+        if mode in {"single", "unsupported"}:
+            if stripped.startswith("- ["):
+                flagged.append(stripped[2:].strip())
+                continue
+            if stripped.startswith("Failure Reason:"):
+                continue
+            if stripped:
+                mode = ""
+        if stripped.startswith("Statement:"):
+            statement = stripped.split(":", 1)[1].strip()
+        elif stripped.startswith("Status:"):
+            status = stripped.split(":", 1)[1].strip()
+            if (
+                statement
+                and (status == "NO SOURCE" or status.lower() == "unsupported")
+                and not any(statement in item for item in flagged)
+            ):
+                flagged.append(f"{statement} ({status})")
+    lines = [f"  Hook     {hook or 'not shown'}"]
+    if flagged:
+        lines.append(f"  Flagged  {flagged[0]}")
+        lines.extend(f"           {item}" for item in flagged[1:])
+    else:
+        lines.append("  Flagged  none on screen")
+    return lines
 
 
 def _stamp(when: datetime) -> str:

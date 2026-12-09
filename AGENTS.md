@@ -51,11 +51,16 @@ names the text provider and model. Voice stays ElevenLabs and stock stays
 Pixabay. Rehearsal stays on `deny` and does not select a text provider. It does
 not pass `--auto-approve`. It writes `run_approvals/<job>.json` only after the
 brief yes and a typed cap such as `$2.00`. A name or yes does not authorize the
-cap. Scripted answers cannot launch the real `vp` command. Approval 2 prints the
-proxy, the QC counts, the clip licence, and the bundle hash. `vp approve`
-records the decision only when that hash still matches the checkpoint bundle. A
-face profile asks for the presenter before the resume that can dispatch one, and
-a GPU capacity failure does not start a second paid job.
+cap. `$2` does not match `$2.00`. Scripted answers cannot launch the real `vp`
+command. Approval 1 prints the hook and any unsupported or single-source claim
+from the gate text. Approval 2 prints the proxy, the QC counts, the clip
+licence, and the bundle hash. A gate that shows `WARNING` accepts only the word
+`yes`. `vp approve --seen-hash` checks that the checkpoint still matches the
+hash on screen. That check detects drift. It is not proof the person read the
+screen, and a manual `vp approve` without the flag still works. The session
+stops when the spend file has under 20 minutes left. A face profile asks for the
+presenter before the resume that can dispatch one, and a GPU capacity failure
+does not start a second paid job.
 
 ## Test discipline
 

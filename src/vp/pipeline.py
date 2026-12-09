@@ -168,6 +168,21 @@ class PipelineReport:
         return json.dumps({k: v for k, v in self.__dict__.items()}, indent=2, ensure_ascii=False)
 
 
+def visual_source_error(source: object, allowed: object) -> str:
+    """Reject a planned source that sits outside the list sent to the planner."""
+    if not isinstance(allowed, list):
+        return ""
+    allowed_set = {str(item).strip() for item in allowed if str(item).strip()}
+    if not allowed_set:
+        return ""
+    name = str(source or "").strip()
+    if name in allowed_set:
+        return ""
+    shown = name or "an unnamed source"
+    listed = ", ".join(sorted(allowed_set))
+    return f"Shot plan requested {shown}, which is outside the allowed visual sources ({listed})."
+
+
 class OfflinePipeline:
     """One top-level orchestration of the offline workflow.
 
@@ -933,6 +948,9 @@ class OfflinePipeline:
                     FailureType.POLICY_BLOCKED,
                     "Shot plan requested AI image generation, but image_generation is disabled (not_used) in this profile.",
                 )
+            source_error = visual_source_error(v_src, shot_params.get("allowed_visual_sources"))
+            if source_error:
+                raise PipelineFailure(FailureType.POLICY_BLOCKED, source_error)
 
         # Bind reviewed script text to bundle by hash (§2.2)
         reviewed_script_sha = getattr(review_res, "script_sha256", "") or script_ref.sha256
