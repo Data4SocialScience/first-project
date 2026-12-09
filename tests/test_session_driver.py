@@ -149,7 +149,7 @@ def test_happy_path_records_the_person_and_never_auto_approves(tmp_path: Path) -
     profile = _profile(tmp_path / "owner.yaml")
     fake = _FakeVp()
     result = run_once(
-        "A 60s English shorts video about green tea, audience Pakistan, $2.50, approver Shoaib",
+        "60s, english, shorts, audience Pakistan | A video about green tea",
         profile_path=profile,
         work_dir=tmp_path / "work",
         answers=ScriptedAnswers(["yes", "Shoaib", "yes", "yes"]),
@@ -171,7 +171,7 @@ def test_happy_path_records_the_person_and_never_auto_approves(tmp_path: Path) -
     ]
     spend = json.loads(Path(result.spend_path).read_text(encoding="utf-8"))
     assert spend["approved_by"] == "Shoaib"
-    assert spend["max_budget_minor"] == 250
+    assert spend["max_budget_minor"] == 200
     assert spend["confirmed_with"] == "name"
     assert spend["tty"] is True
     assert spend["text_provider"] == ""
@@ -388,7 +388,7 @@ def test_unquoted_presenter_off_is_written_as_the_word_off(tmp_path: Path) -> No
         return CommandResult(1, "", "unexpected")
 
     result = run_once(
-        "Green tea harvest in Hunza presenter photo",
+        "presenter photo | Green tea harvest in Hunza",
         profile_path=profile,
         work_dir=tmp_path / "work",
         answers=ScriptedAnswers(["yes", "Shoaib"]),
@@ -572,6 +572,72 @@ def test_vp_run_creates_no_stage_before_the_spend_file(
         connection.close()
     assert stages is not None and stages[0] == 0
     assert jobs is not None and jobs[0] == 1
+
+
+def test_a_dollar_amount_in_the_topic_does_not_set_the_cap(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml")
+    fake = _FakeVp()
+    result = run_once(
+        "The $5 billion IMF loan",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes", "Shoaib", "yes", "yes"]),
+        runner=fake,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "delivered"
+    spend = json.loads(Path(result.spend_path).read_text(encoding="utf-8"))
+    assert spend["max_budget_minor"] == 200
+    brief = yaml.safe_load((tmp_path / "work" / "brief.yaml").read_text(encoding="utf-8"))
+    assert brief["topic"] == "The $5 billion IMF loan"
+    assert brief["language"] == "ur"
+
+
+def test_english_inside_the_topic_is_not_a_language_override(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml", offline=True)
+    result = run_once(
+        "English Premier League title race",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["no"]),
+        runner=_FakeVp(),
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "stopped"
+    log = (tmp_path / "work" / "session.jsonl").read_text(encoding="utf-8")
+    assert "From your sentence: none" in log
+    assert "Language: ur" in log
+
+
+def test_overrides_before_the_delimiter_are_kept(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml", offline=True)
+    result = run_once(
+        "english | English Premier League title race",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["no"]),
+        runner=_FakeVp(),
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "stopped"
+    log = (tmp_path / "work" / "session.jsonl").read_text(encoding="utf-8")
+    assert "From your sentence: language en" in log
+    assert "English Premier League title race" in log
+
+
+def test_an_unknown_profile_does_not_start(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml", stack_profile="youtube_public")
+    result = run_once(
+        "Green tea harvest",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes"]),
+        runner=_FakeVp(),
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "stopped"
+    assert result.commands == []
+    assert "allowlist" in result.message
 
 
 def test_example_profile_does_not_grant_a_cap_or_a_name() -> None:

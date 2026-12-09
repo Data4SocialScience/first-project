@@ -552,6 +552,13 @@ def approvals_show(
                 if est_duration is not None:
                     rate_str = f" (@ {rate:.1f} chars/s)" if rate else ""
                     lines.append(f"Estimated Spoken Duration: {est_duration:.1f}s{rate_str}")
+                    target_s = (ckpt.get("brief") or {}).get("target_duration_s")
+                    if isinstance(target_s, int | float) and float(target_s) > 0:
+                        delta = float(est_duration) - float(target_s)
+                        percent = delta / float(target_s) * 100
+                        lines.append(
+                            f"Against target {float(target_s):.0f}s: {delta:+.1f}s ({percent:+.0f}%)"
+                        )
                 if declared_dur is not None:
                     lines.append(f"Declared Script Duration:  {declared_dur:.1f}s [Informational]")
                 rep_sentences = bundle.get("repaired_sentences", [])
@@ -633,15 +640,9 @@ def approvals_show(
                         c for c in claim_map if str(c.get("status", "")).lower() == "unsupported"
                     ]
 
-                total_claims = len(claim_map)
-                supp_count = sum(
-                    1 for c in claim_map if str(c.get("status", "")).lower() == "supported"
-                )
-                unsupp_count = len(unsupported_claims)
-                op_count = total_claims - supp_count - unsupp_count
-                lines.append(
-                    f"Claim Summary: {total_claims} total | {supp_count} supported | {unsupp_count} unsupported | {op_count} opinion/other"
-                )
+                from vp.gate_view import format_claims
+
+                lines.extend(format_claims(claim_map, sources if isinstance(sources, list) else []))
 
                 if unsupported_claims:
                     lines.append("\n*** WARNING: UNSUPPORTED CLAIMS DETECTED ***")
@@ -673,22 +674,7 @@ def approvals_show(
                         stmt = uc.get("statement", "")
                         lines.append(f"  - [{cid}] {stmt} (Publication Date: unknown)")
 
-                if claim_map:
-                    for idx, c in enumerate(claim_map, 1):
-                        stmt = c.get("statement", "")
-                        status = c.get("status", "")
-                        source_title = c.get("source") or c.get("source_title") or "unknown"
-                        source_url = c.get("source_url") or "unknown"
-                        pub_date = c.get("publication_date") or "unknown"
-                        ret_date = c.get("retrieval_date") or "unknown"
-                        lines.append(f"Claim {idx}:")
-                        lines.append(f"  Statement:        {stmt}")
-                        lines.append(f"  Status:           {status}")
-                        lines.append(f"  Source Title:     {source_title}")
-                        lines.append(f"  Source URL:       {source_url}")
-                        lines.append(f"  Publication Date: {pub_date}")
-                        lines.append(f"  Retrieval Date:   {ret_date}")
-                else:
+                if not claim_map:
                     lines.append("  (No claims in claim map)")
 
                 # 4. Shot plan with each scene's visual query
@@ -801,20 +787,25 @@ def approvals_show(
                     lines.append(
                         f"Scenes Matching Own Query Count: {matched_count}/{total_stock_count}"
                     )
+                    try:
+                        matched_n = int(matched_count)
+                        total_n = int(total_stock_count or 0)
+                    except (TypeError, ValueError):
+                        matched_n, total_n = 0, 0
+                    if total_n and matched_n / total_n < 0.5:
+                        lines.append(
+                            "WARNING: fewer than half of the stock scenes match their own query."
+                        )
 
                 # 3. QC results
                 lines.append("\n--- QC RESULTS ---")
+                from vp.gate_view import format_qc
+
                 qc = bundle.get("qc") or ckpt.get("report_qc") or {}
-                for qc_name, qc_data in qc.items():
-                    if isinstance(qc_data, dict):
-                        overall = qc_data.get("overall", "unknown")
-                        lines.append(f"{qc_name.capitalize()} QC: {overall}")
-                        for chk in qc_data.get("checks", []):
-                            c_name = chk.get("name", "")
-                            c_pass = "passed" if chk.get("passed") else "failed"
-                            lines.append(f"  - {c_name}: {c_pass}")
-                    elif qc_data:
-                        lines.append(f"{qc_name.capitalize()} QC: {qc_data}")
+                if isinstance(qc, dict) and qc:
+                    lines.extend(format_qc(qc))
+                else:
+                    lines.append("  (No QC results recorded)")
 
                 # 4. Stock clips Pixabay page URL and licence
                 if bundle.get("visual_story"):
@@ -836,12 +827,13 @@ def approvals_show(
                 lines.append("\n--- STOCK FOOTAGE CLIPS ---")
                 stock_clips = bundle.get("stock_clips") or ckpt.get("stock_clips") or []
                 if stock_clips:
+                    from vp.gate_view import licence_label
+
                     for idx, c in enumerate(stock_clips, 1):
                         url_val = c.get("source_page_url") or "unknown"
-                        lic_val = c.get("licence") or c.get("licence_type") or "Pixabay License"
                         lines.append(f"Clip {idx}:")
                         lines.append(f"  Pixabay Page URL: {url_val}")
-                        lines.append(f"  Licence:          {lic_val}")
+                        lines.append(f"  Licence:          {licence_label(c)}")
                 else:
                     lines.append("  (No stock clips recorded)")
 
@@ -1135,7 +1127,9 @@ def run_job(
     ctx: typer.Context,
     brief_file: Path = typer.Argument(..., help="Path to YAML brief file (UTF-8 encoded)"),
     db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
-    work_dir: Path | None = typer.Option(None, "--work-dir", help="Directory where artifacts and objects live"),
+    work_dir: Path | None = typer.Option(
+        None, "--work-dir", help="Directory where artifacts and objects live"
+    ),
     auto_approve: bool = typer.Option(
         False, "--auto-approve/--wait-approvals", help="Auto approve downstream gates (test only)"
     ),

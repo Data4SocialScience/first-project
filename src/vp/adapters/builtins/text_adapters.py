@@ -125,11 +125,23 @@ class FakeEvidenceReview:
         ctx = _need_ctx(self.ctx)
         sources = json.loads(ctx.read_bytes(request.sources_ref.artifact_id).decode("utf-8"))
         claim_map = [
-            {"claim_id": "c1", "status": "not_applicable", "source_ids": [], "note": "fixture"}
+            {
+                "claim_id": "c1",
+                "status": "not_applicable",
+                "statement": "",
+                "source_ids": [],
+                "note": "fixture",
+            }
         ]
-        if sources.get("sources"):
+        recorded = sources.get("sources") or []
+        if recorded:
+            first = recorded[0] if isinstance(recorded[0], dict) else {}
             claim_map[0]["status"] = "supported"
-            claim_map[0]["source_ids"] = ["fixture-1"]
+            claim_map[0]["statement"] = str(first.get("title") or "Offline fixture claim")
+            claim_map[0]["source"] = str(first.get("title") or "")
+            claim_map[0]["source_url"] = str(first.get("url") or "")
+            claim_map[0]["source_ids"] = [str(first.get("identifier") or "fixture-1")]
+            claim_map[0]["retrieval_date"] = str(first.get("retrieved_at") or "")
         payload = {"claim_map": claim_map, "unresolved_risks": [], "fixture": True}
         art = ctx.write_artifact(
             json.dumps(payload, indent=2).encode("utf-8"),
@@ -385,7 +397,14 @@ class FakeShotPlanner:
         ctx = _need_ctx(self.ctx)
         script = json.loads(ctx.read_bytes(request.script_ref.artifact_id).decode("utf-8"))
         brief = json.loads(ctx.read_bytes(request.brief_ref.artifact_id).decode("utf-8"))
-        sources = ["avatar", "stock", "generated_image"]
+        presenter = str(brief.get("presenter") or "off")
+        allowed = request.params.get("allowed_visual_sources")
+        if isinstance(allowed, list) and allowed:
+            sources = [str(item) for item in allowed if str(item).strip()]
+        elif presenter in {"photo", "footage"}:
+            sources = ["stock", "avatar"]
+        else:
+            sources = ["stock"]
         if request.params.get("portrait_layout") == "presenter_top":
             sources = ["stock"]
         segments = script.get("segments", [])
