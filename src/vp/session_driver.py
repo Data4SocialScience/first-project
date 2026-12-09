@@ -314,16 +314,18 @@ def _run_job(
 ) -> SessionResult:
     cap = resolved.cap_minor
     assert cap is not None
-    confirm = answers.ask(_confirm_text(resolved, topic, cap))
-    if confirm.strip().lower() not in _YES:
-        return SessionResult("stopped", "The brief was not accepted. No job was started.")
-
     entry = _entrypoint(resolved.stack_profile)
     if entry == "rehearse" and env.get("VP_NETWORK_POLICY") != "deny":
         return SessionResult(
             "failed",
             "Offline rehearsal requires VP_NETWORK_POLICY=deny. No job was started.",
         )
+    if entry == "run":
+        # A real profile calls Ollama, ElevenLabs, and Pixabay. The process default is deny.
+        env["VP_NETWORK_POLICY"] = "allow_listed"
+    confirm = answers.ask(_confirm_text(resolved, topic, cap, env.get("VP_NETWORK_POLICY", "deny")))
+    if confirm.strip().lower() not in _YES:
+        return SessionResult("stopped", "The brief was not accepted. No job was started.")
 
     work_dir.mkdir(parents=True, exist_ok=True)
     approvals = work_dir / "run_approvals"
@@ -513,7 +515,7 @@ def _brief_yaml(resolved: _Resolved, topic: str) -> str:
     return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
 
 
-def _confirm_text(resolved: _Resolved, topic: str, cap: int) -> str:
+def _confirm_text(resolved: _Resolved, topic: str, cap: int, network: str) -> str:
     dollars = f"{cap / 100:.2f}"
     return (
         f"Topic: {topic}\n"
@@ -522,6 +524,7 @@ def _confirm_text(resolved: _Resolved, topic: str, cap: int) -> str:
         f"Length: {resolved.duration_s:g}s\n"
         f"Profile: {resolved.stack_profile}\n"
         f"Presenter: {resolved.presenter} (off, footage, or photo)\n"
+        f"Network: {network}\n"
         f"Cap: ${dollars} ({cap} cents)\n"
         f"Approver: {resolved.approver}\n"
         "Start this run? yes/no"
@@ -594,8 +597,12 @@ def _report(stdout: str) -> dict[str, object]:
 
 def _failure_text(result: CommandResult) -> str:
     detail = (result.stderr or result.stdout).strip()
+    for line in reversed(detail.splitlines()):
+        stripped = line.strip()
+        if stripped.startswith("PipelineFailure:"):
+            return stripped.split(":", 1)[1].strip()
     if not detail:
-        detail = f"vp exited {result.returncode}"
+        return f"vp exited {result.returncode}"
     return detail
 
 

@@ -299,6 +299,28 @@ def test_offline_fake_run_is_refused_without_a_spend_file_or_auto_approve(tmp_pa
     assert list((tmp_path / "work").glob("run_approvals/*.json")) == []
 
 
+def test_production_run_uses_allow_listed_when_the_shell_denies_network(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml")
+    seen: dict[str, str] = {}
+
+    def runner(argv: list[str], env: dict[str, str]) -> CommandResult:
+        seen["policy"] = env["VP_NETWORK_POLICY"]
+        seen["command"] = argv[0]
+        return CommandResult(2, "", "stop after the policy is set")
+
+    result = run_once(
+        "Green tea harvest in Hunza",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes"]),
+        runner=runner,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "failed"
+    assert seen["command"] == "run"
+    assert seen["policy"] == "allow_listed"
+
+
 def test_unquoted_presenter_off_is_written_as_the_word_off(tmp_path: Path) -> None:
     profile = tmp_path / "owner.yaml"
     profile.write_text(
