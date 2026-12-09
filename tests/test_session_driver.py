@@ -305,6 +305,8 @@ def test_production_run_uses_allow_listed_when_the_shell_denies_network(tmp_path
 
     def runner(argv: list[str], env: dict[str, str]) -> CommandResult:
         seen["policy"] = env["VP_NETWORK_POLICY"]
+        seen["provider"] = env["VP_M1_PROVIDER"]
+        seen["model"] = env["VP_M1_MODEL"]
         seen["command"] = argv[0]
         return CommandResult(2, "", "stop after the policy is set")
 
@@ -314,11 +316,13 @@ def test_production_run_uses_allow_listed_when_the_shell_denies_network(tmp_path
         work_dir=tmp_path / "work",
         answers=ScriptedAnswers(["yes"]),
         runner=runner,
-        env={"VP_NETWORK_POLICY": "deny"},
+        env={"VP_NETWORK_POLICY": "deny", "VP_M1_PROVIDER": "ollama", "VP_M1_MODEL": "gemma4:31b"},
     )
     assert result.status == "failed"
     assert seen["command"] == "run"
     assert seen["policy"] == "allow_listed"
+    assert seen["provider"] == "openai"
+    assert seen["model"] == "gpt-4o"
 
 
 def test_unquoted_presenter_off_is_written_as_the_word_off(tmp_path: Path) -> None:

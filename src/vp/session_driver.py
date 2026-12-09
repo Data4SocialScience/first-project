@@ -321,9 +321,22 @@ def _run_job(
             "Offline rehearsal requires VP_NETWORK_POLICY=deny. No job was started.",
         )
     if entry == "run":
-        # A real profile calls Ollama, ElevenLabs, and Pixabay. The process default is deny.
+        # A real profile calls the text model, ElevenLabs, and Pixabay. The process default is deny.
         env["VP_NETWORK_POLICY"] = "allow_listed"
-    confirm = answers.ask(_confirm_text(resolved, topic, cap, env.get("VP_NETWORK_POLICY", "deny")))
+        # The stack name still says ollama because voice and stock stay on that profile.
+        # Text stages follow VP_M1_PROVIDER. This session uses OpenAI gpt-4o.
+        env["VP_M1_PROVIDER"] = "openai"
+        env["VP_M1_MODEL"] = "gpt-4o"
+    confirm = answers.ask(
+        _confirm_text(
+            resolved,
+            topic,
+            cap,
+            env.get("VP_NETWORK_POLICY", "deny"),
+            env.get("VP_M1_PROVIDER", ""),
+            env.get("VP_M1_MODEL", ""),
+        )
+    )
     if confirm.strip().lower() not in _YES:
         return SessionResult("stopped", "The brief was not accepted. No job was started.")
 
@@ -515,8 +528,18 @@ def _brief_yaml(resolved: _Resolved, topic: str) -> str:
     return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
 
 
-def _confirm_text(resolved: _Resolved, topic: str, cap: int, network: str) -> str:
+def _confirm_text(
+    resolved: _Resolved,
+    topic: str,
+    cap: int,
+    network: str,
+    text_provider: str,
+    text_model: str,
+) -> str:
     dollars = f"{cap / 100:.2f}"
+    model_line = ""
+    if text_provider and text_model:
+        model_line = f"Text model: {text_provider} ({text_model})\n"
     return (
         f"Topic: {topic}\n"
         f"Language: {resolved.language}\n"
@@ -524,6 +547,7 @@ def _confirm_text(resolved: _Resolved, topic: str, cap: int, network: str) -> st
         f"Length: {resolved.duration_s:g}s\n"
         f"Profile: {resolved.stack_profile}\n"
         f"Presenter: {resolved.presenter} (off, footage, or photo)\n"
+        f"{model_line}"
         f"Network: {network}\n"
         f"Cap: ${dollars} ({cap} cents)\n"
         f"Approver: {resolved.approver}\n"
