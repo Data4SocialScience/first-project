@@ -7,7 +7,13 @@ from pathlib import Path
 
 import yaml
 
-from vp.session_driver import CommandResult, ScriptedAnswers, run_once, subprocess_runner
+from vp.session_driver import (
+    CommandResult,
+    ScriptedAnswers,
+    _failure_text,
+    run_once,
+    subprocess_runner,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -376,6 +382,20 @@ def test_unquoted_presenter_off_is_written_as_the_word_off(tmp_path: Path) -> No
     assert brief["presenter"] == "off"
     assert isinstance(brief["presenter"], str)
     assert result.status == "failed"
+
+
+def test_failure_text_keeps_the_unsupported_claims() -> None:
+    message = _failure_text(
+        CommandResult(
+            1,
+            "",
+            "PipelineFailure: Evidence review failed closed: 6 unsupported\n"
+            "Claim c2 is unsupported: no source for the harvest figure\n"
+            "Traceback (most recent call last):\n",
+        )
+    )
+    assert "6 unsupported" in message
+    assert "Claim c2 is unsupported: no source for the harvest figure" in message
 
 
 def test_example_profile_does_not_grant_a_cap_or_a_name() -> None:

@@ -14,12 +14,13 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, TextIO
 
 import yaml
 
@@ -107,16 +108,44 @@ class StdinAnswers:
         return line.strip()
 
 
+_PROGRESS_LINE = re.compile(r"^[A-Za-z][\w .'-]*: (started|finished|failed|cached)$")
+
+
+def _echo_progress(line: str) -> None:
+    text = line.strip()
+    if _PROGRESS_LINE.match(text) or text.startswith("Text model:"):
+        print(text, file=sys.stderr, flush=True)
+
+
 def subprocess_runner(argv: list[str], env: Mapping[str, str]) -> CommandResult:
-    """Shell out to the installed ``vp`` CLI in this interpreter."""
-    completed = subprocess.run(
+    """Shell out to ``vp`` and print each stage line as it arrives."""
+    proc = subprocess.Popen(
         [sys.executable, "-m", "vp.cli", *argv],
-        check=False,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         env=dict(env),
+        bufsize=1,
     )
-    return CommandResult(completed.returncode, completed.stdout, completed.stderr)
+    stdout_parts: list[str] = []
+    stderr_parts: list[str] = []
+
+    def _pump(stream: TextIO | None, parts: list[str]) -> None:
+        if stream is None:
+            return
+        for line in stream:
+            parts.append(line)
+            _echo_progress(line)
+
+    threads = (
+        threading.Thread(target=_pump, args=(proc.stdout, stdout_parts)),
+        threading.Thread(target=_pump, args=(proc.stderr, stderr_parts)),
+    )
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return CommandResult(proc.wait(), "".join(stdout_parts), "".join(stderr_parts))
 
 
 def parse_dollars(text: str) -> int | None:
@@ -483,6 +512,16 @@ def _vp(
     if "--auto-approve" in argv:
         raise RuntimeError("session driver refuses --auto-approve")
     calls.append(list(argv))
+    if runner is subprocess_runner:
+        note = {
+            "run": "Creating the job",
+            "rehearse": "Creating the rehearsal",
+            "resume": "Continuing the pipeline",
+            "approvals": "Reading the gate",
+            "approve": "Recording the approval",
+        }.get(argv[0], "")
+        if note:
+            print(note, file=sys.stderr, flush=True)
     return runner(argv, env)
 
 
@@ -620,11 +659,25 @@ def _report(stdout: str) -> dict[str, object]:
 
 
 def _failure_text(result: CommandResult) -> str:
-    detail = (result.stderr or result.stdout).strip()
-    for line in reversed(detail.splitlines()):
+    lines = (result.stderr or result.stdout).splitlines()
+    for index, line in enumerate(lines):
         stripped = line.strip()
-        if stripped.startswith("PipelineFailure:"):
-            return stripped.split(":", 1)[1].strip()
+        if not stripped.startswith("PipelineFailure:"):
+            continue
+        message = stripped.split(":", 1)[1].strip()
+        claims: list[str] = []
+        for follow in lines[index + 1 : index + 10]:
+            text = follow.strip()
+            if text.startswith("Claim ") or text.startswith("- Claim"):
+                claims.append(text.lstrip("- ").strip())
+            elif not text or text.startswith(("│", "╭", "╰", "Traceback")):
+                continue
+            else:
+                break
+        if claims:
+            return message + "\n" + "\n".join(claims)
+        return message
+    detail = (result.stderr or result.stdout).strip()
     if not detail:
         return f"vp exited {result.returncode}"
     return detail
