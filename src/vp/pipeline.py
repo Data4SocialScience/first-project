@@ -877,10 +877,10 @@ class OfflinePipeline:
                 or cap in getattr(self.current_stack_profile, "not_used", ())
             )
 
+        presenter = brief.get("presenter")
+        explicit_off = isinstance(presenter, str) and presenter.strip().lower() == "off"
         allowed_sources = ["stock"]
-        if str(brief.get("presenter") or "off") in {"photo", "footage"} and _shot_source_allowed(
-            "avatar"
-        ):
+        if not explicit_off and _shot_source_allowed("avatar"):
             allowed_sources.append("avatar")
         shot_params["allowed_visual_sources"] = allowed_sources
         if str(brief.get("script_style") or "") in ("", "news"):

@@ -46,13 +46,16 @@ owner scores or grant Approval 1 or 2.
 filled brief, and continues only after a yes. Approval 1 and Approval 2 each need
 their own yes after the script or the preview is shown. The driver shells out to
 `vp run`, `vp resume`, `vp approvals show`, and `vp approve`. A production
-`vp run` is started with `VP_NETWORK_POLICY=allow_listed`,
-`VP_M1_PROVIDER=openai`, and `VP_M1_MODEL=gpt-4o`. Voice stays ElevenLabs and
-stock stays Pixabay. Rehearsal stays on `deny` and does not select a text
-provider. It does not pass `--auto-approve`. It writes `run_approvals/<job>.json` only after the brief, the
-cap, and the person's name have been accepted. A face profile asks for the
-presenter before the resume that can dispatch one, and a GPU capacity failure
-does not start a second paid job.
+`vp run` is started with `VP_NETWORK_POLICY=allow_listed`. The registered profile
+names the text provider and model. Voice stays ElevenLabs and stock stays
+Pixabay. Rehearsal stays on `deny` and does not select a text provider. It does
+not pass `--auto-approve`. It writes `run_approvals/<job>.json` only after the
+brief yes and a typed cap such as `$2.00`. A name or yes does not authorize the
+cap. Scripted answers cannot launch the real `vp` command. Approval 2 prints the
+proxy, the QC counts, the clip licence, and the bundle hash. `vp approve`
+records the decision only when that hash still matches the checkpoint bundle. A
+face profile asks for the presenter before the resume that can dispatch one, and
+a GPU capacity failure does not start a second paid job.
 
 ## Test discipline
 

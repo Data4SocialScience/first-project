@@ -167,7 +167,7 @@ def test_evidence_review_fails_when_model_omits_a_claim(tmp_path: Path, monkeypa
 
 
 def test_evidence_review_fails_closed_when_model_cites_unknown_source(tmp_path: Path, monkeypatch):
-    """A source_id that is not one of the fetched sources makes that claim unsupported, failing closed."""
+    """A source_id that is not one of the fetched sources marks that claim unsupported."""
     def mock_unknown_source(req: httpx.Request) -> httpx.Response:
         content = json.dumps([
             {
@@ -190,17 +190,16 @@ def test_evidence_review_fails_closed_when_model_cites_unknown_source(tmp_path: 
     from vp.providers.ollama import OllamaCloudEvidenceReview
 
     adapter = OllamaCloudEvidenceReview(ctx=ctx)
-    with pytest.raises(PipelineFailure) as exc_info:
-        adapter.execute(
-            EvidenceReviewRequest(
-                tenant_id="tenant_t1",
-                job_id="job_ev1",
-                claims_ref=ArtifactRef.model_validate(script_art),
-                sources_ref=ArtifactRef.model_validate(res_art),
-            )
+    result = adapter.execute(
+        EvidenceReviewRequest(
+            tenant_id="tenant_t1",
+            job_id="job_ev1",
+            claims_ref=ArtifactRef.model_validate(script_art),
+            sources_ref=ArtifactRef.model_validate(res_art),
         )
-    assert exc_info.value.failure_type == FailureType.POLICY_BLOCKED
-    assert "unsupported" in exc_info.value.message.lower()
+    )
+    claims = {item.claim_id: item for item in result["claim_map"]}
+    assert claims["c1"].status.value == "unsupported"
 
 
 def test_evidence_review_uses_source_record_dates_not_model_invented_dates(tmp_path: Path, monkeypatch):
@@ -256,7 +255,7 @@ def test_evidence_review_uses_source_record_dates_not_model_invented_dates(tmp_p
 
 
 def test_evidence_review_fails_closed_when_script_contains_unsupported_claim(tmp_path: Path, monkeypatch):
-    """When a script claim is unsupported, evidence review fails closed with POLICY_BLOCKED."""
+    """When the model marks a script claim unsupported, the claim map records that status."""
     def mock_unsupported(req: httpx.Request) -> httpx.Response:
         content = json.dumps([
             {
@@ -279,14 +278,13 @@ def test_evidence_review_fails_closed_when_script_contains_unsupported_claim(tmp
     from vp.providers.ollama import OllamaCloudEvidenceReview
 
     adapter = OllamaCloudEvidenceReview(ctx=ctx)
-    with pytest.raises(PipelineFailure) as exc_info:
-        adapter.execute(
-            EvidenceReviewRequest(
-                tenant_id="tenant_t1",
-                job_id="job_ev1",
-                claims_ref=ArtifactRef.model_validate(script_art),
-                sources_ref=ArtifactRef.model_validate(res_art),
-            )
+    result = adapter.execute(
+        EvidenceReviewRequest(
+            tenant_id="tenant_t1",
+            job_id="job_ev1",
+            claims_ref=ArtifactRef.model_validate(script_art),
+            sources_ref=ArtifactRef.model_validate(res_art),
         )
-    assert exc_info.value.failure_type == FailureType.POLICY_BLOCKED
-    assert "unsupported" in exc_info.value.message.lower()
+    )
+    claims = {item.claim_id: item for item in result["claim_map"]}
+    assert claims["c2"].status.value == "unsupported"

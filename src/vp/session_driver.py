@@ -113,9 +113,13 @@ class ScriptedAnswers:
         return self._replies.pop(0)
 
 
+class InjectedAnswersError(RuntimeError):
+    """Scripted answers must not launch the real vp process."""
+
+
 class StdinAnswers:
     def ask(self, prompt: str) -> str:
-        print(prompt, file=sys.stderr)
+        print(prompt, file=sys.stdout, flush=True)
         line = sys.stdin.readline()
         if not line:
             return ""
@@ -206,18 +210,33 @@ def interactive_terminal(stdin: TextIO, stdout: TextIO) -> bool:
     return bool(stdin.isatty() and stdout.isatty())
 
 
+_TYPED_CAP = re.compile(r"^\$(\d+\.\d{2})$")
+
+
 def spend_authorized(reply: str, approver: str, cap_minor: int) -> bool:
-    """The person must type the approver name or the cap. yes does not authorize spend."""
-    text = reply.strip()
-    if not text or exact_yes(text):
+    """The person must type the cap as $2.00. A name or yes does not authorize spend."""
+    del approver
+    match = _TYPED_CAP.fullmatch(reply.strip())
+    if match is None:
         return False
-    if text.casefold() == approver.strip().casefold():
-        return True
-    return parse_dollars(text) == cap_minor
+    return parse_dollars(match.group(0)) == cap_minor
 
 
 def valid_approver(name: str) -> bool:
     return name.strip().lower() not in _PLACEHOLDER_NAMES
+
+
+def _real_runner(runner: CommandRunner | None) -> bool:
+    return runner is None or runner is subprocess_runner
+
+
+def _unrecognized_lead(lead: str) -> str:
+    """Words left in the override section after every known override is removed."""
+    cleaned = lead
+    for pattern in (_LANGUAGE, _DURATION, _FORMAT, _PROFILE, _AUDIENCE, _APPROVER, _PRESENTER):
+        cleaned = pattern.sub(" ", cleaned)
+    cleaned = re.sub(r"[,.;:/]+", " ", cleaned)
+    return " ".join(cleaned.split())
 
 
 def load_owner_profile(path: Path) -> dict[str, object]:
@@ -260,6 +279,12 @@ def run_once(
     rejected = _profile_problem(resolved.stack_profile)
     if rejected:
         return SessionResult("stopped", rejected)
+    if not isinstance(answers, StdinAnswers) and _real_runner(runner):
+        if resolved.offline:
+            raise InjectedAnswersError("Scripted answers cannot run the real vp command.")
+        raise InjectedAnswersError(
+            "Scripted answers cannot start a paid run with the real vp command."
+        )
 
     if not resolved.offline and resolved.cap_minor is None:
         amount = parse_dollars(answers.ask("Spend cap in USD (for example 2.00)?"))
@@ -313,6 +338,11 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
         lead, topic = text.split(" | ", 1)
         lead = lead.strip()
         topic = " ".join(topic.split())
+        leftover = _unrecognized_lead(lead)
+        if leftover:
+            return None, (
+                f"The words before | are not a recognized override: {leftover}. No job was started."
+            )
     else:
         lead, topic = "", text
 
@@ -468,9 +498,7 @@ def _run_job(
                 "stopped",
                 "The spend was not authorized. No job was started.",
             )
-        confirmed_with = (
-            "name" if typed.strip().casefold() == resolved.approver.strip().casefold() else "cap"
-        )
+        confirmed_with = "cap"
 
     work_dir.mkdir(parents=True, exist_ok=True)
     approvals = work_dir / "run_approvals"
@@ -619,24 +647,23 @@ def _run_job(
             )
         if runner is subprocess_runner:
             print(
-                _approval_line(gate, resolved.approver, shown.stdout), file=sys.stderr, flush=True
+                _approval_line(gate, resolved.approver, shown.stdout), file=sys.stdout, flush=True
             )
-        approved = _vp(
-            runner,
-            calls,
-            [
-                "approve",
-                job_id,
-                gate,
-                "--by",
-                resolved.approver,
-                "--db-url",
-                db_url,
-                "--notes",
-                "accepted in this session",
-            ],
-            env,
-        )
+        approve_argv = [
+            "approve",
+            job_id,
+            gate,
+            "--by",
+            resolved.approver,
+            "--db-url",
+            db_url,
+            "--notes",
+            "accepted in this session",
+        ]
+        seen = _seen_hash(shown.stdout)
+        if seen:
+            approve_argv.extend(["--seen-hash", seen])
+        approved = _vp(runner, calls, approve_argv, env)
         if approved.returncode != 0:
             return _with_job(job_id, spend_path, "failed", _failure_text(approved))
         if gate == "approval1" and needs_presenter:
@@ -667,8 +694,6 @@ def _vp(
             "run": "Creating the job",
             "rehearse": "Creating the rehearsal",
             "demo": "Creating the offline job. No API calls.",
-            "resume": "Continuing the pipeline",
-            "approvals": "Reading the gate",
         }.get(argv[0], "")
         if note:
             print(note, file=sys.stderr, flush=True)
@@ -774,7 +799,8 @@ def _spend_prompt(resolved: _Resolved, cap: int, text_provider: str, text_model:
         f"Voice: {voice}\n"
         f"Stock: {stock}\n"
         "Expires: 3 hours after this authorization\n"
-        "Type the approver name or the cap amount. yes does not authorize."
+        f"From your sentence: {', '.join(resolved.sentence_overrides) or 'none'}\n"
+        f"Type the cap as ${cap / 100:.2f}. A name or yes does not authorize."
     )
 
 
@@ -908,14 +934,30 @@ def _write_gate_report(work_dir: Path, gate: str, shown: str, language: str) -> 
     return path
 
 
+def _line_value(shown: str, label: str) -> str:
+    match = re.search(rf"^{re.escape(label)}:\s*(.+)$", shown, re.M)
+    return match.group(1).strip() if match else ""
+
+
+def _seen_hash(shown: str) -> str:
+    match = re.search(r"^Bundle hash:\s*([0-9a-fA-F]{64})\s*$", shown, re.M)
+    return match.group(1) if match else ""
+
+
 def _approval_line(gate: str, approver: str, shown: str) -> str:
-    label = "Approval 1" if gate == "approval1" else "Approval 2"
-    match = re.search(r"Reviewed Script SHA256:\s*([0-9a-fA-F]+)", shown)
-    if match is None:
-        match = re.search(r"SHA256:\s*([0-9a-fA-F]{8,})", shown)
-    digest = f" (script sha {match.group(1)[:8]}…)" if match else ""
-    subject = "script and shots" if gate == "approval1" else "preview"
-    return f"Recording {label} by {approver}{digest} for the {subject}"
+    if gate == "approval1":
+        match = re.search(r"Reviewed Script SHA256:\s*([0-9a-fA-F]+)", shown)
+        digest = f" (script sha {match.group(1)[:8]}…)" if match else ""
+        return f"Recording Approval 1 by {approver}{digest} for the script and shots"
+    bits: list[str] = []
+    proxy = _line_value(shown, "Proxy SHA256")
+    timeline = _line_value(shown, "Timeline hash")
+    if proxy:
+        bits.append(f"proxy sha {proxy[:8]}…")
+    if timeline:
+        bits.append(f"timeline {timeline[:8]}…")
+    digest = f" ({', '.join(bits)})" if bits else ""
+    return f"Recording Approval 2 by {approver}{digest} for the preview"
 
 
 def _closing(
@@ -968,7 +1010,7 @@ def _gate_summary(
         claims = re.search(r"Claim Summary: (.+)", shown)
         claim_line = claims.group(1) if claims else "not shown"
         if "NO SOURCE" in shown:
-            claim_line += "  ⚠"
+            claim_line += " WARNING"
         sources = re.findall(r"\| Source: ([A-Za-z0-9_]+)", shown)
         counts: dict[str, int] = {}
         for source in sources:
@@ -976,7 +1018,7 @@ def _gate_summary(
         shot_bits = " · ".join(f"{count} {name}" for name, count in counts.items()) or "none"
         shot_line = f"{len(sources)} ({shot_bits})" if sources else "none"
         if resolved.presenter == "off" and counts.get("avatar"):
-            shot_line += "  ⚠ presenter is off"
+            shot_line += " WARNING presenter is off"
         dollars = (
             "$0.00 of $0.00 cap"
             if resolved.offline or cap is None
@@ -993,20 +1035,54 @@ def _gate_summary(
             f"  Full report: {report_path}",
         ]
     else:
+        proxy = _line_value(shown, "Proxy Video Path") or "not recorded"
+        sha = _line_value(shown, "Proxy SHA256")
+        duration = _line_value(shown, "Proxy duration s")
+        extras: list[str] = []
+        if duration:
+            extras.append(f"{duration}s")
+        if sha:
+            extras.append(f"sha {sha[:8]}…")
+        if extras:
+            proxy += f"  ({', '.join(extras)})"
+        qc_rows = re.findall(
+            r"^(Proxy QC|Edit QC|Policy QC): \w+ \((\d+)/(\d+)\)",
+            shown,
+            re.M,
+        )
+        qc_text = " · ".join(
+            f"{name.split()[0].lower()} {got}/{total}" for name, got, total in qc_rows
+        )
+        if qc_rows and all(got == total for _name, got, total in qc_rows):
+            qc_text += " passed"
+        distinct = _line_value(shown, "Distinct Clips Count")
         matched = re.search(r"Scenes Matching Own Query Count:\s*(\d+)/(\d+)", shown)
-        warning = ""
-        if (
-            matched
-            and int(matched.group(2))
-            and int(matched.group(1)) / int(matched.group(2)) < 0.5
-        ):
-            warning = f"  Match    {matched.group(1)}/{matched.group(2)} stock scenes  ⚠"
+        licences = re.findall(r"^  Licence:\s+(.+)$", shown, re.M)
+        clip_bits: list[str] = []
+        if distinct and matched:
+            clip_bits.append(f"{distinct} downloaded for {matched.group(2)} scenes")
+        elif distinct:
+            clip_bits.append(f"{distinct} clips")
+        if licences:
+            fixtures = sum(1 for item in licences if "fixture" in item.lower())
+            clip_bits.append(f"{licences[0]} ({fixtures} fixture)")
         title = f"APPROVAL 2 · {job_id} · preview"
         question = "Approve the preview? yes, or say 'change the pictures'"
-        body = [title]
-        if warning:
-            body.append(warning)
-        body.append(f"  Full report: {report_path}")
+        body = [title, f"  Watch    {proxy}"]
+        if qc_text:
+            body.append(f"  QC       {qc_text}")
+        if clip_bits:
+            body.append(f"  Clips    {' · '.join(clip_bits)}")
+        if matched and int(matched.group(2)):
+            matched_n = int(matched.group(1))
+            total_n = int(matched.group(2))
+            if matched_n / total_n < 0.5:
+                needs = (total_n + 1) // 2
+                body.append(
+                    f"  WARNING  only {matched_n} of {total_n} stock scenes match their "
+                    f"own query (threshold 50%, needs {needs})"
+                )
+        body.append(f"  Report   {report_path}")
     if spend_note.strip():
         body.append(spend_note.strip())
     body.append(question)
