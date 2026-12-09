@@ -2,16 +2,26 @@
 
 from __future__ import annotations
 
+import io
 import json
+import sqlite3
+from datetime import datetime, timedelta
 from pathlib import Path
 
+import pytest
 import yaml
+from typer.testing import CliRunner
 
+from vp.cli import app
+from vp.providers.http import ProviderHTTPClient
 from vp.session_driver import (
     CommandResult,
     ScriptedAnswers,
     _failure_text,
+    exact_yes,
+    interactive_terminal,
     run_once,
+    spend_authorized,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -125,7 +135,7 @@ def test_missing_approval_yes_does_not_approve_or_auto_approve(tmp_path: Path) -
         "Green tea harvest",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes", ""]),
+        answers=ScriptedAnswers(["yes", "Shoaib", ""]),
         runner=fake,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -142,7 +152,7 @@ def test_happy_path_records_the_person_and_never_auto_approves(tmp_path: Path) -
         "A 60s English shorts video about green tea, audience Pakistan, $2.50, approver Shoaib",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes", "yes", "yes"]),
+        answers=ScriptedAnswers(["yes", "Shoaib", "yes", "yes"]),
         runner=fake,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -162,6 +172,13 @@ def test_happy_path_records_the_person_and_never_auto_approves(tmp_path: Path) -
     spend = json.loads(Path(result.spend_path).read_text(encoding="utf-8"))
     assert spend["approved_by"] == "Shoaib"
     assert spend["max_budget_minor"] == 250
+    assert spend["confirmed_with"] == "name"
+    assert spend["tty"] is True
+    assert spend["text_provider"] == "openai"
+    assert spend["text_model"] == "gpt-4o"
+    created = datetime.fromisoformat(spend["created_at"].replace("Z", "+00:00"))
+    expires = datetime.fromisoformat(spend["expires_at"].replace("Z", "+00:00"))
+    assert expires - created == timedelta(hours=3)
     assert spend["provider"] == "ollama_cloud_elevenlabs_pixabay"
     assert spend["currency"] == "USD"
     brief = yaml.safe_load((tmp_path / "work" / "brief.yaml").read_text(encoding="utf-8"))
@@ -179,7 +196,7 @@ def test_picture_change_retries_the_edit_without_auto_approve(tmp_path: Path) ->
         "Green tea harvest",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes", "yes", "change the pictures", "yes"]),
+        answers=ScriptedAnswers(["yes", "Shoaib", "yes", "change the pictures", "yes"]),
         runner=fake,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -197,7 +214,7 @@ def test_approval1_correction_needs_a_new_yes(tmp_path: Path) -> None:
         "Green tea harvest",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes", "shorter opening", "no"]),
+        answers=ScriptedAnswers(["yes", "Shoaib", "shorter opening", "no"]),
         runner=fake,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -217,7 +234,7 @@ def test_face_profile_stops_without_presenter_yes(tmp_path: Path) -> None:
         "Green tea harvest",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes", "yes", "no"]),
+        answers=ScriptedAnswers(["yes", "Shoaib", "yes", "no"]),
         runner=fake,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -235,7 +252,7 @@ def test_capacity_failure_does_not_submit_another_job(tmp_path: Path) -> None:
         "Green tea harvest",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes", "yes", "yes"]),
+        answers=ScriptedAnswers(["yes", "Shoaib", "yes", "yes"]),
         runner=fake,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -336,7 +353,7 @@ def test_production_run_uses_allow_listed_when_the_shell_denies_network(tmp_path
         "Green tea harvest in Hunza",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes"]),
+        answers=ScriptedAnswers(["yes", "Shoaib"]),
         runner=runner,
         env={"VP_NETWORK_POLICY": "deny", "VP_M1_PROVIDER": "ollama", "VP_M1_MODEL": "gemma4:31b"},
     )
@@ -374,7 +391,7 @@ def test_unquoted_presenter_off_is_written_as_the_word_off(tmp_path: Path) -> No
         "Green tea harvest in Hunza presenter photo",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes"]),
+        answers=ScriptedAnswers(["yes", "Shoaib"]),
         runner=runner,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -389,7 +406,7 @@ def test_unquoted_presenter_off_is_written_as_the_word_off(tmp_path: Path) -> No
         "Green tea harvest in Hunza",
         profile_path=profile,
         work_dir=tmp_path / "plain",
-        answers=ScriptedAnswers(["yes"]),
+        answers=ScriptedAnswers(["yes", "Shoaib"]),
         runner=runner,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -430,6 +447,131 @@ def test_failure_text_keeps_the_unsupported_claims() -> None:
     )
     assert "6 unsupported" in message
     assert "Claim c2 is unsupported: no source for the harvest figure" in message
+
+
+def test_a_qualified_yes_does_not_start_the_job(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml")
+    fake = _FakeVp()
+    for replies in ([], [""], ["yes, but remove the price"]):
+        result = run_once(
+            "Green tea harvest",
+            profile_path=profile,
+            work_dir=tmp_path / "work",
+            answers=ScriptedAnswers(list(replies)),
+            runner=fake,
+            env={"VP_NETWORK_POLICY": "deny"},
+        )
+        assert result.status == "stopped"
+        assert result.commands == []
+        assert not (tmp_path / "work" / "run_approvals").exists()
+
+
+def test_typing_yes_does_not_authorize_the_spend(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml")
+    fake = _FakeVp()
+    result = run_once(
+        "Green tea harvest",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes", "yes"]),
+        runner=fake,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "stopped"
+    assert "not authorized" in result.message
+    assert result.commands == []
+
+
+def test_typing_the_cap_authorizes_the_spend(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml")
+    fake = _FakeVp()
+    result = run_once(
+        "Green tea harvest",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes", "2.00", ""]),
+        runner=fake,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.commands[0][0] == "run"
+    spend = json.loads(Path(result.spend_path).read_text(encoding="utf-8"))
+    assert spend["confirmed_with"] == "cap"
+    assert spend["max_budget_minor"] == 200
+
+
+def test_yes_but_at_the_gate_is_a_correction(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml")
+    fake = _FakeVp()
+    result = run_once(
+        "Green tea harvest",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes", "Shoaib", "yes, but cut the opening"]),
+        runner=fake,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "stopped"
+    assert not any(argv[0] == "approve" for argv in result.commands)
+    assert [argv[0] for argv in result.commands].count("run") == 1
+
+
+def test_exact_yes_and_spend_match_only_the_typed_value() -> None:
+    assert exact_yes("yes")
+    assert exact_yes("  Y \n")
+    assert not exact_yes("yes, but remove X")
+    assert not exact_yes("")
+    assert spend_authorized("Shoaib", "Shoaib", 200)
+    assert spend_authorized("2.00", "Shoaib", 200)
+    assert not spend_authorized("yes", "Shoaib", 200)
+    assert not spend_authorized("", "Shoaib", 200)
+
+
+def test_a_pipe_is_not_a_terminal() -> None:
+    assert interactive_terminal(io.StringIO("yes\n"), io.StringIO()) is False
+
+
+def test_vp_run_creates_no_stage_before_the_spend_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    def refuse_provider(self: ProviderHTTPClient, method: str, url: str, **kwargs: object) -> None:
+        del self, kwargs
+        calls.append(f"{method} {url}")
+        raise AssertionError("a provider call ran before any spend file")
+
+    monkeypatch.setattr(ProviderHTTPClient, "request", refuse_provider)
+    monkeypatch.setenv("VP_NETWORK_POLICY", "deny")
+    work = tmp_path / "work"
+    brief = tmp_path / "brief.yaml"
+    brief.write_text(
+        "topic: Oil market spike\n"
+        "language: en\n"
+        "format: long_form\n"
+        "target_duration_s: 30\n"
+        "profile: ollama_cloud_elevenlabs_pixabay\n"
+        "style: fast_explainer\n"
+        "script_style: news\n"
+        'presenter: "off"\n',
+        encoding="utf-8",
+    )
+    db = work / "jobs.db"
+    result = CliRunner().invoke(
+        app,
+        ["run", str(brief), "--work-dir", str(work), "--db-url", f"sqlite:///{db.resolve()}"],
+    )
+    assert result.exit_code == 0, result.output
+    assert "Job ID:" in result.output
+    assert calls == []
+    assert list(work.glob("run_approvals/*.json")) == []
+    connection = sqlite3.connect(db)
+    try:
+        stages = connection.execute("select count(*) from stage_runs").fetchone()
+        jobs = connection.execute("select count(*) from jobs").fetchone()
+    finally:
+        connection.close()
+    assert stages is not None and stages[0] == 0
+    assert jobs is not None and jobs[0] == 1
 
 
 def test_example_profile_does_not_grant_a_cap_or_a_name() -> None:
