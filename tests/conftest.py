@@ -119,6 +119,12 @@ def _audit_hook(event: str, args: tuple[Any, ...]) -> None:
 sys.addaudithook(_audit_hook)
 
 
+def pytest_unconfigure(config: pytest.Config) -> None:
+    """Stop auditing after the session; pytest cleans its temp dirs during atexit."""
+    global _GUARD_ACTIVE
+    _GUARD_ACTIVE = False
+
+
 @pytest.fixture(autouse=True)
 def guard_repo_artifacts(request: pytest.FixtureRequest):
     """Guard against tests reading or writing to the repository's artifacts directory."""

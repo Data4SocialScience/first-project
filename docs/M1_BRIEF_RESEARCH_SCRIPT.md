@@ -43,7 +43,12 @@ the prompt is built in [src/vp/providers/ollama.py](../src/vp/providers/ollama.p
 Prompt versions are `<style>_<lang>_v3`, so cached scripts for old briefs are not reused. The script
 adapter accepts a segment `kind` (`hook`, `narration`, `cta`, `chapter`) and shows it in Approval 1.
 Evidence review marks questions as opinion without a model call. After the A4 rewrite, leftover
-unsupported clauses are stripped from the script before fail-closed.
+unsupported clauses are stripped from the script before fail-closed. For style briefs (the M1 path),
+the pipeline then clamps the spoken text to the tolerance band before Approval 1; any text it removed
+is listed under `repaired_sentences` in the approval bundle and shown by
+`vp approvals show <job> approval1`. The clamp keeps a whole sentence when it can and only cuts at a
+word when a sentence cut would drop below the minimum. Legacy briefs without `script_style` keep the
+old behaviour.
 
 ## Research (when `script_style` is set)
 
@@ -79,7 +84,7 @@ export VP_M1_MODEL=            # optional; unset uses the default below
 
 When `VP_M1_PROVIDER` is unset, Ollama stays selected if its key is set, including on a machine that also has Gemini or OpenAI keys. Gemini is used only when the Ollama key is absent and `GEMINI_API_KEY` is set; otherwise OpenAI. A 402 or other failure does not switch providers. Set `VP_M1_PROVIDER` and resume.
 
-Gemini and OpenAI research call that provider's web search. They do not download arbitrary article URLs. A date is confirmed only when the tool result includes one. Gemini calls are stored at 0 minor because the response has no invoice amount. OpenAI ledger rows use token counts from the response when those fields are present. A missing usage field is not turned into a made-up bill.
+Gemini and OpenAI research call that provider's web search. They do not download arbitrary article URLs. A date is confirmed only when the tool result includes one. Gemini rows record the token usage from `usageMetadata`; when `VP_GEMINI_INPUT_USD_PER_MILLION` and `VP_GEMINI_OUTPUT_USD_PER_MILLION` are set they also record an estimate from those rates. Without a rate card the row is 0 minor and its evidence starts with `ESTIMATE unavailable`, never a settled invoice. OpenAI ledger rows use token counts from the response when those fields are present. A missing usage field is not turned into a made-up bill.
 
 `vp run` and `vp resume` print `Text model:` for the Ollama profile before any provider call.
 

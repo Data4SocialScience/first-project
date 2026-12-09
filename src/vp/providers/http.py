@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import os
 from dataclasses import dataclass, field
 from datetime import UTC
 from pathlib import Path
@@ -202,6 +203,18 @@ def allow_loopback_mock() -> bool:
     return os.environ.get("VP_ALLOW_LOOPBACK_MOCK", "").strip().lower() in ("1", "true")
 
 
+def _rate_from_env(name: str) -> float | None:
+    """Optional provider rate card in USD per million tokens, from the environment."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        return None
+    return value if value >= 0 else None
+
+
 def extract_actual_usage_cost(
     resp: httpx.Response,
     request_body: bytes | None,
@@ -236,11 +249,34 @@ def extract_actual_usage_cost(
     if "pixabay.com" in url_str or "pixabay" in provider_id_str:
         return 0, "included usage (from pixabay api free tier)"
 
-    # Gemini generateContent has no invoice amount in the body. Record 0; do not invent a rate.
+    # Gemini generateContent returns token counts, not a billed amount. Record an
+    # estimate from tokens when a rate card is configured; otherwise record the
+    # tokens and mark the amount as an unpriced estimate. Never invent a price.
     if "generativelanguage.googleapis.com" in url_str:
+        usage = (json_data or {}).get("usageMetadata") or {}
+        try:
+            prompt_tokens = int(usage.get("promptTokenCount") or 0)
+            output_tokens = int(usage.get("candidatesTokenCount") or 0) + int(
+                usage.get("thoughtsTokenCount") or 0
+            )
+        except (TypeError, ValueError):
+            prompt_tokens = 0
+            output_tokens = 0
+        tokens = f"prompt_tokens={prompt_tokens}, output_tokens={output_tokens}"
+        in_rate = _rate_from_env("VP_GEMINI_INPUT_USD_PER_MILLION")
+        out_rate = _rate_from_env("VP_GEMINI_OUTPUT_USD_PER_MILLION")
+        if in_rate is not None and out_rate is not None and (prompt_tokens or output_tokens):
+            dollars = (prompt_tokens * in_rate + output_tokens * out_rate) / 1_000_000
+            minor = max(1, round(dollars * 100)) if dollars > 0 else 0
+            return (
+                minor,
+                f"ESTIMATE (token usage x configured rate card): {tokens}; "
+                f"input_usd_per_million={in_rate}, output_usd_per_million={out_rate}",
+            )
         return (
             0,
-            "Gemini response has no billed amount; recorded at 0 minor, not a settled invoice",
+            f"ESTIMATE unavailable: {tokens}; provider reports no billed amount "
+            "and no rate card is configured",
         )
 
     # 4. YouTube Data API zero cost in ledger (NEXT_DEV_TASK_9.md §3)
