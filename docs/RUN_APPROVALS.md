@@ -45,7 +45,7 @@ The approval file must be a JSON object containing the following required and op
 | `currency` | string | **Yes** | Currency code, typically `"USD"`. |
 | `purpose` | string | **Yes** | Human description of why this spend is authorized (e.g. `"Production M4.5 render: Urdu Fast Explainer"`). |
 | `approved_by` | string | **Yes** | Identity of the human authorizer (e.g. `"owner:human@example.com"`). Cannot be empty or automated dummy strings. |
-| `expires_at` | string (ISO-8601) | Recommended | Absolute UTC timestamp after which this authorization is void (e.g. `"2026-09-27T00:00:00Z"`). |
+| `expires_at` | string (ISO-8601) | **Yes for a paid call** | Absolute UTC timestamp after which this authorization is void (e.g. `"2026-09-27T00:00:00Z"`). A call with `estimated_minor > 0` is refused when this field is missing, unparseable, or in the past. |
 | `consumed` | boolean | Set by runtime | Initially `false` or omitted. Marked `true` once the run has completed or spent against this authorization. |
 | `consumed_at` | string (ISO-8601) | Set by runtime | UTC timestamp when `consume_run_approval()` recorded execution. |
 
@@ -67,7 +67,7 @@ The approval file must be a JSON object containing the following required and op
 ## 4. Run & Budget Scoping
 
 - **Scoped to Exactly One Run**: The filename must match the `run_id` parameter passed to the pipeline or HTTP client. A run approval cannot be reused across different runs.
-- **Budget Enforcement**: The HTTP client and ledger track reserved and committed spend for `run_id`. If accumulated spend plus pending reservations exceeds `max_budget_minor`, subsequent paid calls are rejected with `PipelineFailure(SPEND_LIMIT_EXCEEDED)`.
+- **Budget Enforcement**: The HTTP client and ledger track reserved and committed spend for `run_id`. If accumulated spend plus pending reservations exceeds `max_budget_minor`, subsequent paid calls are rejected with `PipelineFailure(SPEND_LIMIT_EXCEEDED)`. The job total includes earlier days of the same job. OpenAI and Gemini reserves use the output cap sent on the request plus a web-search fee. Settlement writes the token counts, search calls, or ElevenLabs character credits into the ledger evidence. A response with no usage keeps that reserve instead of recording zero.
 - **Zero-Spend / Missing ID Refusal**: If a paid provider call is initiated without a valid `run_id`, or if the approval record is missing from disk, `ProviderHTTPClient` refuses the outbound network request before touching the wire.
 
 ---

@@ -33,6 +33,7 @@ from vp.contracts.capabilities import (
 )
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
+from vp.ledger.estimate import OPENAI_MAX_OUTPUT_TOKENS, UnknownPrice, openai_reserve_minor
 from vp.providers.config import get_provider_config
 from vp.providers.http import ProviderHTTPClient
 from vp.providers.secrets import resolve_secret
@@ -67,11 +68,22 @@ def _call_openai_chat(
     }
     body = {
         "model": model,
+        "max_tokens": OPENAI_MAX_OUTPUT_TOKENS,
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ],
     }
+    try:
+        estimated = openai_reserve_minor(
+            model=model, input_chars=len(system) + len(user), search_calls=0
+        )
+    except UnknownPrice as exc:
+        raise PipelineFailure(
+            FailureType.POLICY_BLOCKED,
+            str(exc),
+            {"provider": provider_name, "model": model},
+        ) from exc
 
     call = client.request(
         "POST",
@@ -79,7 +91,7 @@ def _call_openai_chat(
         json_body=body,
         headers=headers,
         idempotency_key=idempotency_key,
-        estimated_minor=5,
+        estimated_minor=estimated,
         provider_id=provider_name,
     )
 

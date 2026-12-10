@@ -28,7 +28,8 @@ def test_legacy_brief_without_script_style_is_valid_and_adds_no_fields():
     check = validate_brief({"topic": "x"})
     assert check.ok
     assert check.script_style is None
-    assert check.fields() == {}
+    assert check.presenter == "off"
+    assert check.fields() == {"presenter": "off"}
 
 
 @pytest.mark.parametrize("style", ["news", "explainer"])
@@ -81,6 +82,16 @@ def test_offer_facts_accepts_one_string_and_limits_size():
         _brief(script_style="marketing", offer_facts=[f"fact {i}" for i in range(20)])
     )
     assert not too_many.ok
+
+
+def test_unquoted_off_and_any_case_stay_the_word_off():
+    unquoted = validate_brief(_brief(presenter=False))
+    assert unquoted.ok
+    assert unquoted.presenter == "off"
+    assert unquoted.fields()["presenter"] == "off"
+    titled = validate_brief(_brief(presenter="Off"))
+    assert titled.ok
+    assert titled.presenter == "off"
 
 
 def test_presenter_off_conflicts_with_lipsync_request():
