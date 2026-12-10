@@ -69,6 +69,7 @@ def _make_ctx(
                 "currency": "USD",
                 "purpose": "Test script length verification",
                 "approved_by": "owner",
+                "expires_at": "2099-01-01T00:00:00Z",
             }
         ),
         encoding="utf-8",

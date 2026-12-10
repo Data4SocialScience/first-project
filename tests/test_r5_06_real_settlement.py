@@ -52,6 +52,7 @@ def _setup_ledger_env(tmp_path: Path, run_id: str = "run_settle_test", budget_mi
             "currency": "USD",
             "purpose": "settlement tests",
             "approved_by": "test",
+            "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )

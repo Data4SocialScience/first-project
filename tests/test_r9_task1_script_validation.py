@@ -37,6 +37,7 @@ def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport):
             "currency": "USD",
             "purpose": "Test script writing",
             "approved_by": "owner",
+            "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )

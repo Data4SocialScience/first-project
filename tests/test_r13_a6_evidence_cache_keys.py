@@ -38,6 +38,7 @@ def test_changing_source_content_changes_evidence_key(tmp_path: Path, monkeypatc
             "currency": "USD",
             "purpose": "Test A6 evidence keys",
             "approved_by": "owner",
+            "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )

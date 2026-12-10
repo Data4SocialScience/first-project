@@ -48,6 +48,7 @@ def test_shot_planner_sends_script_segments_and_brief_to_model(tmp_path: Path, m
             "max_budget_minor": 100000,
             "currency": "USD",
             "approved_by": "test",
+            "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )
@@ -169,6 +170,7 @@ def test_shot_planner_retry_on_prose_reply_passes(tmp_path: Path, monkeypatch: p
             "max_budget_minor": 100000,
             "currency": "USD",
             "approved_by": "test",
+            "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )
@@ -272,6 +274,7 @@ def test_shot_planner_two_prose_replies_fails_with_typed_error(tmp_path: Path, m
             "max_budget_minor": 100000,
             "currency": "USD",
             "approved_by": "test",
+            "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )
@@ -360,6 +363,7 @@ def test_shot_planner_uncovered_segment_fails_with_typed_error(tmp_path: Path, m
             "max_budget_minor": 100000,
             "currency": "USD",
             "approved_by": "test",
+            "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )

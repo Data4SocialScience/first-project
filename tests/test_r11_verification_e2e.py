@@ -71,6 +71,7 @@ def test_r11_e2e_repaired_script_and_resumed_failed_stage(tmp_path: Path, monkey
         "currency": "USD",
         "approved_by": "owner",
         "purpose": "E2E verification run",
+        "expires_at": "2099-01-01T00:00:00Z",
     }), encoding="utf-8")
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
 

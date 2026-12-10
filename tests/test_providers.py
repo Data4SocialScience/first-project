@@ -122,6 +122,7 @@ def ctx(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> AdapterRunContext:
                 "currency": "USD",
                 "purpose": "test providers",
                 "approved_by": "test",
+                "expires_at": "2099-01-01T00:00:00Z",
             }
         ),
         encoding="utf-8",

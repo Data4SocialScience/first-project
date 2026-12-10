@@ -74,6 +74,7 @@ def _make_ctx(
                 "currency": "USD",
                 "purpose": "test",
                 "approved_by": "test",
+                "expires_at": "2099-01-01T00:00:00Z",
             }),
             encoding="utf-8",
         )
@@ -239,6 +240,7 @@ def test_expired_or_finished_approval_blocks_request(monkeypatch, tmp_path: Path
         "purpose": "test finished",
         "approved_by": "owner",
         "finished": True,
+        "expires_at": "2099-01-01T00:00:00Z",
     }
     (appr_dir / "run_finished.json").write_text(json.dumps(finished_appr), encoding="utf-8")
     client_finished = ProviderHTTPClient(

@@ -55,6 +55,7 @@ def test_evidence_review_passes_full_source_excerpt_in_prompt(tmp_path: Path, mo
             "currency": "USD",
             "purpose": "Test full source excerpt prompt",
             "approved_by": "owner",
+            "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )
@@ -188,6 +189,7 @@ def test_fix_src_unknown_and_generate_deterministic_identifiers(tmp_path: Path, 
             "currency": "USD",
             "purpose": "Test no src_unknown",
             "approved_by": "owner",
+            "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )
