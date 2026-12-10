@@ -50,6 +50,19 @@ unsupported clauses are stripped from the script before fail-closed.
 - Queries: English and script-language, plus region and fact-check angles (`expanded_research_queries`).
   Explainer queries ask how the topic works; they do not add a local-impact search.
 - Each publisher is capped at two fetched pages so one site cannot fill the source list.
+  A second page with the same wire body is dropped as well.
+- News and explainer stop before the script when fewer than two independent sources
+  remain. Two pages from one publisher, or two outlets sharing one wire body, count
+  as one source. A time-sensitive brief also needs a confirmed page or search-hit
+  date on each of those sources. The failure is `not enough sourced material`.
+  Marketing still uses `offer_facts` only and does not need two web sources.
+- Claims are extracted from those sources before the script call. The script may
+  use only those claims, and each spoken sentence carries a claim id. A question
+  stays opinion. Evidence review checks that mapping and does not search again
+  for the fact. Marketing evidence review does not attach a web search tool.
+- The script stage aims at 90 percent of the existing character cap. If the
+  script is still over the cap, one shorten-only rewrite runs. There is no
+  second shorten.
 - Dates: a confirmed date comes from the fetched page, then the search hit. A date found only in the
   URL stays `inferred_publication_date` and is never shown as confirmed.
 - `research_summary` (in the research artifact and Approval 1) lists queries, distinct domains and how

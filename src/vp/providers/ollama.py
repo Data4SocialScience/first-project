@@ -802,6 +802,7 @@ def _call_ollama_chat(
     model: str,
     idempotency_key: str,
     format: str | dict[str, Any] | None = None,
+    allow_search: bool = False,
 ) -> tuple[str, Any]:
     """Call Ollama Cloud /api/chat.
 
@@ -823,6 +824,7 @@ def _call_ollama_chat(
             idempotency_key,
             provider=provider,
             json_mode=format is not None,
+            allow_search=allow_search,
         )
     url = f"{base_url}/api/chat"
     headers = {"Authorization": f"Bearer {key}"}
@@ -1081,6 +1083,7 @@ class OllamaCloudResearch(OllamaCloudBase):
         source_records: list[SourceRecord] = []
         fetched_urls: set[str] = set()
         seen_copy_keys: set[str] = set()
+        seen_bodies: list[str] = []
         date_sources: dict[str, str] = {}
         search_hits: dict[str, dict[str, Any]] = {}
 
@@ -1280,9 +1283,14 @@ class OllamaCloudResearch(OllamaCloudBase):
                 copy_key = sha256_hex(
                     re.sub(r"\s+", " ", content).strip().lower()[:1500].encode("utf-8")
                 )
-                if copy_key in seen_copy_keys:
+                from vp.source_gate import same_wire_body
+
+                if copy_key in seen_copy_keys or any(
+                    same_wire_body(content, prior) for prior in seen_bodies
+                ):
                     continue
                 seen_copy_keys.add(copy_key)
+                seen_bodies.append(content)
 
                 art_dict = ctx.write_artifact(
                     content_bytes,
@@ -1524,6 +1532,29 @@ class OllamaCloudScript(OllamaCloudBase):
         target_chars, min_chars_hint, max_chars_hint = spoken_char_budget(
             target_s, rate_hint, tolerance_hint
         )
+        from vp.source_gate import write_char_budget
+
+        source_claims = (
+            params.get("source_claims") if isinstance(params.get("source_claims"), list) else []
+        )
+        hard_cap = int(params.get("spoken_char_cap") or max_chars_hint)
+        write_budget = int(
+            params.get("max_spoken_chars") or write_char_budget(hard_cap) or max_chars_hint
+        )
+        if source_claims:
+            claim_lines = []
+            for claim in source_claims:
+                if not isinstance(claim, dict):
+                    continue
+                claim_lines.append(
+                    f"- [{claim.get('claim_id')}] {claim.get('statement')} "
+                    f"sources={claim.get('source_ids')}"
+                )
+            sources_context_str = (
+                "\n\nAllowed claims only. Do not add facts from outside this list. "
+                "Each spoken sentence must set claim_id to one of these ids. "
+                "A question may omit claim_id.\n" + "\n".join(claim_lines)
+            )
         outline: dict[str, Any] | None = None
         outline_needs_region = script_style in ("", "news")
         if (
@@ -1620,6 +1651,11 @@ class OllamaCloudScript(OllamaCloudBase):
             f"{style_directive}"
             f"Style guide (prompt {prompt_version}):\n{guide}"
         )
+        if source_claims:
+            system += (
+                " Each factual sentence must include claim_id from the allowed claims. "
+                "Follow the style guide beats. Do not add a fact that is not in that list."
+            )
         unsupported_claims = params.get("unsupported_claims")
         repair_context_str = ""
         if repair_inst:
@@ -1643,16 +1679,22 @@ class OllamaCloudScript(OllamaCloudBase):
             f"{style_lines}"
             f"Target total duration: {target_s} seconds\n"
             f"Language: {lang}\n"
-            f"Measured-rate character range: {min_chars_hint}-{max_chars_hint} overall "
-            f"({target_chars} target at {rate_hint:.1f} characters/second). "
-            f"HARD LIMIT: spoken text across all segments must stay inside that range. "
-            f"Never exceed {max_chars_hint} characters.\n"
+            f"Measured-rate character range: {min_chars_hint}-{hard_cap} overall "
+            f"(aim for {write_budget} characters, 90 percent of the {hard_cap} cap, "
+            f"at {rate_hint:.1f} characters/second). "
+            f"HARD LIMIT: spoken text across all segments must stay at or under {hard_cap} characters.\n"
             f"Audience region: {audience_region or 'not specified'}\n"
             f"Source-grounded outline: {json.dumps(outline, ensure_ascii=False) if outline else 'not supplied'}\n"
             f"{sources_context_str}"
             f"{repair_context_str}\n"
             f"Provide segments with target_duration_s summing to {target_s} seconds. Strict JSON output."
         )
+        if params.get("shorten_only"):
+            user = (
+                "SHORTEN ONLY. Do not add facts or claims. "
+                f"Cut the spoken text to at most {hard_cap} characters and keep each claim_id.\n"
+                f"Previous script:\n{params.get('previous_script') or ''}\n\n" + user
+            )
 
         def _try_parse(raw_text: str) -> list[ScriptSegment] | None:
             clean = raw_text.strip()
@@ -1679,6 +1721,7 @@ class OllamaCloudScript(OllamaCloudBase):
                             seg_id = s.get("segment_id") or f"seg_{idx + 1}"
                             s_ids = list(s.get("source_ids") or [])
                             is_op = bool(s.get("is_opinion", False))
+                            claim_id = str(s.get("claim_id") or "")
                             sentences_raw = s.get("sentences") or []
                             seg_kind = str(s.get("kind") or "narration")
                             if seg_kind not in ALLOWED_SEGMENT_KINDS:
@@ -1690,6 +1733,7 @@ class OllamaCloudScript(OllamaCloudBase):
                             seg_id = f"seg_{idx + 1}"
                             s_ids = []
                             is_op = False
+                            claim_id = ""
                             sentences_raw = []
 
                         # Strip citation markers from narration text and collect extracted IDs
@@ -1711,6 +1755,9 @@ class OllamaCloudScript(OllamaCloudBase):
                                             "sentence": c_stext,
                                             "source_ids": s_item_sids,
                                             "is_opinion": bool(s_item.get("is_opinion", is_op)),
+                                            "claim_id": str(
+                                                s_item.get("claim_id") or claim_id or ""
+                                            ),
                                         }
                                     )
 
@@ -1722,6 +1769,7 @@ class OllamaCloudScript(OllamaCloudBase):
                                 target_duration_s=dur_val,
                                 source_ids=tuple(all_seg_sids),
                                 is_opinion=is_op,
+                                claim_id=claim_id,
                                 sentences=tuple(cleaned_sentences),
                             )
                         )
@@ -1806,9 +1854,8 @@ class OllamaCloudScript(OllamaCloudBase):
         needed_chars, min_chars, max_chars = spoken_char_budget(target_s, rate, tol_pct)
         min_allowed_s = target_s * (1.0 - tol_pct)
         max_allowed_s = target_s * (1.0 + tol_pct)
-        if sum(len(s.text) for s in segments) > max_chars:
-            segments = trim_segments_to_max_chars(segments, max_chars)
         char_count = sum(len(s.text) for s in segments)
+        length_shortened = False
         est_duration = round(char_count / rate, 1) if rate > 0 else 0.0
 
         def _in_char_band(n: int) -> bool:
@@ -1822,6 +1869,8 @@ class OllamaCloudScript(OllamaCloudBase):
             first_duration = est_duration
             first_chars = char_count
             action = "lengthen" if char_count < min_chars else "shorten"
+            if action == "shorten":
+                length_shortened = True
 
             current_script_json = script_json_for_repair(segments)
             repair_user = (
@@ -1831,6 +1880,7 @@ class OllamaCloudScript(OllamaCloudBase):
                 f"(allowed range: {min_allowed_s:.1f}s - {max_allowed_s:.1f}s, or {min_chars} - {max_chars} characters).\n"
                 f"Edit this current script JSON; do not start from scratch:\n{current_script_json}\n"
                 f"Please {action} the script text so that it contains approximately {needed_chars} characters "
+                f"{'Shorten only. Do not add facts or claims. ' if action == 'shorten' else ''}"
                 f"({target_s:.1f} seconds of natural spoken narration in {lang}). "
                 f"Count every character in every segment text field, including spaces and punctuation. "
                 f"Do not exceed {max_chars} characters. Do not go below {min_chars} characters.\n"
@@ -2012,6 +2062,8 @@ class OllamaCloudScript(OllamaCloudBase):
             "flagged_latin_words": flagged_latin,
             "warnings": script_warnings,
             "outline": outline,
+            "source_claims": source_claims,
+            "length_shortened": length_shortened,
         }
         art = ctx.write_artifact(
             json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8"),
@@ -2958,6 +3010,82 @@ class OllamaCloudEvidenceReview:
                 extra={
                     "claim_map": tuple(offer_claim_map),
                     "unresolved_risks": tuple(offer_risks),
+                },
+            )
+
+        from vp.source_gate import review_script_claims
+
+        allow_search = bool(getattr(request, "allow_search", True))
+        local_rows = review_script_claims(claims_data, raw_sources)
+        if local_rows is None and not allow_search:
+            local_rows = []
+            for index, orig in enumerate(claims_to_check, start=1):
+                statement = str(orig.get("statement") or "")
+                local_rows.append(
+                    {
+                        "claim_id": str(orig.get("claim_id") or f"c{index}"),
+                        "status": "opinion" if _looks_like_question(statement) else "unsupported",
+                        "statement": statement,
+                        "source_ids": [],
+                        "note": "This evidence review does not search the web",
+                        "quote": None,
+                        "segment_id": orig.get("segment_id"),
+                        "sentence": orig.get("sentence") or statement,
+                    }
+                )
+        if local_rows is not None:
+            local_map: list[ClaimMapEntry] = []
+            local_risks: list[str] = []
+            for row in local_rows:
+                try:
+                    status = ClaimStatus(str(row.get("status") or "unsupported"))
+                except ValueError:
+                    status = ClaimStatus.UNSUPPORTED
+                entry = ClaimMapEntry(
+                    claim_id=str(row.get("claim_id") or ""),
+                    status=status,
+                    source_ids=tuple(str(item) for item in (row.get("source_ids") or [])),
+                    statement=str(row.get("statement") or ""),
+                    source=row.get("source"),
+                    source_url=row.get("source_url"),
+                    publication_date=row.get("publication_date") or "unknown",
+                    note=str(row.get("note") or ""),
+                    quote=row.get("quote"),
+                    segment_id=row.get("segment_id"),
+                    sentence=row.get("sentence"),
+                )
+                local_map.append(entry)
+                if status in (ClaimStatus.UNSUPPORTED, ClaimStatus.CONFLICTING):
+                    local_risks.append(
+                        f"Claim {entry.claim_id} is {status.value}: {entry.note or entry.statement}"
+                    )
+            local_payload = {
+                "claim_map": [item.model_dump(mode="json") for item in local_map],
+                "unresolved_risks": local_risks,
+                "raw": "[]",
+                "provider_request_id": None,
+                "model_id": "claim_ids" if allow_search else "no_web_search",
+            }
+            local_art = ctx.write_artifact(
+                json.dumps(local_payload, indent=2, ensure_ascii=False).encode("utf-8"),
+                media_type="application/json; charset=utf-8",
+                adapter_id=self.adapter_id,
+                adapter_version=self.version,
+                exact_params={
+                    "model_id": local_payload["model_id"],
+                    "repair_attempt": getattr(request, "repair_attempt", 0),
+                    "allow_search": allow_search,
+                },
+            )
+            return _result(
+                request,
+                ctx,
+                adapter_id=self.adapter_id,
+                version=self.version,
+                artifacts=[local_art],
+                extra={
+                    "claim_map": tuple(local_map),
+                    "unresolved_risks": tuple(local_risks),
                 },
             )
 

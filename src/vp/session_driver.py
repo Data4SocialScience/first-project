@@ -551,7 +551,7 @@ def _run_job(
         ]
     created = _vp(runner, calls, create_argv, env, audit)
     if created.returncode != 0:
-        return SessionResult("failed", _failure_text(created))
+        return SessionResult("failed", _with_stage_spend(work_dir, _failure_text(created)))
     job_match = _JOB_ID.search(created.stdout)
     if job_match is None:
         return SessionResult("failed", "vp did not report a job id. No spend file was written.")
@@ -577,7 +577,9 @@ def _run_job(
     while True:
         spend_note, spend_error = _authorization_status(spend_path)
         if spend_error:
-            return _with_job(job_id, spend_path, "stopped", spend_error)
+            return _with_job(
+                job_id, spend_path, "stopped", _with_stage_spend(work_dir, spend_error)
+            )
         resume_argv = ["resume", job_id, "--db-url", db_url, "--work-dir", str(work_dir)]
         if retry_edit:
             resume_argv.append("--retry-edit")
@@ -585,14 +587,17 @@ def _run_job(
         resumed = _vp(runner, calls, resume_argv, env, audit)
         if resumed.returncode != 0:
             status, message = _evidence_failure(work_dir, _failure_text(resumed))
-            return _with_job(job_id, spend_path, status, message)
+            return _with_job(job_id, spend_path, status, _with_stage_spend(work_dir, message))
         combined = resumed.stdout + resumed.stderr
         if "CAPACITY_UNAVAILABLE" in combined:
             return _with_job(
                 job_id,
                 spend_path,
                 "capacity_unavailable",
-                "No GPU was free. This attempt stops. A second paid job was not submitted.",
+                _with_stage_spend(
+                    work_dir,
+                    "No GPU was free. This attempt stops. A second paid job was not submitted.",
+                ),
             )
         report = _report(resumed.stdout)
         master = _master_path(report)
@@ -890,6 +895,29 @@ def _authorization_status(path: Path) -> tuple[str, str]:
         )
     minutes = max(1, int(left.total_seconds() // 60))
     return f"Spend authorization has {minutes} minutes left.", ""
+
+
+def _with_stage_spend(work_dir: Path, message: str) -> str:
+    """Append per-stage cents, including calls from a stage that then failed."""
+    path = work_dir / "spend-stages.json"
+    if not path.is_file():
+        return message
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return message
+    if not isinstance(data, dict):
+        return message
+    lines = [message, "Spend by stage:"]
+    stages = data.get("stages")
+    if isinstance(stages, list):
+        for row in stages:
+            if not isinstance(row, dict):
+                continue
+            lines.append(f"{row.get('stage')}: {row.get('calls')} calls, {row.get('minor')} cents")
+    if data.get("total_minor") is not None:
+        lines.append(f"Job total: {data['total_minor']} cents")
+    return "\n".join(lines)
 
 
 def _evidence_failure(work_dir: Path, message: str) -> tuple[str, str]:

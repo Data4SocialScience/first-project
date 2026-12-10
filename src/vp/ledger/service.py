@@ -17,7 +17,8 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 from enum import StrEnum
-from typing import ClassVar
+from pathlib import Path
+from typing import Any, ClassVar
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -117,6 +118,7 @@ class LedgerService:
         currency: str,
         idempotency_key: str,
         day: date | None = None,
+        stage: str = "",
     ) -> LedgerEntry:
         existing = self.session.execute(
             select(LedgerEntry).where(
@@ -125,6 +127,8 @@ class LedgerService:
             )
         ).scalar_one_or_none()
         if existing is not None:
+            if stage and not existing.stage:
+                existing.stage = stage
             return existing  # idempotent estimate: same logical operation
         entry = LedgerEntry(
             id=new_id("led"),
@@ -136,6 +140,7 @@ class LedgerService:
             currency=currency,
             estimated_minor=estimated_minor,
             day=day or self._today(),
+            stage=stage or "",
         )
         self.session.add(entry)
         self.session.flush()
@@ -290,6 +295,42 @@ class LedgerService:
     @staticmethod
     def _today() -> date:
         return datetime.now(UTC).date()
+
+
+def _charged_minor(row: LedgerEntry) -> int:
+    """Settled amount when the call finished, otherwise the estimate that was reserved.
+
+    A stage that fails after the call still counts. An unknown bill is the estimate,
+    not a made-up settled invoice.
+    """
+    if row.state == LedgerState.SETTLED.value:
+        return int(row.settled_minor or 0)
+    if row.state == LedgerState.RELEASED.value:
+        return 0
+    return int(row.estimated_minor or 0)
+
+
+def spend_by_stage(session: Session, job_id: str) -> dict[str, Any]:
+    rows = session.execute(select(LedgerEntry).where(LedgerEntry.job_id == job_id)).scalars().all()
+    grouped: dict[str, dict[str, Any]] = {}
+    total = 0
+    for row in rows:
+        name = row.stage or "unassigned"
+        bucket = grouped.setdefault(name, {"stage": name, "calls": 0, "minor": 0})
+        amount = _charged_minor(row)
+        bucket["calls"] += 1
+        bucket["minor"] += amount
+        total += amount
+    return {"job_id": job_id, "total_minor": total, "stages": list(grouped.values())}
+
+
+def spend_report_path(session: Session) -> Path | None:
+    bind = session.get_bind()
+    engine = bind.engine if hasattr(bind, "engine") else bind
+    database = getattr(getattr(engine, "url", None), "database", None)
+    if not database or database == ":memory:":
+        return None
+    return Path(str(database)).resolve().parent / "spend-stages.json"
 
 
 def entry_day_job_format(session: Session, job_id: str) -> str:

@@ -79,6 +79,14 @@ does not start a second paid job.
   `script_style` uses bilingual/region/fact-check queries (explainer skips the local-impact angle),
   caps two pages per publisher, treats only
   page or search-hit dates as confirmed, and records `research_summary` (shown at Approval 1).
+  News and explainer do not start the script unless two independent sources remain
+  (same publisher domain or the same wire body counts as one; a time-sensitive brief
+  also needs a confirmed date). The failure message is `not enough sourced material`.
+  The script is written from those claim ids, aimed at 90 percent of the existing
+  character cap, with one shorten if it is still over. Text stages fail when they
+  exceed `VP_TEXT_STAGE_TIMEOUT_S` (default 180). Marketing evidence review does not
+  search the web. Per-stage spend, including a stage that then failed, is in
+  `spend-stages.json` and on the session screen when a run stops.
   Evidence review marks questions as opinion without a model call; A4 then strips leftover
   unsupported clauses before fail-closed. The
   owner writes the run approval for live runs; never mint it. Text stages follow `VP_M1_PROVIDER`

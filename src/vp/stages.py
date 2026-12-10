@@ -9,6 +9,7 @@ is stored with the entry so multi-artifact results round-trip exactly.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import os
 import sys
@@ -31,6 +32,56 @@ from vp.observability import get_logger
 from vp.storage import ArtifactStore
 
 _logger = get_logger("vp.stages")
+
+# The stage name of the text call currently inside adapter.execute.
+# Provider HTTP reads it so a ledger row can name the stage, including a stage
+# that then fails.
+current_text_stage: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "vp_text_stage", default=""
+)
+
+_TEXT_STAGES = frozenset({"research", "script", "evidence", "script_review"})
+
+
+def text_stage_timeout_s() -> float:
+    """Limit for one text-stage call. Tests set VP_TEXT_STAGE_TIMEOUT_S."""
+    raw = os.environ.get("VP_TEXT_STAGE_TIMEOUT_S", "180")
+    try:
+        return float(raw)
+    except ValueError:
+        return 180.0
+
+
+def call_with_timeout(fn: Any, timeout_s: float, stage: str) -> Any:
+    """Run fn on this thread when there is no limit, otherwise wait up to timeout_s.
+
+    On expiry the stage is failed by the caller. The next paid stage is not started.
+    """
+    if timeout_s <= 0:
+        return fn()
+    box: dict[str, Any] = {}
+    errors: list[BaseException] = []
+    ctx = contextvars.copy_context()
+
+    def run() -> None:
+        try:
+            box["value"] = ctx.run(fn)
+        except BaseException as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(timeout_s)
+    if worker.is_alive():
+        raise PipelineFailure(
+            FailureType.POLICY_BLOCKED,
+            f"stage {stage} exceeded {timeout_s:g}s",
+            {"stage": stage, "limit_s": timeout_s},
+        )
+    if errors:
+        raise errors[0]
+    return box.get("value")
+
 
 _STAGE_LABELS = {
     "brief": "Brief",
@@ -294,8 +345,10 @@ class StageRunner:
             daemon=True,
         )
         heartbeat.start()
+        stage_token = current_text_stage.set(ctx.stage)
         try:
-            raw = adapter.execute(request)
+            timeout_s = text_stage_timeout_s() if ctx.stage in _TEXT_STAGES else 0.0
+            raw = call_with_timeout(lambda: adapter.execute(request), timeout_s, ctx.stage)
             result = result_type.model_validate(raw)
         except PipelineFailure as exc:
             run.status = "failed"
@@ -309,6 +362,7 @@ class StageRunner:
                 for risk in risks:
                     if str(risk).strip() and str(risk).strip() not in exc.message:
                         _emit("error", str(risk))
+            _write_spend_report(self.store.session, ctx.job_id)
             raise
         except Exception as exc:  # unexpected: typed FATAL, never blindly retried
             run.status = "failed"
@@ -317,8 +371,10 @@ class StageRunner:
             _logger.error("stage.failed", stage=ctx.stage, job_id=ctx.job_id, error=repr(exc))
             _announce(ctx.stage, f"failed after {_seconds(started)} ({manifest.adapter_id})")
             _emit("error", repr(exc))
+            _write_spend_report(self.store.session, ctx.job_id)
             raise PipelineFailure(FailureType.FATAL, repr(exc)) from exc
         finally:
+            current_text_stage.reset(stage_token)
             stop_heartbeat.set()
 
         run.status = "succeeded"
@@ -342,6 +398,7 @@ class StageRunner:
                     result_json=payload,
                 )
             )
+        _write_spend_report(self.store.session, ctx.job_id)
         return run, result
 
     def _record_cache_hit(self, ctx: StageContext, key: str, artifact_id: str) -> StageRun:
@@ -356,3 +413,19 @@ class StageRunner:
         self.store.session.add(run)
         self.store.session.flush()
         return run
+
+
+def _write_spend_report(session: Any, job_id: str) -> None:
+    """Refresh the per-stage spend file. Includes calls from a stage that failed."""
+    try:
+        from vp.ledger.service import spend_by_stage, spend_report_path
+
+        path = spend_report_path(session)
+        if path is None:
+            return
+        path.write_text(
+            json.dumps(spend_by_stage(session, job_id), indent=2) + "\n",
+            encoding="utf-8",
+        )
+    except Exception:
+        return

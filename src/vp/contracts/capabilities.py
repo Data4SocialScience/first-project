@@ -100,6 +100,7 @@ class EvidenceReviewRequest(BaseRequest):
     sources_ref: ArtifactRef
     repair_attempt: int = 0
     allow_repair: bool = False
+    allow_search: bool = True
 
 
 class EvidenceReviewResult(BaseResult):
@@ -159,6 +160,7 @@ class ScriptSegment(BaseModel):
     target_duration_s: float | None = None
     source_ids: tuple[str, ...] = ()
     is_opinion: bool = False
+    claim_id: str = ""
     sentences: tuple[dict[str, Any], ...] = ()
 
 
@@ -593,7 +595,6 @@ class PublishResult(BaseResult):
     intent_record_ref: ArtifactRef | None = None  # auditable intent before execution (§4)
     dry_run: bool = True
     uploaded_videos: dict[str, str] = Field(default_factory=dict)
-
 
 
 class DeliveryVerificationRequest(BaseRequest):
