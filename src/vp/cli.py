@@ -1127,7 +1127,7 @@ def run_job(
     ctx: typer.Context,
     brief_file: Path = typer.Argument(..., help="Path to YAML brief file (UTF-8 encoded)"),
     db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
-    work_dir: Path | None = typer.Option(
+    work_dir: Path | None = typer.Option(  # noqa: B008
         None, "--work-dir", help="Directory where artifacts and objects live"
     ),
     auto_approve: bool = typer.Option(
