@@ -24,7 +24,7 @@ _SECRET_ENV = {
     "openai": "OPENAI_API_KEY",
 }
 _CONFIG_NAME = {"ollama": "ollama_cloud", "gemini": "gemini", "openai": "openai"}
-_DEFAULT_MODEL = {"gemini": "gemini-3.5-flash-lite", "openai": "gpt-4o"}
+_DEFAULT_MODEL = {"gemini": "gemini-3.5-flash-lite", "openai": "gpt-4o-mini"}
 
 
 def resolve_m1_provider() -> str:
