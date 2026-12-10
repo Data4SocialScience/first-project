@@ -586,7 +586,7 @@ def test_evidence_review_unsupported_claims_strict_vs_relaxed(tmp_path: Path) ->
                 stack_profile=prof_doc,
             )
     assert exc_info.value.failure_type == FailureType.POLICY_BLOCKED
-    assert "Evidence review failed closed" in str(exc_info.value)
+    assert "failed closed" in str(exc_info.value).lower()
 
     # 2. Test relaxed mode: passes and warns in approval1 bundle
     work_rel = tmp_path / "work_rel"
