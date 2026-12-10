@@ -396,6 +396,7 @@ def test_missing_presenter_review_blocks_before_consuming_paid_approval(
             "max_budget_minor": 180,
             "package_identity": spec["lipsync"]["identity"],
             "maximum_paid_jobs": 1,
+            "expires_at": "2099-01-01T00:00:00Z",
         },
     )
     consumed = Mock(side_effect=AssertionError("Approval must remain unconsumed"))
@@ -429,6 +430,7 @@ def test_scoped_avatar_approval_does_not_consume_production_approval(
                 "currency": "USD",
                 "purpose": "fixture only",
                 "approved_by": "test reviewer",
+                "expires_at": "2099-01-01T00:00:00Z",
             }
         )
     )

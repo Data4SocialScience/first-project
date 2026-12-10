@@ -44,6 +44,7 @@ def _make_ctx(
             "currency": "USD",
             "purpose": "Test YouTube upload",
             "approved_by": "owner",
+                "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )
@@ -582,6 +583,7 @@ def test_youtube_private_pipeline_e2e_both_videos_and_captions(monkeypatch, tmp_
             "currency": "USD",
             "purpose": "E2E YouTube upload test",
             "approved_by": "owner",
+                "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )

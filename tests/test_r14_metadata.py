@@ -47,6 +47,7 @@ def test_metadata_sends_script_text_topic_and_language_to_model(tmp_path: Path, 
             "max_budget_minor": 100000,
             "currency": "USD",
             "approved_by": "test",
+                "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )
@@ -147,6 +148,7 @@ def test_metadata_retry_on_prose_reply_passes(tmp_path: Path, monkeypatch: pytes
             "max_budget_minor": 100000,
             "currency": "USD",
             "approved_by": "test",
+                "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )
@@ -240,6 +242,7 @@ def test_metadata_two_prose_replies_fails_with_typed_error(tmp_path: Path, monke
             "max_budget_minor": 100000,
             "currency": "USD",
             "approved_by": "test",
+                "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )

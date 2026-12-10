@@ -55,6 +55,7 @@ def _setup_context(tmp_path: Path, monkeypatch, mock_transport_fn):
             "currency": "USD",
             "purpose": "evidence review",
             "approved_by": "owner",
+                "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )

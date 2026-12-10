@@ -60,6 +60,7 @@ def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport) -> Ad
             "max_budget_minor": 100000,
             "currency": "USD",
             "approved_by": "test",
+                "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )

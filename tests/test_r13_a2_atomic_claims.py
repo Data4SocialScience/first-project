@@ -111,6 +111,7 @@ def test_evidence_review_evaluates_atomic_claims_not_whole_segments(tmp_path: Pa
             "currency": "USD",
             "purpose": "Test atomic claims evidence review",
             "approved_by": "owner",
+                "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )

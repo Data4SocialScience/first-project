@@ -72,6 +72,7 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
         "currency": "USD",
         "approved_by": "owner",
         "purpose": "Task 13 E2E verification run",
+                "expires_at": "2099-01-01T00:00:00Z",
     }), encoding="utf-8")
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
 

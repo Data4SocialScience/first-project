@@ -54,6 +54,7 @@ def _setup_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_id: str) -> 
             "max_budget_minor": 100000,
             "currency": "USD",
             "approved_by": "test",
+                "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )

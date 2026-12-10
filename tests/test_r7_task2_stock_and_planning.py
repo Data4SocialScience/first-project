@@ -69,6 +69,7 @@ def test_shot_planner_fails_typed_error_when_unparseable(tmp_path: Path, monkeyp
             "currency": "USD",
             "purpose": "shot planning",
             "approved_by": "owner",
+                "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )
@@ -136,6 +137,7 @@ def test_pixabay_prefers_medium_rendition(tmp_path: Path, monkeypatch):
             "currency": "USD",
             "purpose": "stock footage",
             "approved_by": "owner",
+                "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )

@@ -387,6 +387,7 @@ def test_f21_stock_query_url_encoding(monkeypatch: pytest.MonkeyPatch) -> None:
             "currency": "USD",
             "purpose": "test stock",
             "approved_by": "test",
+            "expires_at": "2099-01-01T00:00:00Z",
         },
     )
 
