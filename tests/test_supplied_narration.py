@@ -313,6 +313,7 @@ def test_main_pipeline_binds_presenter_to_canonical_supplied_audio(
                 "format": "long_form",
                 "target_duration_s": 20,
                 "supplied_narration": spec,
+                "presenter": "footage",
                 "lipsync": opts,
                 "synthetic_disclosure": True,
             },
