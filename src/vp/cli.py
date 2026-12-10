@@ -895,7 +895,9 @@ def approve_cmd(
         "--seen-hash",
         help="Bundle hash printed on the gate. It must match the stored bundle.",
     ),
-    work_dir: Path | None = typer.Option(None, "--work-dir", help="Work directory"),
+    work_dir: Path | None = typer.Option(  # noqa: B008
+        None, "--work-dir", help="Work directory"
+    ),
 ) -> None:
     """Approve a pending gate (approval1 or approval2) for a job."""
     from vp.approvals import bundle_decision_error, decide, latest
