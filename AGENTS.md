@@ -39,6 +39,20 @@ owner scores or grant Approval 1 or 2.
 | Offline end-to-end demo (fixtures, no network) | `uv run vp demo offline-e2e` | m2 |
 | Run full multi-style offline evaluation pipeline | `uv run python scripts/run_eval_pipeline.py` | m5 |
 | Run evaluation harness (bench) | `uv run vp bench --help` | m6 |
+| One-prompt session; gates stay in the session | `uv run python scripts/vp_once.py "<topic>"` | — |
+
+`scripts/vp_once.py` reads gitignored `config/owner_profile.yaml` (copy
+`config/owner_profile.example.yaml`). It asks for a missing spend cap, shows the
+filled brief, and continues only after a yes. Approval 1 and Approval 2 each need
+their own yes after the script or the preview is shown. The driver shells out to
+`vp run`, `vp resume`, `vp approvals show`, and `vp approve`. A production
+`vp run` is started with `VP_NETWORK_POLICY=allow_listed`,
+`VP_M1_PROVIDER=openai`, and `VP_M1_MODEL=gpt-4o`. Voice stays ElevenLabs and
+stock stays Pixabay. Rehearsal stays on `deny` and does not select a text
+provider. It does not pass `--auto-approve`. It writes `run_approvals/<job>.json` only after the brief, the
+cap, and the person's name have been accepted. A face profile asks for the
+presenter before the resume that can dispatch one, and a GPU capacity failure
+does not start a second paid job.
 
 ## Test discipline
 

@@ -10,6 +10,8 @@ is stored with the entry so multi-artifact results round-trip exactly.
 from __future__ import annotations
 
 import json
+import sys
+import time
 from typing import Any
 
 from pydantic import BaseModel
@@ -27,6 +29,86 @@ from vp.observability import get_logger
 from vp.storage import ArtifactStore
 
 _logger = get_logger("vp.stages")
+
+_STAGE_LABELS = {
+    "brief": "Brief",
+    "research": "Research",
+    "script": "Script",
+    "evidence": "Evidence review",
+    "script_review": "Script review",
+    "shot_planning": "Shot plan",
+    "stock": "Stock footage",
+    "voice": "Narration",
+    "avatar": "Presenter",
+    "video_gen": "Video generation",
+    "image_gen": "Image generation",
+    "music": "Music",
+    "sfx": "Sound effects",
+    "captions": "Captions",
+    "edit_planning": "Edit plan",
+    "timeline_building": "Timeline",
+    "render_proxy": "Preview render",
+    "technical_qc_proxy": "Preview check",
+    "edit_qc": "Edit check",
+    "policy_qc": "Policy check",
+    "reframing": "Vertical frame",
+    "render_portrait_proxy": "Vertical preview",
+    "render_master": "Master render",
+    "technical_qc_master": "Master check",
+    "render_vertical": "Vertical render",
+    "technical_qc_vertical": "Vertical check",
+    "metadata": "Titles and description",
+    "publish_dry_run": "Delivery check",
+    "publish": "Publish",
+}
+
+
+def _announce(stage: str, state: str) -> None:
+    label = _STAGE_LABELS.get(stage, stage.replace("_", " "))
+    print(f"{label}: {state}", file=sys.stderr, flush=True)
+
+
+def _emit(kind: str, text: str) -> None:
+    for line in text.splitlines():
+        cleaned = line.strip()
+        if cleaned:
+            print(f"{kind}: {cleaned}", file=sys.stderr, flush=True)
+
+
+def _result_note(result: BaseModel) -> str:
+    notes: list[str] = []
+    sources = getattr(result, "sources", None)
+    if isinstance(sources, list | tuple) and sources:
+        notes.append(f"{len(sources)} sources")
+    segments = getattr(result, "segments", None)
+    if isinstance(segments, list | tuple) and segments:
+        notes.append(f"{len(segments)} script sections")
+    claim_map = getattr(result, "claim_map", None)
+    if isinstance(claim_map, list | tuple) and claim_map:
+        counts: dict[str, int] = {}
+        for item in claim_map:
+            status = getattr(item, "status", None)
+            if status is None and isinstance(item, dict):
+                status = item.get("status", "")
+            label = str(getattr(status, "value", status) or "unknown").lower()
+            counts[label] = counts.get(label, 0) + 1
+        notes.append(", ".join(f"{count} {name}" for name, count in counts.items()))
+    scenes = getattr(result, "scenes", None)
+    if isinstance(scenes, list | tuple) and scenes:
+        notes.append(f"{len(scenes)} shots")
+    risks = getattr(result, "unresolved_risks", None)
+    if isinstance(risks, list | tuple) and risks:
+        notes.append(f"{len(risks)} risks")
+    if not notes:
+        artifacts = getattr(result, "artifacts", None)
+        if isinstance(artifacts, list | tuple) and artifacts:
+            notes.append(f"{len(artifacts)} file")
+    return "; ".join(notes)
+
+
+def _seconds(started: float) -> str:
+    return f"{time.monotonic() - started:.1f}s"
+
 
 __all__ = ["StageContext", "StageRunner", "content_view"]
 
@@ -105,7 +187,17 @@ class StageRunner:
                 payload = dict(entry.result_json)
                 payload["request_id"] = f"cach_{key[:16]}"  # stable for reuse
                 cached = result_type.model_validate(payload)
-                _logger.info("stage.cache_hit", stage=ctx.stage, job_id=ctx.job_id, cache_key=key, artifact_id=art.artifact_id)
+                _logger.info(
+                    "stage.cache_hit",
+                    stage=ctx.stage,
+                    job_id=ctx.job_id,
+                    cache_key=key,
+                    artifact_id=art.artifact_id,
+                )
+                _announce(ctx.stage, f"cached ({manifest.adapter_id})")
+                note = _result_note(cached)
+                if note:
+                    _emit("note", note)
                 return run, cached
 
         if manifest.network.owner_media_leaves_machine:
@@ -125,7 +217,15 @@ class StageRunner:
                     f"but owner media egress is forbidden by network policy (§4, §5.4)",
                 )
 
-        _logger.info("stage.started", stage=ctx.stage, job_id=ctx.job_id, tenant_id=ctx.tenant_id, adapter_id=manifest.adapter_id)
+        _logger.info(
+            "stage.started",
+            stage=ctx.stage,
+            job_id=ctx.job_id,
+            tenant_id=ctx.tenant_id,
+            adapter_id=manifest.adapter_id,
+        )
+        _announce(ctx.stage, f"started ({manifest.adapter_id})")
+        started = time.monotonic()
         run = StageRun(
             id=new_id("run"),
             tenant_id=ctx.tenant_id,
@@ -155,17 +255,30 @@ class StageRunner:
             run.ended_at = utcnow()
             run.error_json = exc.to_dict()
             _logger.error("stage.failed", stage=ctx.stage, job_id=ctx.job_id, error=str(exc))
+            _announce(ctx.stage, f"failed after {_seconds(started)} ({manifest.adapter_id})")
+            _emit("error", exc.message)
+            risks = exc.detail.get("unresolved_risks") if isinstance(exc.detail, dict) else None
+            if isinstance(risks, list):
+                for risk in risks:
+                    if str(risk).strip() and str(risk).strip() not in exc.message:
+                        _emit("error", str(risk))
             raise
         except Exception as exc:  # unexpected: typed FATAL, never blindly retried
             run.status = "failed"
             run.ended_at = utcnow()
             run.error_json = PipelineFailure(FailureType.FATAL, repr(exc)).to_dict()
             _logger.error("stage.failed", stage=ctx.stage, job_id=ctx.job_id, error=repr(exc))
+            _announce(ctx.stage, f"failed after {_seconds(started)} ({manifest.adapter_id})")
+            _emit("error", repr(exc))
             raise PipelineFailure(FailureType.FATAL, repr(exc)) from exc
 
         run.status = "succeeded"
         run.ended_at = utcnow()
         _logger.info("stage.succeeded", stage=ctx.stage, job_id=ctx.job_id, stage_run_id=run.id)
+        _announce(ctx.stage, f"finished in {_seconds(started)} ({manifest.adapter_id})")
+        note = _result_note(result)
+        if note:
+            _emit("note", note)
 
         # Record cache entry with the full (volatile-field-stripped) result.
         payload = json.loads(result.model_dump_json(exclude={"request_id"}))
