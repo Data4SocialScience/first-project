@@ -75,7 +75,7 @@ export VP_M1_MODEL=            # optional; unset uses the default below
 |---|---|---|
 | ollama | `OLLAMA_API_KEY` | profile model `gemma4:31b` |
 | gemini | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` |
-| openai | `OPENAI_API_KEY` | `gpt-4o` |
+| openai | `OPENAI_API_KEY` | `gpt-4o-mini` |
 
 When `VP_M1_PROVIDER` is unset, Ollama stays selected if its key is set, including on a machine that also has Gemini or OpenAI keys. Gemini is used only when the Ollama key is absent and `GEMINI_API_KEY` is set; otherwise OpenAI. A 402 or other failure does not switch providers. Set `VP_M1_PROVIDER` and resume.
 

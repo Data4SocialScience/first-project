@@ -14,8 +14,6 @@
 /secrets/
 
 # --- Owner inputs and owner media library ---
-/config/owner_profile.yaml
-/once-runs/
 /data/owner_media/
 /inputs/owner_media/
 /owner_media/

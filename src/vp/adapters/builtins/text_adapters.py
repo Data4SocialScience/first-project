@@ -259,9 +259,6 @@ class FakeScript:
             ur_topic = topic
             if topic in ("the physics of paper planes", "topic", "untitled"):
                 ur_topic = "کاغذی طیاروں کی فزکس"
-            elif any(char.isascii() and char.isalpha() for char in str(topic)):
-                # A Latin topic cannot be pasted into Urdu fixture speech.
-                ur_topic = "اس موضوع"
             intro_text = f"آج ہم بات کریں گے {ur_topic} کے بارے میں۔"
             body_sentence = f"یہ {ur_topic} کی ایک دلچسپ مثال ہے۔ "
             outro_text = "شکریہ، ملنے کی امید۔"
@@ -337,7 +334,6 @@ class FakeScriptReview:
         issues: list[str] = []
         if request.script_ref is not None:
             import re
-
             sc = json.loads(ctx.read_bytes(request.script_ref.artifact_id).decode("utf-8"))
             if sc.get("language") == "ur":
                 for seg in sc.get("segments", []):

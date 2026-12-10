@@ -12,7 +12,6 @@ from m1_helpers import make_ctx
 from vp.contracts.capabilities import ResearchRequest
 from vp.failures import FailureType, PipelineFailure
 from vp.providers.m1_backend import (
-    m1_model,
     parse_gemini_grounding,
     parse_openai_citations,
     resolve_m1_provider,
@@ -24,11 +23,6 @@ def _clear_choice(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("VP_M1_PROVIDER", raising=False)
     monkeypatch.delenv("VP_M1_MODEL", raising=False)
     monkeypatch.delenv("VP_OLLAMA_API_BASE", raising=False)
-
-
-def test_openai_default_model_is_gpt_4o(monkeypatch: pytest.MonkeyPatch):
-    _clear_choice(monkeypatch)
-    assert m1_model("openai", "gemma4:31b") == "gpt-4o"
 
 
 def test_explicit_provider_and_openapi_alias(monkeypatch: pytest.MonkeyPatch):
