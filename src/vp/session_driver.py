@@ -1,0 +1,800 @@
+"""One-prompt session around the existing ``vp`` commands.
+
+The driver fills a brief, asks the person to accept the cap and their name, then
+shells out to ``vp run`` / ``vp resume`` / ``vp approvals show`` / ``vp approve``.
+It never passes ``--auto-approve`` and it never writes a spend file before that
+acceptance. Approval 1 and Approval 2 still require a separate yes after the
+script or the preview is on screen.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Protocol, TextIO
+
+import yaml
+
+_YES = frozenset({"yes", "y", "approve"})
+_NO = frozenset({"", "no", "n", "stop"})
+_PLACEHOLDER_NAMES = frozenset(
+    {"", "cli:auto", "auto", "wrapper", "driver", "session-driver", "the wrapper", "your name"}
+)
+_LANGUAGE = re.compile(r"\b(urdu|english)\b", re.IGNORECASE)
+_DURATION = re.compile(r"\b(\d+(?:\.\d+)?)\s*(?:seconds|second|secs|sec|s)\b", re.IGNORECASE)
+_FORMAT = re.compile(r"\b(shorts|long[\s_-]?form)\b", re.IGNORECASE)
+_PROFILE = re.compile(r"\bprofile\s+([a-z0-9_]+)\b", re.IGNORECASE)
+_AUDIENCE = re.compile(r"\baudience\s+([^,.$]{1,60})", re.IGNORECASE)
+_APPROVER = re.compile(r"\b(?:approver|i am)\s+([A-Za-z][\w.' -]{0,40})", re.IGNORECASE)
+_PRESENTER = re.compile(r"\bpresenter\s+(off|footage|photo)\b", re.IGNORECASE)
+_PRESENTER_CHOICES = frozenset({"off", "footage", "photo"})
+_DOLLARS = re.compile(r"\$(\d+(?:\.\d{1,2})?)")
+_CENTS = re.compile(r"\b(\d+)\s*cents\b", re.IGNORECASE)
+_JOB_ID = re.compile(r"Job ID:\s*(\S+)")
+_GATE = re.compile(r"vp approve \S+ (approval[12])")
+
+
+class AnswerSource(Protocol):
+    def ask(self, prompt: str) -> str:
+        """Return the person's reply. Empty means they did not answer."""
+
+
+class CommandRunner(Protocol):
+    def __call__(self, argv: list[str], env: Mapping[str, str]) -> CommandResult:
+        """Run one ``vp`` invocation. ``argv`` starts with the subcommand."""
+
+
+@dataclass(frozen=True)
+class CommandResult:
+    returncode: int
+    stdout: str
+    stderr: str
+
+
+@dataclass
+class SessionResult:
+    status: str
+    message: str
+    job_id: str = ""
+    master_path: str = ""
+    commands: list[list[str]] = field(default_factory=list)
+    spend_path: str = ""
+    correction: str = ""
+
+
+@dataclass
+class _Resolved:
+    topic: str
+    language: str
+    format: str
+    duration_s: float
+    stack_profile: str
+    style: str
+    script_style: str
+    audience_region: str
+    presenter: str
+    cap_minor: int | None
+    approver: str
+    offline: bool = False
+
+
+class ScriptedAnswers:
+    """Replies in order. An exhausted list answers with an empty string."""
+
+    def __init__(self, replies: list[str]) -> None:
+        self._replies = list(replies)
+
+    def ask(self, prompt: str) -> str:
+        _ = prompt
+        if not self._replies:
+            return ""
+        return self._replies.pop(0)
+
+
+class StdinAnswers:
+    def ask(self, prompt: str) -> str:
+        print(prompt, file=sys.stderr)
+        line = sys.stdin.readline()
+        if not line:
+            return ""
+        return line.strip()
+
+
+_PROGRESS_LINE = re.compile(
+    r"^[A-Za-z][\w .'-]*: (started|finished|failed|cached)"
+    r"( in \d+(?:\.\d+)?s)?(?: \([^)]+\))?$"
+)
+_PAID_ENV = (
+    "VP_M1_PROVIDER",
+    "VP_M1_MODEL",
+    "OPENAI_API_KEY",
+    "ELEVENLABS_API_KEY",
+    "PIXABAY_API_KEY",
+    "OLLAMA_API_KEY",
+    "GEMINI_API_KEY",
+)
+
+
+def _echo_progress(line: str) -> None:
+    text = line.strip()
+    if (
+        _PROGRESS_LINE.match(text)
+        or text.startswith("Text model:")
+        or text.startswith("note:")
+        or text.startswith("error:")
+    ):
+        print(text, file=sys.stderr, flush=True)
+
+
+def subprocess_runner(argv: list[str], env: Mapping[str, str]) -> CommandResult:
+    """Shell out to ``vp`` and print each stage line as it arrives."""
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "vp.cli", *argv],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=dict(env),
+        bufsize=1,
+    )
+    stdout_parts: list[str] = []
+    stderr_parts: list[str] = []
+
+    def _pump(stream: TextIO | None, parts: list[str]) -> None:
+        if stream is None:
+            return
+        for line in stream:
+            parts.append(line)
+            _echo_progress(line)
+
+    threads = (
+        threading.Thread(target=_pump, args=(proc.stdout, stdout_parts)),
+        threading.Thread(target=_pump, args=(proc.stderr, stderr_parts)),
+    )
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return CommandResult(proc.wait(), "".join(stdout_parts), "".join(stderr_parts))
+
+
+def parse_dollars(text: str) -> int | None:
+    """Turn a USD amount into integer cents. Returns None when it is not a clear amount."""
+    cleaned = text.strip().lower().replace(",", "")
+    if cleaned.startswith("$"):
+        cleaned = cleaned[1:].strip()
+    for suffix in ("usd", "dollars", "dollar"):
+        if cleaned.endswith(suffix):
+            cleaned = cleaned[: -len(suffix)].strip()
+    if not re.fullmatch(r"\d+(?:\.\d{1,2})?", cleaned):
+        return None
+    cents = int((Decimal(cleaned) * 100).quantize(Decimal("1")))
+    if cents <= 0:
+        return None
+    return cents
+
+
+def valid_approver(name: str) -> bool:
+    return name.strip().lower() not in _PLACEHOLDER_NAMES
+
+
+def load_owner_profile(path: Path) -> dict[str, object]:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"owner profile {path} must be a YAML mapping")
+    return data
+
+
+def run_once(
+    prompt: str,
+    *,
+    profile_path: Path,
+    work_dir: Path,
+    answers: AnswerSource,
+    runner: CommandRunner | None = None,
+    env: Mapping[str, str] | None = None,
+) -> SessionResult:
+    """Drive one session. Missing cap or a missing yes stops before the next paid step."""
+    if "artifacts" in work_dir.parts or "artifacts" in profile_path.parts:
+        return SessionResult("failed", "Refusing to use a path inside artifacts/.")
+    try:
+        profile = load_owner_profile(profile_path)
+    except (OSError, ValueError, yaml.YAMLError) as exc:
+        return SessionResult("failed", f"Owner profile cannot be read: {exc}")
+
+    resolved, error = _resolve(prompt, profile)
+    if resolved is None:
+        return SessionResult("failed", error or "The prompt could not be read.")
+
+    if not resolved.offline and resolved.cap_minor is None:
+        amount = parse_dollars(answers.ask("Spend cap in USD (for example 2.00)?"))
+        if amount is None:
+            return SessionResult(
+                "need_cap",
+                "No spend cap was given. The run was not started.",
+            )
+        resolved.cap_minor = amount
+
+    if not valid_approver(resolved.approver):
+        name = answers.ask("Your name for the approval record?").strip()
+        if not valid_approver(name):
+            return SessionResult(
+                "need_name",
+                "No approver name was given. The run was not started.",
+            )
+        resolved.approver = name
+
+    command_runner = runner or subprocess_runner
+    base_env = dict(os.environ if env is None else env)
+    calls: list[list[str]] = []
+    topic = resolved.topic
+    last = SessionResult("failed", "The session did not start.")
+    for _attempt in range(2):
+        last = _run_job(
+            resolved,
+            topic=topic,
+            work_dir=work_dir,
+            answers=answers,
+            runner=command_runner,
+            env=base_env,
+            calls=calls,
+        )
+        last.commands = list(calls)
+        if not last.correction:
+            return last
+        topic = f"{topic} {last.correction}".strip()
+        last.correction = ""
+    last.status = "stopped"
+    last.message = "The corrected brief was not accepted. No further job was started."
+    return last
+
+
+def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | None, str]:
+    topic = " ".join(prompt.split())
+    if not topic:
+        return None, "The prompt is empty."
+
+    language = _text(profile.get("language"), "ur")
+    language_match = _LANGUAGE.search(topic)
+    if language_match:
+        word = language_match.group(1).lower()
+        language = "ur" if word == "urdu" else "en"
+        topic = _cut(topic, language_match.span())
+
+    fmt = _text(profile.get("format"), "long_form")
+    format_match = _FORMAT.search(topic)
+    if format_match:
+        fmt = "shorts" if format_match.group(1).lower().startswith("short") else "long_form"
+        topic = _cut(topic, format_match.span())
+
+    duration = _float(profile.get("target_duration_s"), 90.0)
+    duration_match = _DURATION.search(topic)
+    if duration_match:
+        duration = float(duration_match.group(1))
+        topic = _cut(topic, duration_match.span())
+
+    offline = (
+        _as_bool(profile.get("offline"))
+        or _text(profile.get("stack_profile"), "") == "offline_fake"
+    )
+    stack = _text(profile.get("stack_profile"), "")
+    profile_match = _PROFILE.search(topic)
+    if profile_match:
+        stack = profile_match.group(1)
+        topic = _cut(topic, profile_match.span())
+    if not stack:
+        return None, "The owner profile has no stack_profile."
+
+    audience = _text(profile.get("audience_region"), "")
+    audience_match = _AUDIENCE.search(topic)
+    if audience_match:
+        audience = audience_match.group(1).strip()
+        topic = _cut(topic, audience_match.span())
+
+    approver = _text(profile.get("approver"), "")
+    presenter = _presenter_choice(profile.get("presenter"))
+    presenter_match = _PRESENTER.search(topic)
+    if presenter_match:
+        presenter = presenter_match.group(1).lower()
+        topic = _cut(topic, presenter_match.span())
+    if presenter not in _PRESENTER_CHOICES:
+        return None, "presenter must be off, footage, or photo."
+    approver_match = _APPROVER.search(topic)
+    if approver_match:
+        approver = approver_match.group(1).strip()
+        topic = _cut(topic, approver_match.span())
+
+    cap = _optional_int(profile.get("max_budget_minor"))
+    if cap is not None and cap <= 0:
+        return None, "max_budget_minor in the owner profile must be a positive number of cents."
+    dollar_matches = list(_DOLLARS.finditer(topic))
+    cent_matches = list(_CENTS.finditer(topic))
+    if len(dollar_matches) + len(cent_matches) > 1:
+        return None, "The prompt names more than one spend cap."
+    if dollar_matches:
+        parsed = parse_dollars(dollar_matches[0].group(0))
+        if parsed is None:
+            return None, "The spend amount in the prompt is not a clear USD value."
+        cap = parsed
+        topic = _cut(topic, dollar_matches[0].span())
+    elif cent_matches:
+        cap = int(cent_matches[0].group(1))
+        if cap <= 0:
+            return None, "The spend amount in the prompt is not a clear USD value."
+        topic = _cut(topic, cent_matches[0].span())
+
+    topic = " ".join(topic.split()).strip(" ,;:-")
+    if not topic:
+        return None, "The prompt has no topic after the overrides."
+
+    return (
+        _Resolved(
+            topic=topic,
+            language=language,
+            format=fmt,
+            duration_s=duration,
+            stack_profile=stack,
+            style=_text(profile.get("style"), "fast_explainer"),
+            script_style=_text(profile.get("script_style"), ""),
+            audience_region=audience,
+            presenter=presenter,
+            cap_minor=cap,
+            approver=approver,
+            offline=offline,
+        ),
+        "",
+    )
+
+
+def _run_job(
+    resolved: _Resolved,
+    *,
+    topic: str,
+    work_dir: Path,
+    answers: AnswerSource,
+    runner: CommandRunner,
+    env: dict[str, str],
+    calls: list[list[str]],
+) -> SessionResult:
+    cap = resolved.cap_minor
+    entry = _entrypoint(resolved.stack_profile)
+    if resolved.offline:
+        # Fixtures only. Strip paid keys so a parent shell cannot spend them.
+        env["VP_NETWORK_POLICY"] = "deny"
+        for key in _PAID_ENV:
+            env.pop(key, None)
+        entry = "offline"
+    elif entry == "rehearse" and env.get("VP_NETWORK_POLICY") != "deny":
+        return SessionResult(
+            "failed",
+            "Offline rehearsal requires VP_NETWORK_POLICY=deny. No job was started.",
+        )
+    elif entry == "run":
+        if cap is None:
+            return SessionResult("need_cap", "No spend cap was given. The run was not started.")
+        # A real profile calls the text model, ElevenLabs, and Pixabay. The process default is deny.
+        env["VP_NETWORK_POLICY"] = "allow_listed"
+        # The stack name still says ollama because voice and stock stay on that profile.
+        # Text stages follow VP_M1_PROVIDER. This session uses OpenAI gpt-4o.
+        env["VP_M1_PROVIDER"] = "openai"
+        env["VP_M1_MODEL"] = "gpt-4o"
+    confirm = answers.ask(
+        _confirm_text(
+            resolved,
+            topic,
+            cap,
+            env.get("VP_NETWORK_POLICY", "deny"),
+            env.get("VP_M1_PROVIDER", ""),
+            env.get("VP_M1_MODEL", ""),
+        )
+    )
+    if confirm.strip().lower() not in _YES:
+        return SessionResult("stopped", "The brief was not accepted. No job was started.")
+
+    work_dir.mkdir(parents=True, exist_ok=True)
+    approvals = work_dir / "run_approvals"
+    if not resolved.offline:
+        approvals.mkdir(parents=True, exist_ok=True)
+        if "artifacts" in approvals.parts:
+            return SessionResult("failed", "Refusing to write a spend file inside artifacts/.")
+        env["VP_RUN_APPROVALS_DIR"] = str(approvals)
+    db_url = "sqlite:///" + str((work_dir / "jobs.db").resolve())
+    brief_path = work_dir / "brief.yaml"
+    brief_path.write_text(_brief_yaml(resolved, topic), encoding="utf-8")
+
+    if resolved.offline:
+        create_argv = [
+            "demo",
+            "offline-e2e",
+            "--topic",
+            topic,
+            "--language",
+            resolved.language,
+            "--format",
+            resolved.format,
+            "--duration",
+            str(int(resolved.duration_s)),
+            "--style",
+            resolved.style,
+            "--db-url",
+            db_url,
+            "--work-dir",
+            str(work_dir),
+        ]
+        if resolved.format != "shorts":
+            create_argv.append("--no-shorts")
+    else:
+        create_argv = [
+            "run" if entry == "run" else "rehearse",
+            str(brief_path),
+            "--db-url",
+            db_url,
+            "--work-dir",
+            str(work_dir),
+        ]
+    created = _vp(runner, calls, create_argv, env)
+    if created.returncode != 0:
+        return SessionResult("failed", _failure_text(created))
+    job_match = _JOB_ID.search(created.stdout)
+    if job_match is None:
+        return SessionResult("failed", "vp did not report a job id. No spend file was written.")
+    job_id = job_match.group(1)
+    if resolved.offline:
+        spend_path = work_dir / "offline.txt"
+    else:
+        assert cap is not None
+        spend_path = _write_spend_file(
+            approvals / f"{job_id}.json",
+            provider=resolved.stack_profile,
+            cap_minor=cap,
+            purpose=f"Video run: {topic[:50]}",
+            approved_by=resolved.approver,
+        )
+
+    needs_presenter = _needs_presenter(resolved)
+    retry_edit = False
+    picture_retries = 0
+    while True:
+        resume_argv = ["resume", job_id, "--db-url", db_url, "--work-dir", str(work_dir)]
+        if retry_edit:
+            resume_argv.append("--retry-edit")
+            retry_edit = False
+        resumed = _vp(runner, calls, resume_argv, env)
+        if resumed.returncode != 0:
+            return _with_job(job_id, spend_path, "failed", _failure_text(resumed))
+        combined = resumed.stdout + resumed.stderr
+        if "CAPACITY_UNAVAILABLE" in combined:
+            return _with_job(
+                job_id,
+                spend_path,
+                "capacity_unavailable",
+                "No GPU was free. This attempt stops. A second paid job was not submitted.",
+            )
+        report = _report(resumed.stdout)
+        master = _master_path(report)
+        if report.get("status") == "completed" and master:
+            return _with_job(job_id, spend_path, "delivered", master, master_path=master)
+        gate = _paused_gate(combined)
+        if gate is None:
+            return _with_job(
+                job_id,
+                spend_path,
+                "failed",
+                "The pipeline stopped without a gate or a master file.",
+            )
+        shown = _vp(
+            runner,
+            calls,
+            ["approvals", "show", job_id, gate, "--db-url", db_url, "--work-dir", str(work_dir)],
+            env,
+        )
+        reply = answers.ask(_gate_prompt(gate, shown.stdout))
+        lowered = reply.strip().lower()
+        if gate == "approval2" and "change the pictures" in lowered:
+            picture_retries += 1
+            if picture_retries > 3:
+                return _with_job(
+                    job_id,
+                    spend_path,
+                    "stopped",
+                    "The picture change was not accepted again.",
+                )
+            retry_edit = True
+            continue
+        if lowered not in _YES:
+            if gate == "approval1" and reply.strip() and lowered not in _NO:
+                result = _with_job(
+                    job_id,
+                    spend_path,
+                    "stopped",
+                    "Approval 1 was not granted. A new brief can be confirmed next.",
+                )
+                result.correction = reply.strip()
+                return result
+            return _with_job(
+                job_id,
+                spend_path,
+                "stopped",
+                f"{gate} was not accepted. The pipeline was not continued.",
+            )
+        approved = _vp(
+            runner,
+            calls,
+            [
+                "approve",
+                job_id,
+                gate,
+                "--by",
+                resolved.approver,
+                "--db-url",
+                db_url,
+                "--notes",
+                "accepted in this session",
+            ],
+            env,
+        )
+        if approved.returncode != 0:
+            return _with_job(job_id, spend_path, "failed", _failure_text(approved))
+        if gate == "approval1" and needs_presenter:
+            accepted = answers.ask(
+                "Accept the presenter still for this job before any face render? yes/no"
+            )
+            if accepted.strip().lower() not in _YES:
+                return _with_job(
+                    job_id,
+                    spend_path,
+                    "need_presenter",
+                    "The presenter was not accepted. The face render was not started.",
+                )
+
+
+def _vp(
+    runner: CommandRunner,
+    calls: list[list[str]],
+    argv: list[str],
+    env: Mapping[str, str],
+) -> CommandResult:
+    if "--auto-approve" in argv:
+        raise RuntimeError("session driver refuses --auto-approve")
+    calls.append(list(argv))
+    if runner is subprocess_runner:
+        note = {
+            "run": "Creating the job",
+            "rehearse": "Creating the rehearsal",
+            "demo": "Creating the offline job. No API calls.",
+            "resume": "Continuing the pipeline",
+            "approvals": "Reading the gate",
+            "approve": "Recording the approval",
+        }.get(argv[0], "")
+        if note:
+            print(note, file=sys.stderr, flush=True)
+    return runner(argv, env)
+
+
+def _write_spend_file(
+    path: Path,
+    *,
+    provider: str,
+    cap_minor: int,
+    purpose: str,
+    approved_by: str,
+) -> Path:
+    if not valid_approver(approved_by):
+        raise RuntimeError("refusing to write a spend file without the person's name")
+    end = datetime.now(UTC).replace(hour=23, minute=59, second=59, microsecond=0)
+    payload = {
+        "provider": provider,
+        "max_budget_minor": cap_minor,
+        "currency": "USD",
+        "purpose": purpose,
+        "approved_by": approved_by,
+        "expires_at": end.isoformat().replace("+00:00", "Z"),
+        "consumed": False,
+    }
+    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def _brief_yaml(resolved: _Resolved, topic: str) -> str:
+    data: dict[str, object] = {
+        "topic": topic,
+        "language": resolved.language,
+        "format": resolved.format,
+        "target_duration_s": resolved.duration_s,
+        "profile": "offline_fake" if resolved.offline else resolved.stack_profile,
+        "style": resolved.style,
+        "presenter": resolved.presenter,
+        "strict_checks": True,
+    }
+    if resolved.script_style:
+        data["script_style"] = resolved.script_style
+    if resolved.audience_region:
+        data["audience_region"] = resolved.audience_region
+    return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+
+
+def _confirm_text(
+    resolved: _Resolved,
+    topic: str,
+    cap: int | None,
+    network: str,
+    text_provider: str,
+    text_model: str,
+) -> str:
+    if resolved.offline:
+        mode = "Mode: offline fixtures (no API calls)\nProfile: offline_fake\nSpend: none\n"
+    else:
+        assert cap is not None
+        dollars = f"{cap / 100:.2f}"
+        model_line = ""
+        if text_provider and text_model:
+            model_line = f"Text model: {text_provider} ({text_model})\n"
+        mode = f"Profile: {resolved.stack_profile}\n{model_line}Cap: ${dollars} ({cap} cents)\n"
+    return (
+        f"Topic: {topic}\n"
+        f"Language: {resolved.language}\n"
+        f"Format: {resolved.format}\n"
+        f"Length: {resolved.duration_s:g}s\n"
+        f"{mode}"
+        f"Presenter: {resolved.presenter} (off, footage, or photo)\n"
+        f"Network: {network}\n"
+        f"Approver: {resolved.approver}\n"
+        "Start this run? yes/no"
+    )
+
+
+def _gate_prompt(gate: str, shown: str) -> str:
+    if gate == "approval1":
+        question = "Approve the script and shots? yes, or send a correction"
+    else:
+        question = "Approve the preview? yes, or say 'change the pictures'"
+    body = shown.strip()
+    if not body:
+        return question
+    return f"{body}\n\n{question}"
+
+
+def _needs_presenter(resolved: _Resolved) -> bool:
+    return (
+        resolved.presenter in {"photo", "footage"}
+        or resolved.stack_profile.endswith("_lipsync")
+        or (resolved.stack_profile == "offline_lipsync_rehearsal")
+    )
+
+
+def _master_path(report: Mapping[str, object]) -> str:
+    outputs = report.get("outputs")
+    if not isinstance(outputs, dict):
+        return ""
+    master = outputs.get("master")
+    return master if isinstance(master, str) else ""
+
+
+def _entrypoint(stack_profile: str) -> str:
+    if stack_profile == "offline_lipsync_rehearsal":
+        return "rehearse"
+    return "run"
+
+
+def _paused_gate(text: str) -> str | None:
+    if "PIPELINE PAUSED" not in text and "waiting_approval" not in text:
+        return None
+    match = _GATE.search(text)
+    if match:
+        return match.group(1)
+    if "approval1" in text and "approval2" not in text:
+        return "approval1"
+    if "approval2" in text:
+        return "approval2"
+    return None
+
+
+def _report(stdout: str) -> dict[str, object]:
+    decoder = json.JSONDecoder()
+    index = 0
+    found: dict[str, object] = {}
+    while True:
+        start = stdout.find("{", index)
+        if start < 0:
+            return found
+        try:
+            obj, end = decoder.raw_decode(stdout[start:])
+        except json.JSONDecodeError:
+            index = start + 1
+            continue
+        if isinstance(obj, dict) and "status" in obj:
+            found = obj
+        index = start + end
+
+
+def _failure_text(result: CommandResult) -> str:
+    lines = (result.stderr or result.stdout).splitlines()
+    errors = [line.strip()[6:].strip() for line in lines if line.strip().startswith("error:")]
+    if errors:
+        return "\n".join(errors)
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if not stripped.startswith("PipelineFailure:"):
+            continue
+        block = [stripped.split(":", 1)[1].strip()]
+        for follow in lines[index + 1 : index + 12]:
+            text = follow.strip()
+            if not text or text.startswith(("│", "╭", "╰", "Traceback", "File ", "raise ")):
+                if text.startswith("Traceback"):
+                    break
+                continue
+            if _PROGRESS_LINE.match(text) or text.startswith(("error:", "note:")):
+                break
+            block.append(text.lstrip("- ").strip())
+        return "\n".join(block)
+    detail = (result.stderr or result.stdout).strip()
+    if not detail:
+        return f"vp exited {result.returncode}"
+    return detail
+
+
+def _with_job(
+    job_id: str,
+    spend_path: Path,
+    status: str,
+    message: str,
+    *,
+    master_path: str = "",
+) -> SessionResult:
+    return SessionResult(
+        status=status,
+        message=message if status != "delivered" else master_path,
+        job_id=job_id,
+        master_path=master_path,
+        spend_path=str(spend_path),
+    )
+
+
+def _presenter_choice(value: object) -> str:
+    """YAML reads an unquoted off as False. The brief needs the word off."""
+    if value is False:
+        return "off"
+    if value is True:
+        return "on"
+    return _text(value, "off").lower()
+
+
+def _as_bool(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return False
+
+
+def _text(value: object, default: str) -> str:
+    if value is None:
+        return default
+    text = str(value).strip()
+    return text or default
+
+
+def _float(value: object, default: float) -> float:
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return float(value)
+    return default
+
+
+def _optional_int(value: object) -> int | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _cut(text: str, span: tuple[int, int]) -> str:
+    return text[: span[0]] + " " + text[span[1] :]
