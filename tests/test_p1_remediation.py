@@ -790,7 +790,7 @@ def test_f10_grounded_research_verifies_fetches_and_fails_closed(monkeypatch):
             "currency": "USD",
             "purpose": "test",
             "approved_by": "owner",
-            "expires_at": "2099-01-01T00:00:00Z",
+                    "expires_at": "2099-01-01T00:00:00Z",
         }))
 
         db_path = work / "test.db"
@@ -911,7 +911,7 @@ def test_f12_voice_adapter_sends_plain_text_not_json_and_handles_402(monkeypatch
             "currency": "USD",
             "purpose": "test",
             "approved_by": "owner",
-            "expires_at": "2099-01-01T00:00:00Z",
+                    "expires_at": "2099-01-01T00:00:00Z",
         }))
 
         db_path = work / "test.db"
@@ -1037,7 +1037,7 @@ def test_addition2_real_provider_settlement(monkeypatch):
             "currency": "USD",
             "purpose": "test",
             "approved_by": "owner",
-            "expires_at": "2099-01-01T00:00:00Z",
+                    "expires_at": "2099-01-01T00:00:00Z",
         }))
 
         db_path = work / "test.db"
@@ -1185,7 +1185,7 @@ def test_f04_external_adapters_contract_conformance_and_llm_preservation(monkeyp
             "currency": "USD",
             "purpose": "test",
             "approved_by": "owner",
-            "expires_at": "2099-01-01T00:00:00Z",
+                    "expires_at": "2099-01-01T00:00:00Z",
         }))
 
         db_path = work / "test.db"

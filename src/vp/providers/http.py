@@ -35,7 +35,7 @@ install_redacting_filter()
 
 from vp.failures import FailureType, PipelineFailure
 from vp.ids import new_id
-from vp.ledger.estimate import (
+from vp.ledger.estimate import (  # noqa: E402
     OPENAI_WEB_SEARCH_CALL_MINOR,
     UnknownPrice,
     gemini_settled_minor,
