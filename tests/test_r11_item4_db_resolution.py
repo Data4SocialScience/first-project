@@ -87,7 +87,7 @@ def test_stray_demo_db_does_not_divert_job_commands(tmp_path: Path, monkeypatch:
         "currency": "USD",
         "approved_by": "owner",
         "purpose": "Test run",
-        "expires_at": "2099-01-01T00:00:00Z",
+                "expires_at": "2099-01-01T00:00:00Z",
     }), encoding="utf-8")
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(approvals_dir))
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")

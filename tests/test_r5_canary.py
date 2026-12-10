@@ -194,7 +194,7 @@ def test_canary_leakage_audit_across_all_providers(monkeypatch, tmp_path: Path, 
             "currency": "USD",
             "purpose": "canary leak test",
             "approved_by": "security_test",
-            "expires_at": "2099-01-01T00:00:00Z",
+                "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )

@@ -126,7 +126,7 @@ def test_script_length_b1_stops_run_when_strict_checks_true(tmp_path: Path, monk
             "max_budget_minor": 100000,
             "currency": "USD",
             "approved_by": "test",
-            "expires_at": "2099-01-01T00:00:00Z",
+                "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )
@@ -192,7 +192,7 @@ def test_script_length_b1_warns_when_strict_checks_false(tmp_path: Path, monkeyp
             "max_budget_minor": 100000,
             "currency": "USD",
             "approved_by": "test",
-            "expires_at": "2099-01-01T00:00:00Z",
+                "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )
@@ -290,7 +290,7 @@ def test_parse_failure_still_stops_run_when_strict_checks_false(tmp_path: Path, 
             "max_budget_minor": 100000,
             "currency": "USD",
             "approved_by": "test",
-            "expires_at": "2099-01-01T00:00:00Z",
+                "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )

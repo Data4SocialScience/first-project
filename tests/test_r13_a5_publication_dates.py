@@ -78,7 +78,7 @@ def test_ollama_evidence_review_never_substitutes_retrieval_date_for_publication
             "currency": "USD",
             "purpose": "Test publication date handling",
             "approved_by": "owner",
-            "expires_at": "2099-01-01T00:00:00Z",
+                "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )
