@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -620,10 +621,13 @@ def test_english_inside_the_topic_is_not_a_language_override(tmp_path: Path) -> 
         env={"VP_NETWORK_POLICY": "deny"},
     )
     assert result.status == "stopped"
-    log = (tmp_path / "work" / "session.jsonl").read_text(encoding="utf-8")
+    log_path = tmp_path / "work" / "session.jsonl"
+    log = log_path.read_text(encoding="utf-8")
     assert "From your sentence: none" in log
     assert "Language: ur" in log
-    assert (tmp_path / "work" / "session.jsonl").stat().st_mode & 0o777 == 0o600
+    # Windows stores no Unix permission bits, so 0600 cannot show up in st_mode there.
+    if os.name != "nt":
+        assert log_path.stat().st_mode & 0o777 == 0o600
 
 
 def test_overrides_before_the_delimiter_are_kept(tmp_path: Path) -> None:
