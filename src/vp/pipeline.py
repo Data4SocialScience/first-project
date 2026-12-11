@@ -462,8 +462,11 @@ class OfflinePipeline:
         guide = load_script_style_guide(
             _config_dir(), str(brief.get("script_style") or "") or None, language
         )
+        from vp.providers.ollama import chars_per_second_for
+
+        speech_rate = chars_per_second_for(targets, language)
         script_params: dict[str, Any] = {
-            "urdu_chars_per_second": targets.urdu_chars_per_second,
+            "urdu_chars_per_second": speech_rate,
             "spoken_duration_tolerance_pct": targets.spoken_duration_tolerance_pct,
             "style_guide": guide.text,
             "script_prompt_version": guide.prompt_version,
@@ -518,7 +521,7 @@ class OfflinePipeline:
         if target_s:
             _needed, _min_chars, max_chars = spoken_char_budget(
                 target_s,
-                float(targets.urdu_chars_per_second or 12.0),
+                speech_rate,
                 float(targets.spoken_duration_tolerance_pct or 0.15),
             )
             script_params["spoken_char_cap"] = max_chars
@@ -605,7 +608,7 @@ class OfflinePipeline:
         if unsupported:
             script_style = str(brief.get("script_style") or "")
             target_s = float(brief.get("target_duration_s") or 0.0)
-            rate = float(getattr(targets, "urdu_chars_per_second", 12.0) or 12.0)
+            rate = chars_per_second_for(targets, language)
             tol = float(getattr(targets, "spoken_duration_tolerance_pct", 0.15) or 0.15)
             from vp.providers.ollama import (
                 drop_short_spoken_segments,
@@ -1062,7 +1065,7 @@ class OfflinePipeline:
             for s in script_segments
             if isinstance(s, dict) and s.get("target_duration_s") is not None
         )
-        rate = getattr(targets, "urdu_chars_per_second", 12.0)
+        rate = chars_per_second_for(targets, language)
         estimated_spoken_duration_s = round(urdu_char_count / rate, 1) if rate > 0 else 0.0
 
         # Check for Latin words in Urdu narration (§B3)
@@ -1108,12 +1111,11 @@ class OfflinePipeline:
         }
         try:
             from vp.db.models import LedgerEntry
+            from vp.ledger.service import job_spend_usd
 
             ledger_rows = self.session.query(LedgerEntry).filter_by(job_id=job.id).all()
             if ledger_rows:
-                estimated_cost["estimated_usd"] = round(
-                    sum(float(getattr(r, "actual_cost_usd", 0.0) or 0.0) for r in ledger_rows), 4
-                )
+                estimated_cost["estimated_usd"] = job_spend_usd(ledger_rows)
         except Exception:
             pass
 
@@ -1640,7 +1642,9 @@ class OfflinePipeline:
         tol_pct = float(getattr(targets, "spoken_duration_tolerance_pct", 0.15))
         min_dur = target_duration_s * (1.0 - tol_pct)
         max_dur = target_duration_s * (1.0 + tol_pct)
-        configured_cps = float(getattr(targets, "urdu_chars_per_second", 12.0))
+        from vp.providers.ollama import chars_per_second_for
+
+        configured_cps = chars_per_second_for(targets, language)
         measured_cps = (
             round(script_char_count / narration_duration, 2) if narration_duration > 0 else 0.0
         )

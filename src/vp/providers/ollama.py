@@ -529,6 +529,15 @@ MODEL_LICENCES: dict[str, dict[str, str]] = {
 }
 
 
+def chars_per_second_for(targets: Any, language: str) -> float:
+    """Speaking rate for the script budget. English is faster than the Urdu measurement."""
+    if str(language or "").strip().lower() == "en":
+        rate = getattr(targets, "english_chars_per_second", None)
+        if rate:
+            return float(rate)
+    return float(getattr(targets, "urdu_chars_per_second", 12.0) or 12.0)
+
+
 def spoken_char_budget(target_s: float, rate: float, tol_pct: float) -> tuple[int, int, int]:
     """Return target, min, and max spoken characters for a duration band.
 

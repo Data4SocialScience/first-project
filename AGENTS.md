@@ -49,8 +49,10 @@ spend cap, shows the filled brief, and continues only after a yes. Approval 1 an
 their own yes after the script or the preview is shown. The driver shells out to
 `vp run`, `vp resume`, `vp approvals show`, and `vp approve`. A production
 `vp run` is started with `VP_NETWORK_POLICY=allow_listed`. The registered profile
-names the text provider and model. Voice stays ElevenLabs and stock stays
-Pixabay. Rehearsal stays on `deny` and does not select a text provider. It does
+names the text provider and model. An English script is budgeted at
+`english_chars_per_second` (16), not the Urdu rate. Stock vision uses
+`VP_M1_PROVIDER`, so an OpenAI profile does not call Ollama. Voice stays
+ElevenLabs and stock stays Pixabay. Rehearsal stays on `deny` and does not select a text provider. It does
 not pass `--auto-approve`. It writes `run_approvals/<job>.json` only after the
 brief yes and a typed cap such as `$2.00`. A name or yes does not authorize the
 cap. `$2` does not match `$2.00`. Scripted answers cannot launch the real `vp`
