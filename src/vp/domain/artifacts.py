@@ -54,6 +54,7 @@ def object_key_for(tenant_id: str, artifact_id: str, media_type: str) -> str:
     ext = {
         "video/mp4": "mp4",
         "audio/wav": "wav",
+        "audio/mpeg": "mp3",
         "audio/mp3": "mp3",
         "image/png": "png",
         "image/jpeg": "jpg",
