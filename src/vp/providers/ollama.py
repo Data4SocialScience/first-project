@@ -721,9 +721,19 @@ def apply_default_segment_kinds(
 
 
 def trim_segments_to_max_chars(
-    segments: list[ScriptSegment], max_chars: int
+    segments: list[ScriptSegment],
+    max_chars: int,
+    *,
+    min_chars: int = 0,
+    ensure_max: bool = False,
 ) -> list[ScriptSegment]:
-    """Cut spoken text from the end until ``max_chars``, preferring narration over hook/CTA."""
+    """Cut spoken text from the end until ``max_chars``, preferring narration over hook/CTA.
+
+    The default keeps the old repair behaviour: prefer a sentence boundary and
+    return the original list when every piece would become too short to keep.
+    ``ensure_max`` makes the result strictly fit, and ``min_chars`` rejects a
+    sentence cut that would drop the script below the advertised minimum.
+    """
     if max_chars < 1 or not segments:
         return segments
     texts = [s.text for s in segments]
@@ -733,18 +743,27 @@ def trim_segments_to_max_chars(
     def total() -> int:
         return sum(len(t) for t in texts)
 
-    def cut_end(text: str, remove: int) -> str:
-        if remove <= 0 or not text:
-            return text
-        target_len = max(0, len(text) - remove)
-        head = text[:target_len]
+    def sentence_cut(head: str, target_len: int) -> str:
         last_stop = -1
         for match in re.finditer("[\u06d4!\u061f.?!]", head):
             last_stop = match.end()
         if last_stop >= max(1, int(target_len * 0.4)):
             return head[:last_stop].rstrip()
+        return word_cut(head)
+
+    def word_cut(head: str) -> str:
         trimmed = head.rsplit(" ", 1)[0] if " " in head else head
         return trimmed.rstrip(" \t\u060c,.-")
+
+    def cut_end(text: str, remove: int) -> str:
+        if remove <= 0 or not text:
+            return text
+        target_len = max(0, len(text) - remove)
+        head = text[:target_len]
+        nxt = sentence_cut(head, target_len)
+        if min_chars and total() - (len(text) - len(nxt)) < min_chars:
+            nxt = word_cut(head)
+        return nxt or word_cut(head)
 
     narration = [i for i, s in enumerate(segments) if s.kind == "narration"]
     other = [i for i, s in enumerate(segments) if s.kind not in {"narration", "hook", "cta"}]
@@ -778,7 +797,15 @@ def trim_segments_to_max_chars(
             out.append(seg.model_copy(update={"text": cleaned}))
         else:
             out.append(seg)
-    return out or list(segments)
+    if out:
+        return out
+    if not ensure_max:
+        return list(segments)
+    # Every segment became too short to keep: return one truncated segment so the
+    # caller still gets a script at or under ``max_chars`` instead of the original.
+    head = segments[0]
+    fallback_text = (texts[0].strip() or head.text.strip())[:max_chars]
+    return [head.model_copy(update={"text": fallback_text})]
 
 
 def _get_ollama_client(ctx: AdapterRunContext) -> tuple[ProviderHTTPClient, str, str]:

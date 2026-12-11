@@ -124,6 +124,44 @@ def _release_fixture_entry(ledger: LedgerService, entry: Any) -> Any:
     return ledger.release(entry.id)
 
 
+def ledger_cost_summary(rows: list[Any]) -> dict[str, Any]:
+    """Cost from ledger minor units, with an explicit estimate flag.
+
+    Ledger rows hold cents in ``settled_minor``/``reserved_minor``. A provider
+    that reports no billed amount settles at zero and says so in its evidence;
+    that case is surfaced as an estimate, not as a settled $0 invoice.
+    """
+    total_minor = 0
+    is_estimate = False
+    providers: dict[str, int] = {}
+    for row in rows:
+        settled = int(getattr(row, "settled_minor", 0) or 0)
+        reserved = int(getattr(row, "reserved_minor", 0) or 0)
+        estimated = int(getattr(row, "estimated_minor", 0) or 0)
+        state = str(getattr(row, "state", "") or "").upper()
+        if state == "SETTLED":
+            # A settled zero is a real zero, not a missing value. Do not let a
+            # stale reservation turn a free call into a paid one.
+            amount = settled
+        elif state in ("RESERVED", "SUBMITTED"):
+            amount = reserved or estimated
+        else:
+            amount = estimated
+        evidence = str(getattr(row, "evidence", "") or "").upper()
+        if state != "SETTLED" or "ESTIMATE" in evidence:
+            is_estimate = True
+        total_minor += amount
+        provider = str(getattr(row, "provider_id", "") or "unknown")
+        providers[provider] = providers.get(provider, 0) + amount
+    return {
+        "estimated_usd": round(total_minor / 100, 4),
+        "currency": "USD",
+        "is_estimate": is_estimate,
+        "providers_usd": {name: round(minor / 100, 4) for name, minor in providers.items()},
+        "basis": "ledger settled/reserved amounts; flagged estimate where the provider reports no billed amount",
+    }
+
+
 def pair_repaired_segments(
     before: list[dict[str, Any]], after: list[dict[str, Any]]
 ) -> list[dict[str, str]]:
@@ -176,6 +214,62 @@ class OfflinePipeline:
     store and approvals — used by the CLI demo, tests and the M2 gate. Media
     bytes never cross a workflow boundary: everything here is artifact refs.
     """
+
+    def _enforce_length_band(
+        self,
+        *,
+        tenant_id: str,
+        job_id: str,
+        brief: dict[str, Any],
+        targets: Any,
+        script_ref: ArtifactRef,
+    ) -> tuple[ArtifactRef, list[dict[str, str]]]:
+        """Trim a script to the tolerance band before Approval 1.
+
+        Provider repair rounds can still land a few seconds over the advertised
+        maximum. Approval 1 must never show an over-length script, so the last
+        word is cut deterministically here and the removed text is returned for
+        the approval bundle.
+        """
+        target_s = float(brief.get("target_duration_s") or 0.0)
+        rate = float(getattr(targets, "urdu_chars_per_second", 12.0) or 12.0)
+        tol = float(getattr(targets, "spoken_duration_tolerance_pct", 0.15) or 0.15)
+        if not brief.get("script_style") or target_s <= 0 or rate <= 0:
+            return script_ref, []
+        from vp.contracts.capabilities import ScriptSegment
+        from vp.providers.ollama import spoken_char_budget, trim_segments_to_max_chars
+
+        _, min_chars, max_chars = spoken_char_budget(target_s, rate, tol)
+        raw = self.store.get_bytes(script_ref.artifact_id)
+        data = json.loads(raw.decode("utf-8")) if raw else {}
+        segments = [s for s in data.get("segments", []) if isinstance(s, dict)]
+        before_chars = sum(len(str(s.get("text") or "")) for s in segments)
+        if before_chars <= max_chars:
+            return script_ref, []
+
+        typed = [ScriptSegment.model_validate(s) for s in segments]
+        trimmed = trim_segments_to_max_chars(
+            typed,
+            max_chars,
+            min_chars=min_chars,
+            ensure_max=True,
+        )
+        trimmed_dicts = [s.model_dump(mode="json") for s in trimmed]
+        if trimmed_dicts == segments:
+            return script_ref, []
+        new_data = dict(data)
+        new_data["segments"] = trimmed_dicts
+        row = self.store.put(
+            tenant_id=tenant_id,
+            job_id=job_id,
+            data=json.dumps(new_data, ensure_ascii=False, indent=2).encode("utf-8"),
+            media_type="application/json; charset=utf-8",
+            adapter_id="offline_pipeline",
+            adapter_version="1.0.0",
+            exact_params={"job_id": job_id, "enforce_length_band": True},
+        )
+        changes = pair_repaired_segments(segments, trimmed_dicts)
+        return _as_ref(self.store.ref_dict(row.artifact_id)), changes
 
     def __init__(
         self,
@@ -463,6 +557,16 @@ class OfflinePipeline:
             if w not in pipeline_relaxed_warnings:
                 pipeline_relaxed_warnings.append(w)
         script_ref = _as_ref(self.store.ref_dict(script_res.artifacts[0].artifact_id))
+        repaired_sentences: list[dict[str, str]] = []
+        supplemental_sources: list[dict[str, Any]] = []
+        script_ref, trimmed_entries = self._enforce_length_band(
+            tenant_id=tenant_id,
+            job_id=job.id,
+            brief=brief,
+            targets=targets,
+            script_ref=script_ref,
+        )
+        repaired_sentences.extend(trimmed_entries)
 
         # Evidence review runs on the script's factual claims against fetched sources
         evidence_res = self._run(
@@ -499,8 +603,6 @@ class OfflinePipeline:
             ).lower()
             in ("unsupported", "conflicting")
         ]
-        repaired_sentences: list[dict[str, str]] = []
-        supplemental_sources: list[dict[str, Any]] = []
 
         if unsupported:
             script_style = str(brief.get("script_style") or "")
@@ -692,7 +794,19 @@ class OfflinePipeline:
                     script_ref = _as_ref(self.store.ref_dict(cleaned_row.artifact_id))
                     repaired_segs = cleaned_segs
 
-                repaired_sentences = pair_repaired_segments(initial_segs, repaired_segs)
+                repaired_sentences.extend(pair_repaired_segments(initial_segs, repaired_segs))
+                script_ref, repaired_trim_entries = self._enforce_length_band(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    brief=brief,
+                    targets=targets,
+                    script_ref=script_ref,
+                )
+                repaired_sentences.extend(repaired_trim_entries)
+                if repaired_trim_entries:
+                    clamped_raw = self.store.get_bytes(script_ref.artifact_id)
+                    clamped_data = json.loads(clamped_raw.decode("utf-8")) if clamped_raw else {}
+                    repaired_segs = clamped_data.get("segments", repaired_segs)
 
                 # Re-check after the LLM rewrite. allow_repair=True so leftover
                 # unsupported clauses can be stripped locally before fail-closed.
@@ -957,15 +1071,16 @@ class OfflinePipeline:
         estimated_cost: dict[str, Any] = {
             "estimated_usd": 0.0,
             "currency": "USD",
+            "is_estimate": False,
+            "providers_usd": {},
+            "basis": "no ledger entries",
         }
         try:
             from vp.db.models import LedgerEntry
 
             ledger_rows = self.session.query(LedgerEntry).filter_by(job_id=job.id).all()
             if ledger_rows:
-                estimated_cost["estimated_usd"] = round(
-                    sum(float(getattr(r, "actual_cost_usd", 0.0) or 0.0) for r in ledger_rows), 4
-                )
+                estimated_cost = ledger_cost_summary(list(ledger_rows))
         except Exception:
             pass
 
@@ -1030,6 +1145,15 @@ class OfflinePipeline:
         rubric_scores = getattr(review_res, "rubric_scores", {})
         if not isinstance(rubric_scores, dict):
             rubric_scores = {}
+        deduped_repairs: list[dict[str, str]] = []
+        seen_repairs: set[tuple[str, str]] = set()
+        for change in repaired_sentences:
+            pair_key = (str(change.get("before", "")), str(change.get("after", "")))
+            if pair_key in seen_repairs:
+                continue
+            seen_repairs.add(pair_key)
+            deduped_repairs.append(change)
+        repaired_sentences = deduped_repairs
         approval1_bundle = {
             "supplied_narration": supplied,
             "kind": "approval1",

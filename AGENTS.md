@@ -59,6 +59,8 @@ owner scores or grant Approval 1 or 2.
   (`ollama`, `gemini`, or `openai`; `openapi` means OpenAI). Unset keeps Ollama when `OLLAMA_API_KEY`
   is set. Gemini and OpenAI research use that provider's search tool and do not fetch other hosts.
   `VP_M1_MODEL` overrides the model. A failed provider is not swapped automatically.
+  Before Approval 1 the pipeline clamps spoken text to the tolerance band and lists any removed
+  text in the approval bundle. Gemini token usage is recorded as an estimate, never a settled bill.
 - Before changing footage selection or editing, read `docs/guides/VISUAL_EDITING_TASK.md`.
 - A pipeline change is complete only after a real run produces a video and the owner approves both gates.
 - `uv run pytest -q` must pass with no local services running (unit/schema/

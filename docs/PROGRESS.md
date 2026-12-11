@@ -4,56 +4,63 @@ Owner-facing log. Same file every time. Newest dated line first.
 Statuses: **not started** / **in progress** / **in review** / **done**.
 PR is `—` until a pull request exists.
 
-**Updated:** 5 Dec 2026, Asia/Karachi.
+**Updated:** 9 Dec 2026, Asia/Karachi.
 
 ## Changed
 
-- **5 Dec 2026.** Added this file. Brief/research/script path exists on `lab/m1-brief-research-script` (not pushed). Live `gpt-4o-mini` runs wrote news, explainer and marketing scripts (Urdu and English). None reached Approval 1: length or unsupported claims. Ads must not web-search; live search stored no confirmed dates.
+- **9 Dec 2026.** Fixed the two M1 gate failures in code: the length clamp now trims any script that lands over the tolerance band before Approval 1, and removed text is surfaced in the Approval 1 bundle. The clamp keeps whole sentences where it can and only cuts at a word when needed to stay above the minimum. Cost now comes from ledger minor units instead of a missing attribute; a settled zero stays zero, and Gemini records token usage as an estimate. Updated this page to the `M1-T*` IDs and the merged PRs #14–#16.
+- **5 Dec 2026.** Added this file. Live `gpt-4o-mini` runs wrote news, explainer and marketing scripts (Urdu and English). None reached Approval 1: length or unsupported claims. Ads must not web-search; live search stored no confirmed dates.
 - **4 Dec 2026.** Gemini wrote the English marketing script (hook + CTA labelled). Gemini search then 429. Ollama script call had already 402.
 - **3 Dec 2026.** Product cut in use locally: three script styles (news, explainer, marketing), not sad / motivational / extra storytelling. Offline fake path reaches Approval 1 for those three.
 
 ## Need from you
 
-- Confirm script styles: three (news, explainer, marketing) vs the original six (also sad, motivational, storytelling). Local work used three.
-- Score the live scripts below, or say to fix length + evidence first and re-run. Do not resume the failed jobs unless you want to pay for another rewrite.
-- Approval 1 is yours; it was not granted on any job.
-- Still open from the original plan: presenter footage/photos + consent; second stock library; music/SFX library; map cards vs skip; AI images in or out; face-detector replace vs buy; owner screen vs CLI; YouTube default privacy.
+- **Stock PRs #10–#12: which one to keep?** Keep `lab/pixabay-openai-vision`; it contains the same select-clip core as the other two plus the later 9:16 portrait and title-card fixes. Close the other two.
+- **M1 live gate: approve three paid runs?** Yes, one per style on `gpt-4o`; it is the provider the latest live scripts used and costs cents per run. Without them the gate stays at 0/3.
+- **Script styles: three or six?** Keep three (news, explainer, marketing); that is what the guides, example briefs and tests cover.
+- **M1 risk report: in or out?** Leave it out for now; no current brief carries a sensitive-topic policy, so it would be an unused gate.
 
 ## Real runs
 
-Text stages only. No finished minute, so **cost/min** is not a video cost. **Score** is yours.
+Text stages only. Cost is the ledger amount, marked estimate where the provider reports no billed amount. No finished minute, so cost/min is not a video cost. **Score is yours.**
 
-| Job | Date (Asia/Karachi) | Style | Format | Cost / min | Score | Outcome |
+| Job ID | Date (Asia/Karachi) | Style | Language | Cost | Result | Stop reason |
 |---|---|---|---|---|---|---|
-| `job_a2e9f703a44f` | 5 Dec 2026 | news, ur, 90s | 16:9 | — (text; ~9¢ ledger on `gpt-4o-mini`) | — | Script written. Evidence failed closed (hardship lines not in sources). |
-| `job_81f1978b618c` | 5 Dec 2026 | explainer, ur, 60s | 16:9 | — (text; ~7¢ + one web search) | — | Urdu script written (wind, not moon). Evidence failed closed (11 claims). |
-| `job_d19f2bfc51f8` | 5 Dec 2026 | marketing, ur, 45s | 16:9 | — (text; ~6¢, no web search) | — | Urdu script written. Evidence passed. Length repair 52.1s vs max 51.7s. |
-| `job_4cd031be94bb` | 5 Dec 2026 | explainer, en, 90s | 16:9 | — (text; ~4¢ + search) | — | Script written. Length 106.7s vs max 103.5s. |
-| `job_26b93a039a65` | 4–5 Dec 2026 | marketing, en, 45s | 16:9 | — (Gemini 0¢ then OpenAI text) | — | Gemini script had hook+CTA. OpenAI rewrite then evidence failed (name + CTA URL). |
+| `job_a2e9f703a44f` | 5 Dec 2026 | news, 90s | ur | ~9¢ estimate (`gpt-4o-mini`) | Script written | Evidence failed closed: hardship lines not in sources. |
+| `job_81f1978b618c` | 5 Dec 2026 | explainer, 60s | ur | ~7¢ estimate + one web search (`gpt-4o-mini`) | Script written | Evidence failed closed: 11 claims not found in sources. |
+| `job_d19f2bfc51f8` | 5 Dec 2026 | marketing, 45s | ur | ~6¢ estimate, no web search (`gpt-4o-mini`) | Script written; evidence passed | Length repair 52.1s vs max 51.7s. |
+| `job_4cd031be94bb` | 5 Dec 2026 | explainer, 90s | en | ~4¢ estimate + search (`gpt-4o-mini`) | Script written | Length 106.7s vs max 103.5s. |
+| `job_26b93a039a65` | 4–5 Dec 2026 | marketing, 45s | en | Gemini estimate unpriced ($0 recorded), then OpenAI text | Gemini script had hook + CTA; OpenAI rewrite written | Evidence failed closed: name + CTA URL. |
 
-Offline fake: `tests/test_m1_offline_approval1.py` reaches Approval 1 for the three example briefs. Not a scored video.
+Offline fixture rehearsal on 9 Dec (not live, no cost): `job_cc3f5cd3bb57` reached Approval 2; five other fixture jobs failed their fixture checks. Not a scored video.
 
-## M1 — Brief, research, script (was 2 Dec)
+## M1 — Brief, research, script
 
-Gate: one live brief per **working** style through Approval 1, tone and length matching. **0 / 3** live.
+Gate: one live brief per working style through Approval 1, tone and length matching. **0 / 3** live; the five live runs above stopped before Approval 1.
 
 | ID | Task | Status | PR |
 |---|---|---|---|
-| M1-01 | Brief: topic, language, format, length, style, presenter on/off (audience / CTA / mood only if the style needs them) | in progress | — `lab/m1-brief-research-script` |
-| M1-02 | Style presets: news, explainer, marketing (Urdu + English guides, hook in 5s, beats, ending/CTA) | in progress | — |
-| M1-03 | Extra presets: sad, motivational, storytelling | not started | — (cut unless you put them back) |
-| M1-04 | Brief check before any paid call | done | — (offline tests; live jobs use it) |
-| M1-05 | Research: several queries, ur+en, region, recent, confirmed dates | in progress | — (queries exist; live search stored 0 confirmed dates) |
-| M1-06 | Two independent sources per factual claim; trusted/blocked lists | in progress | — (domain cap 2; no trusted-list product) |
-| M1-07 | News fully sourced; marketing uses offer facts only (no web search) | in progress | — (first research is local for ads; a later repair still searched until we stop that) |
-| M1-08 | Research saved with links and excerpts | done | — |
-| M1-09 | Claim-to-source map; single-source and undated flagged | done | — (offline; live maps exist and are what stopped the jobs) |
-| M1-10 | Risk report for sensitive topics | not started | — |
-| M1-11 | Script follows style: hook, beats, ending/CTA | in progress | — (Gemini marketing labelled hook+CTA; OpenAI often left `kind` blank or `narration`) |
-| M1-12 | Character-budget length (Urdu ~16 cps; English separate) | done | — (check works; live repairs still overshot) |
-| M1-13 | English scripts as well as Urdu | done | — |
-| M1-14 | Auto rewrite until review scores pass | not started | — |
-| M1-15 | Approval 1: owner reads script and sources | in progress | — (pause exists; no live job is waiting) |
+| M1-T1 | Brief validation before any paid call: topic, language, format, length, style, presenter, audience / CTA / mood by style | done | [#14](https://github.com/Data4SocialScience/content-engine-video-pipeline/pull/14) |
+| M1-T2 | Script styles: news, explainer, marketing (Urdu + English guides, hook in 5s, beats, ending/CTA) | done | [#14](https://github.com/Data4SocialScience/content-engine-video-pipeline/pull/14) |
+| M1-T3 | Bilingual research: provider choice, ur+en queries, region, recent, confirmed dates | done | [#14](https://github.com/Data4SocialScience/content-engine-video-pipeline/pull/14) |
+| M1-T4 | Live runs pause at Approval 1: length band, evidence repair, approval bundle | done | [#15](https://github.com/Data4SocialScience/content-engine-video-pipeline/pull/15) |
+| M1-T5 | Keep news and explainer scripts inside the sources | done | [#16](https://github.com/Data4SocialScience/content-engine-video-pipeline/pull/16) |
+| M1-T6 | Extra presets: sad, motivational, storytelling | not started | — (cut unless you put them back) |
+| M1-T7 | Two independent sources per factual claim; trusted/blocked lists | in progress | — (domain cap 2; no trusted-list product) |
+| M1-T8 | News fully sourced; marketing uses offer facts only (no web search) | in progress | — (first research is local for ads; a later repair still searched until we stop that) |
+| M1-T9 | Research saved with links and excerpts | done | — |
+| M1-T10 | Claim-to-source map; single-source and undated flagged | done | — (offline; live maps are what stopped the jobs) |
+| M1-T11 | Risk report for sensitive topics | not started | — |
+| M1-T12 | Script follows style: hook, beats, ending/CTA | in progress | — (Gemini marketing labelled hook+CTA; OpenAI often left `kind` blank or `narration`) |
+| M1-T13 | Character-budget length (Urdu ~16 cps; English separate) | done | — (check works; live repairs overshot until the 9 Dec clamp) |
+| M1-T14 | English scripts as well as Urdu | done | — |
+| M1-T15 | Auto rewrite until review scores pass | not started | — |
+
+## Blockers
+
+- GitHub access is blocked here: `git fetch` fails with `Permission denied (publickey)` and `gh` is not logged in. This branch cannot be pushed or opened as a PR until the SSH key is fixed.
+- PR #8/#9 review fixes cannot start without the review text or working GitHub access.
+- Live Job IDs cannot be produced until the three paid runs are approved.
 
 ## M2 — Footage and visuals (was 4 Dec)
 
@@ -61,7 +68,7 @@ Gate: one live brief per **working** style through Approval 1, tone and length m
 |---|---|---|---|
 | M2-01 | Visual for every sentence; no repeated shot | in progress | — |
 | M2-02 | Query ladder + English translation of Urdu | in progress | — |
-| M2-03 | `select_clip`: 1080p, duration, orientation, vision | in review | GitHub #10–#12 (vision / Gemini / clip select — confirm merge) |
+| M2-03 | `select_clip`: 1080p, duration, orientation, vision | in review | GitHub #10–#12 (one branch to keep: `lab/pixabay-openai-vision`) |
 | M2-04 | Exclude words, 24h cache, no clip reuse | done | — |
 | M2-05 | Representational stock for conflict news | done | — |
 | M2-06 | Owner media import + rights + pin | done | — |

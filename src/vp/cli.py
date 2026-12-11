@@ -745,7 +745,13 @@ def approvals_show(
                 cost = bundle.get("estimated_cost", {})
                 usd = cost.get("estimated_usd", 0.0) if isinstance(cost, dict) else 0.0
                 curr = cost.get("currency", "USD") if isinstance(cost, dict) else "USD"
-                lines.append(f"Estimated Cost: ${usd:.4f} {curr}")
+                estimate = bool(cost.get("is_estimate")) if isinstance(cost, dict) else False
+                suffix = " (estimate, not a settled invoice)" if estimate else ""
+                lines.append(f"Estimated Cost: ${usd:.4f} {curr}{suffix}")
+                providers = cost.get("providers_usd") if isinstance(cost, dict) else None
+                if isinstance(providers, dict) and providers:
+                    for name, amount in sorted(providers.items()):
+                        lines.append(f"  - {name}: ${float(amount):.4f}")
 
                 lines.append("\n" + "=" * 80)
 

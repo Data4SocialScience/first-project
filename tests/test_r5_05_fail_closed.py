@@ -102,6 +102,12 @@ def test_missing_keys_fail_closed_before_network(monkeypatch, tmp_path: Path) ->
     transport = MockTransport()
     ctx = _make_ctx(tmp_path, transport=transport, with_approval=True)
 
+    # Keep the host's other provider keys out of this test. The subject is the
+    # missing key path, not provider fallback.
+    monkeypatch.setenv("VP_M1_PROVIDER", "ollama")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
     # 1. Ollama missing key
     monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
     ollama_adapter = OllamaCloudResearch(ctx=ctx)
@@ -167,6 +173,9 @@ def test_empty_whitespace_keys_fail_closed(monkeypatch, tmp_path: Path) -> None:
     transport = MockTransport()
     ctx = _make_ctx(tmp_path, transport=transport, with_approval=True)
 
+    monkeypatch.setenv("VP_M1_PROVIDER", "ollama")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setenv("OLLAMA_API_KEY", "   ")
     ollama_adapter = OllamaCloudResearch(ctx=ctx)
     req_research = ResearchRequest(tenant_id="tenant_test", job_id="job_test", topic="test")
