@@ -658,8 +658,11 @@ class EditPlanCompiler:
         caption_clips: list[CaptionClip] = []
         word_timings = p.get("word_timings", [])
         if p.get("captions_burned") and word_timings:
-            from vp.media.captions import group_caption_words
+            from vp.media.captions import caption_typeface, group_caption_words
 
+            face, face_px = caption_typeface(
+                language, p.get("font_asset"), int(p.get("font_size_px", 54))
+            )
             for i, chunk in enumerate(group_caption_words(word_timings)):
                 caption_clips.append(
                     CaptionClip(
@@ -673,8 +676,8 @@ class EditPlanCompiler:
                             for w in chunk
                         ),
                         animation="word_highlight",
-                        font_asset_id=p.get("font_asset"),
-                        font_size_px=int(p.get("font_size_px", 54)),
+                        font_asset_id=face,
+                        font_size_px=face_px,
                         timeline_start_s=chunk[0]["start_s"],
                         timeline_end_s=chunk[-1]["end_s"],
                     )
