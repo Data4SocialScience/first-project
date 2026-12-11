@@ -52,7 +52,7 @@ their own yes after the script or the preview is shown. The driver shells out to
 names the text provider and model. An English script is budgeted at
 `english_chars_per_second` (16), not the Urdu rate. Stock vision uses
 `VP_M1_PROVIDER`, so an OpenAI profile does not call Ollama. Voice stays
-ElevenLabs and asks for `wav_24000`, so the saved narration is WAV. English captions use bundled Noto Sans at 64px or below. Urdu captions keep the style-profile face. Stock stays Pixabay. Rehearsal stays on `deny` and does not select a text provider. It does
+ElevenLabs and asks for `wav_24000`, so the saved narration is WAV. English captions use bundled Noto Sans at 64px or below. Urdu captions keep the style-profile face. A number card uses the brief canvas, so 9:16 is 1080x1920, and an English figure uses Noto Sans. Stock stays Pixabay. Rehearsal stays on `deny` and does not select a text provider. It does
 not pass `--auto-approve`. It writes `run_approvals/<job>.json` only after the
 brief yes and a typed cap such as `$2.00`. A name or yes does not authorize the
 cap. `$2` does not match `$2.00`. Scripted answers cannot launch the real `vp`

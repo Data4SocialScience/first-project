@@ -103,7 +103,8 @@ def build_ass(timeline: Timeline, font_dir: Path, font_asset: str | None, font_s
             font_size_px = first_clip.font_size_px
         if first_clip.font_asset_id:
             font_asset = first_clip.font_asset_id
-        if {clip.language for clip in timeline.caption_clips} == {"en"}:
+        burned = first_clip.position not in ("center", "middle")
+        if burned and {clip.language for clip in timeline.caption_clips} == {"en"}:
             font_asset, font_size_px = caption_typeface("en", font_asset, font_size_px)
         if first_clip.position in ("center", "middle"):
             align = 5

@@ -1528,6 +1528,7 @@ class OfflinePipeline:
                 max_candidates=stock_limit,
                 representation_rules=stock_rules,
                 scenes=ranked_scenes if ranked_reuse else (),
+                language=language,
             ),
             result_type=StockSearchResult,
         )
