@@ -42,8 +42,10 @@ owner scores or grant Approval 1 or 2.
 | One-prompt session; gates stay in the session | `uv run python scripts/vp_once.py "<topic>"` | — |
 
 `scripts/vp_once.py` reads gitignored `config/owner_profile.yaml` (copy
-`config/owner_profile.example.yaml`). It asks for a missing spend cap, shows the
-filled brief, and continues only after a yes. Approval 1 and Approval 2 each need
+`config/owner_profile.example.yaml`). Words before `|` may set language, format,
+duration, profile, audience, approver, presenter, and script style (`news`,
+`explainer`, or `marketing`). The topic stays after `|`. It asks for a missing
+spend cap, shows the filled brief, and continues only after a yes. Approval 1 and Approval 2 each need
 their own yes after the script or the preview is shown. The driver shells out to
 `vp run`, `vp resume`, `vp approvals show`, and `vp approve`. A production
 `vp run` is started with `VP_NETWORK_POLICY=allow_listed`. The registered profile
