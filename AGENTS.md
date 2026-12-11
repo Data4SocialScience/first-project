@@ -112,6 +112,7 @@ does not start a second paid job.
 - To replace a pending/rejected preview, `uv run vp resume <job> --retry-edit`
   preserves a checkpoint snapshot, supersedes that preview review, revalidates
   approval 1 and reruns edit/QC; approval 2 must be granted again for the new hash.
+  The retry keeps the Pixabay ids already on that preview out of the next search.
 
 ## Local services
 
