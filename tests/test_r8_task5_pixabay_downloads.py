@@ -45,6 +45,7 @@ def test_pixabay_duplicate_clip_across_queries_downloaded_once(monkeypatch) -> N
                             "id": 12345,
                             "pageURL": "https://pixabay.com/videos/id-12345/",
                             "duration": 12.0,
+                            "tags": "query, one, stock",
                             "videos": {
                                 "medium": {"url": "https://cdn.pixabay.com/video/12345.mp4"}
                             },
@@ -59,6 +60,7 @@ def test_pixabay_duplicate_clip_across_queries_downloaded_once(monkeypatch) -> N
                             "id": 12345,
                             "pageURL": "https://pixabay.com/videos/id-12345/",
                             "duration": 12.0,
+                            "tags": "query, one, stock",
                             "videos": {
                                 "medium": {"url": "https://cdn.pixabay.com/video/12345.mp4"}
                             },
@@ -67,6 +69,7 @@ def test_pixabay_duplicate_clip_across_queries_downloaded_once(monkeypatch) -> N
                             "id": 67890,
                             "pageURL": "https://pixabay.com/videos/id-67890/",
                             "duration": 15.0,
+                            "tags": "query, two, stock",
                             "videos": {
                                 "medium": {"url": "https://cdn.pixabay.com/video/67890.mp4"}
                             },
