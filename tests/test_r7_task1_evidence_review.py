@@ -167,6 +167,55 @@ def test_evidence_review_fails_when_model_omits_a_claim(tmp_path: Path, monkeypa
     assert "missing" in exc_info.value.message.lower() or "c2" in exc_info.value.message
 
 
+def test_evidence_review_retries_once_when_the_first_array_omits_a_claim(tmp_path: Path, monkeypatch):
+    """A short array gets one more call. A complete second array is the review."""
+    calls = {"n": 0}
+
+    def mock_then_complete(req: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            content = json.dumps([
+                {
+                    "claim_id": "c1",
+                    "statement": "Crude oil rose 3% following conflict escalation.",
+                    "status": "supported",
+                    "source_ids": ["src_1234"],
+                }
+            ])
+        else:
+            content = json.dumps([
+                {
+                    "claim_id": "c1",
+                    "statement": "Crude oil rose 3% following conflict escalation.",
+                    "status": "supported",
+                    "source_ids": ["src_1234"],
+                },
+                {
+                    "claim_id": "c2",
+                    "statement": "Shipping routes through the strait remain active.",
+                    "status": "supported",
+                    "source_ids": ["src_1234"],
+                },
+            ])
+        return httpx.Response(200, json={"message": {"role": "assistant", "content": content}})
+
+    ctx, res_art, script_art = _setup_context(tmp_path, monkeypatch, mock_then_complete)
+    from vp.providers.ollama import OllamaCloudEvidenceReview
+
+    adapter = OllamaCloudEvidenceReview(ctx=ctx)
+    result = adapter.execute(
+        EvidenceReviewRequest(
+            tenant_id="tenant_t1",
+            job_id="job_ev1",
+            claims_ref=ArtifactRef.model_validate(script_art),
+            sources_ref=ArtifactRef.model_validate(res_art),
+        )
+    )
+    assert calls["n"] == 2
+    ids = sorted(item.claim_id for item in result["extra"]["claim_map"])
+    assert ids == ["c1", "c2"]
+
+
 def test_evidence_review_fails_closed_when_model_cites_unknown_source(tmp_path: Path, monkeypatch):
     """A source_id that is not one of the fetched sources marks that claim unsupported."""
     def mock_unknown_source(req: httpx.Request) -> httpx.Response:

@@ -9,7 +9,10 @@ provider.
 
 from __future__ import annotations
 
+import json
 import os
+import re
+from html.parser import HTMLParser
 from typing import Any
 
 from vp.failures import FailureType, PipelineFailure
@@ -218,7 +221,7 @@ def web_search(
     region: str,
     idempotency_key: str,
 ) -> tuple[str, list[dict[str, str]], ProviderCall, str]:
-    """Provider search tool. Does not fetch arbitrary article hosts."""
+    """Provider search tool. Cited pages are read afterwards, and only when they are public https."""
     model = m1_model(provider, model)
     query_lines = "\n".join(f"- {q}" for q in queries)
     prompt = (
@@ -244,6 +247,7 @@ def web_search(
             "instructions": "Cite only pages the search tool returned.",
             "input": prompt,
             "tools": [{"type": "web_search"}],
+            "include": ["web_search_call.action.sources"],
         }
         url = f"{base_url}/responses"
         headers = {"Authorization": f"Bearer {key}"}
@@ -332,7 +336,7 @@ def parse_gemini_grounding(payload: dict[str, Any]) -> tuple[str, list[dict[str,
 
 
 def parse_openai_citations(payload: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:
-    """Keep url_citation targets only. The model does not get to invent URLs."""
+    """Keep url_citation targets and search-tool sources. The model does not get to invent URLs."""
     texts: list[str] = []
     output_text = payload.get("output_text")
     if isinstance(output_text, str) and output_text.strip():
@@ -373,7 +377,253 @@ def parse_openai_citations(payload: dict[str, Any]) -> tuple[str, list[dict[str,
                         "publication_date": "",
                     }
                 )
+        action = item.get("action") if item.get("type") == "web_search_call" else None
+        if not isinstance(action, dict):
+            continue
+        for source in action.get("sources") or []:
+            if not isinstance(source, dict):
+                continue
+            url = str(source.get("url") or "")
+            if not url.startswith("https://") or url in seen:
+                continue
+            seen.add(url)
+            title = str(source.get("title") or "Web source")
+            sources.append(
+                {
+                    "url": url,
+                    "title": title,
+                    "excerpt": title,
+                    "publication_date": "",
+                }
+            )
     return "\n".join(texts), sources
+
+
+_PAGE_SKIP_TAGS = frozenset(
+    {
+        "script",
+        "style",
+        "noscript",
+        "svg",
+        "iframe",
+        "canvas",
+        "template",
+        "nav",
+        "footer",
+        "header",
+        "aside",
+    }
+)
+_PAGE_REGION_TOKENS = frozenset(
+    {
+        "cookie",
+        "cookies",
+        "consent",
+        "nav",
+        "navbar",
+        "menu",
+        "footer",
+        "sidebar",
+        "share",
+        "social",
+        "breadcrumb",
+    }
+)
+_PAGE_BLOCK_TAGS = frozenset(
+    {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "tr", "article", "section", "blockquote"}
+)
+_PAGE_DATE_PROPS = frozenset(
+    {
+        "article:published_time",
+        "og:published_time",
+        "datepublished",
+        "pubdate",
+        "publishdate",
+        "sailthru.date",
+        "parsely-pub-date",
+        "date",
+    }
+)
+_PAGE_TEXT_CAP = 12000
+_VOID_TAGS = frozenset(
+    {
+        "area",
+        "base",
+        "br",
+        "col",
+        "embed",
+        "hr",
+        "img",
+        "input",
+        "link",
+        "meta",
+        "param",
+        "source",
+        "track",
+        "wbr",
+    }
+)
+
+
+def _region_tokens(attrs: dict[str, str]) -> bool:
+    role = attrs.get("role", "").lower()
+    if role in {"navigation", "banner", "contentinfo", "complementary"}:
+        return True
+    blob = f"{attrs.get('id', '')} {attrs.get('class', '')}".lower()
+    tokens = set(re.split(r"[^a-z0-9]+", blob))
+    return bool(tokens & _PAGE_REGION_TOKENS)
+
+
+class _PageTextParser(HTMLParser):
+    """Keep article text and stated publication dates. Drop scripts and navigation."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.title_parts: list[str] = []
+        self.description = ""
+        self.published: list[str] = []
+        self._article: list[str] = []
+        self._body: list[str] = []
+        self._stack: list[tuple[str, str]] = []
+        self._json: list[str] = []
+        self._in_title = False
+
+    def _skipping(self) -> bool:
+        return any(kind == "skip" for kind, _tag in self._stack)
+
+    def _in_article(self) -> bool:
+        return any(kind == "article" for kind, _tag in self._stack) and not self._skipping()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag = tag.lower()
+        attr = {key.lower(): (value or "") for key, value in attrs}
+        kind = "ok"
+        if tag == "script" and "ld+json" in attr.get("type", ""):
+            kind = "json"
+        elif tag in _PAGE_SKIP_TAGS or _region_tokens(attr):
+            kind = "skip"
+        elif tag == "article":
+            kind = "article"
+        if tag == "meta":
+            self._take_meta(attr)
+        if tag == "time":
+            raw = attr.get("datetime", "").strip()
+            if raw:
+                self.published.append(raw)
+        if tag in _VOID_TAGS:
+            if tag in _PAGE_BLOCK_TAGS and not self._skipping():
+                self._push("\n")
+            return
+        self._stack.append((kind, tag))
+        if tag == "title" and not self._skipping():
+            self._in_title = True
+        if tag in _PAGE_BLOCK_TAGS and not self._skipping():
+            self._push("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        tag = tag.lower()
+        index = next(
+            (i for i in range(len(self._stack) - 1, -1, -1) if self._stack[i][1] == tag),
+            None,
+        )
+        if index is None:
+            if tag == "title":
+                self._in_title = False
+            return
+        closing = self._stack[index:]
+        del self._stack[index:]
+        if any(kind == "json" for kind, _closed in closing):
+            self._take_json("".join(self._json))
+            self._json = []
+        if tag == "title":
+            self._in_title = False
+        if tag in _PAGE_BLOCK_TAGS and not self._skipping():
+            self._push("\n")
+
+    def handle_data(self, data: str) -> None:
+        if self._stack and self._stack[-1][0] == "json":
+            self._json.append(data)
+            return
+        if self._skipping() or not data.strip():
+            return
+        if self._in_title:
+            self.title_parts.append(data.strip())
+        self._push(data)
+
+    def _push(self, text: str) -> None:
+        self._body.append(text)
+        if self._in_article():
+            self._article.append(text)
+
+    def _take_meta(self, attr: dict[str, str]) -> None:
+        prop = (attr.get("property") or attr.get("name") or attr.get("itemprop") or "").lower()
+        content = attr.get("content", "").strip()
+        if not content:
+            return
+        if (
+            prop in {"description", "og:description", "twitter:description"}
+            and not self.description
+        ):
+            self.description = content
+        if prop in _PAGE_DATE_PROPS:
+            self.published.append(content)
+
+    def _take_json(self, raw: str) -> None:
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            return
+        found: list[str] = []
+
+        def walk(node: Any) -> None:
+            if isinstance(node, dict):
+                value = node.get("datePublished")
+                if isinstance(value, str) and value.strip():
+                    found.append(value.strip())
+                for child in node.values():
+                    walk(child)
+            elif isinstance(node, list):
+                for child in node:
+                    walk(child)
+
+        walk(payload)
+        self.published.extend(found)
+
+    def article_text(self) -> str:
+        title = re.sub(r"\s+", " ", " ".join(self.title_parts)).strip()
+        article = _collapse_page_text(self._article)
+        body = _collapse_page_text(self._body)
+        main = article if len(article) >= 400 else body
+        parts = [part for part in (title, self.description.strip(), main) if part]
+        text = "\n".join(parts).strip()
+        if len(text) > _PAGE_TEXT_CAP:
+            text = text[:_PAGE_TEXT_CAP]
+        return text
+
+
+def _collapse_page_text(parts: list[str]) -> str:
+    lines: list[str] = []
+    for line in "".join(parts).splitlines():
+        cleaned = re.sub(r"\s+", " ", line).strip()
+        if cleaned and (not lines or lines[-1] != cleaned):
+            lines.append(cleaned)
+    return "\n".join(lines)
+
+
+def page_text_and_date(body: bytes, content_type: str) -> tuple[str, list[str]]:
+    """Visible article text, and date strings the page itself states."""
+    charset = "utf-8"
+    match = re.search(r"charset=\s*\"?([A-Za-z0-9._-]+)", content_type or "", re.IGNORECASE)
+    if match:
+        charset = match.group(1)
+    try:
+        html = body.decode(charset, errors="replace")
+    except LookupError:
+        html = body.decode("utf-8", errors="replace")
+    parser = _PageTextParser()
+    parser.feed(html)
+    parser.close()
+    return parser.article_text(), parser.published
 
 
 def _raise_for_status(provider: str, call: ProviderCall, model: str) -> None:
