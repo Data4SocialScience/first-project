@@ -13,6 +13,7 @@ import html
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -99,6 +100,8 @@ class _Resolved:
     approver: str
     offline: bool = False
     sentence_overrides: tuple[str, ...] = ()
+    offer_facts: tuple[str, ...] = ()
+    cta: str = ""
 
 
 class ScriptedAnswers:
@@ -202,14 +205,22 @@ def parse_dollars(text: str) -> int | None:
 
 
 def exact_yes(reply: str) -> bool:
-    """An exact yes after trimming. A longer sentence is not a yes."""
-    return reply.strip().lower() in _YES
+    """An exact yes after trimming. A longer sentence is not a yes.
+
+    A stray quote, backtick or full stop is a typo, not a correction: it must not
+    turn a yes into text that the driver appends to the topic and reruns.
+    """
+    return _clean_reply(reply) in _YES
+
+
+def _clean_reply(reply: str) -> str:
+    return reply.strip().strip("`'\".,;:!?()[]{}").strip().lower()
 
 
 def gate_accepted(reply: str, prompt: str) -> bool:
     """A warning on screen needs the word yes. A clean gate also accepts y."""
     if "WARNING" in prompt:
-        return reply.strip().lower() == "yes"
+        return _clean_reply(reply) == "yes"
     return exact_yes(reply)
 
 
@@ -339,6 +350,12 @@ def run_once(
         last.commands = list(calls)
         if not last.correction:
             return last
+        print(
+            f"\n'{last.correction}' is not yes. It was added to the topic.\n"
+            "The brief is shown again. Type no to stop.\n",
+            file=sys.stderr,
+            flush=True,
+        )
         topic = f"{topic} {last.correction}".strip()
         last.correction = ""
     last.status = "stopped"
@@ -430,9 +447,24 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
     if cap is not None and cap <= 0:
         return None, "max_budget_minor in the owner profile must be a positive number of cents."
 
+    topic, offer_facts, cta = _offer_pieces(topic)
     topic = topic.strip(" ,;:-")
     if not topic:
         return None, "The prompt has no topic after the overrides."
+    if script_style == "marketing" and not offer_facts:
+        return None, (
+            "Marketing needs the offer after the topic, separated by ||, "
+            "and a cta: line. No job was started."
+        )
+    if script_style == "marketing" and not cta:
+        return None, "Marketing needs a cta: line after the offer facts. No job was started."
+    if offer_facts and script_style != "marketing":
+        return None, "Offer facts belong on a marketing sentence. No job was started."
+    if topic.startswith("<") and topic.endswith(">"):
+        return None, (
+            "The topic is still a placeholder in angle brackets. "
+            "Put the headline itself after |. No job was started."
+        )
 
     return (
         _Resolved(
@@ -449,9 +481,29 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
             approver=approver,
             offline=offline,
             sentence_overrides=tuple(noted),
+            offer_facts=offer_facts,
+            cta=cta,
         ),
         "",
     )
+
+
+def _offer_pieces(topic: str) -> tuple[str, tuple[str, ...], str]:
+    """Split `topic || fact || cta: line` into the brief fields."""
+    if " || " not in topic:
+        return topic, (), ""
+    parts = [part.strip(" ,;:-") for part in topic.split(" || ")]
+    parts = [part for part in parts if part]
+    if not parts:
+        return "", (), ""
+    facts: list[str] = []
+    cta = ""
+    for part in parts[1:]:
+        if part.lower().startswith("cta:"):
+            cta = part.split(":", 1)[1].strip()
+        else:
+            facts.append(part)
+    return parts[0], tuple(facts), cta
 
 
 def _run_job(
@@ -648,9 +700,11 @@ def _run_job(
             audit,
         )
         report_path = _write_gate_report(work_dir, gate, shown.stdout, resolved.language)
-        summary = _gate_summary(gate, job_id, shown.stdout, report_path, resolved, cap, spend_note)
+        summary = _gate_summary(
+            gate, job_id, shown.stdout, report_path, resolved, cap, spend_note, work_dir
+        )
         reply = answers.ask(summary)
-        lowered = reply.strip().lower()
+        lowered = _clean_reply(reply)
         if gate == "approval2" and "change the pictures" in lowered:
             picture_retries += 1
             if picture_retries > 3:
@@ -671,7 +725,12 @@ def _run_job(
                     "A warning is on screen. Type the word yes to accept it. "
                     "The pipeline was not continued.",
                 )
-            if gate == "approval1" and reply.strip() and lowered not in _NO:
+            if (
+                gate == "approval1"
+                and reply.strip()
+                and lowered not in _NO
+                and len(reply.split()) >= 2
+            ):
                 result = _with_job(
                     job_id,
                     spend_path,
@@ -790,11 +849,26 @@ def _brief_yaml(resolved: _Resolved, topic: str) -> str:
         "presenter": resolved.presenter,
         "strict_checks": True,
     }
+    if resolved.format == "long_form":
+        data["render_short"] = False
     if resolved.script_style:
         data["script_style"] = resolved.script_style
     if resolved.audience_region:
         data["audience_region"] = resolved.audience_region
+    if resolved.offer_facts:
+        data["offer_facts"] = list(resolved.offer_facts)
+    if resolved.cta:
+        data["cta"] = resolved.cta
     return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+
+
+def _offer_lines(resolved: _Resolved) -> str:
+    if not resolved.offer_facts and not resolved.cta:
+        return ""
+    lines = [f"Offer: {fact}" for fact in resolved.offer_facts]
+    if resolved.cta:
+        lines.append(f"Call to action: {resolved.cta}")
+    return "\n".join(lines) + "\n"
 
 
 def _confirm_text(
@@ -819,7 +893,9 @@ def _confirm_text(
         f"Language: {resolved.language}\n"
         f"Format: {resolved.format}\n"
         f"Length: {resolved.duration_s:g}s\n"
+        f"{'Vertical extra: off\n' if resolved.format == 'long_form' else ''}"
         f"Script style: {resolved.script_style or 'unset'}\n"
+        f"{_offer_lines(resolved)}"
         f"{mode}"
         f"Presenter: {resolved.presenter}\n"
         "Options: off, footage, or photo\n"
@@ -1066,6 +1142,41 @@ def _closing(
     )
 
 
+def _job_spend(work_dir: Path | None, job_id: str) -> tuple[int, int] | None:
+    """Settled and reserved cents for one job, read from its own database."""
+    if work_dir is None:
+        return None
+    path = work_dir / "jobs.db"
+    if not path.is_file():
+        return None
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            row = conn.execute(
+                "select coalesce(sum(settled_minor), 0), coalesce(sum(reserved_minor), 0) "
+                "from ledger_entries where job_id = ?",
+                (job_id,),
+            ).fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return None
+    if not row:
+        return None
+    return int(row[0]), int(row[1])
+
+
+def _stage_spend_line(work_dir: Path | None, job_id: str, cap: int | None) -> str | None:
+    spend = _job_spend(work_dir, job_id)
+    if spend is None:
+        return None
+    settled, reserved = spend
+    line = f"settled {settled}¢, reserved {reserved}¢"
+    if cap is not None:
+        line += f" of ${cap / 100:.2f} cap"
+    return line
+
+
 def _gate_summary(
     gate: str,
     job_id: str,
@@ -1074,6 +1185,7 @@ def _gate_summary(
     resolved: _Resolved,
     cap: int | None,
     spend_note: str,
+    work_dir: Path | None = None,
 ) -> str:
     if gate == "approval1":
         segments = len(re.findall(r"^\[\d+\] Segment ID:", shown, re.M))
@@ -1101,7 +1213,11 @@ def _gate_summary(
             if resolved.offline or cap is None
             else f"est. see report · cap ${cap / 100:.2f}"
         )
-        title = f"APPROVAL 1 · {job_id} · script and shots"
+        if not resolved.offline and gate == "approval1":
+            ledger_line = _stage_spend_line(work_dir, job_id, cap)
+            if ledger_line:
+                dollars = ledger_line
+        title = f"\nAPPROVAL 1 · {job_id} · script and shots"
         question = "Approve the script and shots? yes, or send a correction"
         body = [
             title,
@@ -1144,7 +1260,7 @@ def _gate_summary(
         if licences:
             fixtures = sum(1 for item in licences if "fixture" in item.lower())
             clip_bits.append(f"{licences[0]} ({fixtures} fixture)")
-        title = f"APPROVAL 2 · {job_id} · preview"
+        title = f"\nAPPROVAL 2 · {job_id} · preview"
         question = "Approve the preview? yes, or say 'change the pictures'"
         body = [title, f"  Watch    {proxy}"]
         if qc_text:

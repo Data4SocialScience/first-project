@@ -22,8 +22,10 @@ from vp.session_driver import (
     InjectedAnswersError,
     ScriptedAnswers,
     _authorization_status,
+    _brief_yaml,
     _failure_text,
     _gate_summary,
+    _resolve,
     _Resolved,
     exact_yes,
     gate_accepted,
@@ -226,6 +228,23 @@ def test_approval1_correction_needs_a_new_yes(tmp_path: Path) -> None:
         profile_path=profile,
         work_dir=tmp_path / "work",
         answers=ScriptedAnswers(["yes", "$2.00", "shorter opening", "no"]),
+        runner=fake,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "stopped"
+    assert [argv[0] for argv in result.commands].count("run") == 1
+    assert not any(argv[0] == "approve" for argv in result.commands)
+
+
+def test_a_single_word_typo_at_approval1_does_not_start_another_job(tmp_path: Path) -> None:
+    """`ues` for `yes` must stop, not become a topic amendment and a second 4¢ run."""
+    profile = _profile(tmp_path / "owner.yaml")
+    fake = _FakeVp()
+    result = run_once(
+        "Green tea harvest",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes", "$2.00", "ues", "no"]),
         runner=fake,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -541,6 +560,13 @@ def test_exact_yes_and_spend_match_only_the_typed_value() -> None:
     assert gate_accepted("y", "Approve the preview? yes")
     assert gate_accepted("yes", "WARNING  only 12 of 34")
     assert not gate_accepted("y", "WARNING  only 12 of 34")
+    # A stray backtick once turned an approval into a topic amendment and a second
+    # paid job. Punctuation around the word is a typo, not a correction.
+    assert exact_yes("`yes")
+    assert exact_yes("yes.")
+    assert exact_yes("'Y'")
+    assert gate_accepted("`yes", "WARNING  only 12 of 34")
+    assert not exact_yes("`yes, but remove the hook")
 
 
 def test_a_pipe_is_not_a_terminal() -> None:
@@ -607,6 +633,8 @@ def test_a_dollar_amount_in_the_topic_does_not_set_the_cap(tmp_path: Path) -> No
     assert spend["max_budget_minor"] == 200
     brief = yaml.safe_load((tmp_path / "work" / "brief.yaml").read_text(encoding="utf-8"))
     assert brief["topic"] == "The $5 billion IMF loan"
+    assert brief["format"] == "long_form"
+    assert brief["render_short"] is False
     assert brief["language"] == "ur"
 
 
@@ -742,6 +770,56 @@ def test_two_style_words_before_the_delimiter_start_no_job(tmp_path: Path) -> No
     assert result.status == "failed"
     assert result.commands == []
     assert "more than one script style" in result.message
+
+
+def test_marketing_without_an_offer_starts_no_job(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml", offline=True)
+    result = run_once(
+        "english marketing | Noor Tea Co. monthly green tea box",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes"]),
+        runner=_FakeVp(),
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "failed"
+    assert result.commands == []
+    assert "offer" in result.message
+
+
+def test_marketing_offer_facts_are_written_on_the_brief(tmp_path: Path) -> None:
+    profile = yaml.safe_load(
+        _profile(tmp_path / "owner.yaml", offline=True).read_text(encoding="utf-8")
+    )
+    resolved, error = _resolve(
+        "english marketing 45s | Noor Tea Co. monthly green tea box"
+        " || The first box ships free"
+        " || cta: Start your first box at example.com/noor",
+        profile,
+    )
+    assert error == ""
+    assert resolved is not None
+    brief = yaml.safe_load(_brief_yaml(resolved, resolved.topic))
+    assert brief["script_style"] == "marketing"
+    assert brief["target_duration_s"] == 45
+    assert brief["offer_facts"] == ["The first box ships free"]
+    assert brief["cta"] == "Start your first box at example.com/noor"
+    assert brief["topic"] == "Noor Tea Co. monthly green tea box"
+
+
+def test_an_angle_bracket_topic_starts_no_job(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml", offline=True)
+    result = run_once(
+        "english news | <that topic>",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes"]),
+        runner=_FakeVp(),
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "failed"
+    assert result.commands == []
+    assert "placeholder" in result.message
 
 
 def test_an_unrecognized_lead_is_rejected(tmp_path: Path) -> None:
@@ -904,6 +982,47 @@ def test_approval1_summary_names_the_hook_and_flagged_claims(tmp_path: Path) -> 
     assert "Tea prices rose overnight. (NO SOURCE)" in text
     assert "https://example.test" not in text
     assert "type the word yes" in text
+
+
+def test_approval1_cost_line_reads_the_job_ledger(tmp_path: Path) -> None:
+    import sqlite3
+
+    work = tmp_path / "work"
+    work.mkdir()
+    with sqlite3.connect(work / "jobs.db") as conn:
+        conn.execute(
+            "create table ledger_entries "
+            "(job_id text, settled_minor integer, reserved_minor integer)"
+        )
+        conn.executemany(
+            "insert into ledger_entries values (?, ?, ?)",
+            [("job_cost", 20, 0), ("job_cost", 13, 0), ("job_cost", 0, 7), ("job_other", 99, 0)],
+        )
+    shown = "\n".join(["[1] Segment ID: seg_1 | Kind: hook", "    Tea prices rose."])
+    resolved = _Resolved(
+        topic="tea",
+        language="en",
+        format="long_form",
+        duration_s=90,
+        stack_profile="openai_elevenlabs_pixabay",
+        style="fast_explainer",
+        script_style="news",
+        audience_region="",
+        presenter="off",
+        cap_minor=100,
+        approver="Shoaib",
+    )
+    text = _gate_summary(
+        "approval1",
+        "job_cost",
+        shown,
+        work / "approval1.md",
+        resolved,
+        100,
+        "",
+        work,
+    )
+    assert "Cost     settled 33¢, reserved 7¢ of $1.00 cap" in text
 
 
 def test_a_warning_rejects_a_bare_y(tmp_path: Path) -> None:
