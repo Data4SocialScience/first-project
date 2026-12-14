@@ -11,7 +11,8 @@ owner scores or grant Approval 1 or 2.
 - Default and CI profile is `offline_fake`: zero external network, zero paid
   calls. Network policy is controlled by `VP_NETWORK_POLICY`: default is `"deny"`
   (all outbound HTTP calls blocked); `"allow_listed"` permits outbound HTTPS calls
-  only to hosts in the adapter's manifest allowlist. Under `"allow_listed"`, loopback
+  only to hosts in the adapter's manifest allowlist, plus a cited-page read of a
+  public https URL the search tool already returned. Under `"allow_listed"`, loopback
   addresses (`127.0.0.1`, `localhost`) are strictly blocked unless `VP_ALLOW_LOOPBACK_MOCK=1`
   is set in the test fixture. No other policy values exist.
 - Never stage secrets, media, model weights, generated artifacts, owner media
@@ -52,10 +53,14 @@ their own yes after the script or the preview is shown. The driver shells out to
 names the text provider and model. An English script is budgeted at
 `english_chars_per_second` (16), not the Urdu rate. Stock vision uses
 `VP_M1_PROVIDER`, so an OpenAI profile does not call Ollama. Voice stays
-ElevenLabs and asks for `wav_24000`, so the saved narration is WAV. English captions use bundled Noto Sans at 64px or below. Urdu captions keep the style-profile face. A number card uses the brief canvas, so 9:16 is 1080x1920, and an English figure uses Noto Sans. Stock stays Pixabay. Rehearsal stays on `deny` and does not select a text provider. It does
+ElevenLabs and asks for `wav_24000`, so the saved narration is WAV. English captions use bundled Noto Sans at 64px or below. Urdu captions keep the style-profile face. A number card uses the brief canvas, so 9:16 is 1080x1920, and an English figure uses Noto Sans. A 9:16 search prefers a portrait Pixabay file when one is present. Crash and ruins tags stay out unless the subject names them. A long-form one-prompt brief sets `render_short: false`. Stock stays Pixabay. Rehearsal stays on `deny` and does not select a text provider. It does
 not pass `--auto-approve`. It writes `run_approvals/<job>.json` only after the
 brief yes and a typed cap such as `$2.00`. A name or yes does not authorize the
-cap. `$2` does not match `$2.00`. Scripted answers cannot launch the real `vp`
+cap. `$2` does not match `$2.00`. A quote, backtick, or full stop around `yes`
+is ignored, but a reply of two or more words at Approval 1 is a brief
+correction: it is appended to the topic and a new job starts after a fresh
+brief yes, with a new paid run. A single word that is not yes stops the session.
+Scripted answers cannot launch the real `vp`
 command. Approval 1 prints the hook and any unsupported or single-source claim
 from the gate text. Approval 2 prints the proxy, the QC counts, the clip
 licence, and the bundle hash. A gate that shows `WARNING` accepts only the word
@@ -86,8 +91,28 @@ does not start a second paid job.
   News and explainer do not start the script unless two independent sources remain
   (same publisher domain or the same wire body counts as one; a time-sensitive brief
   also needs a confirmed date). The failure message is `not enough sourced material`.
-  The script is written from those claim ids, aimed at 90 percent of the existing
-  character cap, with one shorten if it is still over. Text stages fail when they
+  The script is written from those claim ids and the saved excerpts, aimed at 90
+  percent of the existing character cap, with one shorten if it is still over. A
+  spoken number or link that is not in those excerpts is removed before that repair,
+  and a bare host in the script counts as carried when a saved excerpt link starts
+  with that host. A sentence that names the audience region is removed when the
+  excerpts do not name that region; a short remainder then gets one length repair,
+  and a repair that brings the region or a new number back stops the run. A
+  length repair may only expand a claim already in the script and the excerpts.
+  A sentence-initial capital is grammar, not a new name, when the word is a
+  known opener or is followed by a comma; a new name mid-sentence still stops
+  the repair.
+  An English script that ends mid-sentence fails before Approval 1, and that
+  failure does not start another repair. A
+  shorten that lands under the window is replaced by a local trim of the longer
+  draft. An evidence rewrite that adds unsupported claims stops on the earlier
+  claims. An outline that is not three cited key points is repaired once. A claim
+  id counts when that claim lists a source id. The outline request key includes
+  the instructions, so a changed outline prompt is a new call. A search key
+  includes the queries, so a supplemental search is a new call. A settled paid
+  response is kept beside the job database and reused on resume. A news shot
+  plan that omits shot size is completed from the spoken sentences, wide then
+  medium then close, for the narration length. A topic still wrapped in angle brackets starts no job. Text stages fail when they
   exceed `VP_TEXT_STAGE_TIMEOUT_S` (default 180). Marketing evidence review does not
   search the web. Per-stage spend, including a stage that then failed, is in
   `spend-stages.json` and on the session screen when a run stops.
@@ -95,8 +120,15 @@ does not start a second paid job.
   unsupported clauses before fail-closed. The
   owner writes the run approval for live runs; never mint it. Text stages follow `VP_M1_PROVIDER`
   (`ollama`, `gemini`, or `openai`; `openapi` means OpenAI). Unset keeps Ollama when `OLLAMA_API_KEY`
-  is set. Gemini and OpenAI research use that provider's search tool and do not fetch other hosts.
+  is set. Gemini and OpenAI research use that provider's search tool, then read each
+  cited public https page and save that text. A page that cannot be read is not a
+  verified source. A link-only citation is not saved as the excerpt.
   `VP_M1_MODEL` overrides the model. A failed provider is not swapped automatically.
+  A manual `vp resume` for a live job needs `VP_NETWORK_POLICY=allow_listed` and
+  `VP_RUN_APPROVALS_DIR` pointing at that job's `run_approvals`; the resume takes
+  the text provider and model from the job's stack profile when the environment
+  names none and the policy is `allow_listed`, and an expired or spent
+  authorization stops it.
 - Before changing footage selection or editing, read `docs/guides/VISUAL_EDITING_TASK.md`.
 - A pipeline change is complete only after a real run produces a video and the owner approves both gates.
 - `uv run pytest -q` must pass with no local services running (unit/schema/
@@ -106,9 +138,24 @@ does not start a second paid job.
 - Task 15 uses short concrete stock subjects, strict tag relevance, and one exact
   subject-phrase fallback before narration; do not replace these with curated IDs.
 - Task 16 adds sentence-level visual intents via `config/style_guides/visual_news.md`.
-  Strict visual selection requires subject/context score >=8, no confusions and
-  the requested shot size. Unique Pixabay identities are checked in compiler/QC;
+  A candidate is reviewed against the spoken sentence, not against the plan's
+  `context` word, so `IN CONTEXT february` can no longer score an obvious cable
+  shot as irrelevant. Strict visual selection prefers subject score >=8 at the
+  requested shot size; when the review budget finds none, the best reviewed
+  candidate scoring >=6 that is not `obviously_else` is used at any size and
+  recorded as its actual shot size; below 6 the scene still fails. Unique
+  Pixabay identities are checked in compiler/QC;
   only an explicit owner curation override permits reuse and is flagged at gate 2.
+  When a scene's planned subject has no Pixabay tag match, its planned query words
+  are tried once, and each scene may take its share of the candidate budget up to
+  ten clips, so a paced plan can reach its unique-clip minimum. A company,
+  product or logo name is never a stock `main_subject` or query; the plan names
+  the physical setting instead (server room, cables, desks, screens). A strict
+  scene reviews up to sixteen candidates, because a repeated subject uses up the
+  first hits and a close-up often sits below the third result. A plural subject
+  matches a singular Pixabay tag. A capitalised name in a planned subject is
+  dropped before search (`GitHub screen` becomes `computer screen`); a subject
+  with nothing plain left fails closed.
 - To replace a pending/rejected preview, `uv run vp resume <job> --retry-edit`
   preserves a checkpoint snapshot, supersedes that preview review, revalidates
   approval 1 and reruns edit/QC; approval 2 must be granted again for the new hash.

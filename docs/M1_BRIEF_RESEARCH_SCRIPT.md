@@ -62,7 +62,9 @@ unsupported clauses are stripped from the script before fail-closed.
   for the fact. Marketing evidence review does not attach a web search tool.
 - The script stage aims at 90 percent of the existing character cap. If the
   script is still over the cap, one shorten-only rewrite runs. There is no
-  second shorten.
+  second shorten. A short draft gets one length repair that may only expand a
+  claim already in the script and the excerpts. An English script that ends
+  mid-sentence fails closed, and that failure does not start another repair.
 - Dates: a confirmed date comes from the fetched page, then the search hit. A date found only in the
   URL stays `inferred_publication_date` and is never shown as confirmed.
 - `research_summary` (in the research artifact and Approval 1) lists queries, distinct domains and how
