@@ -936,3 +936,20 @@ def test_a_beat_without_its_medium_shot_keeps_a_legal_order():
         {"scene_id": "scene_3", "beat_id": "b1", "main_subject": "kettle", "shot_size": "close", "actual_shot_size": "close"},
     ]
     assert _edit_qc(ctx, _story_timeline(ctx, rows))["visual_beat_order"]["passed"]
+
+
+def test_multiword_exclude_blocks_only_the_whole_phrase() -> None:
+    """Run job_88c9690d4577: 'bathroom scale' blocked every 'scale' clip for a
+    'digital kitchen scale' subject, so most scenes fell back to stills."""
+    kitchen = {"tags": "digital, kitchen, scale, coffee"}
+    assert hard_tag_match(kitchen, "digital kitchen scale", ["weighing meat", "bathroom scale"])
+    assert not hard_tag_match(
+        {"tags": "digital, kitchen, scale, bathroom"},
+        "digital kitchen scale",
+        ["bathroom scale"],
+    )
+    grounds = {"tags": "freshly, ground, coffee, beans"}
+    assert hard_tag_match(grounds, "freshly ground coffee", ["instant coffee", "flour"])
+    assert not hard_tag_match(
+        {"tags": "freshly, ground, coffee, instant"}, "freshly ground coffee", ["instant coffee"]
+    )
