@@ -100,8 +100,9 @@ does not start a second paid job.
   and a repair that brings the region or a new number back stops the run. A
   length repair may only expand a claim already in the script and the excerpts.
   A sentence-initial capital is grammar, not a new name, when the word is a
-  known opener or is followed by a comma; a new name mid-sentence still stops
-  the repair.
+  known opener, a gerund of six or more letters ending in -ing, or is followed by
+  a comma; a contraction such as `Don't` is never a name; a new name mid-sentence
+  still stops the repair.
   An English script that ends mid-sentence fails before Approval 1, and that
   failure does not start another repair. A
   shorten that lands under the window is replaced by a local trim of the longer

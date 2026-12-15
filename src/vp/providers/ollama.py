@@ -1097,10 +1097,15 @@ def lengthen_added_name(
                 word = match.group(0)
                 if word.lower() in known_lower:
                     continue
+                if sentence[match.end() :].startswith(("'t", "’t")):
+                    continue  # "Don't", "Doesn't": a contraction, not a name
                 at_start = sentence[: match.start()].strip() == ""
                 if at_start and (
                     word.lower() in _ENGLISH_SENTENCE_STARTERS
                     or sentence[match.end() :].lstrip().startswith(",")
+                    # A gerund opener ("Grinding your beans", "Using water") is grammar,
+                    # not a name (job_34045eec5fa7).
+                    or (len(word) >= 6 and word.lower().endswith("ing"))
                 ):
                     continue
                 return sentence

@@ -1254,3 +1254,24 @@ def test_a_region_line_brought_back_by_the_repair_still_fails(
     assert "Length repair added a claim that is not in the saved sources" in str(exc_info.value)
     assert "Pakistan" in str(exc_info.value)
     assert len(requests_received) == 2
+
+
+def test_a_gerund_opener_is_not_a_name() -> None:
+    """Run job_34045eec5fa7 stopped on 'Grinding your beans fresh ...'."""
+    corpus = "freshly ground beans keep more aroma than pre-ground coffee"
+    before = [ScriptSegment(segment_id="seg_1", text="Fresh beans keep more aroma.")]
+    after = [
+        ScriptSegment(
+            segment_id="seg_1",
+            text="Fresh beans keep more aroma. Grinding your beans fresh keeps that aroma. "
+            "Don't wait, make the change today.",
+        )
+    ]
+    assert lengthen_added_name(before, after, corpus) is None
+    named = [
+        ScriptSegment(
+            segment_id="seg_1",
+            text="Fresh beans keep more aroma. Grinding beans in Vienna keeps that aroma.",
+        )
+    ]
+    assert lengthen_added_name(before, named, corpus) is not None
