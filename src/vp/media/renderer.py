@@ -361,6 +361,9 @@ def build_render_plan(
         mix_in = "".join(f"[an{n}]" for n in range(len(audio_specs)))
         audio_filters.append(
             f"{mix_in}amix=inputs={len(audio_specs)}:duration=longest:normalize=0,"
+            # Gentle voice compression first: a peaky narration (-17.9 LUFS, -0.1 dBFS
+            # peaks) otherwise ends at -16.2 LUFS after the ceiling (job_f47a2531e066).
+            "acompressor=threshold=-18dB:ratio=3:attack=5:release=100,"
             f"loudnorm=I={loudness_lufs:g}:TP={true_peak_dbtp:g}:LRA=11,"
             f"aresample={limiter_rate},"
             f"alimiter=limit={limiter_ceiling:.8f}:attack=5:release=50:level=false:latency=true,"

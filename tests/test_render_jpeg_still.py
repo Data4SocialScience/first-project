@@ -85,3 +85,14 @@ def test_jpeg_photo_still_renders_within_timeout(tmp_path: Path) -> None:
     probe = probe_or_raise(out)
     assert probe.has_video
     assert probe.video_duration_s == pytest.approx(3.0, abs=0.2)
+
+
+def test_mix_compresses_voice_before_loudnorm() -> None:
+    """Run job_f47a2531e066: a peaky ElevenLabs narration (-17.9 LUFS in, -0.1 dBFS
+    peaks) ended at -16.2 LUFS, outside -14 +/- 2, until it was compressed first."""
+    import inspect
+
+    from vp.media import renderer
+
+    source = inspect.getsource(renderer.build_render_plan)
+    assert source.index("acompressor=threshold=-18dB:ratio=3") < source.index("loudnorm=I=")
