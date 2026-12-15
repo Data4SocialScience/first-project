@@ -1102,7 +1102,7 @@ def lengthen_added_name(
                 word = match.group(0)
                 if word.lower() in known_lower:
                     continue
-                if sentence[match.end() :].startswith(("'t", "’t")):
+                if sentence[match.end() :].startswith(("'t", "\u2019t")):
                     continue  # "Don't", "Doesn't": a contraction, not a name
                 at_start = sentence[: match.start()].strip() == ""
                 if at_start and (

@@ -43,7 +43,10 @@ def test_jpeg_photo_still_renders_within_timeout(tmp_path: Path) -> None:
         width=320,
         height=180,
         duration_s=3.0,
-        tracks=(Track(track_id="V1", kind=TrackKind.VIDEO), Track(track_id="A1", kind=TrackKind.AUDIO)),
+        tracks=(
+            Track(track_id="V1", kind=TrackKind.VIDEO),
+            Track(track_id="A1", kind=TrackKind.AUDIO),
+        ),
         video_clips=(
             StillClip(
                 clip_id="still_1",
