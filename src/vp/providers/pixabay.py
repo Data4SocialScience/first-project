@@ -236,6 +236,112 @@ def _subject_tokens(main_subject: str) -> set[str]:
     }
 
 
+_SETTING_STOP_WORDS = frozenset(
+    {
+        "a",
+        "about",
+        "after",
+        "all",
+        "also",
+        "an",
+        "and",
+        "any",
+        "are",
+        "around",
+        "as",
+        "at",
+        "be",
+        "before",
+        "between",
+        "by",
+        "can",
+        "each",
+        "every",
+        "for",
+        "from",
+        "has",
+        "have",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "just",
+        "make",
+        "more",
+        "most",
+        "much",
+        "next",
+        "not",
+        "of",
+        "off",
+        "on",
+        "one",
+        "or",
+        "out",
+        "over",
+        "right",
+        "same",
+        "so",
+        "than",
+        "that",
+        "the",
+        "then",
+        "this",
+        "time",
+        "to",
+        "try",
+        "up",
+        "using",
+        "very",
+        "when",
+        "will",
+        "with",
+        "without",
+        "you",
+        "your",
+    }
+)
+
+
+def _setting_stem(token: str) -> str:
+    if len(token) > 4 and token.endswith("ing"):
+        return token[:-3]
+    if len(token) > 3 and token.endswith("ed"):
+        return token[:-2]
+    if len(token) > 3 and token.endswith("es"):
+        return token[:-2]
+    if len(token) > 3 and token.endswith("s") and not token.endswith("ss"):
+        return token[:-1]
+    return token
+
+
+def _setting_tokens(text: str) -> set[str]:
+    return {
+        _setting_stem(token)
+        for token in re.findall(r"[a-z0-9]+", str(text).lower())
+        if token not in _SETTING_STOP_WORDS
+    }
+
+
+def setting_tag_overlap(hit: dict[str, Any], scene: dict[str, Any]) -> int:
+    """Count shared tags between a hit and the scene's sentence and context."""
+    tags = _setting_tokens(hit.get("tags", ""))
+    spoken = _setting_tokens(f"{scene.get('sentence', '')} {scene.get('context', '')}")
+    return len(tags & spoken)
+
+
+def _spread_query_hits(query_hits: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Round-robin the tag-passing hits so every query gets a turn first."""
+    spread: list[dict[str, Any]] = []
+    for index in range(max((len(hits) for hits in query_hits), default=0)):
+        for hits in query_hits:
+            if index < len(hits):
+                spread.append(hits[index])
+    return spread
+
+
 def parse_stock_picture_scores(content: str, ids: list[str]) -> dict[str, float]:
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip(), flags=re.IGNORECASE)
     scores = {str(item["id"]): float(item["score"]) for item in json.loads(cleaned)["scores"]}
@@ -892,27 +998,32 @@ class PixabayStock:
         artifacts: list[dict[str, Any]] = []
         misses: list[str] = []
 
-        def search(query: str, kind: str, page: int) -> list[dict[str, Any]]:
-            cache_id = f"visual16:{kind}:{page}:{query}"
+        def search(
+            query: str, kind: str, page: int, *, editors_choice: bool = False
+        ) -> list[dict[str, Any]]:
+            video_editors = editors_choice and kind == "video"
+            cache_id = (
+                f"visual16:{kind}:{page}:vt={'film' if kind == 'video' else ''}:"
+                f"ec={'true' if video_editors else ''}:{query}"
+            )
             cached = _SEARCH_CACHE.get(cache_id)
             now = time.monotonic()
             if cached and now - cached[0] < _CACHE_TTL_S:
                 return cached[1]
             _check_rate_limit()
             endpoint = f"{base_url}/videos/" if kind == "video" else f"{base_url}/"
-            url = (
-                endpoint
-                + "?"
-                + urlencode(
-                    {
-                        "key": key,
-                        "q": query[:100],
-                        "page": page,
-                        "per_page": 40,
-                        "safesearch": "true",
-                    }
-                )
-            )
+            params: dict[str, Any] = {
+                "key": key,
+                "q": query[:100],
+                "page": page,
+                "per_page": 40,
+                "safesearch": "true",
+            }
+            if kind == "video":
+                params["video_type"] = "film"
+                if video_editors:
+                    params["editors_choice"] = "true"
+            url = endpoint + "?" + urlencode(params)
             body, _ = client.request_json("GET", url, estimated_minor=0, provider_id="pixabay")
             hits: list[dict[str, Any]] = list(body.get("hits") or [])
             _SEARCH_CACHE[cache_id] = (now, hits)
@@ -1046,22 +1157,43 @@ class PixabayStock:
             # threshold. Used only if no strict/good match is found.
             fallback: tuple[dict[str, Any], str, dict[str, Any]] | None = None
             # Alternatives and next page first, then photos. IDs are global across scenes.
+            scene_seen: set[tuple[str, str]] = set()
             for kind in ("video", "photo"):
                 for page in (1, 2):
                     if reviews_done >= _MAX_VISUAL_REVIEWS_PER_SCENE:
                         break
-                    for query in scene["visual_queries"]:
+                    editor_passes = (True, False) if kind == "video" and page == 1 else (False,)
+                    for editors_choice in editor_passes:
                         if reviews_done >= _MAX_VISUAL_REVIEWS_PER_SCENE:
                             break
-                        hits = [
-                            h
-                            for h in search(query, kind, page)
-                            if (kind, str(h.get("id"))) not in used
-                            and str(h.get("id") or "") not in excluded
-                            and hard_tag_match(
-                                h, scene["main_subject"], list(scene.get("exclude_terms", []))
+                        query_hits: list[list[dict[str, Any]]] = []
+                        for query in scene["visual_queries"]:
+                            hits: list[dict[str, Any]] = []
+                            for h in search(
+                                query, kind, page, editors_choice=editors_choice
+                            ):
+                                key_id = (kind, str(h.get("id")))
+                                if (
+                                    key_id in used
+                                    or key_id in scene_seen
+                                    or str(h.get("id") or "") in excluded
+                                    or not hard_tag_match(
+                                        h,
+                                        scene["main_subject"],
+                                        list(scene.get("exclude_terms", [])),
+                                    )
+                                ):
+                                    continue
+                                scene_seen.add(key_id)
+                                hits.append(h)
+                            hits.sort(
+                                key=lambda hit: setting_tag_overlap(hit, scene),
+                                reverse=True,
                             )
-                        ]
+                            query_hits.append(hits)
+                        hits = _spread_query_hits(query_hits)
+                        if editors_choice and not hits:
+                            continue
                         for hit in hits:
                             if reviews_done >= _MAX_VISUAL_REVIEWS_PER_SCENE:
                                 break
