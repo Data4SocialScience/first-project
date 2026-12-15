@@ -277,8 +277,8 @@ def test_item2_exact_subject_exclusions_and_picture_verdict(monkeypatch):
     assert not any(url.endswith(".mp4") for url in downloaded)
 
 
-def test_a_close_up_below_the_first_three_hits_is_still_found(monkeypatch):
-    """A repeated subject loses its best hits; a close-up often sits deeper than hit 3."""
+def test_a_good_match_at_the_wrong_size_is_used_when_strict_is_past_the_budget(monkeypatch):
+    """With a six-review cap, a good wide match beats hunting a strict close-up at hit 7."""
     from vp.contracts.capabilities import StockSearchRequest
     from vp.providers import pixabay
 
@@ -341,8 +341,10 @@ def test_a_close_up_below_the_first_three_hits_is_still_found(monkeypatch):
             scenes=(scene,),
         )
     )
-    assert result["candidates"][0].provider_clip_id == "107"
-    assert result["candidates"][0].actual_shot_size == "close"
+    chosen = result["candidates"][0]
+    assert chosen.provider_clip_id == "101"
+    assert chosen.actual_shot_size == "wide"
+    assert chosen.grade == "good"
 
 
 def test_a_subject_without_the_planned_size_uses_its_best_reviewed_shot(monkeypatch):
@@ -476,8 +478,8 @@ def test_a_graded_match_below_strict_is_used_after_the_budget(monkeypatch):
     assert result["candidates"][0].visual_score == 7
 
 
-def test_a_picture_below_the_floor_still_fails_the_scene(monkeypatch):
-    """A generic mismatched picture must not be smuggled in as a graded match."""
+def test_a_picture_below_the_floor_is_rescued_by_a_title_card(monkeypatch):
+    """A generic mismatched picture is not smuggled in, but the scene still ends in a card."""
     from vp.contracts.capabilities import StockSearchRequest
     from vp.providers import pixabay
 
@@ -528,16 +530,86 @@ def test_a_picture_below_the_floor_still_fails_the_scene(monkeypatch):
         "visual_query": "network cables",
         "visual_queries": ["network cables"],
     }
-    with pytest.raises(PipelineFailure):
-        pixabay.PixabayStock(ctx).execute(
-            StockSearchRequest(
-                tenant_id=ctx.tenant_id,
-                job_id=ctx.job_id,
-                queries=("network cables",),
-                aspect_ratio="16:9",
-                scenes=(scene,),
-            )
+    result = pixabay.PixabayStock(ctx).execute(
+        StockSearchRequest(
+            tenant_id=ctx.tenant_id,
+            job_id=ctx.job_id,
+            queries=("network cables",),
+            aspect_ratio="16:9",
+            scenes=(scene,),
         )
+    )
+    chosen = result["candidates"][0]
+    assert chosen.grade == "card"
+    assert chosen.media_kind == "card"
+    assert chosen.provider == "local_card"
+
+
+def test_the_review_cap_is_six_and_a_floor_match_is_graded_weak(monkeypatch):
+    """A subject that only ever scores 6 is reviewed six times, then kept as weak."""
+    from vp.contracts.capabilities import StockSearchRequest
+    from vp.providers import pixabay
+
+    ctx = MemoryContext()
+    reviews: list[str] = []
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        def request_json(self, method, url, **kwargs):
+            if "/videos/" in url:
+                return {"hits": []}, None
+            return {
+                "hits": [
+                    {
+                        "id": 500 + i,
+                        "tags": "network, cable, ethernet",
+                        "webformatURL": f"https://cdn.pixabay.com/c-{i}.jpg",
+                        "largeImageURL": f"https://pixabay.com/c-{i}.jpg",
+                        "pageURL": f"https://pixabay.com/photos/c-{i}/",
+                    }
+                    for i in range(10)
+                ]
+            }, None
+
+        def request(self, method, url, **kwargs):
+            if method == "POST":
+                reviews.append(url)
+                return SimpleNamespace(
+                    status=200,
+                    json=lambda: {
+                        "message": {
+                            "content": json.dumps(
+                                {"score": 6, "obviously_else": False, "shot_size": "wide"}
+                            )
+                        }
+                    },
+                )
+            return SimpleNamespace(status=200, body=b"img")
+
+    monkeypatch.setattr(pixabay, "ProviderHTTPClient", Client)
+    monkeypatch.setattr(pixabay, "resolve_secret", lambda name: "mock")
+    monkeypatch.setattr(pixabay, "_check_rate_limit", lambda: None)
+    monkeypatch.setattr(pixabay, "_SEARCH_CACHE", {})
+    scene = {
+        **intents()[0],
+        "main_subject": "network cables",
+        "shot_size": "wide",
+        "visual_query": "network cables",
+        "visual_queries": ["network cables"],
+    }
+    result = pixabay.PixabayStock(ctx).execute(
+        StockSearchRequest(
+            tenant_id=ctx.tenant_id,
+            job_id=ctx.job_id,
+            queries=("network cables",),
+            aspect_ratio="16:9",
+            scenes=(scene,),
+        )
+    )
+    assert len(reviews) == pixabay._MAX_VISUAL_REVIEWS_PER_SCENE == 6
+    assert result["candidates"][0].grade == "weak"
 
 
 def test_item3_duplicate_provider_id_despite_different_artifacts():
@@ -649,3 +721,81 @@ def test_item5_approval_rows_keep_sentence_source_and_actual_size():
     }
     rows, unique = visual_story_rows({"video_clips": [{"visual_intent": row}]})
     assert unique and rows == [row]
+
+
+def test_a_dropped_media_download_is_retried_then_skipped(monkeypatch):
+    from vp.failures import FailureType, PipelineFailure
+    from vp.providers import pixabay
+
+    monkeypatch.setattr(pixabay.time, "sleep", lambda _s: None)
+
+    class Flaky:
+        def __init__(self, fail_times):
+            self.calls = 0
+            self.fail_times = fail_times
+
+        def request(self, method, url, **kw):
+            self.calls += 1
+            if self.calls <= self.fail_times:
+                raise PipelineFailure(FailureType.UNKNOWN_OUTCOME, "peer closed connection")
+            return "ok"
+
+    once = Flaky(1)
+    assert pixabay._download_media(once, "https://cdn.pixabay.com/v.mp4") == "ok"
+    assert once.calls == 2
+
+    always = Flaky(99)
+    assert pixabay._download_media(always, "https://cdn.pixabay.com/v.mp4") is None
+    assert always.calls == pixabay._DOWNLOAD_ATTEMPTS
+
+    class Blocked:
+        def request(self, method, url, **kw):
+            raise PipelineFailure(FailureType.POLICY_BLOCKED, "blocked")
+
+    import pytest
+
+    with pytest.raises(PipelineFailure):
+        pixabay._download_media(Blocked(), "https://cdn.pixabay.com/v.mp4")
+
+
+def test_a_ranked_scene_without_context_gets_a_title_card_instead_of_stopping(monkeypatch):
+    """Scenes the planner left without context use the ranked path; it ends in a card too."""
+    from vp.contracts.capabilities import StockSearchRequest
+    from vp.providers import pixabay
+
+    ctx = MemoryContext()
+
+    class Client:
+        def __init__(self, **kwargs):
+            pass
+
+        def request_json(self, method, url, **kwargs):
+            return {"hits": []}, None
+
+        def request(self, method, url, **kwargs):
+            return SimpleNamespace(status=200, body=b"")
+
+    monkeypatch.setattr(pixabay, "ProviderHTTPClient", Client)
+    monkeypatch.setattr(pixabay, "resolve_secret", lambda name: "mock")
+    monkeypatch.setattr(pixabay, "_check_rate_limit", lambda: None)
+    monkeypatch.setattr(pixabay, "_SEARCH_CACHE", {})
+    scene = {
+        "scene_id": "scene_4",
+        "main_subject": "roles chart",
+        "context": "",
+        "shot_size": "",
+        "visual_query": "roles chart",
+        "visual_queries": ["roles chart", "access control diagram", "team roles board"],
+    }
+    result = pixabay.PixabayStock(ctx).execute(
+        StockSearchRequest(
+            tenant_id=ctx.tenant_id,
+            job_id=ctx.job_id,
+            queries=("roles chart",),
+            aspect_ratio="16:9",
+            scenes=(scene,),
+        )
+    )
+    chosen = result["candidates"][0]
+    assert (chosen.scene_id, chosen.provider, chosen.grade) == ("scene_4", "local_card", "card")
+    assert chosen.clip is not None

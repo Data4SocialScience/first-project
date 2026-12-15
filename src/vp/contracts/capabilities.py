@@ -308,6 +308,7 @@ class StockSearchRequest(BaseRequest):
     representation_rules: Any = None
     scenes: tuple[dict[str, Any], ...] = ()
     language: str = ""
+    owner_media_dir: str = ""
 
 
 class StockCandidate(BaseModel):
@@ -335,6 +336,7 @@ class StockCandidate(BaseModel):
     context: str = ""
     sentence: str = ""
     requested_shot_size: str = ""
+    grade: str | None = None
 
     def __getitem__(self, item: str) -> Any:
         val = getattr(self, item)

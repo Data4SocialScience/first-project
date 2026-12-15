@@ -55,6 +55,8 @@ _DOLLARS = re.compile(r"\$(\d+(?:\.\d{1,2})?)")
 _CENTS = re.compile(r"\b(\d+)\s*cents\b", re.IGNORECASE)
 _JOB_ID = re.compile(r"Job ID:\s*(\S+)")
 _GATE = re.compile(r"vp approve \S+ (approval[12])")
+_OWNER_MEDIA_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".mp4", ".mov"})
+_MAX_OWNER_MEDIA_FILES = 40
 
 
 class AnswerSource(Protocol):
@@ -102,6 +104,9 @@ class _Resolved:
     sentence_overrides: tuple[str, ...] = ()
     offer_facts: tuple[str, ...] = ()
     cta: str = ""
+    owner_stock_dir: str = ""
+    owner_stock_rights_confirmed_by: str = ""
+    owner_media_checked: bool = False
 
 
 class ScriptedAnswers:
@@ -294,6 +299,7 @@ def run_once(
     runner: CommandRunner | None = None,
     env: Mapping[str, str] | None = None,
     cap_minor: int | None = None,
+    media_dir: Path | None = None,
 ) -> SessionResult:
     """Drive one session. Missing cap or a missing yes stops before the next paid step."""
     if isinstance(answers, StdinAnswers) and not interactive_terminal(sys.stdin, sys.stdout):
@@ -301,7 +307,10 @@ def run_once(
             "stopped",
             "This session only accepts answers typed in a terminal. A pipe is not a yes.",
         )
+    media_path = Path(media_dir).resolve() if media_dir is not None else None
     if "artifacts" in work_dir.parts or "artifacts" in profile_path.parts:
+        return SessionResult("failed", "Refusing to use a path inside artifacts/.")
+    if media_path is not None and "artifacts" in media_path.parts:
         return SessionResult("failed", "Refusing to use a path inside artifacts/.")
     try:
         profile = load_owner_profile(profile_path)
@@ -370,6 +379,7 @@ def run_once(
                 runner=command_runner,
                 env=base_env,
                 calls=calls,
+                media_dir=media_path,
             )
             last.commands = list(calls)
             if not last.correction:
@@ -602,6 +612,7 @@ def _run_job(
     runner: CommandRunner,
     env: dict[str, str],
     calls: list[list[str]],
+    media_dir: Path | None = None,
 ) -> SessionResult:
     cap = resolved.cap_minor
     started_at = time.monotonic()
@@ -638,6 +649,31 @@ def _run_job(
             env["VP_M1_PROVIDER"] = text_provider
         if text_model:
             env["VP_M1_MODEL"] = text_model
+    if media_dir is not None and not resolved.owner_media_checked:
+        resolved.owner_media_checked = True
+        owner_files = _owner_media_files(media_dir)
+        if not owner_files:
+            print(
+                f"No supported media files found in {media_dir}. Continuing without owner media.",
+                file=sys.stdout,
+                flush=True,
+            )
+        else:
+            print(
+                f"Your media: {len(owner_files)} files from {media_dir}",
+                file=sys.stdout,
+                flush=True,
+            )
+            rights = answers.ask(
+                "Do you own these files or have the right to use them commercially? Type yes."
+            )
+            if not exact_yes(rights):
+                return SessionResult(
+                    "stopped",
+                    "The owner media rights were not confirmed. No job was started.",
+                )
+            resolved.owner_stock_dir = str(media_dir)
+            resolved.owner_stock_rights_confirmed_by = resolved.approver
     confirm = answers.ask(
         _confirm_text(
             resolved,
@@ -944,7 +980,24 @@ def _brief_yaml(resolved: _Resolved, topic: str) -> str:
         data["offer_facts"] = list(resolved.offer_facts)
     if resolved.cta:
         data["cta"] = resolved.cta
+    if resolved.owner_stock_dir:
+        data["owner_stock_dir"] = resolved.owner_stock_dir
+    if resolved.owner_stock_rights_confirmed_by:
+        data["owner_stock_rights_confirmed_by"] = resolved.owner_stock_rights_confirmed_by
     return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+
+
+def _owner_media_files(media_dir: Path) -> list[Path]:
+    try:
+        files = [
+            path
+            for path in media_dir.iterdir()
+            if path.is_file() and path.suffix.lower() in _OWNER_MEDIA_EXTENSIONS
+        ]
+    except OSError:
+        return []
+    files.sort(key=lambda path: (path.name.lower(), path.name))
+    return files[:_MAX_OWNER_MEDIA_FILES]
 
 
 def _offer_lines(resolved: _Resolved) -> str:

@@ -32,6 +32,8 @@ def test_allowed_secret_env_vars():
         "OPENAI_API_KEY",
         "GEMINI_API_KEY",
         "HF_TOKEN",
+        "OPENVERSE_CLIENT_ID",
+        "OPENVERSE_CLIENT_SECRET",
         "YOUTUBE_CLIENT_ID",
         "YOUTUBE_CLIENT_SECRET",
         "YOUTUBE_REFRESH_TOKEN",
