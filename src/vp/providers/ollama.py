@@ -2977,6 +2977,7 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             f'      "visual_query": "{query_hint}",\n'
             '      "main_subject": "oil tanker",\n'
             '      "visual_queries": ["oil tanker at sea", "crude tanker ship", "oil tanker port"],\n'
+            '      "exclude_terms": ["passenger ferry", "fishing boat", "harbor crane"],\n'
             '      "reason": "explanation for visual choice",\n'
             '      "continuity_group": "main"\n'
             "    }\n"
@@ -3004,6 +3005,10 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             "- The first visual_queries entry must equal main_subject exactly; the second may add "
             "one visual modifier. Keep queries at most four words. Avoid filler like 'close up', "
             "'concept', 'increase', 'distant', or full sentence descriptions.\n"
+            "- Every scene must include exclude_terms: 2-5 short words or phrases that a stock "
+            "search for this main_subject commonly returns but that do NOT fit this script's "
+            "setting (for example, for boiling water in a coffee video: 'egg', 'pasta', "
+            "'campfire'). An empty list is valid when no such mismatch applies.\n"
             "- Every script segment must be covered by at least one scene's script_segment_ids."
         )
 
@@ -3099,7 +3104,9 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                                 sentence=str(sc.get("sentence") or ""),
                                 context=context,
                                 shot_size=shot_size,
-                                exclude_terms=tuple(str(x) for x in sc.get("exclude_terms", ())),
+                                exclude_terms=tuple(
+                                    str(x) for x in (sc.get("exclude_terms") or ())
+                                ),
                                 beat_id=str(sc.get("beat_id") or ""),
                                 section_id=str(sc.get("section_id") or ""),
                                 card_kind=str(sc.get("card_kind") or ""),

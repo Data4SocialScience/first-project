@@ -218,20 +218,37 @@ def _hint_subjects(hints: list[dict[str, Any]] | None) -> list[str]:
     return found
 
 
-def _matched_subject(
-    sentence: str, segment_ids: list[str], hints: list[dict[str, Any]] | None
-) -> tuple[str, list[str]]:
-    """The model subject that belongs to this sentence, with the model's own
-    search phrases for it; ("", []) when none fits.
+def _hint_exclude_terms(hint: dict[str, Any]) -> list[str]:
+    raw = hint.get("exclude_terms")
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return [str(term).strip() for term in raw if str(term).strip()]
 
-    Prefer a subject whose words are spoken in the sentence; else one whose
-    script_segment_ids cover this beat. Index order alone pairs subjects with
-    the wrong lines when the model's scene count differs from the beat count.
+
+def _matched_subject(
+    sentence: str,
+    segment_ids: list[str],
+    hints: list[dict[str, Any]] | None,
+    *,
+    common_tokens: frozenset[str] | set[str] = frozenset(),
+) -> tuple[str, list[str], list[str]]:
+    """The model subject that belongs to this sentence, with its search
+    phrases and exclude terms; ("", [], []) when none fits.
+
+    A scene that names this beat's segments wins; when several do, word overlap
+    picks the one matching the spoken line. Only when no scene names a segment
+    fall back to word overlap, ignoring words that recur in most sentences of
+    the script because they say nothing about one line. Index order alone pairs
+    subjects with the wrong lines when the model's scene count differs from the
+    beat count.
     """
     spoken = _stock_tokens(sentence)
-    best: tuple[str, list[str]] = ("", [])
+    distinctive_spoken = spoken - _SUBJECT_STOP - set(common_tokens)
+    best: tuple[str, list[str], list[str]] = ("", [], [])
     best_overlap = 0
-    by_segment: tuple[str, list[str]] = ("", [])
+    by_segment: tuple[str, list[str], list[str]] = ("", [], [])
+    by_segment_overlap = -1
+    segment_set = set(segment_ids)
     for hint in hints or []:
         words = re.findall(r"[A-Za-z0-9]+", str(hint.get("main_subject") or ""))
         if not 1 <= len(words) <= 3:
@@ -242,13 +259,20 @@ def _matched_subject(
             for query in hint.get("visual_queries") or ()
             if str(query).strip() and len(str(query).split()) <= 4
         ]
-        overlap = len(_stock_tokens(subject) & spoken - _SUBJECT_STOP)
-        if overlap > best_overlap:
-            best, best_overlap = (subject, queries), overlap
+        exclude_terms = _hint_exclude_terms(hint)
+        overlap = len((_stock_tokens(subject) & spoken) - _SUBJECT_STOP)
         hint_segments = {str(item) for item in hint.get("script_segment_ids") or []}
-        if not by_segment[0] and hint_segments & set(segment_ids):
-            by_segment = (subject, queries)
-    return best if best[0] else by_segment
+        if hint_segments & segment_set:
+            if overlap > by_segment_overlap:
+                by_segment = (subject, queries, exclude_terms)
+                by_segment_overlap = overlap
+            continue
+        distinctive_words = _stock_tokens(subject) - _SUBJECT_STOP - set(common_tokens)
+        distinctive_overlap = len(distinctive_words & distinctive_spoken)
+        if distinctive_overlap > best_overlap:
+            best = (subject, queries, exclude_terms)
+            best_overlap = distinctive_overlap
+    return by_segment if by_segment[0] else best
 
 
 def _subject_for(sentence: str, hints: list[str], index: int) -> str:
@@ -314,6 +338,14 @@ def complete_visual_beats(
         return None
     groups = _contiguous_groups(sentences, beat_count)
     subjects = _hint_subjects(hints)
+    sentence_tokens = [_stock_tokens(item) - _SUBJECT_STOP for item in sentences]
+    document_counts: dict[str, int] = {}
+    for tokens in sentence_tokens:
+        for token in tokens:
+            document_counts[token] = document_counts.get(token, 0) + 1
+    common_tokens = {
+        token for token, count in document_counts.items() if count * 2 > len(sentences)
+    }
     sections = _section_names(script, len(groups))
     segments = [segment for segment in script.get("segments", []) if isinstance(segment, dict)]
     scenes: list[dict[str, Any]] = []
@@ -335,7 +367,9 @@ def complete_visual_beats(
             segment_text = str(segment.get("text") or "")
             if any(part and part in segment_text for part in group):
                 segment_ids.append(str(segment.get("segment_id") or f"seg_{index + 1}"))
-        subject, model_queries = _matched_subject(sentence, segment_ids, hints)
+        subject, model_queries, exclude_terms = _matched_subject(
+            sentence, segment_ids, hints, common_tokens=common_tokens
+        )
         subject = subject or _subject_for(sentence, subjects, beat_index)
         context = _context_word(subject, sentence)
         queries = _queries(subject, context)
@@ -357,7 +391,7 @@ def complete_visual_beats(
                     "sentence": sentence,
                     "context": context,
                     "shot_size": size,
-                    "exclude_terms": [],
+                    "exclude_terms": list(exclude_terms),
                     "beat_id": f"beat_{beat_index + 1}",
                     "section_id": sections[beat_index],
                     "visual_queries": queries,

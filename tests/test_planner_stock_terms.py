@@ -272,3 +272,90 @@ def test_cuts_ending_on_the_last_word_drop_mediums_until_legal() -> None:
     )
     assert [p["shot_size"] for p in planned].count("wide") == 5
     assert abs(planned[-1]["timeline_start_s"] + planned[-1]["target_duration_s"] - end) < 0.01
+
+
+def test_coffee_fixture_matches_plan_scenes_by_segment_ids() -> None:
+    from pathlib import Path
+
+    from vp.visual_story import complete_visual_beats
+
+    fixture = Path(__file__).parent / "fixtures" / "coffee_run"
+    script = json.loads((fixture / "script.json").read_text())
+    hints = json.loads((fixture / "shot_plan_reply.json").read_text())["scenes"]
+    scenes = complete_visual_beats(script, duration_s=54.0, pacing={}, hints=hints)
+    assert scenes
+    wide = [scene for scene in scenes if scene["shot_size"] == "wide"]
+    assert len(wide) == 6
+    # Each beat takes its subject and queries from a plan scene covering its segment.
+    for beat in wide:
+        matching = [
+            hint
+            for hint in hints
+            if set(hint["script_segment_ids"]) & set(beat["script_segment_ids"])
+        ]
+        assert any(beat["main_subject"] == hint["main_subject"] for hint in matching)
+        own = next(hint for hint in matching if hint["main_subject"] == beat["main_subject"])
+        assert set(beat["visual_queries"]) <= {beat["main_subject"], *own["visual_queries"]}
+    subjects = [beat["main_subject"] for beat in wide]
+    assert subjects.count("coffee beans") <= 1
+    assert "boiling water" in subjects
+    assert "kitchen scale" in subjects
+    assert "coffee setup" in subjects
+
+
+def test_plan_without_segment_ids_pairs_by_distinctive_words() -> None:
+    from vp.visual_story import complete_visual_beats
+
+    script = {
+        "segments": [
+            {"segment_id": "seg_1", "text": "Coffee drinkers greet the barista at dawn."},
+            {"segment_id": "seg_2", "text": "Coffee is pouring from the kettle into a mug."},
+            {"segment_id": "seg_3", "text": "Coffee sits on the kitchen scale before brewing."},
+            {"segment_id": "seg_4", "text": "Coffee rests in a calm home setup on the counter."},
+        ]
+    }
+    hints = [
+        {"main_subject": "coffee shop"},
+        {"main_subject": "barista counter"},
+        {"main_subject": "kettle pouring"},
+        {"main_subject": "kitchen scale"},
+        {"main_subject": "home setup"},
+    ]
+    scenes = complete_visual_beats(script, duration_s=36.0, pacing={}, hints=hints)
+    assert scenes
+    subjects = [scene["main_subject"] for scene in scenes if scene["shot_size"] == "wide"]
+    assert subjects == ["barista counter", "kettle pouring", "kitchen scale", "home setup"]
+
+
+def test_model_exclude_terms_survive_into_rebuilt_beats() -> None:
+    from pathlib import Path
+
+    from vp.visual_story import complete_visual_beats
+
+    fixture = Path(__file__).parent / "fixtures" / "coffee_run"
+    script = json.loads((fixture / "script.json").read_text())
+    hints = json.loads((fixture / "shot_plan_reply.json").read_text())["scenes"]
+    for hint in hints:
+        if hint["main_subject"] == "boiling water":
+            hint["exclude_terms"] = ["egg", "pasta", "campfire"]
+    scenes = complete_visual_beats(script, duration_s=45.0, pacing={}, hints=hints)
+    assert scenes
+    water = [scene for scene in scenes if scene["main_subject"] == "boiling water"]
+    assert water and all(scene["exclude_terms"] == ["egg", "pasta", "campfire"] for scene in water)
+
+
+def test_shot_planner_prompt_requires_exclude_terms(monkeypatch):
+    system_prompts = []
+
+    def reply(*args, **_kwargs):
+        system_prompts.append(args[3])
+        return json.dumps({"scenes": [_scene(exclude_terms=[])]}), SimpleNamespace(
+            provider_request_id="mock"
+        )
+
+    result = _run_planner(monkeypatch, reply)
+    prompt = system_prompts[0]
+    assert '"exclude_terms"' in prompt
+    assert "2-5 short words or phrases" in prompt
+    assert "do NOT fit this script's setting" in prompt
+    assert result["scenes"][0].exclude_terms == ()
