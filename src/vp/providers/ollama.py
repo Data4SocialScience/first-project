@@ -1862,6 +1862,13 @@ class OllamaCloudResearch(OllamaCloudBase):
 class OllamaCloudScript(OllamaCloudBase):
     adapter_id = "ollama_cloud_script"
     capability = Capability.SCRIPT_WRITING
+    FILMABLE_LINE_RULE = (
+        "FILMABLE LINES: Every sentence must name at least one visible object, person, or action "
+        "that stock footage could show. Tie any abstract benefit to a concrete thing (for example, "
+        "'Swap pre-ground coffee for a hand grinder' instead of 'tweak a brewing technique'). "
+        "This is a wording rule only: do not change facts or claims, and keep the source and claim "
+        "rules exactly as they are."
+    )
 
     def execute(self, request: Any) -> dict[str, Any]:
         ctx = _need_ctx(self.ctx)
@@ -2112,6 +2119,7 @@ class OllamaCloudScript(OllamaCloudBase):
             f"4. Citation markers (e.g. [src_...]) MUST NEVER appear inside the narration text itself. The narration text is spoken directly by voice synthesis and must be 100% natural narration without markup.\n"
             f"5. If a beat (stakes, consequence, physics, everyday example) is not in the excerpts, skip it. Never fill gaps from general knowledge.\n"
             f"6. Every sentence must be complete. The last sentence must end with a full stop, question mark, or exclamation mark.\n"
+            f"7. {self.FILMABLE_LINE_RULE}\n"
             f"You must output strict JSON with a list of segments. Each segment must specify 'segment_id', "
             f"'text', 'target_duration_s', 'source_ids' (list of cited source IDs), 'is_opinion' (boolean), and optionally 'sentences'. "
             f"The sum of 'target_duration_s' across all segments must equal {target_s} seconds (within ±10%). "
@@ -2402,13 +2410,16 @@ class OllamaCloudScript(OllamaCloudBase):
 
             current_script_json = script_json_for_repair(segments)
             if action == "shorten":
-                length_rule = "Shorten only. Do not add facts or claims. "
+                length_rule = (
+                    f"Shorten only. Do not add facts or claims. {self.FILMABLE_LINE_RULE} "
+                )
             else:
                 length_rule = (
                     "Lengthen only by expanding a claim already in this script and in the saved sources. "
                     "Do not add a new event, person, place, number, or a local or household consequence "
                     "unless the saved excerpts already state it. Do not repeat a claim to fill the window. "
                     "The last sentence must be complete and end with a full stop, question mark, or exclamation mark. "
+                    f"{self.FILMABLE_LINE_RULE} "
                 )
             repair_user = (
                 f"{user}\n\nSCRIPT LENGTH REPAIR REQUIRED (§B1):\n"
@@ -2587,6 +2598,7 @@ class OllamaCloudScript(OllamaCloudBase):
                 f"In Urdu narration, foreign terms and names must be written in Urdu script "
                 f"(using Urdu transliteration or Urdu translation), except for allowed terms.\n"
                 f"Please rewrite the script segments so that these words are expressed in proper Urdu wording.\n"
+                f"{self.FILMABLE_LINE_RULE}\n"
                 f"You must output valid strict JSON matching format:\n"
                 f'{{"segments": [{{"segment_id": "seg_1", "text": "...", "target_duration_s": <seconds>, "source_ids": ["src_..."], "is_opinion": false}}]}}'
             )
