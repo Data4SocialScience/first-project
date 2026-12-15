@@ -176,7 +176,10 @@ def build_render_plan(
         path_str = str(path).replace("\\", "/").replace(":", r"\:").replace("'", r"\'")
         if isinstance(clip, StillClip):
             chain = [
-                f"movie=filename='{path_str}':loop=0",
+                # Decode once and repeat the frame. movie's loop=0 re-seeks the file,
+                # which spins forever on a JPEG (FFmpeg 9.1, job_88c9690d4577).
+                f"movie=filename='{path_str}'",
+                "loop=loop=-1:size=1",
                 f"setpts=N/({fps:g}*TB)",
                 f"trim=duration={dur:.6f}",
             ]
