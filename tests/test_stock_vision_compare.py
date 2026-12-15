@@ -401,3 +401,14 @@ def test_openai_scene_vision_images_use_low_detail(monkeypatch) -> None:
     parts = captured[0]["messages"][0]["content"]
     images = [part for part in parts if part["type"] == "image_url"]
     assert [part["image_url"]["detail"] for part in images] == ["low", "low"]
+
+
+def test_a_score_without_an_id_is_rejected_for_a_batch() -> None:
+    import pytest
+
+    from vp.providers.pixabay import _parse_scene_reviews
+
+    reply = '{"score": 9, "obviously_else": false, "shot_size": "wide"}'
+    with pytest.raises(ValueError):
+        _parse_scene_reviews(reply, ["1", "2"])
+    assert _parse_scene_reviews(reply, ["1"])[0][0][0] == "1"

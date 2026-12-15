@@ -437,6 +437,9 @@ def _parse_scene_reviews(content: str, ids: list[str]) -> tuple[list[tuple[str, 
         }
 
     if legacy:
+        # A score without an id names no clip; it can only stand for a batch of one.
+        if len(ids) != 1:
+            raise ValueError("Scene vision review has a score without a clip id")
         review = parse_review(entries[0])
         return [(clip_id, dict(review)) for clip_id in ids], True
 

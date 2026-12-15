@@ -90,20 +90,24 @@ def _run(monkeypatch, scene, handler, *, reviews_by_id=None, search_urls=None, r
                 last_review_id = int(match.group(1))
                 reviews.append(last_review_id)
             if method == "POST":
-                score = reviews_by_id.get(last_review_id, 6)
+                body = kwargs["json_body"]
+                match = re.search(
+                    r"Candidate ids in image order: (\[.*?\])\.", body["messages"][0]["content"], flags=re.S
+                )
+                assert match is not None
+                ids = json.loads(match.group(1))
+                reply = [
+                    {
+                        "id": clip_id,
+                        "score": reviews_by_id.get(int(clip_id), 6),
+                        "obviously_else": False,
+                        "shot_size": "medium",
+                    }
+                    for clip_id in ids
+                ]
                 return SimpleNamespace(
                     status=200,
-                    json=lambda: {
-                        "message": {
-                            "content": json.dumps(
-                                {
-                                    "score": score,
-                                    "obviously_else": False,
-                                    "shot_size": "medium",
-                                }
-                            )
-                        }
-                    },
+                    json=lambda: {"message": {"content": json.dumps({"reviews": reply})}},
                 )
             return SimpleNamespace(status=200, body=b"media")
 
@@ -159,7 +163,10 @@ def test_scene_reviews_spread_across_queries_before_page_two(monkeypatch):
 
     assert len(reviews) == pixabay._VISUAL_BATCH_SIZE == 8
     assert [query_of_id[clip_id] for clip_id in reviews] == [0, 1, 0, 1, 0, 1, 0, 1]
-    assert all(page == 1 for _query, page in requested_pages)
+    # The weak first batch now triggers a second review pass, which searches page
+    # two after the eight reviews are collected; keep the check on the first-page
+    # search calls that supplied those reviews.
+    assert all(page == 1 for _query, page in requested_pages[:4])
 
 
 def test_video_filters_editor_first_pass_and_cache_keys(monkeypatch):
