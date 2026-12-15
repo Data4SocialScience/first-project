@@ -1122,9 +1122,7 @@ def test_a_second_evidence_failure_gets_only_one_drop_offer(tmp_path: Path) -> N
     assert len(creates) == 2
     offers = [prompt for prompt in answers.prompts if prompt.startswith("Drop these")]
     assert len(offers) == 1
-    archived = json.loads(
-        (work / "evidence-claims.job_ev1.json").read_text(encoding="utf-8")
-    )
+    archived = json.loads((work / "evidence-claims.job_ev1.json").read_text(encoding="utf-8"))
     assert archived["claims"][0]["statement"] == "The first fixture claim has no source."
     current = json.loads((work / "evidence-claims.json").read_text(encoding="utf-8"))
     assert current["claims"][0]["statement"] == "The second fixture claim has no source."
@@ -1524,10 +1522,7 @@ def test_approval1_warns_when_one_subject_repeats_over_forty_percent(tmp_path: P
         "",
         work,
     )
-    assert (
-        '  WARNING  repeat: "coffee beans" on 4 of 6 lines (seg_1, seg_3, seg_5, seg_6)'
-        in text
-    )
+    assert '  WARNING  repeat: "coffee beans" on 4 of 6 lines (seg_1, seg_3, seg_5, seg_6)' in text
     assert "type the word yes" in text
     assert not gate_accepted("y", text)
 

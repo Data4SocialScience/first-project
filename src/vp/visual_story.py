@@ -16,11 +16,11 @@ def require(condition: bool, message: str) -> None:
         raise PipelineFailure(FailureType.INTEGRITY_FAILED, message)
 
 
-def validate_intents(scenes: list[dict], script: dict) -> None:
+def validate_intents(scenes: list[dict[str, Any]], script: dict[str, Any]) -> None:
     text = " ".join(str(s.get("text", "")) for s in script.get("segments", []))
     require(bool(scenes), "Visual story contains no shots")
     beats: dict[str, list[str]] = {}
-    seen_beats = []
+    seen_beats: list[str] = []
     for scene in scenes:
         require(
             bool(scene.get("main_subject") and scene.get("context") and scene.get("beat_id")),
@@ -476,7 +476,7 @@ def _stock_tokens(text: str) -> set[str]:
     return {_stock_token(token) for token in re.findall(r"[a-z0-9]+", str(text).lower())}
 
 
-def hard_tag_match(hit: dict, subject: str, excludes: list[str]) -> bool:
+def hard_tag_match(hit: dict[str, Any], subject: str, excludes: list[str]) -> bool:
     tags = _stock_tokens(hit.get("tags", ""))
     tokens = _stock_tokens(subject) - {"in", "at", "on", "the", "of"}
     # A phrase excludes a hit only when every word of it is tagged: "bathroom scale"
@@ -541,7 +541,7 @@ def plain_stock_subject(subject: str, sentence: str) -> str:
     return cleaned
 
 
-def validate_picture(item: dict) -> dict:
+def validate_picture(item: dict[str, Any]) -> dict[str, Any]:
     require(isinstance(item.get("obviously_else"), bool), "Picture review omitted mismatch verdict")
     require(item.get("shot_size") in SIZES, "Picture review omitted actual shot size")
     score = float(item["score"])
@@ -549,16 +549,18 @@ def validate_picture(item: dict) -> dict:
     return {**item, "score": score}
 
 
-def source_key(ref: dict) -> str:
+def source_key(ref: dict[str, Any]) -> str:
     # Photo and video namespaces differ at Pixabay; media type is part of identity.
     return f"{ref.get('media_kind', 'video')}:{ref['provider_clip_id']}"
 
 
-def _shot_minimum(scene: dict, pacing: dict) -> float:
+def _shot_minimum(scene: dict[str, Any], pacing: dict[str, Any]) -> float:
     return max(SIZES[scene["shot_size"]][0], float(pacing["min_shot_s"]))
 
 
-def fit_beats_to_speech(scenes: list[dict], pacing: dict, speech_end_s: float) -> list[dict]:
+def fit_beats_to_speech(
+    scenes: list[dict[str, Any]], pacing: dict[str, Any], speech_end_s: float
+) -> list[dict[str, Any]]:
     """Drop medium shots, latest beat first, until the shots fit the speech.
 
     The beat count is chosen at shot planning from the target length, before
@@ -574,7 +576,7 @@ def fit_beats_to_speech(scenes: list[dict], pacing: dict, speech_end_s: float) -
     return kept
 
 
-def story_plan(scenes: list[dict], params: dict) -> list[dict]:
+def story_plan(scenes: list[dict[str, Any]], params: dict[str, Any]) -> list[dict[str, Any]]:
     """Choose legal pause boundaries while preserving requested visual order.
 
     When fewer seconds of speech leave no legal cut for a shot, one more
@@ -593,7 +595,9 @@ def story_plan(scenes: list[dict], params: dict) -> list[dict]:
             scenes = scenes[: mediums[-1]] + scenes[mediums[-1] + 1 :]
 
 
-def _choose_cuts(scenes: list[dict], params: dict, speech_end: float) -> list[dict]:
+def _choose_cuts(
+    scenes: list[dict[str, Any]], params: dict[str, Any], speech_end: float
+) -> list[dict[str, Any]]:
     total = float(params["total_duration_s"])
     pacing = params["pacing"]
     overlaps = [
@@ -626,6 +630,7 @@ def _choose_cuts(scenes: list[dict], params: dict, speech_end: float) -> list[di
         if scene.get("card_kind") == "number" and scene.get("card_text"):
             number = re.search(r"\d+(?:[.,]\d+)*", scene["card_text"])
             require(number is not None, "Number card lacks spoken figure")
+            assert number is not None
             matches = [float(w["start_s"]) for w in words if number.group() in str(w["word"])]
             require(
                 len(matches) == 1, "Number card timing ambiguous or figure not in word alignment"
@@ -671,7 +676,7 @@ def _choose_cuts(scenes: list[dict], params: dict, speech_end: float) -> list[di
     return result
 
 
-def visual_story_rows(timeline: dict) -> tuple[list[dict], bool]:
+def visual_story_rows(timeline: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
     rows = [c["visual_intent"] for c in timeline.get("video_clips", []) if c.get("visual_intent")]
     ids = [r["source_key"] for r in rows if r.get("provider") == "pixabay"]
     return rows, len(ids) == len(set(ids))

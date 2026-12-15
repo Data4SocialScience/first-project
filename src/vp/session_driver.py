@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Protocol, TextIO
+from typing import Any, Protocol, TextIO
 
 import yaml
 
@@ -362,9 +362,7 @@ def run_once(
 
     def finish(result: SessionResult) -> SessionResult:
         if archived_report is not None:
-            kept = (
-                f"Evidence report from job {archived_old_job} was kept at {archived_report}."
-            )
+            kept = f"Evidence report from job {archived_old_job} was kept at {archived_report}."
             result.message = f"{result.message}\n{kept}" if result.message else kept
         return result
 
@@ -1347,9 +1345,7 @@ def _stage_spend_line(work_dir: Path | None, job_id: str, cap: int | None) -> st
     return line
 
 
-def _approval1_shot_scenes(
-    work_dir: Path | None, job_id: str
-) -> list[dict[str, object]]:
+def _approval1_shot_scenes(work_dir: Path | None, job_id: str) -> list[dict[str, Any]]:
     if work_dir is None:
         return []
     path = work_dir / "objects" / "checkpoints" / f"{job_id}.json"
@@ -1370,7 +1366,7 @@ def _approval1_shot_scenes(
     return [scene for scene in scenes or [] if isinstance(scene, dict)]
 
 
-def _approval1_repeat_lines(scenes: list[dict[str, object]]) -> list[str]:
+def _approval1_repeat_lines(scenes: list[dict[str, Any]]) -> list[str]:
     """Warn when one main subject owns more than 40% of the planned beats."""
     beats: list[tuple[str, list[str]]] = []
     seen: set[str] = set()
@@ -1511,8 +1507,16 @@ def _gate_summary(
                     f"  WARNING  only {matched_n} of {total_n} stock scenes match their "
                     f"own query (threshold 50%, needs {needs})"
                 )
-        labels = {"visual_shot_sizes": "shot size", "no_visual_jump_cuts": "repeat", "subtle_motion": "motion"}
-        for name, detail in re.findall(r"^\s*- (visual_shot_sizes|no_visual_jump_cuts|subtle_motion): warning — (.+)$", shown, re.M):
+        labels = {
+            "visual_shot_sizes": "shot size",
+            "no_visual_jump_cuts": "repeat",
+            "subtle_motion": "motion",
+        }
+        for name, detail in re.findall(
+            r"^\s*- (visual_shot_sizes|no_visual_jump_cuts|subtle_motion): warning — (.+)$",
+            shown,
+            re.M,
+        ):
             label = labels[name]
             parts = [part.strip() for part in detail.split(";") if part.strip()]
             body.append(f"  WARNING  {label}: {parts[0]}")

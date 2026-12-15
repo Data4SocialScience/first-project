@@ -92,7 +92,9 @@ def _run(monkeypatch, scene, handler, *, reviews_by_id=None, search_urls=None, r
             if method == "POST":
                 body = kwargs["json_body"]
                 match = re.search(
-                    r"Candidate ids in image order: (\[.*?\])\.", body["messages"][0]["content"], flags=re.S
+                    r"Candidate ids in image order: (\[.*?\])\.",
+                    body["messages"][0]["content"],
+                    flags=re.S,
                 )
                 assert match is not None
                 ids = json.loads(match.group(1))

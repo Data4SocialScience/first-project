@@ -354,14 +354,20 @@ def _scene_vision_prompt(scene: dict[str, Any], ids: list[str]) -> str:
     subject = str(scene.get("main_subject") or "").strip()
     sentence = str(scene.get("sentence") or "").strip()
     planned = str(scene.get("shot_size") or "").strip()
-    excludes = [str(item).strip() for item in (scene.get("exclude_terms") or []) if str(item).strip()]
+    excludes = [
+        str(item).strip() for item in (scene.get("exclude_terms") or []) if str(item).strip()
+    ]
     return (
         f"Compare {len(ids)} candidate images for this video line and rank the best first.\n"
         f"Spoken line: {sentence!r}\n"
         f"Candidate ids in image order: {json.dumps(ids)}.\n"
         f"The scene should show: {subject}.\n"
         f"Planned shot size: {planned}.\n"
-        + (f"Exclude/confusions: {', '.join(excludes)}.\n" if excludes else "Exclude/confusions: [].\n")
+        + (
+            f"Exclude/confusions: {', '.join(excludes)}.\n"
+            if excludes
+            else "Exclude/confusions: [].\n"
+        )
         + "A clip from a different setting than the script (for example an egg pot or a campfire "
         "for a home-coffee line) is setting_ok:false.\n"
         + "Company, product and brand names are not visible objects; judge the physical subject.\n"
@@ -388,7 +394,9 @@ def _scene_review_flag(value: Any, *, default: bool, name: str) -> bool:
     raise ValueError(f"Invalid scene vision {name}")
 
 
-def _parse_scene_reviews(content: str, ids: list[str]) -> tuple[list[tuple[str, dict[str, Any]]], bool]:
+def _parse_scene_reviews(
+    content: str, ids: list[str]
+) -> tuple[list[tuple[str, dict[str, Any]]], bool]:
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip(), flags=re.IGNORECASE)
     payload = json.loads(cleaned)
     legacy = False
@@ -403,7 +411,9 @@ def _parse_scene_reviews(content: str, ids: list[str]) -> tuple[list[tuple[str, 
             if "score" in payload and "id" not in payload:
                 entries = [payload]
                 legacy = True
-            elif payload and all(isinstance(value, dict) and "score" in value for value in payload.values()):
+            elif payload and all(
+                isinstance(value, dict) and "score" in value for value in payload.values()
+            ):
                 entries = [{"id": key, **value} for key, value in payload.items()]
             else:
                 entries = [payload]
@@ -432,7 +442,9 @@ def _parse_scene_reviews(content: str, ids: list[str]) -> tuple[list[tuple[str, 
             "obviously_else": _scene_review_flag(
                 item.get("obviously_else"), default=False, name="mismatch verdict"
             ),
-            "setting_ok": _scene_review_flag(item.get("setting_ok"), default=True, name="setting verdict"),
+            "setting_ok": _scene_review_flag(
+                item.get("setting_ok"), default=True, name="setting verdict"
+            ),
             "shot_size": shot_size,
         }
 
@@ -500,7 +512,9 @@ def _owner_media_thumbnail(path: Path) -> bytes | None:
 def _owner_vision_prompt(scene: dict[str, Any], ids: list[str]) -> str:
     subject = str(scene.get("main_subject") or "").strip()
     sentence = str(scene.get("sentence") or "").strip()
-    excludes = [str(item).strip() for item in (scene.get("exclude_terms") or []) if str(item).strip()]
+    excludes = [
+        str(item).strip() for item in (scene.get("exclude_terms") or []) if str(item).strip()
+    ]
     if len(ids) == 1:
         lead = f"This image is an owner-supplied candidate for a video line: {sentence!r}\n"
         required = (
@@ -553,7 +567,7 @@ def _parse_owner_reviews(content: str, ids: list[str]) -> dict[str, dict[str, An
             candidate_id = ids[0]
         else:
             continue
-        raw_score = item.get("score")
+        raw_score: Any = item.get("score")
         if isinstance(raw_score, bool):
             raise ValueError("Invalid owner media score")
         try:
@@ -728,10 +742,8 @@ def _download_media(
     """
     for attempt in range(_DOWNLOAD_ATTEMPTS):
         try:
-            extra = {"headers": headers} if headers else {}
-            return client.request(
-                "GET", url, estimated_minor=0, provider_id=provider_id, **extra
-            )
+            extra: dict[str, Any] = {"headers": headers} if headers else {}
+            return client.request("GET", url, estimated_minor=0, provider_id=provider_id, **extra)
         except PipelineFailure as exc:
             if exc.failure_type != FailureType.UNKNOWN_OUTCOME:
                 raise
@@ -767,10 +779,23 @@ def stock_video_has_motion(data: bytes) -> bool:
             preview = Path(directory) / "preview.mp4"
             run_ffmpeg(
                 [
-                    "-loglevel", "error", "-i", str(path), "-an",
-                    "-vf", _PREVIEW_ENCODE,
-                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
-                    "-pix_fmt", "yuv420p", "-y", str(preview),
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    str(path),
+                    "-an",
+                    "-vf",
+                    _PREVIEW_ENCODE,
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "veryfast",
+                    "-crf",
+                    "28",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-y",
+                    str(preview),
                 ],
                 timeout_s=120,
             )
@@ -939,11 +964,12 @@ class PixabayStock:
                     exact_params={"provider_clip_id": item_id, "query": query},
                 )
                 arts.append(art)
+                art_ref = cast(ArtifactRef, art)
                 candidates.append(
                     StockCandidate(
-                        clip=art,
-                        clip_ref=art,
-                        preview_ref=art,
+                        clip=art_ref,
+                        clip_ref=art_ref,
+                        preview_ref=art_ref,
                         provider="pixabay",
                         licence_type="Pixabay Content License",
                         attribution_required=False,
@@ -987,9 +1013,7 @@ class PixabayStock:
         except PipelineFailure as exc:
             if exc.failure_type in (FailureType.POLICY_BLOCKED, FailureType.BUDGET_BLOCKED):
                 raise
-            _logger.warning(
-                "owner_media.skipped", scene_id=scene.get("scene_id"), error=str(exc)
-            )
+            _logger.warning("owner_media.skipped", scene_id=scene.get("scene_id"), error=str(exc))
             return None
 
     def _owner_media_review(
@@ -1075,10 +1099,11 @@ class PixabayStock:
                 except (FFmpegError, OSError, TypeError, ValueError):
                     pass
             used_owner.add(str(path.resolve()))
+            art_ref = cast(ArtifactRef, art)
             return StockCandidate(
-                clip=art,
-                clip_ref=art,
-                preview_ref=art,
+                clip=art_ref,
+                clip_ref=art_ref,
+                preview_ref=art_ref,
                 provider="owner",
                 licence_type="owner-supplied",
                 attribution_required=False,
@@ -1375,10 +1400,11 @@ class PixabayStock:
                         "media_kind": kind,
                     },
                 )
+                art_ref = cast(ArtifactRef, art)
                 return StockCandidate(
-                    clip=art,
-                    clip_ref=art,
-                    preview_ref=art,
+                    clip=art_ref,
+                    clip_ref=art_ref,
+                    preview_ref=art_ref,
                     provider="pixabay",
                     licence_type="Pixabay Content License",
                     attribution_required=False,
@@ -1456,9 +1482,7 @@ class PixabayStock:
                 last_legacy = legacy
                 if not ranked:
                     continue
-                selected = select_good(
-                    scene, ranked, by_id, accept_fn=accept, used=used
-                )
+                selected = select_good(scene, ranked, by_id, accept_fn=accept, used=used)
                 if selected is not None:
                     break
                 floor_hold.extend(collect_floor(ranked, by_id))
@@ -1501,9 +1525,10 @@ class PixabayStock:
                     adapter_version=self.version,
                     exact_params={"card_kind": kind, "text": text},
                 )
+                art_ref = cast(ArtifactRef, art)
                 selected = StockCandidate(
-                    clip=art,
-                    clip_ref=art,
+                    clip=art_ref,
+                    clip_ref=art_ref,
                     provider="local_card",
                     licence_type="owner-supplied map" if kind == "map" else "commercial",
                     attribution_required=False,
@@ -1621,7 +1646,7 @@ class PixabayStock:
         now_iso: str,
         scenes: tuple[dict[str, Any], ...],
     ) -> dict[str, Any]:
-        arts = []
+        arts: list[ArtifactRef | dict[str, Any]] = []
         candidates: list[StockCandidate] = []
         previous_uploader = ""
         vision_available: bool | None = None
@@ -1637,7 +1662,7 @@ class PixabayStock:
             _check_rate_limit()
             url = f"{base_url}/videos/?key={key}&q={quote_plus(query)}&per_page=40&safesearch=true"
             body, _ = client.request_json("GET", url, estimated_minor=0, provider_id="pixabay")
-            hits = body.get("hits", []) if isinstance(body, dict) else []
+            hits: list[dict[str, Any]] = body.get("hits", []) if isinstance(body, dict) else []
             _SEARCH_CACHE[cache_key] = (now_mono, hits)
             return hits
 
@@ -1779,9 +1804,7 @@ class PixabayStock:
                         else "good"
                     )
                     videos = hit.get("videos") or {}
-                    best = stock_rendition(
-                        videos, str(getattr(request, "aspect_ratio", "") or "")
-                    )
+                    best = stock_rendition(videos, str(getattr(request, "aspect_ratio", "") or ""))
                     if not best.get("url"):
                         continue
                     _check_rate_limit()
@@ -1809,10 +1832,11 @@ class PixabayStock:
                         },
                     )
                     arts.append(art)
+                    art_ref = cast(ArtifactRef, art)
                     selected_art = StockCandidate(
-                        clip=art,
-                        clip_ref=art,
-                        preview_ref=art,
+                        clip=art_ref,
+                        clip_ref=art_ref,
+                        preview_ref=art_ref,
                         provider="pixabay",
                         licence_type="Pixabay Content License",
                         attribution_required=False,
@@ -1839,9 +1863,7 @@ class PixabayStock:
                 hit, visual_score, visual = weak_fallback
                 grade = "weak"
                 videos = hit.get("videos") or {}
-                best = stock_rendition(
-                    videos, str(getattr(request, "aspect_ratio", "") or "")
-                )
+                best = stock_rendition(videos, str(getattr(request, "aspect_ratio", "") or ""))
                 if best.get("url"):
                     _check_rate_limit()
                     download = client.request(
@@ -1867,10 +1889,11 @@ class PixabayStock:
                             },
                         )
                         arts.append(art)
+                        art_ref = cast(ArtifactRef, art)
                         selected_art = StockCandidate(
-                            clip=art,
-                            clip_ref=art,
-                            preview_ref=art,
+                            clip=art_ref,
+                            clip_ref=art_ref,
+                            preview_ref=art_ref,
                             provider="pixabay",
                             licence_type="Pixabay Content License",
                             attribution_required=False,
@@ -1910,14 +1933,16 @@ class PixabayStock:
                 card = self._title_card(request, ctx, scene)
                 if card is not None:
                     candidates.append(card)
-                    arts.append(card.clip)
+                    arts.append(cast(ArtifactRef, card.clip))
                     selected_count = 1
             if selected_count == 0:
                 ranked_misses.append(scene_id)
         if ranked_misses:
             raise PipelineFailure(
                 FailureType.INTEGRITY_FAILED,
-                "No stock match for scenes " + ", ".join(ranked_misses) + "; stopping before narration",
+                "No stock match for scenes "
+                + ", ".join(ranked_misses)
+                + "; stopping before narration",
                 {"missed_scenes": ranked_misses},
             )
         return _result(
@@ -1925,7 +1950,7 @@ class PixabayStock:
             ctx,
             adapter_id=self.adapter_id,
             version=self.version,
-            artifacts=arts,
+            artifacts=cast(list[dict[str, Any]], arts),
             extra={
                 "candidates": candidates,
                 "cost": CostUsage(
