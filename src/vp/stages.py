@@ -203,6 +203,48 @@ def _emit(kind: str, text: str) -> None:
             print(f"{kind}: {cleaned}", file=sys.stderr, flush=True)
 
 
+def _emit_queries(request: Any) -> None:
+    raw_queries = getattr(request, "queries", None) or ()
+    queries = [str(q).strip() for q in raw_queries if str(q).strip()]
+    if not queries:
+        topic = str(getattr(request, "topic", "") or "").strip()
+        if topic:
+            queries = [topic]
+    kind = "query (re-check)" if bool(getattr(request, "is_supplemental", False)) else "query"
+    for query in queries[:8]:
+        _emit(kind, query)
+    if len(queries) > 8:
+        _emit(kind, f"... and {len(queries) - 8} more")
+
+
+def _spend_text(session: Any, job_id: str, run_id: str) -> str:
+    try:
+        from vp.ledger.service import spend_by_stage
+
+        no_autoflush = getattr(session, "no_autoflush", None)
+        if no_autoflush is not None:
+            with no_autoflush:
+                total_minor = spend_by_stage(session, job_id)["total_minor"]
+        else:
+            total_minor = spend_by_stage(session, job_id)["total_minor"]
+        note = f"spent ${int(total_minor) / 100:.2f}"
+        from vp.providers.http import run_approval
+
+        approval = run_approval(run_id)
+    except Exception:
+        return ""
+    if isinstance(approval, dict):
+        budget = approval.get("max_budget_minor")
+        if isinstance(budget, int) and budget > 0:
+            note = f"{note} of ${budget / 100:.2f} cap"
+    return note
+
+
+def _with_spend(state: str, session: Any, job_id: str, run_id: str) -> str:
+    note = _spend_text(session, job_id, run_id)
+    return f"{state} — {note}" if note else state
+
+
 def _result_note(result: BaseModel) -> str:
     notes: list[str] = []
     sources = getattr(result, "sources", None)
@@ -319,6 +361,7 @@ class StageRunner:
             adapter_id, capability=capability, production=production
         )
         manifest: AdapterManifest = manifest_reg.manifest
+        run_id = getattr(ctx, "run_id", None) or ctx.job_id
         inputs_hash = canonical_hash(content_view(request.model_dump(mode="json")))
         key = cache_key(
             tenant_id=ctx.tenant_id,
@@ -356,7 +399,15 @@ class StageRunner:
                     cache_key=key,
                     artifact_id=art.artifact_id,
                 )
-                _announce(ctx.stage, _finished_state("cached", 0.0, manifest.adapter_id, cached))
+                _announce(
+                    ctx.stage,
+                    _with_spend(
+                        _finished_state("cached", 0.0, manifest.adapter_id, cached),
+                        self.store.session,
+                        ctx.job_id,
+                        run_id,
+                    ),
+                )
                 return run, cached
 
         if manifest.network.owner_media_leaves_machine:
@@ -384,6 +435,8 @@ class StageRunner:
             adapter_id=manifest.adapter_id,
         )
         _announce(ctx.stage, f"started ({manifest.adapter_id})")
+        if ctx.stage == "research":
+            _emit_queries(request)
         started = time.monotonic()
         run = StageRun(
             id=new_id("run"),
@@ -423,7 +476,15 @@ class StageRunner:
             run.ended_at = utcnow()
             run.error_json = exc.to_dict()
             _logger.error("stage.failed", stage=ctx.stage, job_id=ctx.job_id, error=str(exc))
-            _announce(ctx.stage, f"failed after {_seconds(started)} ({manifest.adapter_id})")
+            _announce(
+                ctx.stage,
+                _with_spend(
+                    f"failed after {_seconds(started)} ({manifest.adapter_id})",
+                    self.store.session,
+                    ctx.job_id,
+                    run_id,
+                ),
+            )
             _emit("error", exc.message)
             risks = exc.detail.get("unresolved_risks") if isinstance(exc.detail, dict) else None
             if isinstance(risks, list):
@@ -437,7 +498,15 @@ class StageRunner:
             run.ended_at = utcnow()
             run.error_json = PipelineFailure(FailureType.FATAL, repr(exc)).to_dict()
             _logger.error("stage.failed", stage=ctx.stage, job_id=ctx.job_id, error=repr(exc))
-            _announce(ctx.stage, f"failed after {_seconds(started)} ({manifest.adapter_id})")
+            _announce(
+                ctx.stage,
+                _with_spend(
+                    f"failed after {_seconds(started)} ({manifest.adapter_id})",
+                    self.store.session,
+                    ctx.job_id,
+                    run_id,
+                ),
+            )
             _emit("error", repr(exc))
             _write_spend_report(self.store.session, ctx.job_id)
             raise PipelineFailure(FailureType.FATAL, repr(exc)) from exc
@@ -450,7 +519,12 @@ class StageRunner:
         _logger.info("stage.succeeded", stage=ctx.stage, job_id=ctx.job_id, stage_run_id=run.id)
         _announce(
             ctx.stage,
-            _finished_state("finished", time.monotonic() - started, manifest.adapter_id, result),
+            _with_spend(
+                _finished_state("finished", time.monotonic() - started, manifest.adapter_id, result),
+                self.store.session,
+                ctx.job_id,
+                run_id,
+            ),
         )
 
         # Record cache entry with the full (volatile-field-stripped) result.

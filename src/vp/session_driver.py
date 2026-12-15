@@ -151,8 +151,7 @@ def _echo_progress(line: str) -> None:
     if (
         _PROGRESS_LINE.match(text)
         or text.startswith("Text model:")
-        or text.startswith("note:")
-        or text.startswith("error:")
+        or text.startswith(("note:", "error:", "query:", "query (re-check):", "claim:"))
     ):
         print(text, file=sys.stderr, flush=True)
 
@@ -222,6 +221,18 @@ def gate_accepted(reply: str, prompt: str) -> bool:
     if "WARNING" in prompt:
         return _clean_reply(reply) == "yes"
     return exact_yes(reply)
+
+
+def gate_choice(reply: str) -> str:
+    """One key at an approval gate: yes, no, or correct (which opens text entry)."""
+    cleaned = _clean_reply(reply)
+    if cleaned in _YES:
+        return "yes"
+    if cleaned in _NO:
+        return "no"
+    if cleaned in {"c", "correct", "correction"}:
+        return "correct"
+    return "other"
 
 
 def interactive_terminal(stdin: TextIO, stdout: TextIO) -> bool:
@@ -337,30 +348,106 @@ def run_once(
     calls: list[list[str]] = []
     topic = resolved.topic
     last = SessionResult("failed", "The session did not start.")
-    for _attempt in range(2):
-        last = _run_job(
-            resolved,
-            topic=topic,
-            work_dir=work_dir,
-            answers=answers,
-            runner=command_runner,
-            env=base_env,
-            calls=calls,
+    archived_old_job = ""
+    archived_report: Path | None = None
+
+    def finish(result: SessionResult) -> SessionResult:
+        if archived_report is not None:
+            kept = (
+                f"Evidence report from job {archived_old_job} was kept at {archived_report}."
+            )
+            result.message = f"{result.message}\n{kept}" if result.message else kept
+        return result
+
+    drop_used = False
+    while True:
+        for _attempt in range(2):
+            last = _run_job(
+                resolved,
+                topic=topic,
+                work_dir=work_dir,
+                answers=answers,
+                runner=command_runner,
+                env=base_env,
+                calls=calls,
+            )
+            last.commands = list(calls)
+            if not last.correction:
+                break
+            print(
+                f"\n'{last.correction}' is not yes. It was added to the topic.\n"
+                "The brief is shown again. Type no to stop.\n",
+                file=sys.stderr,
+                flush=True,
+            )
+            topic = f"{topic} {last.correction}".strip()
+            last.correction = ""
+        else:
+            last.status = "stopped"
+            last.message = "The corrected brief was not accepted. No further job was started."
+            return finish(last)
+
+        if last.status != "evidence_stopped" or drop_used:
+            return finish(last)
+        dropped = [claim for claim in _evidence_claims(work_dir) if _claim_statement(claim)]
+        if not dropped:
+            return finish(last)
+        statements = [_claim_statement(claim) for claim in dropped]
+        reply = answers.ask(
+            f"Drop these {len(dropped)} claims and start a new job without them? "
+            "Type yes to continue, anything else stops."
         )
-        last.commands = list(calls)
-        if not last.correction:
+        if reply.strip().lower() != "yes":
+            return finish(last)
+        old_job_id = last.job_id
+        archived_path = work_dir / f"evidence-claims.{old_job_id}.json"
+        decision_path = work_dir / f"evidence-drop.{old_job_id}.json"
+        if archived_path.exists():
+            last.status = "failed"
+            last.message = (
+                f"Refusing to overwrite existing evidence report archive {archived_path.name}."
+            )
             return last
-        print(
-            f"\n'{last.correction}' is not yes. It was added to the topic.\n"
-            "The brief is shown again. Type no to stop.\n",
-            file=sys.stderr,
-            flush=True,
-        )
-        topic = f"{topic} {last.correction}".strip()
-        last.correction = ""
-    last.status = "stopped"
-    last.message = "The corrected brief was not accepted. No further job was started."
-    return last
+        if decision_path.exists():
+            last.status = "failed"
+            last.message = (
+                f"Refusing to overwrite existing evidence decision record {decision_path.name}."
+            )
+            return last
+        record = {
+            "old_job_id": old_job_id,
+            "dropped_claims": [
+                {
+                    "claim_id": claim.get("claim_id", ""),
+                    "statement": claim.get("statement", ""),
+                    "status": claim.get("status", ""),
+                    "note": claim.get("note", ""),
+                }
+                for claim in dropped
+            ],
+            "decided_by": resolved.approver,
+            "answer": reply,
+            "created_at": _stamp(datetime.now(UTC)),
+            "archived_report": archived_path.name,
+        }
+        try:
+            (work_dir / "evidence-claims.json").rename(archived_path)
+        except OSError as exc:
+            last.status = "failed"
+            last.message = f"The evidence report could not be archived: {exc}"
+            return last
+        try:
+            with decision_path.open("x", encoding="utf-8") as handle:
+                json.dump(record, handle, indent=2)
+                handle.write("\n")
+        except (FileExistsError, OSError) as exc:
+            last.status = "failed"
+            last.message = f"The evidence decision record could not be written: {exc}"
+            return last
+        drop_used = True
+        archived_old_job = old_job_id
+        archived_report = archived_path
+        topic = f"{topic} Leave out these claims: {'; '.join(statements)}"
 
 
 def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | None, str]:
@@ -582,6 +669,7 @@ def _run_job(
         confirmed_with = "cap"
 
     work_dir.mkdir(parents=True, exist_ok=True)
+    print(f"Work folder: {work_dir.resolve()}", file=sys.stderr, flush=True)
     approvals = work_dir / "run_approvals"
     if not resolved.offline:
         approvals.mkdir(parents=True, exist_ok=True)
@@ -725,20 +813,17 @@ def _run_job(
                     "A warning is on screen. Type the word yes to accept it. "
                     "The pipeline was not continued.",
                 )
-            if (
-                gate == "approval1"
-                and reply.strip()
-                and lowered not in _NO
-                and len(reply.split()) >= 2
-            ):
-                result = _with_job(
-                    job_id,
-                    spend_path,
-                    "stopped",
-                    "Approval 1 was not granted. A new brief can be confirmed next.",
-                )
-                result.correction = reply.strip()
-                return result
+            if gate == "approval1" and gate_choice(reply) == "correct":
+                correction = answers.ask("What should change?").strip()
+                if correction:
+                    result = _with_job(
+                        job_id,
+                        spend_path,
+                        "stopped",
+                        "Approval 1 was not granted. A new brief can be confirmed next.",
+                    )
+                    result.correction = correction
+                    return result
             return _with_job(
                 job_id,
                 spend_path,
@@ -1018,6 +1103,24 @@ def _with_stage_spend(work_dir: Path, message: str) -> str:
     return "\n".join(lines)
 
 
+def _claim_statement(claim: Mapping[str, object]) -> str:
+    return str(claim.get("statement") or claim.get("claim_id") or "").strip()
+
+
+def _evidence_claims(work_dir: Path) -> list[dict[str, object]]:
+    path = work_dir / "evidence-claims.json"
+    if not path.is_file():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    claims = data.get("claims") if isinstance(data, dict) else None
+    if not isinstance(claims, list):
+        return []
+    return [claim for claim in claims if isinstance(claim, dict)]
+
+
 def _evidence_failure(work_dir: Path, message: str) -> tuple[str, str]:
     path = work_dir / "evidence-claims.json"
     if not path.is_file() and "EVIDENCE_UNVERIFIED" not in message:
@@ -1218,7 +1321,7 @@ def _gate_summary(
             if ledger_line:
                 dollars = ledger_line
         title = f"\nAPPROVAL 1 · {job_id} · script and shots"
-        question = "Approve the script and shots? yes, or send a correction"
+        question = "Approve the script and shots? [y]es / [n]o / [c]orrect"
         body = [
             title,
             f"  Script   {timing}",
@@ -1295,6 +1398,7 @@ def _approval1_review_lines(shown: str) -> list[str]:
                 hook = rows[index + 1].strip()
             break
     flagged: list[str] = []
+    from_brief: list[str] = []
     mode = ""
     statement = ""
     for line in rows:
@@ -1325,12 +1429,19 @@ def _approval1_review_lines(shown: str) -> list[str]:
                 and not any(statement in item for item in flagged)
             ):
                 flagged.append(f"{statement} ({status})")
+            elif statement and status == "FROM BRIEF" and statement not in from_brief:
+                from_brief.append(statement)
     lines = [f"  Hook     {hook or 'not shown'}"]
     if flagged:
         lines.append(f"  Flagged  {flagged[0]}")
         lines.extend(f"           {item}" for item in flagged[1:])
     else:
         lines.append("  Flagged  none on screen")
+    if from_brief:
+        # Not a warning: these rest on the offer facts you typed. Check that
+        # the wording does not claim more than the brief says.
+        lines.append(f"  Brief    {from_brief[0]}")
+        lines.extend(f"           {item}" for item in from_brief[1:])
     return lines
 
 
@@ -1340,7 +1451,7 @@ def _stamp(when: datetime) -> str:
 
 def _gate_prompt(gate: str, shown: str, spend_note: str = "") -> str:
     if gate == "approval1":
-        question = "Approve the script and shots? yes, or send a correction"
+        question = "Approve the script and shots? [y]es / [n]o / [c]orrect"
     else:
         question = "Approve the preview? yes, or say 'change the pictures'"
     body = shown.strip()
@@ -1413,6 +1524,15 @@ def _failure_text(result: CommandResult) -> str:
     errors = [line.strip()[6:].strip() for line in lines if line.strip().startswith("error:")]
     if errors:
         return "\n".join(errors)
+    for index, line in enumerate(lines):
+        if line.startswith("Stopped: "):
+            # vp's readable failure block: message, then indented Type/detail/log lines.
+            block = [line[len("Stopped: ") :].strip()]
+            for follow in lines[index + 1 :]:
+                if not follow.startswith("  "):
+                    break
+                block.append(follow.strip())
+            return "\n".join(block)
     for index, line in enumerate(lines):
         stripped = line.strip()
         if not stripped.startswith("PipelineFailure:"):

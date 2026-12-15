@@ -42,8 +42,11 @@ def test_gate1_before_paid_production(tmp_path):
     assert m, "Job ID not found in output"
     job_id = m.group(1)
 
-    assert "stage=voice" not in res.stdout, "Voice stage ran before Approval 1!"
-    assert "stage=video_gen" not in res.stdout, "Video gen stage ran before Approval 1!"
+    # Stage logs go to the work folder's JSON log, not to stdout.
+    log_path = work_dir / "vp-log.jsonl"
+    before = log_path.read_text(encoding="utf-8") if log_path.exists() else ""
+    assert '"stage": "voice"' not in before, "Voice stage ran before Approval 1!"
+    assert '"stage": "video_gen"' not in before, "Video gen stage ran before Approval 1!"
 
     # Approve and resume
     res_approve = subprocess.run(
@@ -64,8 +67,9 @@ def test_gate1_before_paid_production(tmp_path):
         text=True,
         encoding="utf-8",
     )
-    if "stage=voice" not in res_resume.stdout:
+    after = log_path.read_text(encoding="utf-8")[len(before):]
+    if '"stage": "voice"' not in after:
         print("RESUME STDOUT:", res_resume.stdout)
         print("RESUME STDERR:", res_resume.stderr)
-    assert "stage=voice" in res_resume.stdout, "Voice stage did not run after resume!"
-    assert "stage=video_gen" in res_resume.stdout, "Video gen stage did not run after resume!"
+    assert '"stage": "voice"' in after, "Voice stage did not run after resume!"
+    assert '"stage": "video_gen"' in after, "Video gen stage did not run after resume!"
