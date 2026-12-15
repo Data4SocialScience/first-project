@@ -539,6 +539,11 @@ def chars_per_second_for(targets: Any, language: str) -> float:
     return float(getattr(targets, "urdu_chars_per_second", 12.0) or 12.0)
 
 
+def script_length_tolerance(voice_tol_pct: float) -> float:
+    """Script band: the narration tolerance less a 5-point margin, never under half."""
+    return max(voice_tol_pct - 0.05, voice_tol_pct / 2)
+
+
 def spoken_char_budget(target_s: float, rate: float, tol_pct: float) -> tuple[int, int, int]:
     """Return target, min, and max spoken characters for a duration band.
 
@@ -2340,6 +2345,10 @@ class OllamaCloudScript(OllamaCloudBase):
             tol_pct = 0.15
         else:
             tol_pct = float(tol_pct)
+        # The narration is checked against tol_pct after synthesis. Hold the script
+        # to a tighter band so voice pacing cannot push an edge script outside it
+        # (job_814b548cf0a6: script 38.2s passed, narration 38.08s < 38.25s failed).
+        tol_pct = script_length_tolerance(tol_pct)
 
         needed_chars, min_chars, max_chars = spoken_char_budget(target_s, rate, tol_pct)
         min_allowed_s = target_s * (1.0 - tol_pct)

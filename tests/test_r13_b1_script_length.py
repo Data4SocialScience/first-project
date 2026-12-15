@@ -1275,3 +1275,14 @@ def test_a_gerund_opener_is_not_a_name() -> None:
         )
     ]
     assert lengthen_added_name(before, named, corpus) is not None
+
+
+def test_script_band_is_tighter_than_the_narration_check() -> None:
+    """Run job_814b548cf0a6: a 612-char script (38.2s) passed the script band and
+    the 38.08s narration then failed the 38.25s floor. The script band keeps a margin."""
+    from vp.providers.ollama import script_length_tolerance
+
+    assert script_length_tolerance(0.15) == pytest.approx(0.10)
+    assert script_length_tolerance(0.06) == pytest.approx(0.03)
+    _, min_chars, _ = spoken_char_budget(45.0, 16.0, script_length_tolerance(0.15))
+    assert min_chars > 612
