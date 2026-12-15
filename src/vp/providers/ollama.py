@@ -1864,8 +1864,9 @@ class OllamaCloudScript(OllamaCloudBase):
     capability = Capability.SCRIPT_WRITING
     FILMABLE_LINE_RULE = (
         "FILMABLE LINES: Every sentence must name at least one visible object, person, or action "
-        "that stock footage could show. Tie any abstract benefit to a concrete thing (for example, "
-        "'Swap pre-ground coffee for a hand grinder' instead of 'tweak a brewing technique'). "
+        "that stock footage could show. Tie any abstract benefit to a concrete thing, but take "
+        "that thing only from the saved excerpts, the offer facts, or the current script; never "
+        "introduce a new tool, product, person, or place to make a line visual. "
         "This is a wording rule only: do not change facts or claims, and keep the source and claim "
         "rules exactly as they are."
     )

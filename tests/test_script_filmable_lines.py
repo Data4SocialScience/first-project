@@ -201,3 +201,12 @@ def test_length_repair_prompt_keeps_filmable_line_rule(
     assert "SCRIPT LENGTH REPAIR REQUIRED" in repair_user
     assert FILMABLE_PHRASE in repair_system
     assert FILMABLE_PHRASE in repair_user
+
+
+def test_filmable_rule_has_no_copyable_example_and_limits_objects_to_sources() -> None:
+    """Run job_a679473beabb copied the old example line into the script, adding an
+    unsourced 'hand grinder' that the lengthen check rejected."""
+    rule = OllamaCloudScript.FILMABLE_LINE_RULE
+    assert "hand grinder" not in rule
+    assert "only from the saved excerpts, the offer facts, or the current script" in rule
+    assert "never introduce a new tool, product, person, or place" in rule
