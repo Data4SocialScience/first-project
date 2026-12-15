@@ -642,6 +642,7 @@ class OfflinePipeline:
 
             still_unsupported = list(unsupported)
             if script_style != "marketing":
+                # 1. Run supplemental searches derived from the claim, including at least one neutral or disconfirming query
                 claims_to_recheck = [
                     str(getattr(c, "statement", "") or "").strip() for c in unsupported
                 ]
@@ -650,7 +651,6 @@ class OfflinePipeline:
                     _emit("claim", stmt)
                 if len(claims_to_recheck) > 8:
                     _emit("claim", f"... and {len(claims_to_recheck) - 8} more")
-                # 1. Run supplemental searches derived from the claim, including at least one neutral or disconfirming query
                 supp_queries: list[str] = []
                 for c in unsupported:
                     stmt = getattr(c, "statement", "") or ""
@@ -1629,6 +1629,7 @@ class OfflinePipeline:
                             "context",
                             "sentence",
                             "requested_shot_size",
+                            "grade",
                         )
                     }
                 )
@@ -1914,7 +1915,10 @@ class OfflinePipeline:
         )
         last_caption_end = max((float(w["end_s"]) for w in word_timings), default=0.0)
         total_duration = effective_timeline_duration(
-            target_duration, narration_duration, last_caption_end
+            target_duration,
+            narration_duration,
+            last_caption_end,
+            float(getattr(targets, "spoken_duration_tolerance_pct", 0.15) or 0.15),
         )
         plan_res = self._run(
             C("edit_planning"),
@@ -2575,6 +2579,9 @@ class OfflinePipeline:
                         "source_page_url": page_url,
                         "licence": lic,
                         "licence_type": lic,
+                        "scene_id": getattr(cand, "scene_id", None) or "",
+                        "subject": getattr(cand, "subject", None) or "",
+                        "grade": getattr(cand, "grade", None) or "",
                     }
                 )
         from vp.visual_story import visual_story_rows
@@ -3365,13 +3372,26 @@ def _qc_summary(qc_res: QCResult) -> dict[str, Any]:
     return {
         "overall": qc_res.overall,
         "checks": [
-            {"check": c.check, "passed": c.passed, "message": c.message} for c in qc_res.checks
+            {"check": c.check, "passed": c.passed, "message": c.message}
+            | ({"warning": True} if c.warning else {})
+            for c in qc_res.checks
         ],
     }
 
 
 def effective_timeline_duration(
-    target_s: float, narration_s: float, last_caption_end_s: float
+    target_s: float,
+    narration_s: float,
+    last_caption_end_s: float,
+    spoken_tolerance_pct: float = 0.0,
 ) -> float:
-    """Keep every spoken caption inside the video without relaxing duration QC."""
-    return max(target_s, narration_s, last_caption_end_s)
+    """Keep every spoken caption inside the video without relaxing duration QC.
+
+    A voice that reads faster than the target, but within the spoken-duration
+    tolerance the script already met, sets the video length: a fixed target
+    would leave a silent tail that fails the audio/video length check.
+    """
+    speech_s = max(narration_s, last_caption_end_s)
+    if 0 < speech_s < target_s and speech_s >= target_s * (1 - spoken_tolerance_pct):
+        return speech_s
+    return max(target_s, speech_s)

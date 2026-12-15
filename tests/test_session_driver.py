@@ -1465,3 +1465,15 @@ def test_media_folder_without_supported_files_continues_without_owner_media(
     prompts = [event["text"] for event in events if event["event"] == "prompt"]
     assert prompts[0].endswith("Start this run? yes/no")
     assert not (tmp_path / "work" / "brief.yaml").exists()
+
+
+def test_marketing_runs_use_the_marketing_visual_style() -> None:
+    from vp.session_driver import _visual_style
+
+    profile = {"style": "task15_news"}
+    assert _visual_style(profile, "marketing") == "task16_news"
+    assert _visual_style({**profile, "marketing_style": "calm_documentary"}, "marketing") == (
+        "calm_documentary"
+    )
+    # News keeps the owner's style.
+    assert _visual_style(profile, "news") == "task15_news"

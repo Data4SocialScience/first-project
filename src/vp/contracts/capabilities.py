@@ -550,6 +550,7 @@ class QCCheckResult(BaseModel):
     passed: bool
     metric: MetricValue | None = None
     message: str = ""
+    warning: bool = False  # passed, but the owner should see it at Approval 2
 
 
 class QCResult(BaseResult):

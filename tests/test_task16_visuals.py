@@ -799,3 +799,106 @@ def test_a_ranked_scene_without_context_gets_a_title_card_instead_of_stopping(mo
     chosen = result["candidates"][0]
     assert (chosen.scene_id, chosen.provider, chosen.grade) == ("scene_4", "local_card", "card")
     assert chosen.clip is not None
+
+
+def _story_timeline(ctx, rows):
+    from vp.domain.timeline import Timeline, Track, TrackKind, VideoClip
+
+    refs = [
+        ctx.write_artifact(b"clip " + bytes([i]), media_type="video/mp4").model_dump(mode="json")
+        for i in range(len(rows))
+    ]
+    return Timeline(
+        timeline_id="tl",
+        tenant_id=ctx.tenant_id,
+        job_id=ctx.job_id,
+        duration_s=3 * len(rows),
+        tracks=(Track(track_id="V1", kind=TrackKind.VIDEO),),
+        video_clips=tuple(
+            VideoClip(
+                clip_id=f"c{i}",
+                track_id="V1",
+                artifact=ArtifactRef.model_validate(r),
+                source_in_s=0,
+                source_out_s=3,
+                timeline_start_s=i * 3,
+                visual_intent={"provider": "pixabay", "source_key": f"video:{i}", **rows[i]},
+            )
+            for i, r in enumerate(refs)
+        ),
+    )
+
+
+def _edit_qc(ctx, timeline):
+    from vp.adapters.builtins.render_adapters import EditQCChecker
+    from vp.contracts.base import Capability
+    from vp.contracts.capabilities import QCRequest
+
+    qc = EditQCChecker(ctx).execute(
+        QCRequest(
+            tenant_id=ctx.tenant_id,
+            job_id=ctx.job_id,
+            capability=Capability.EDIT_QC,
+            subject_ref=ctx.put(timeline.model_dump(mode="json")),
+        )
+    )
+    return {check["check"]: check for check in qc["checks"]}
+
+
+def test_off_size_stock_is_a_qc_warning_not_a_failure():
+    ctx = MemoryContext()
+    rows = [
+        {"scene_id": f"scene_{i + 1}", "beat_id": "b1", "main_subject": "coffee beans",
+         "shot_size": size, "actual_shot_size": "close"}
+        for i, size in enumerate(("wide", "medium", "close"))
+    ]
+    checks = _edit_qc(ctx, _story_timeline(ctx, rows))
+
+    sizes = checks["visual_shot_sizes"]
+    assert sizes["passed"] and sizes["warning"]
+    assert "scene_1 planned wide, got close" in sizes["message"]
+    assert checks["visual_beat_order"]["passed"]
+    jumps = checks["no_visual_jump_cuts"]
+    assert jumps["passed"] and jumps["warning"]
+
+    from vp.gate_view import format_qc
+
+    text = "\n".join(format_qc({"edit": {"overall": "passed", "checks": list(checks.values())}}))
+    assert "- visual_shot_sizes: warning — scene_1 planned wide, got close" in text
+
+
+def test_a_plan_that_repeats_subject_and_size_still_fails():
+    ctx = MemoryContext()
+    rows = [
+        {"scene_id": f"scene_{i + 1}", "beat_id": f"b{i}", "main_subject": "coffee beans",
+         "shot_size": "close", "actual_shot_size": "close"}
+        for i in range(2)
+    ]
+    assert not _edit_qc(ctx, _story_timeline(ctx, rows))["no_visual_jump_cuts"]["passed"]
+
+
+def test_approval2_lists_shot_size_mismatches_as_a_warning():
+    from pathlib import Path
+
+    from vp.session_driver import _gate_summary
+
+    shown = "\n".join(
+        [
+            "Proxy Video Path: /w/preview.mp4",
+            "Edit QC: passed (5/5)",
+            "  - visual_shot_sizes: warning — scene_1 planned wide, got close; scene_2 planned medium, got close",
+        ]
+    )
+    text = _gate_summary("approval2", "job_x", shown, Path("/w/approval2.md"), None, None, "")
+    assert "WARNING  shot size: scene_1 planned wide, got close" in text
+    assert "scene_2 planned medium, got close" in text
+    assert "type the word yes" in text
+
+
+def test_a_beat_without_its_medium_shot_keeps_a_legal_order():
+    ctx = MemoryContext()
+    rows = [
+        {"scene_id": "scene_1", "beat_id": "b1", "main_subject": "kettle", "shot_size": "wide", "actual_shot_size": "wide"},
+        {"scene_id": "scene_3", "beat_id": "b1", "main_subject": "kettle", "shot_size": "close", "actual_shot_size": "close"},
+    ]
+    assert _edit_qc(ctx, _story_timeline(ctx, rows))["visual_beat_order"]["passed"]
