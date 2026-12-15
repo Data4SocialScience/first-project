@@ -479,8 +479,8 @@ def _stock_tokens(text: str) -> set[str]:
 def hard_tag_match(hit: dict[str, Any], subject: str, excludes: list[str]) -> bool:
     tags = _stock_tokens(hit.get("tags", ""))
     tokens = _stock_tokens(subject) - {"in", "at", "on", "the", "of"}
-    # A phrase excludes a hit only when every word of it is tagged: "bathroom scale"
-    # must not block every "scale" clip for a "kitchen scale" subject.
+    # A phrase excludes a hit only when every word of it is tagged, so a two-word
+    # exclude does not block every clip that shares one of its words.
     phrases = [_stock_tokens(phrase) for phrase in excludes]
     excluded = any(phrase and phrase <= tags for phrase in phrases)
     return bool(tokens) and tokens <= tags and not excluded

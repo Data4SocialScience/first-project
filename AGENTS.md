@@ -151,7 +151,7 @@ does not start a second paid job.
   are tried once, and each scene may take its share of the candidate budget up to
   ten clips, so a paced plan can reach its unique-clip minimum. A company,
   product or logo name is never a stock `main_subject` or query; the plan names
-  the physical setting instead (server room, cables, desks, screens). A strict
+  the physical setting or object around it that the script describes. A strict
   scene reviews up to sixteen candidates, because a repeated subject uses up the
   first hits and a close-up often sits below the third result. A plural subject
   matches a singular Pixabay tag. A capitalised name in a planned subject is
