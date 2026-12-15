@@ -368,8 +368,8 @@ def _scene_vision_prompt(scene: dict[str, Any], ids: list[str]) -> str:
             if excludes
             else "Exclude/confusions: [].\n"
         )
-        + "A clip from a different setting than the script (for example an egg pot or a campfire "
-        "for a home-coffee line) is setting_ok:false.\n"
+        + "A clip that shows the subject in a different setting than the script describes "
+        "is setting_ok:false.\n"
         + "Company, product and brand names are not visible objects; judge the physical subject.\n"
         + "Compare candidates against each other and rank the best first. "
         + 'Return JSON {"reviews":[{"id":"...","score":0-10,"obviously_else":true/false,'
