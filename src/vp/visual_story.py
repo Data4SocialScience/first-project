@@ -225,6 +225,57 @@ def _hint_exclude_terms(hint: dict[str, Any]) -> list[str]:
     return [str(term).strip() for term in raw if str(term).strip()]
 
 
+def _hint_role(hint: dict[str, Any]) -> tuple[str, list[str], list[str]] | None:
+    words = re.findall(r"[A-Za-z0-9]+", str(hint.get("main_subject") or ""))
+    if not 1 <= len(words) <= 3:
+        return None
+    subject = " ".join(words)
+    queries = [
+        str(query).strip()
+        for query in hint.get("visual_queries") or ()
+        if str(query).strip() and len(str(query).split()) <= 4
+    ]
+    return subject, queries, _hint_exclude_terms(hint)
+
+
+def _matched_hint(
+    sentence: str,
+    segment_ids: list[str],
+    hints: list[dict[str, Any]] | None,
+    *,
+    common_tokens: frozenset[str] | set[str] = frozenset(),
+) -> tuple[tuple[str, list[str], list[str]], set[str]]:
+    spoken = _stock_tokens(sentence)
+    distinctive_spoken = spoken - _SUBJECT_STOP - set(common_tokens)
+    best: tuple[str, list[str], list[str]] = ("", [], [])
+    best_overlap = 0
+    by_segment: tuple[str, list[str], list[str]] = ("", [], [])
+    by_segment_overlap = -1
+    by_segment_segments: set[str] = set()
+    segment_set = set(segment_ids)
+    for hint in hints or []:
+        role = _hint_role(hint)
+        if role is None:
+            continue
+        subject, queries, exclude_terms = role
+        overlap = len((_stock_tokens(subject) & spoken) - _SUBJECT_STOP)
+        hint_segments = {str(item) for item in hint.get("script_segment_ids") or []}
+        if hint_segments & segment_set:
+            if overlap > by_segment_overlap:
+                by_segment = (subject, queries, exclude_terms)
+                by_segment_overlap = overlap
+                by_segment_segments = hint_segments & segment_set
+            continue
+        distinctive_words = _stock_tokens(subject) - _SUBJECT_STOP - set(common_tokens)
+        distinctive_overlap = len(distinctive_words & distinctive_spoken)
+        if distinctive_overlap > best_overlap:
+            best = (subject, queries, exclude_terms)
+            best_overlap = distinctive_overlap
+    if by_segment[0]:
+        return by_segment, by_segment_segments
+    return best, set()
+
+
 def _matched_subject(
     sentence: str,
     segment_ids: list[str],
@@ -242,37 +293,37 @@ def _matched_subject(
     subjects with the wrong lines when the model's scene count differs from the
     beat count.
     """
-    spoken = _stock_tokens(sentence)
-    distinctive_spoken = spoken - _SUBJECT_STOP - set(common_tokens)
-    best: tuple[str, list[str], list[str]] = ("", [], [])
-    best_overlap = 0
-    by_segment: tuple[str, list[str], list[str]] = ("", [], [])
-    by_segment_overlap = -1
-    segment_set = set(segment_ids)
+    return _matched_hint(sentence, segment_ids, hints, common_tokens=common_tokens)[0]
+
+
+def _matched_shot_roles(
+    sentence: str,
+    segment_ids: list[str],
+    hints: list[dict[str, Any]] | None,
+    *,
+    common_tokens: frozenset[str] | set[str] = frozenset(),
+) -> list[tuple[str, list[str], list[str]]]:
+    """Wide/medium/close role scenes when the plan gives three for this segment.
+
+    Plans that name one scene per segment keep the same subject at all three
+    sizes; only an explicit three-role plan supplies different subjects.
+    """
+    matched, matched_segments = _matched_hint(
+        sentence, segment_ids, hints, common_tokens=common_tokens
+    )
+    if not matched[0] or not matched_segments:
+        return []
+    roles: list[tuple[str, list[str], list[str]]] = []
     for hint in hints or []:
-        words = re.findall(r"[A-Za-z0-9]+", str(hint.get("main_subject") or ""))
-        if not 1 <= len(words) <= 3:
+        role = _hint_role(hint)
+        if role is None:
             continue
-        subject = " ".join(words)
-        queries = [
-            str(query).strip()
-            for query in hint.get("visual_queries") or ()
-            if str(query).strip() and len(str(query).split()) <= 4
-        ]
-        exclude_terms = _hint_exclude_terms(hint)
-        overlap = len((_stock_tokens(subject) & spoken) - _SUBJECT_STOP)
         hint_segments = {str(item) for item in hint.get("script_segment_ids") or []}
-        if hint_segments & segment_set:
-            if overlap > by_segment_overlap:
-                by_segment = (subject, queries, exclude_terms)
-                by_segment_overlap = overlap
-            continue
-        distinctive_words = _stock_tokens(subject) - _SUBJECT_STOP - set(common_tokens)
-        distinctive_overlap = len(distinctive_words & distinctive_spoken)
-        if distinctive_overlap > best_overlap:
-            best = (subject, queries, exclude_terms)
-            best_overlap = distinctive_overlap
-    return by_segment if by_segment[0] else best
+        if hint_segments & matched_segments:
+            roles.append(role)
+            if len(roles) == 3:
+                return roles
+    return []
 
 
 def _subject_for(sentence: str, hints: list[str], index: int) -> str:
@@ -367,20 +418,28 @@ def complete_visual_beats(
             segment_text = str(segment.get("text") or "")
             if any(part and part in segment_text for part in group):
                 segment_ids.append(str(segment.get("segment_id") or f"seg_{index + 1}"))
-        subject, model_queries, exclude_terms = _matched_subject(
-            sentence, segment_ids, hints, common_tokens=common_tokens
-        )
-        subject = subject or _subject_for(sentence, subjects, beat_index)
-        context = _context_word(subject, sentence)
-        queries = _queries(subject, context)
-        if model_queries:
-            # The model's own phrases ("blue lake landscape") search better than
-            # the subject plus a word lifted from the sentence.
-            ordered = [subject, *model_queries]
-            queries = list(dict.fromkeys(q for q in ordered if q))[:3]
-            if len(queries) < 2:
-                queries = _queries(subject, context)
-        for size in ("wide", "medium", "close"):
+        roles = _matched_shot_roles(sentence, segment_ids, hints, common_tokens=common_tokens)
+        if roles:
+            shots = list(zip(("wide", "medium", "close"), roles, strict=True))
+        else:
+            subject, model_queries, exclude_terms = _matched_subject(
+                sentence, segment_ids, hints, common_tokens=common_tokens
+            )
+            subject = subject or _subject_for(sentence, subjects, beat_index)
+            shots = [
+                (size, (subject, model_queries, exclude_terms))
+                for size in ("wide", "medium", "close")
+            ]
+        for size, (subject, model_queries, exclude_terms) in shots:
+            context = _context_word(subject, sentence)
+            queries = _queries(subject, context)
+            if model_queries:
+                # The model's own phrases ("blue lake landscape") search better than
+                # the subject plus a word lifted from the sentence.
+                ordered = [subject, *model_queries]
+                queries = list(dict.fromkeys(q for q in ordered if q))[:3]
+                if len(queries) < 2:
+                    queries = _queries(subject, context)
             scenes.append(
                 {
                     "scene_id": f"scene_{len(scenes) + 1}",

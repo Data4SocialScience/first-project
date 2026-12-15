@@ -2984,7 +2984,11 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             "  ]\n"
             "}\n"
             "Rules:\n"
-            "- Plan one scene per segment or per group of segments.\n"
+            "- For every script segment plan three scenes with the same script_segment_ids "
+            "and beat_id, in this order: wide (the setting), medium (the action), close "
+            "(the detail). Give the three scenes DIFFERENT main_subject values for those "
+            "roles, all about that script line, and give each scene its own visual_queries "
+            "whose first entry equals its main_subject and its own exclude_terms.\n"
             "- visual_source MUST be 'stock'.\n"
             "- visual_query MUST be a concise English search query describing real representational imagery.\n"
             "- main_subject and visual_queries must name something a camera can film or a stock "
@@ -3009,7 +3013,7 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             "search for this main_subject commonly returns but that do NOT fit this script's "
             "setting (for example, for boiling water in a coffee video: 'egg', 'pasta', "
             "'campfire'). An empty list is valid when no such mismatch applies.\n"
-            "- Every script segment must be covered by at least one scene's script_segment_ids."
+            "- Every script segment must have three scenes naming it in script_segment_ids."
         )
 
         user_parts = []
