@@ -157,8 +157,8 @@ def test_scene_reviews_spread_across_queries_before_page_two(monkeypatch):
     reviews = []
     _run(monkeypatch, scene, handler, reviews=reviews)
 
-    assert len(reviews) == pixabay._MAX_VISUAL_REVIEWS_PER_SCENE == 6
-    assert [query_of_id[clip_id] for clip_id in reviews] == [0, 1, 0, 1, 0, 1]
+    assert len(reviews) == pixabay._VISUAL_BATCH_SIZE == 8
+    assert [query_of_id[clip_id] for clip_id in reviews] == [0, 1, 0, 1, 0, 1, 0, 1]
     assert all(page == 1 for _query, page in requested_pages)
 
 

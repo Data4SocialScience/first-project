@@ -546,7 +546,7 @@ def test_a_picture_below_the_floor_is_rescued_by_a_title_card(monkeypatch):
 
 
 def test_the_review_cap_is_six_and_a_floor_match_is_graded_weak(monkeypatch):
-    """A subject that only ever scores 6 is reviewed six times, then kept as weak."""
+    """A subject that only ever scores 6 is reviewed once, then kept as weak."""
     from vp.contracts.capabilities import StockSearchRequest
     from vp.providers import pixabay
 
@@ -608,7 +608,7 @@ def test_the_review_cap_is_six_and_a_floor_match_is_graded_weak(monkeypatch):
             scenes=(scene,),
         )
     )
-    assert len(reviews) == pixabay._MAX_VISUAL_REVIEWS_PER_SCENE == 6
+    assert len(reviews) == 1
     assert result["candidates"][0].grade == "weak"
 
 
