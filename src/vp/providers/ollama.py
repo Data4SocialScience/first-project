@@ -1108,7 +1108,7 @@ def lengthen_added_name(
                 if at_start and (
                     word.lower() in _ENGLISH_SENTENCE_STARTERS
                     or sentence[match.end() :].lstrip().startswith(",")
-                    # A gerund opener ("Grinding your beans", "Using water") is grammar,
+                    # A sentence-initial gerund ("Using ...", "Making ...") is grammar,
                     # not a name (job_34045eec5fa7).
                     or (len(word) >= 6 and word.lower().endswith("ing"))
                 ):
