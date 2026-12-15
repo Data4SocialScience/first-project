@@ -78,6 +78,9 @@ def test_shot_planner_prompt_asks_for_setting_action_detail_roles(monkeypatch):
     prompt = prompts[0]
     assert "wide (the setting), medium (the action), close (the detail)" in prompt
     assert "same script_segment_ids and beat_id" in prompt
+    # Run job_88c9690d4577: 3-word subjects ('person tasting coffee') matched no Pixabay tags.
+    assert "main_subject must be 1-2 plain nouns" in prompt
+    assert "Every main_subject word must be a tag on the clip" in prompt
 
 
 def test_repair_assigns_three_plan_scenes_to_wide_medium_close_roles() -> None:
