@@ -1477,3 +1477,82 @@ def test_marketing_runs_use_the_marketing_visual_style() -> None:
     )
     # News keeps the owner's style.
     assert _visual_style(profile, "news") == "task15_news"
+
+
+def _write_approval1_shots(work: Path, job_id: str, scenes: list[dict[str, object]]) -> None:
+    objects = work / "objects"
+    (objects / "checkpoints").mkdir(parents=True, exist_ok=True)
+    key = f"{job_id}-shots.json"
+    (objects / key).write_text(json.dumps({"scenes": scenes}), encoding="utf-8")
+    checkpoint = {"approval1_bundle": {"shots_ref": {"object_key": key}}}
+    (objects / "checkpoints" / f"{job_id}.json").write_text(
+        json.dumps(checkpoint), encoding="utf-8"
+    )
+
+
+def test_approval1_warns_when_one_subject_repeats_over_forty_percent(tmp_path: Path) -> None:
+    fixtures = ROOT / "tests" / "fixtures" / "coffee_run"
+    script = json.loads((fixtures / "script.json").read_text(encoding="utf-8"))
+    plan = json.loads((fixtures / "shot_plan_reply.json").read_text(encoding="utf-8"))["scenes"]
+    scenes: list[dict[str, object]] = []
+    shown_lines: list[str] = []
+    repeated = {0, 2, 4, 5}
+    for index, segment in enumerate(script["segments"]):
+        seg_id = segment["segment_id"]
+        shown_lines.append(f"[{index + 1}] Segment ID: {seg_id} | Kind: {segment.get('kind')}")
+        subject = "coffee beans" if index in repeated else plan[index]["main_subject"]
+        for size in ("wide", "medium", "close"):
+            scenes.append(
+                {
+                    "scene_id": f"scene_{len(scenes) + 1}",
+                    "beat_id": f"beat_{index + 1}",
+                    "main_subject": subject,
+                    "shot_size": size,
+                    "script_segment_ids": [seg_id],
+                }
+            )
+    work = tmp_path / "work"
+    job_id = "job_coffee"
+    _write_approval1_shots(work, job_id, scenes)
+    text = _gate_summary(
+        "approval1",
+        job_id,
+        "\n".join(shown_lines),
+        work / "approval1.md",
+        _resolved(),
+        None,
+        "",
+        work,
+    )
+    assert (
+        '  WARNING  repeat: "coffee beans" on 4 of 6 lines (seg_1, seg_3, seg_5, seg_6)'
+        in text
+    )
+    assert "type the word yes" in text
+    assert not gate_accepted("y", text)
+
+
+def test_approval1_repeat_warning_ignores_exactly_forty_percent(tmp_path: Path) -> None:
+    scenes = [
+        {
+            "scene_id": f"scene_{index}",
+            "beat_id": f"beat_{index}",
+            "main_subject": "coffee beans" if index <= 2 else f"other {index}",
+            "script_segment_ids": [f"seg_{index}"],
+        }
+        for index in range(1, 6)
+    ]
+    work = tmp_path / "work"
+    job_id = "job_edge"
+    _write_approval1_shots(work, job_id, scenes)
+    text = _gate_summary(
+        "approval1",
+        job_id,
+        "\n".join(f"[{i}] Segment ID: seg_{i}" for i in range(1, 6)),
+        work / "approval1.md",
+        _resolved(),
+        None,
+        "",
+        work,
+    )
+    assert "WARNING  repeat" not in text
