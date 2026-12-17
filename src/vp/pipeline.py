@@ -100,6 +100,42 @@ def _as_ref(data: dict[str, Any]) -> ArtifactRef:
     return ArtifactRef.model_validate(data)
 
 
+_STOCK_CLIP_FIELDS = (
+    "provider_clip_id",
+    "media_kind",
+    "actual_shot_size",
+    "visual_score",
+    "source_page_url",
+    "provider",
+    "subject",
+    "context",
+    "sentence",
+    "requested_shot_size",
+    "grade",
+    "grounded_from",
+)
+
+
+def _stock_clip_dict(ref: ArtifactRef, candidate: Any) -> dict[str, Any]:
+    d = ref.model_dump(mode="json")
+    if candidate is None:
+        return d
+    cand_q = getattr(candidate, "query", None)
+    if cand_q:
+        d["query"] = cand_q
+    cand_scene = getattr(candidate, "scene_id", None)
+    if cand_scene:
+        d["scene_id"] = cand_scene
+    d.update({key: getattr(candidate, key, None) for key in _STOCK_CLIP_FIELDS})
+    return d
+
+
+def _stock_stage_identity() -> dict[str, bool]:
+    from vp.providers import pixabay as pixabay_mod
+
+    return {"pexels_enabled": bool(pixabay_mod.pexels_api_key())}
+
+
 def _next_timeline_revision(session: Session, job_id: str) -> tuple[int, int | None]:
     previous = (
         session.execute(
@@ -1548,6 +1584,7 @@ class OfflinePipeline:
             "queries": tuple(stock_queries),
             "aspect_ratio": "16:9" if fmt == "long_form" else "9:16",
             "max_candidates": stock_limit,
+            "params": _stock_stage_identity(),
             "representation_rules": stock_rules,
             "scenes": ranked_scenes if ranked_reuse else (),
             "language": language,
@@ -1605,35 +1642,10 @@ class OfflinePipeline:
         report.metrics["stock_selection"] = [
             candidate.model_dump(mode="json") for candidate in stock_cands
         ]
-        stock_clip_dicts = []
-        for i, r in enumerate(stock_refs):
-            d = r.model_dump(mode="json")
-            if i < len(stock_cands):
-                cand_q = getattr(stock_cands[i], "query", None)
-                if cand_q:
-                    d["query"] = cand_q
-                cand_scene = getattr(stock_cands[i], "scene_id", None)
-                if cand_scene:
-                    d["scene_id"] = cand_scene
-                d.update(
-                    {
-                        key: getattr(stock_cands[i], key, None)
-                        for key in (
-                            "provider_clip_id",
-                            "media_kind",
-                            "actual_shot_size",
-                            "visual_score",
-                            "source_page_url",
-                            "provider",
-                            "subject",
-                            "context",
-                            "sentence",
-                            "requested_shot_size",
-                            "grade",
-                        )
-                    }
-                )
-            stock_clip_dicts.append(d)
+        stock_clip_dicts = [
+            _stock_clip_dict(r, stock_cands[i] if i < len(stock_cands) else None)
+            for i, r in enumerate(stock_refs)
+        ]
 
         assets: dict[str, Any] = {
             "stock": stock_clip_dicts[0]
@@ -3134,36 +3146,49 @@ class OfflinePipeline:
 
         # 1. Stock footage
         if "stock" in assets:
-            cand = (
-                stock_res.candidates[0]
+            candidates = (
+                list(stock_res.candidates)
                 if (hasattr(stock_res, "candidates") and stock_res.candidates)
-                else None
+                else []
             )
-            cand_lic = getattr(cand, "licence_type", "CC0-1.0") if cand else "CC0-1.0"
-            prov = getattr(cand, "provider", "stock") if cand else "stock"
-            rr = rights_by_kind_subj.get(f"stock_footage:{prov}") or rights_by_kind_subj.get(
-                "stock_footage:stock"
-            )
-            cleared = (
-                (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable"))
-                if rr
-                else (
-                    cand_lic.lower() in ("commercial", "commercial_royalty_free", "cc0", "cc0-1.0")
-                    and "fixture" not in cand_lic.lower()
+            providers: dict[str, Any] = {}
+            if candidates:
+                for cand in candidates:
+                    prov = getattr(cand, "provider", "") or "stock"
+                    providers.setdefault(prov, cand)
+            else:
+                providers["stock"] = None
+            for prov, cand in providers.items():
+                cand_lic = (
+                    getattr(cand, "licence_type", "CC0-1.0") if cand else "CC0-1.0"
+                ) or "CC0-1.0"
+                rr = rights_by_kind_subj.get(f"stock_footage:{prov}") or rights_by_kind_subj.get(
+                    "stock_footage:stock"
                 )
-            )
-            lic = (
-                rr.meta_json.get("licence_type") if (rr and rr.meta_json) else cand_lic
-            ) or "CC0-1.0"
-            components.append(
-                {
-                    "kind": "stock_footage",
-                    "subject": prov,
-                    "licence_type": lic,
-                    "commercial_use_cleared": cleared,
-                    "consent": rr.consent if rr else ("granted" if cleared else "pending"),
-                }
-            )
+                cleared = (
+                    (rr.commercial_use_cleared and rr.consent in ("granted", "not_applicable"))
+                    if rr
+                    else (
+                        cand_lic.lower()
+                        in ("commercial", "commercial_royalty_free", "cc0", "cc0-1.0")
+                        and "fixture" not in cand_lic.lower()
+                    )
+                )
+                if prov == "pixabay":
+                    lic = (
+                        rr.meta_json.get("licence_type") if (rr and rr.meta_json) else cand_lic
+                    ) or "CC0-1.0"
+                else:
+                    lic = cand_lic
+                components.append(
+                    {
+                        "kind": "stock_footage",
+                        "subject": prov,
+                        "licence_type": lic,
+                        "commercial_use_cleared": cleared,
+                        "consent": rr.consent if rr else ("granted" if cleared else "pending"),
+                    }
+                )
 
         # 2. Music
         if "music" in assets:

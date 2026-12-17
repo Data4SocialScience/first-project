@@ -11,6 +11,7 @@ A style is live only after three different topics reach Approval 1. English news
 
 ## Changed
 
+- **17 Dec 2026.** The stock step now tries a shot's alternates after a free tag probe, then one grounded-subject text call, then Openverse, then a card, and searches Pexels with Pixabay when the key is set. Every stock provider's licence is checked; a substitute-subject clip is placed by its scene id (`job_17dc9cdef434` stopped on that before the fix). Approval 2 shows a replaced subject.
 - **17 Dec 2026.** Added a Pexels search client (optional `PEXELS_API_KEY`, redacted like other keys; Pexels has paused new keys, so it stays off until one is issued), a free stock tag probe, and the prompt and parser for one text call that picks a replacement subject only from tags real clips carry. Not wired into the stock step yet.
 - **17 Dec 2026.** The script writes 4-6 stock-searchable `visuals` per line (never spoken, never counted in length) and the shot plan keeps up to 6 `alternates` per shot, filled from the line visuals. Approval 1 shows both. Script and planner adapter versions are bumped so old cached plans are not reused.
 - **17 Dec 2026.** First run on a topic other than coffee (herbs) found two general faults, both fixed with a test: the local length trim cut a line mid-sentence (it now drops only whole narration sentences), and the edit planner chose cuts greedily and could strand a shot between two words (it now backtracks). `job_1cda155ea853` passed every QC check and Approval 2 was granted (42.7s, 34¢).

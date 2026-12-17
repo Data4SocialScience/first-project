@@ -45,6 +45,37 @@ from vp.providers.secrets import resolve_secret
 
 _logger = get_logger("vp.providers.pixabay")
 
+
+def pexels_api_key() -> str | None:
+    from vp.providers import pexels as pexels_mod
+
+    return pexels_mod.pexels_api_key()
+
+
+def pexels_client(run_id: str, **kwargs: Any) -> Any:
+    from vp.providers import pexels as pexels_mod
+
+    return pexels_mod.pexels_client(run_id, **kwargs)
+
+
+def pexels_licence() -> dict[str, Any]:
+    from vp.providers import pexels as pexels_mod
+
+    return pexels_mod.pexels_licence()
+
+
+def search_pexels(
+    client: Any,
+    key: str | None,
+    query: str,
+    kind: str = "video",
+    aspect: str = "",
+) -> list[dict[str, Any]]:
+    from vp.providers import pexels as pexels_mod
+
+    return pexels_mod.search_pexels(client, key, query, kind, aspect)
+
+
 # In-memory 24-hour search cache: query_string -> (timestamp, results)
 _SEARCH_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 
@@ -819,14 +850,32 @@ def stock_video_has_motion(data: bytes) -> bool:
             return False
 
 
+def _pexels_http_client(ctx: AdapterRunContext) -> Any:
+    from vp.providers import pexels as pexels_mod
+
+    run_id = ctx.extra.get("run_id") or getattr(ctx.stage_ctx, "run_id", None) or ctx.job_id
+    transport = ctx.extra.get("http_transport")
+    factory = None
+    pexels_default = getattr(
+        pexels_mod, "_DefaultProviderHTTPClient", pexels_mod.ProviderHTTPClient
+    )
+    if pexels_mod.ProviderHTTPClient is pexels_default and ProviderHTTPClient is not pexels_default:
+        factory = ProviderHTTPClient
+    return pexels_client(run_id, client_factory=factory, transport=transport)
+
+
 class PixabayStock:
     adapter_id = "pixabay_stock"
-    version = "0.1.3"
+    version = "0.2.0"
     capability = Capability.STOCK_BROLL
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
         cfg = get_provider_config("pixabay")
+        hosts = cfg.allowed_hosts
+        if pexels_api_key():
+            pexels_hosts = get_provider_config("pexels").allowed_hosts
+            hosts = tuple(dict.fromkeys((*hosts, *pexels_hosts)))
         return AdapterManifest(
             adapter_id=cls.adapter_id,
             version=cls.version,
@@ -837,7 +886,7 @@ class PixabayStock:
             licences=LIC_MIT,  # type: ignore[arg-type]
             required_secrets=("PIXABAY_API_KEY",),
             network=NetworkPolicy(
-                allowed_hosts=cfg.allowed_hosts,
+                allowed_hosts=hosts,
                 redirect_policy="allow_listed",
                 data_retention="provider-side; see Pixabay privacy policy",
                 owner_media_leaves_machine=False,
@@ -1143,6 +1192,18 @@ class PixabayStock:
         artifacts: list[dict[str, Any]] = []
         misses: list[str] = []
 
+        aspect = str(getattr(request, "aspect_ratio", "") or "")
+        pexels_key = pexels_api_key()
+        pexels_http: Any = None
+        if pexels_key:
+            try:
+                pexels_http = _pexels_http_client(ctx)
+            except PipelineFailure:
+                raise
+            except Exception as exc:
+                _logger.warning("pexels.client_failed", error=str(exc))
+                pexels_key = None
+
         def search(
             query: str, kind: str, page: int, *, editors_choice: bool = False
         ) -> list[dict[str, Any]]:
@@ -1151,6 +1212,8 @@ class PixabayStock:
                 f"visual16:{kind}:{page}:vt={'film' if kind == 'video' else ''}:"
                 f"ec={'true' if video_editors else ''}:{query}"
             )
+            if pexels_key:
+                cache_id = f"{cache_id}:px=1"
             cached = _SEARCH_CACHE.get(cache_id)
             now = time.monotonic()
             if cached and now - cached[0] < _CACHE_TTL_S:
@@ -1171,10 +1234,15 @@ class PixabayStock:
             url = endpoint + "?" + urlencode(params)
             body, _ = client.request_json("GET", url, estimated_minor=0, provider_id="pixabay")
             hits: list[dict[str, Any]] = list(body.get("hits") or [])
+            if pexels_key and pexels_http is not None and page == 1 and not editors_choice:
+                try:
+                    hits.extend(search_pexels(pexels_http, pexels_key, query[:100], kind, aspect))
+                except PipelineFailure:
+                    raise
+                except Exception as exc:
+                    _logger.warning("pexels.search_failed", kind=kind, error=str(exc))
             _SEARCH_CACHE[cache_id] = (now, hits)
             return hits
-
-        aspect = str(getattr(request, "aspect_ratio", "") or "")
 
         def review_batch(
             batch: list[tuple[dict[str, Any], str]], scene: dict[str, Any]
@@ -1190,18 +1258,36 @@ class PixabayStock:
                 clip_id = str(hit.get("id") or "")
                 if not clip_id or clip_id in by_id:
                     continue
-                variant = (
-                    stock_rendition(hit.get("videos") or {}, aspect) if kind == "video" else {}
-                )
-                thumb = (
-                    variant.get("thumbnail")
-                    if kind == "video"
-                    else hit.get("webformatURL") or hit.get("previewURL")
-                )
+                is_pexels = hit.get("provider") == "pexels"
+                thumb: Any
+                if is_pexels:
+                    thumb = str(hit.get("thumbnail") or "")
+                else:
+                    variant = (
+                        stock_rendition(hit.get("videos") or {}, aspect) if kind == "video" else {}
+                    )
+                    thumb = (
+                        variant.get("thumbnail")
+                        if kind == "video"
+                        else hit.get("webformatURL") or hit.get("previewURL")
+                    )
                 if not thumb:
                     continue
-                _check_rate_limit()
-                preview = client.request("GET", thumb, estimated_minor=0, provider_id="pixabay")
+                if is_pexels:
+                    if pexels_http is None:
+                        continue
+                    try:
+                        preview = pexels_http.request(
+                            "GET", thumb, estimated_minor=0, provider_id="pexels"
+                        )
+                    except PipelineFailure:
+                        raise
+                    except Exception as exc:
+                        _logger.warning("pexels.preview_failed", clip_id=clip_id, error=str(exc))
+                        continue
+                else:
+                    _check_rate_limit()
+                    preview = client.request("GET", thumb, estimated_minor=0, provider_id="pixabay")
                 if preview.status != 200 or not preview.body:
                     continue
                 images.append(base64.b64encode(preview.body).decode("ascii"))
@@ -1359,31 +1445,44 @@ class PixabayStock:
                 items.append((clip_id, hit, review, kind))
             return items
 
-        for scene in scenes:
-            owner = self._owner_media_candidate(request, ctx, scene, used_owner)
-            if owner is not None:
-                candidates.append(owner)
-                if owner.clip is not None:
-                    artifacts.append(owner["clip"])
-                continue
-
+        def select_scene(scene: dict[str, Any]) -> StockCandidate | None:
             def accept(
                 hit: dict[str, Any], kind: str, review: dict[str, Any], scene: dict[str, Any]
             ) -> StockCandidate | None:
-                variant = (
-                    stock_rendition(hit.get("videos") or {}, aspect) if kind == "video" else {}
-                )
-                url = (
-                    variant.get("url")
-                    if kind == "video"
-                    else hit.get("largeImageURL") or hit.get("webformatURL")
-                )
+                is_pexels = hit.get("provider") == "pexels"
+                url: Any
+                if is_pexels:
+                    url = str(hit.get("download_url") or "")
+                else:
+                    variant = (
+                        stock_rendition(hit.get("videos") or {}, aspect) if kind == "video" else {}
+                    )
+                    url = (
+                        variant.get("url")
+                        if kind == "video"
+                        else hit.get("largeImageURL") or hit.get("webformatURL")
+                    )
                 if not url:
                     return None
-                _check_rate_limit()
-                download = _download_media(
-                    client, _append_download_param(url) if kind == "video" else url
-                )
+                if is_pexels:
+                    if pexels_http is None:
+                        return None
+                    try:
+                        download = _download_media(pexels_http, url, provider_id="pexels")
+                    except PipelineFailure:
+                        raise
+                    except Exception as exc:
+                        _logger.warning(
+                            "pexels.download_failed",
+                            clip_id=str(hit.get("id") or ""),
+                            error=str(exc),
+                        )
+                        return None
+                else:
+                    _check_rate_limit()
+                    download = _download_media(
+                        client, _append_download_param(url) if kind == "video" else url
+                    )
                 if download is None or download.status != 200 or not download.body:
                     return None
                 if kind == "video" and (
@@ -1401,15 +1500,29 @@ class PixabayStock:
                     },
                 )
                 art_ref = cast(ArtifactRef, art)
+                extra: dict[str, Any] = {}
+                if is_pexels:
+                    licence = pexels_licence()
+                    provider = "pexels"
+                    licence_type = str(licence.get("licence_type") or "Pexels License")
+                    attribution_required = bool(licence.get("attribution_required", False))
+                    raw_duration = float(hit.get("duration") or 0)
+                    duration_s = 6.0 if kind != "video" or raw_duration <= 0 else raw_duration
+                    extra["uploader"] = str(hit.get("user") or "")
+                else:
+                    provider = "pixabay"
+                    licence_type = "Pixabay Content License"
+                    attribution_required = False
+                    duration_s = float(hit.get("duration", 6)) if kind == "video" else 6
                 return StockCandidate(
                     clip=art_ref,
                     clip_ref=art_ref,
                     preview_ref=art_ref,
-                    provider="pixabay",
-                    licence_type="Pixabay Content License",
-                    attribution_required=False,
+                    provider=provider,
+                    licence_type=licence_type,
+                    attribution_required=attribution_required,
                     retrieval_date=datetime.now(UTC).isoformat(),
-                    duration_s=float(hit.get("duration", 6)) if kind == "video" else 6,
+                    duration_s=duration_s,
                     source_page_url=hit.get("pageURL"),
                     query=scene["visual_query"],
                     provider_clip_id=str(hit["id"]),
@@ -1421,10 +1534,10 @@ class PixabayStock:
                     context=scene["context"],
                     sentence=scene["sentence"],
                     requested_shot_size=scene["shot_size"],
+                    **extra,
                 )
 
             selected = None
-            grade = None
             scene_seen: set[tuple[str, str]] = set()
             stage_cache: dict[tuple[str, int], list[tuple[dict[str, Any], str]]] = {}
             reviewed_keys: set[str] = set()
@@ -1544,6 +1657,123 @@ class PixabayStock:
                     actual_shot_size=scene["shot_size"],
                     grade="card",
                 )
+            return selected
+
+        from vp.plan_grounding import GroundingAsk, grounding_prompt, parse_grounding
+        from vp.stock_probe import pick_usable, tag_pool
+
+        def probe_hits(subject: str) -> list[dict[str, Any]]:
+            return [
+                *search(subject, "video", 1, editors_choice=False),
+                *search(subject, "photo", 1, editors_choice=False),
+            ]
+
+        ladder_metrics: list[dict[str, str]] = []
+
+        def rerun_scene_subject(
+            scene: dict[str, Any], subject: str, rung: str
+        ) -> StockCandidate | None:
+            original = str(scene.get("main_subject") or "").strip()
+            copy = {
+                **scene,
+                "main_subject": subject,
+                "visual_query": subject,
+                "visual_queries": [subject],
+            }
+            chosen = select_scene(copy)
+            if chosen is None:
+                return None
+            chosen = chosen.model_copy(update={"subject": subject, "grounded_from": original})
+            metric = {
+                "scene_id": str(scene["scene_id"]),
+                "grounded_from": original,
+                "subject": subject,
+                "rung": rung,
+            }
+            ladder_metrics.append(metric)
+            ctx.extra.setdefault("stock_ladder_metrics", []).append(dict(metric))
+            _logger.info("stock.ladder_grounded", **metric)
+            return chosen
+
+        for scene in scenes:
+            owner = self._owner_media_candidate(request, ctx, scene, used_owner)
+            if owner is not None:
+                candidates.append(owner)
+                if owner.clip is not None:
+                    artifacts.append(owner["clip"])
+                continue
+
+            grade: str | None = None
+            selected = select_scene(scene)
+            if selected is None:
+                original_subject = str(scene.get("main_subject") or "").strip()
+                alternates = [
+                    subject
+                    for raw in (scene.get("alternates") or ())
+                    if (subject := str(raw).strip())
+                    and subject.casefold() != original_subject.casefold()
+                ]
+                excludes = [
+                    str(item).strip()
+                    for item in (scene.get("exclude_terms") or ())
+                    if str(item).strip()
+                ]
+                probes: list[Any] = []
+                if alternates:
+                    alternate_subject, alternate_probes = pick_usable(
+                        alternates,
+                        probe_hits,
+                        excludes=excludes,
+                        min_matches=2,
+                        max_probes=4,
+                    )
+                    probes.extend(alternate_probes)
+                    if alternate_subject is not None:
+                        selected = rerun_scene_subject(scene, alternate_subject, "alternate")
+                if selected is None:
+                    tags = tag_pool(probes)
+                    if tags:
+                        ask = GroundingAsk(
+                            scene_id=str(scene["scene_id"]),
+                            sentence=str(scene.get("sentence") or ""),
+                            shot_size=str(scene.get("shot_size") or ""),
+                            tried=(
+                                original_subject,
+                                *(probe.subject for probe in probes),
+                            ),
+                            tags=tags,
+                        )
+                        grounded: tuple[str, ...] = ()
+                        try:
+                            status, content = stock_vision_text(
+                                ctx,
+                                prompt=grounding_prompt([ask]),
+                                images=[],
+                                idempotency_key=(f"stock_ground:{ctx.job_id}:{scene['scene_id']}"),
+                            )
+                            if status == 200:
+                                grounded = parse_grounding(content, [ask]).get(
+                                    str(scene["scene_id"]), ()
+                                )
+                        except PipelineFailure:
+                            raise
+                        except Exception as exc:
+                            _logger.warning(
+                                "stock.grounding_failed",
+                                scene_id=scene.get("scene_id"),
+                                error=str(exc),
+                            )
+                        if grounded:
+                            ground_subject, ground_probes = pick_usable(
+                                grounded,
+                                probe_hits,
+                                excludes=excludes,
+                                min_matches=1,
+                                max_probes=2,
+                            )
+                            probes.extend(ground_probes)
+                            if ground_subject is not None:
+                                selected = rerun_scene_subject(scene, ground_subject, "grounding")
             if not selected:
                 from vp.providers.openverse import find_openverse_candidate
 
