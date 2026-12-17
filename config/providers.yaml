@@ -47,6 +47,15 @@ providers:
       - "cdn.pixabay.com"
     documentation: "https://pixabay.com/api/docs/"
 
+  pexels:
+    base_url: "https://api.pexels.com"
+    secret_env: "PEXELS_API_KEY"
+    allowed_hosts:
+      - "api.pexels.com"
+      - "images.pexels.com"
+      - "videos.pexels.com"
+    documentation: "https://www.pexels.com/api/documentation/"
+
   openverse:
     base_url: "https://api.openverse.org/v1"
     allowed_hosts:
