@@ -82,3 +82,21 @@ The full suite passes from a fresh clone, and one real run on the Hormuz and pet
 and the owner approves it at both gates.
 
 Report the per-shot table, the number of unique sources, and the render time.
+
+## Subject fallback when stock has no match
+
+Cards appeared when a planned subject had no matching stock, such as an abstract action the
+library does not tag. The stock step now tries a short ladder before a card:
+
+1. **Planned subject**, then the shot's `alternates` (at least three substitute subjects, best
+   first). Each candidate gets a free tag probe against real clips; a candidate with no tag
+   match is skipped.
+2. **One text call** that chooses a replacement subject using only tags that real clips carry,
+   and marks the shot as replaced so Approval 2 shows the old and new subject.
+3. **Openverse**, a second free library, before giving up on footage.
+4. **A generated card** only when no step above finds usable footage.
+
+The script also writes 4-6 `visuals` per narration line as camera search hints, best first.
+They are search hints only and are never spoken. Stock searches Pixabay and, when
+`PEXELS_API_KEY` is set, Pexels, whose clip ids are `pexels:<id>`; the key is optional and an
+unset key keeps the previous behaviour.

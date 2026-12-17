@@ -1,0 +1,54 @@
+[
+  {
+    "scene_id": "scene_a",
+    "beat_id": "beat_a",
+    "section_id": "intro",
+    "main_subject": "table lamp",
+    "alternates": ["floor lamp", "wall sconce", "paper lantern"],
+    "context": "room interior",
+    "sentence": "A table lamp glows on the desk beside the window.",
+    "shot_size": "wide",
+    "exclude_terms": ["person"],
+    "visual_query": "table lamp",
+    "visual_queries": ["table lamp"]
+  },
+  {
+    "scene_id": "scene_b",
+    "beat_id": "beat_b",
+    "section_id": "intro",
+    "main_subject": "wooden cabinet",
+    "alternates": ["glass jar", "ceramic vase", "woven basket"],
+    "context": "room corner",
+    "sentence": "A wooden cabinet holds a ceramic vase in the corner.",
+    "shot_size": "medium",
+    "exclude_terms": ["person"],
+    "visual_query": "wooden cabinet",
+    "visual_queries": ["wooden cabinet"]
+  },
+  {
+    "scene_id": "scene_c",
+    "beat_id": "beat_c",
+    "section_id": "body",
+    "main_subject": "window curtain",
+    "alternates": ["wooden stool", "metal shelf", "fabric cushion"],
+    "context": "desk corner",
+    "sentence": "A window curtain hangs beside a small wooden stool.",
+    "shot_size": "close",
+    "exclude_terms": ["person"],
+    "visual_query": "window curtain",
+    "visual_queries": ["window curtain"]
+  },
+  {
+    "scene_id": "scene_d",
+    "beat_id": "beat_d",
+    "section_id": "body",
+    "main_subject": "wooden bench",
+    "alternates": ["garden gate", "stone wall", "metal fence"],
+    "context": "empty walkway",
+    "sentence": "An empty wooden bench sits beside a stone wall.",
+    "shot_size": "wide",
+    "exclude_terms": ["person"],
+    "visual_query": "wooden bench",
+    "visual_queries": ["wooden bench"]
+  }
+]

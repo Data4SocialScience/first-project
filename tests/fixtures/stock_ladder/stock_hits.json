@@ -1,0 +1,130 @@
+{
+  "pixabay_photos": {
+    "table lamp": [
+      {
+        "id": 1001,
+        "pageURL": "https://pixabay.com/photos/id-1001/",
+        "tags": "table, lamp, desk, window, room",
+        "previewURL": "https://cdn.pixabay.com/1001-preview.jpg",
+        "webformatURL": "https://cdn.pixabay.com/1001-web.jpg",
+        "largeImageURL": "https://cdn.pixabay.com/1001-large.jpg",
+        "imageWidth": 1280,
+        "imageHeight": 720
+      },
+      {
+        "id": 1002,
+        "pageURL": "https://pixabay.com/photos/id-1002/",
+        "tags": "table, lamp, room",
+        "previewURL": "https://cdn.pixabay.com/1002-preview.jpg",
+        "webformatURL": "https://cdn.pixabay.com/1002-web.jpg",
+        "largeImageURL": "https://cdn.pixabay.com/1002-large.jpg",
+        "imageWidth": 1280,
+        "imageHeight": 720
+      }
+    ],
+    "ceramic vase": [
+      {
+        "id": 2001,
+        "pageURL": "https://pixabay.com/photos/id-2001/",
+        "tags": "ceramic, vase, shelf",
+        "previewURL": "https://cdn.pixabay.com/2001-preview.jpg",
+        "webformatURL": "https://cdn.pixabay.com/2001-web.jpg",
+        "largeImageURL": "https://cdn.pixabay.com/2001-large.jpg",
+        "imageWidth": 1280,
+        "imageHeight": 720
+      },
+      {
+        "id": 2002,
+        "pageURL": "https://pixabay.com/photos/id-2002/",
+        "tags": "ceramic, vase, shelf",
+        "previewURL": "https://cdn.pixabay.com/2002-preview.jpg",
+        "webformatURL": "https://cdn.pixabay.com/2002-web.jpg",
+        "largeImageURL": "https://cdn.pixabay.com/2002-large.jpg",
+        "imageWidth": 1280,
+        "imageHeight": 720
+      }
+    ],
+    "wooden stool": [
+      {
+        "id": 3050,
+        "pageURL": "https://pixabay.com/photos/id-3050/",
+        "tags": "notebook, desk, paper",
+        "previewURL": "https://cdn.pixabay.com/3050-preview.jpg",
+        "webformatURL": "https://cdn.pixabay.com/3050-web.jpg",
+        "largeImageURL": "https://cdn.pixabay.com/3050-large.jpg",
+        "imageWidth": 1280,
+        "imageHeight": 720
+      },
+      {
+        "id": 3051,
+        "pageURL": "https://pixabay.com/photos/id-3051/",
+        "tags": "notebook, desk, paper",
+        "previewURL": "https://cdn.pixabay.com/3051-preview.jpg",
+        "webformatURL": "https://cdn.pixabay.com/3051-web.jpg",
+        "largeImageURL": "https://cdn.pixabay.com/3051-large.jpg",
+        "imageWidth": 1280,
+        "imageHeight": 720
+      }
+    ],
+    "notebook desk": [
+      {
+        "id": 3001,
+        "pageURL": "https://pixabay.com/photos/id-3001/",
+        "tags": "notebook, desk, paper",
+        "previewURL": "https://cdn.pixabay.com/3001-preview.jpg",
+        "webformatURL": "https://cdn.pixabay.com/3001-web.jpg",
+        "largeImageURL": "https://cdn.pixabay.com/3001-large.jpg",
+        "imageWidth": 1280,
+        "imageHeight": 720
+      }
+    ],
+    "garden gate": [
+      {
+        "id": 4050,
+        "pageURL": "https://pixabay.com/photos/id-4050/",
+        "tags": "pavement, rain",
+        "previewURL": "https://cdn.pixabay.com/4050-preview.jpg",
+        "webformatURL": "https://cdn.pixabay.com/4050-web.jpg",
+        "largeImageURL": "https://cdn.pixabay.com/4050-large.jpg",
+        "imageWidth": 1280,
+        "imageHeight": 720
+      },
+      {
+        "id": 4051,
+        "pageURL": "https://pixabay.com/photos/id-4051/",
+        "tags": "pavement, rain",
+        "previewURL": "https://cdn.pixabay.com/4051-preview.jpg",
+        "webformatURL": "https://cdn.pixabay.com/4051-web.jpg",
+        "largeImageURL": "https://cdn.pixabay.com/4051-large.jpg",
+        "imageWidth": 1280,
+        "imageHeight": 720
+      }
+    ]
+  },
+  "pexels_videos": {
+    "ceramic vase": [
+      {
+        "id": 9001,
+        "url": "https://www.pexels.com/video/ceramic-vase-shelf-9001/",
+        "alt": "ceramic vase shelf",
+        "image": "https://images.pexels.com/videos/9001/picture.jpg",
+        "duration": 12,
+        "user": {"name": "Fixture Author", "url": "https://www.pexels.com/@fixture"},
+        "video_files": [
+          {
+            "id": 1,
+            "quality": "hd",
+            "file_type": "video/mp4",
+            "width": 1920,
+            "height": 1080,
+            "link": "https://videos.pexels.com/video-files/9001/9001-hd.mp4"
+          }
+        ]
+      }
+    ]
+  },
+  "grounding_subjects": {
+    "scene_c": ["notebook desk", "paper notebook"],
+    "scene_d": ["cloud", "wooden bench"]
+  }
+}
