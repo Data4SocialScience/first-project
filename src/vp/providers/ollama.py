@@ -738,62 +738,32 @@ def apply_default_segment_kinds(
 def trim_segments_to_max_chars(
     segments: list[ScriptSegment], max_chars: int
 ) -> list[ScriptSegment]:
-    """Cut spoken text from the end until ``max_chars``, preferring narration over hook/CTA."""
+    """Drop whole trailing sentences from narration until ``max_chars``.
+
+    Only a narration (or other non hook/CTA) segment with more than one sentence
+    loses its last sentence, so no line is cut mid-sentence and no segment, hook
+    or call to action disappears. When that is not enough the text stays over the
+    cap and the caller's length repair or check decides (job_fbdf36b791fd: a word
+    cut left "... making them even more" in an approved script).
+    """
     if max_chars < 1 or not segments:
         return segments
     texts = [s.text for s in segments]
     if sum(len(t) for t in texts) <= max_chars:
         return list(segments)
-
-    def total() -> int:
-        return sum(len(t) for t in texts)
-
-    def cut_end(text: str, remove: int) -> str:
-        if remove <= 0 or not text:
-            return text
-        target_len = max(0, len(text) - remove)
-        head = text[:target_len]
-        last_stop = -1
-        for match in re.finditer("[\u06d4!\u061f.?!]", head):
-            last_stop = match.end()
-        if last_stop >= max(1, int(target_len * 0.4)):
-            return head[:last_stop].rstrip()
-        trimmed = head.rsplit(" ", 1)[0] if " " in head else head
-        return trimmed.rstrip(" \t\u060c,.-")
-
-    narration = [i for i, s in enumerate(segments) if s.kind == "narration"]
-    other = [i for i, s in enumerate(segments) if s.kind not in {"narration", "hook", "cta"}]
-    cta = [i for i, s in enumerate(segments) if s.kind == "cta"]
-    hook = [i for i, s in enumerate(segments) if s.kind == "hook"]
-    order = list(reversed(narration)) + list(reversed(other)) + list(reversed(cta))
-    if order:
-        order.extend(reversed(hook))
-    else:
-        order = list(reversed(range(len(segments))))
-
-    for idx in order:
-        while total() > max_chars and texts[idx]:
-            need = total() - max_chars
-            nxt = cut_end(texts[idx], need)
-            if nxt == texts[idx]:
-                texts[idx] = texts[idx][: max(0, len(texts[idx]) - need)].rstrip()
-            else:
-                texts[idx] = nxt
-            if not texts[idx]:
+    trimmable = [i for i, s in enumerate(segments) if s.kind not in {"hook", "cta"}]
+    for idx in reversed(trimmable):
+        while sum(len(t) for t in texts) > max_chars:
+            sentences = _spoken_sentences(texts[idx])
+            if len(sentences) < 2:
                 break
-        if total() <= max_chars:
+            texts[idx] = " ".join(sentences[:-1])
+        if sum(len(t) for t in texts) <= max_chars:
             break
-
-    out: list[ScriptSegment] = []
-    for seg, text in zip(segments, texts, strict=True):
-        cleaned = text.strip()
-        if len(cleaned) < 8:
-            continue
-        if cleaned != seg.text:
-            out.append(seg.model_copy(update={"text": cleaned}))
-        else:
-            out.append(seg)
-    return out or list(segments)
+    return [
+        seg if text == seg.text else seg.model_copy(update={"text": text})
+        for seg, text in zip(segments, texts, strict=True)
+    ]
 
 
 def _spoken_sentences(text: str) -> list[str]:
