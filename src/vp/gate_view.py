@@ -133,13 +133,53 @@ def format_claims(claims: list[Any], sources: list[Any]) -> list[str]:
 
 
 def licence_label(clip: dict[str, Any]) -> str:
-    """Do not print a hard-coded CC0 string as if Pixabay returned it."""
+    """Use the recorded licence, falling back only where the source is certain."""
+    provider = str(clip.get("provider") or "").strip().lower()
     url = str(clip.get("source_page_url") or clip.get("url") or "").strip()
     recorded = str(clip.get("licence") or clip.get("licence_type") or "").strip()
-    if "pixabay.com" in url:
+    is_card = (
+        provider in {"local_card", "card"}
+        or str(clip.get("media_kind") or "").strip().lower() == "card"
+        or str(clip.get("grade") or "").strip().lower() == "card"
+        or recorded.lower() in {"local card", "local_card"}
+        or (url in {"", "unknown"} and recorded.lower() == "commercial")
+    )
+    if "pixabay.com" in url or provider == "pixabay":
         if recorded and recorded not in {"CC0-1.0", "CC0"}:
             return recorded
         return "Pixabay Content License"
+    if "pexels.com" in url or provider == "pexels" or recorded.lower() == "pexels license":
+        if recorded and recorded not in {"CC0-1.0", "CC0"}:
+            return recorded
+        return "Pexels License"
+    if provider == "openverse" or "openverse" in url:
+        return recorded or "licence not recorded"
+    if is_card:
+        return "local card"
     if url.startswith("fixture:") or url in {"", "unknown"}:
         return "fixture, no Pixabay licence"
     return recorded or "licence not recorded"
+
+
+def stock_source_provider(clip: dict[str, Any]) -> str:
+    """Name the stock source for per-provider counts."""
+    provider = str(clip.get("provider") or "").strip().lower()
+    if provider:
+        return "card" if provider in {"local_card", "card"} else provider
+    url = str(clip.get("source_page_url") or clip.get("url") or "").strip()
+    recorded = str(clip.get("licence") or clip.get("licence_type") or "").strip().lower()
+    if "pixabay.com" in url or recorded.startswith("pixabay"):
+        return "pixabay"
+    if "pexels.com" in url or recorded == "pexels license":
+        return "pexels"
+    if "openverse" in url:
+        return "openverse"
+    if str(clip.get("media_kind") or "").strip().lower() == "card":
+        return "card"
+    if str(clip.get("grade") or "").strip().lower() == "card":
+        return "card"
+    if url in {"", "unknown"} and recorded == "commercial":
+        return "card"
+    if recorded in {"cc0", "cc0-1.0", "public domain mark", "pdm"}:
+        return "openverse"
+    return ""

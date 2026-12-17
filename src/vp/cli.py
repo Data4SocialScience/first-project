@@ -604,6 +604,13 @@ def approvals_show(
                         text = seg.get("text", "")
                         lines.append(f"[{idx}] Segment ID: {seg_id} | Kind: {kind_str}")
                         lines.append(f"    {text}")
+                        raw_visuals = seg.get("visuals") or []
+                        if isinstance(raw_visuals, (list, tuple)):
+                            visuals = [
+                                str(item).strip() for item in raw_visuals if str(item).strip()
+                            ]
+                            if visuals:
+                                lines.append(f"  Visuals: {', '.join(visuals)}")
                 else:
                     lines.append("  (No script segments found)")
 
@@ -772,6 +779,13 @@ def approvals_show(
                         v_query = sc.get("visual_query") or sc.get("query", "")
                         lines.append(f"Scene: {sc_id} | Source: {source}")
                         lines.append(f"  Visual Query: {v_query}")
+                        raw_alternates = sc.get("alternates") or []
+                        if isinstance(raw_alternates, (list, tuple)):
+                            alternates = [
+                                str(item).strip() for item in raw_alternates if str(item).strip()
+                            ]
+                            if alternates:
+                                lines.append(f"  If no footage: {', '.join(alternates)}")
                 else:
                     lines.append("  (No scenes in shot plan)")
 
@@ -911,6 +925,10 @@ def approvals_show(
                         lines.append(
                             f"  Source: {shot.get('source_page_url') or 'local information card'}"
                         )
+                        if shot.get("grounded_from"):
+                            lines.append(
+                                f"  Replaced: {shot.get('grounded_from')} (no usable footage)"
+                            )
                     lines.append(f"No repeated source IDs: {bundle.get('no_repeated_source_ids')}")
                 if bundle.get("stock_reuse_override"):
                     lines.append("OWNER OVERRIDE: repeated stock permitted for this preview")
@@ -922,7 +940,7 @@ def approvals_show(
                     for idx, c in enumerate(stock_clips, 1):
                         url_val = c.get("source_page_url") or "unknown"
                         lines.append(f"Clip {idx}:")
-                        lines.append(f"  Pixabay Page URL: {url_val}")
+                        lines.append(f"  Source page URL: {url_val}")
                         lines.append(f"  Licence:          {licence_label(c)}")
                 else:
                     lines.append("  (No stock clips recorded)")
@@ -937,6 +955,26 @@ def approvals_show(
                             **counts
                         )
                     )
+                    from vp.gate_view import stock_source_provider
+
+                    source_counts: dict[str, int] = {}
+                    for c in stock_clips:
+                        name = stock_source_provider(c)
+                        if name:
+                            source_counts[name] = source_counts.get(name, 0) + 1
+                    if source_counts:
+                        ordered = [
+                            name
+                            for name in ("pixabay", "pexels", "openverse", "card")
+                            if name in source_counts
+                        ]
+                        ordered.extend(
+                            sorted(name for name in source_counts if name not in ordered)
+                        )
+                        lines.append(
+                            "Sources: "
+                            + ", ".join(f"{name} {source_counts[name]}" for name in ordered)
+                        )
                     if ungraded:
                         lines.append(f"Ungraded: {ungraded}")
                     flagged = [c for c in stock_clips if c.get("grade") in ("weak", "card")]
@@ -1813,9 +1851,7 @@ def demo_offline_e2e(
             typer.echo("=" * 60)
 
 
-bench_app = _ReadableTyper(
-    help="capability evaluation and benchmarking", no_args_is_help=True
-)
+bench_app = _ReadableTyper(help="capability evaluation and benchmarking", no_args_is_help=True)
 app.add_typer(bench_app, name="bench")
 
 

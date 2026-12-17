@@ -561,6 +561,39 @@ def spoken_char_budget(target_s: float, rate: float, tol_pct: float) -> tuple[in
     return target_chars, min_chars, max_chars
 
 
+def clean_visuals(raw: Any) -> tuple[str, ...]:
+    """Normalize model-provided per-line visual subjects for stock search."""
+    if not isinstance(raw, list):
+        return ()
+    cleaned: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        text = " ".join(item.split()).strip().lower()
+        if not text or len(text.split()) > 3:
+            continue
+        if text not in cleaned:
+            cleaned.append(text)
+        if len(cleaned) >= 6:
+            break
+    return tuple(cleaned)
+
+
+def _merge_previous_visuals(
+    previous: list[ScriptSegment], current: list[ScriptSegment]
+) -> list[ScriptSegment]:
+    """Keep an older segment's visuals when a repair omits them for the same segment_id."""
+    visuals_by_id = {seg.segment_id: seg.visuals for seg in previous if seg.visuals}
+    if not visuals_by_id:
+        return current
+    merged: list[ScriptSegment] = []
+    for seg in current:
+        if not seg.visuals and seg.segment_id in visuals_by_id:
+            seg = seg.model_copy(update={"visuals": visuals_by_id[seg.segment_id]})
+        merged.append(seg)
+    return merged
+
+
 def script_json_for_repair(segments: list[Any]) -> str:
     """Compact segment JSON so a repair turn edits the current script instead of starting over."""
     rows: list[dict[str, Any]] = []
@@ -1841,6 +1874,7 @@ class OllamaCloudResearch(OllamaCloudBase):
 
 class OllamaCloudScript(OllamaCloudBase):
     adapter_id = "ollama_cloud_script"
+    version = "0.2.0"
     capability = Capability.SCRIPT_WRITING
     FILMABLE_LINE_RULE = (
         "FILMABLE LINES: Every sentence must name at least one visible object, person, or action "
@@ -1849,6 +1883,18 @@ class OllamaCloudScript(OllamaCloudBase):
         "introduce a new tool, product, person, or place to make a line visual. "
         "This is a wording rule only: do not change facts or claims, and keep the source and claim "
         "rules exactly as they are."
+    )
+    VISUALS_RULE = (
+        "VISUALS: Every segment must include a 'visuals' list of 5 entries "
+        "(at least 4, at most 6), "
+        "best first. Each entry is 1-3 plain English nouns a stock site would tag: a concrete "
+        "object, a place, or a person doing a visible action, taken from that line, the offer "
+        "facts, or the script. Each entry must be a different subject, not the same noun with new "
+        "adjectives. Never use abstract ideas, logos, text, or brand names. These entries are only "
+        "search hints and are never spoken."
+    )
+    VISUALS_EXAMPLE = (
+        '["<object>", "<place>", "<person with object>", "<object detail>", "<setting>"]'
     )
 
     def execute(self, request: Any) -> dict[str, Any]:
@@ -2101,11 +2147,17 @@ class OllamaCloudScript(OllamaCloudBase):
             f"5. If a beat (stakes, consequence, physics, everyday example) is not in the excerpts, skip it. Never fill gaps from general knowledge.\n"
             f"6. Every sentence must be complete. The last sentence must end with a full stop, question mark, or exclamation mark.\n"
             f"7. {self.FILMABLE_LINE_RULE}\n"
+            f"8. {self.VISUALS_RULE}\n"
             f"You must output strict JSON with a list of segments. Each segment must specify 'segment_id', "
-            f"'text', 'target_duration_s', 'source_ids' (list of cited source IDs), 'is_opinion' (boolean), and optionally 'sentences'. "
+            f"'text', 'target_duration_s', 'source_ids' (list of cited source IDs), "
+            f"'is_opinion' (boolean), "
+            f"'visuals' (list of 4-6 short visual subjects, best first), "
+            f"and optionally 'sentences'. "
             f"The sum of 'target_duration_s' across all segments must equal {target_s} seconds (within ±10%). "
             f"Example format:\n"
-            f'{{"segments": [{{"segment_id": "seg_1", "text": "...", "target_duration_s": 30.0, "source_ids": ["src_1"], "is_opinion": false}}]}}\n'
+            f'{{"segments": [{{"segment_id": "seg_1", "text": "...", '
+            f'"target_duration_s": 30.0, "source_ids": ["src_1"], "is_opinion": false, '
+            f'"visuals": {self.VISUALS_EXAMPLE}}}]}}\n'
             f"Paraphrase sources; do not plagiarize.\n"
             f"{style_directive}"
             f"Style guide (prompt {prompt_version}):\n{guide}"
@@ -2152,7 +2204,9 @@ class OllamaCloudScript(OllamaCloudBase):
             + f"Source-grounded outline: {json.dumps(outline, ensure_ascii=False) if outline else 'not supplied'}\n"
             f"{sources_context_str}"
             f"{repair_context_str}\n"
-            f"Provide segments with target_duration_s summing to {target_s} seconds. Strict JSON output."
+            f"Provide segments with target_duration_s summing to {target_s} seconds. "
+            f"Every segment needs 'visuals': 4-6 short visual subjects, best first. "
+            f"Strict JSON output."
         )
         if params.get("shorten_only"):
             user = (
@@ -2191,6 +2245,7 @@ class OllamaCloudScript(OllamaCloudBase):
                             seg_kind = str(s.get("kind") or "narration")
                             if seg_kind not in ALLOWED_SEGMENT_KINDS:
                                 seg_kind = "narration"
+                            visuals = clean_visuals(s.get("visuals"))
                         else:
                             seg_kind = "narration"
                             raw_t = str(s)
@@ -2200,6 +2255,7 @@ class OllamaCloudScript(OllamaCloudBase):
                             is_op = False
                             claim_id = ""
                             sentences_raw = []
+                            visuals = ()
 
                         # Strip citation markers from narration text and collect extracted IDs
                         cleaned_t, extracted_ids = clean_narration_citations(raw_t)
@@ -2236,6 +2292,7 @@ class OllamaCloudScript(OllamaCloudBase):
                                 is_opinion=is_op,
                                 claim_id=claim_id,
                                 sentences=tuple(cleaned_sentences),
+                                visuals=visuals,
                             )
                         )
                     if segs:
@@ -2263,7 +2320,8 @@ class OllamaCloudScript(OllamaCloudBase):
             retry_user = (
                 f"{user}\n\nIMPORTANT FORMAT REMINDER: The previous output was not valid JSON. "
                 f"You must output valid JSON only, matching format: "
-                f'{{"segments": [{{"segment_id": "seg_1", "text": "...", "target_duration_s": <seconds>}}]}}'
+                f'{{"segments": [{{"segment_id": "seg_1", "text": "...", '
+                f'"target_duration_s": <seconds>, "visuals": {self.VISUALS_EXAMPLE}}}]}}'
             )
             text, call = _call_ollama_chat(
                 client,
@@ -2397,6 +2455,7 @@ class OllamaCloudScript(OllamaCloudBase):
             if action == "shorten":
                 length_rule = (
                     f"Shorten only. Do not add facts or claims. {self.FILMABLE_LINE_RULE} "
+                    f"{self.VISUALS_RULE} "
                 )
             else:
                 length_rule = (
@@ -2404,7 +2463,7 @@ class OllamaCloudScript(OllamaCloudBase):
                     "Do not add a new event, person, place, number, or a local or household consequence "
                     "unless the saved excerpts already state it. Do not repeat a claim to fill the window. "
                     "The last sentence must be complete and end with a full stop, question mark, or exclamation mark. "
-                    f"{self.FILMABLE_LINE_RULE} "
+                    f"{self.FILMABLE_LINE_RULE} {self.VISUALS_RULE} "
                 )
             repair_user = (
                 f"{user}\n\nSCRIPT LENGTH REPAIR REQUIRED (§B1):\n"
@@ -2418,7 +2477,9 @@ class OllamaCloudScript(OllamaCloudBase):
                 f"Count every character in every segment text field, including spaces and punctuation. "
                 f"Do not exceed {max_chars} characters. Do not go below {min_chars} characters.\n"
                 f"You must output valid strict JSON matching format:\n"
-                f'{{"segments": [{{"segment_id": "seg_1", "text": "...", "target_duration_s": <seconds>, "source_ids": ["src_..."], "is_opinion": false}}]}}'
+                f'{{"segments": [{{"segment_id": "seg_1", "text": "...", '
+                f'"target_duration_s": <seconds>, "source_ids": ["src_..."], '
+                f'"is_opinion": false, "visuals": {self.VISUALS_EXAMPLE}}}]}}'
             )
             text2, call2 = _call_ollama_chat(
                 client,
@@ -2431,6 +2492,8 @@ class OllamaCloudScript(OllamaCloudBase):
                 format="json",
             )
             segments2 = _try_parse(text2)
+            if segments2:
+                segments2 = _merge_previous_visuals(segments, segments2)
             if segments2 and number_corpus:
                 segments2 = drop_unsourced_number_sentences(segments2, number_corpus)
             if action == "lengthen" and segments2:
@@ -2584,8 +2647,11 @@ class OllamaCloudScript(OllamaCloudBase):
                 f"(using Urdu transliteration or Urdu translation), except for allowed terms.\n"
                 f"Please rewrite the script segments so that these words are expressed in proper Urdu wording.\n"
                 f"{self.FILMABLE_LINE_RULE}\n"
+                f"{self.VISUALS_RULE}\n"
                 f"You must output valid strict JSON matching format:\n"
-                f'{{"segments": [{{"segment_id": "seg_1", "text": "...", "target_duration_s": <seconds>, "source_ids": ["src_..."], "is_opinion": false}}]}}'
+                f'{{"segments": [{{"segment_id": "seg_1", "text": "...", '
+                f'"target_duration_s": <seconds>, "source_ids": ["src_..."], '
+                f'"is_opinion": false, "visuals": {self.VISUALS_EXAMPLE}}}]}}'
             )
             text_lat, call_lat = _call_ollama_chat(
                 client,
@@ -2599,6 +2665,7 @@ class OllamaCloudScript(OllamaCloudBase):
             )
             segments_lat = _try_parse(text_lat)
             if segments_lat:
+                segments_lat = _merge_previous_visuals(segments, segments_lat)
                 segments = segments_lat
                 text = text_lat
                 call = call_lat
@@ -2858,10 +2925,54 @@ class OllamaCloudScriptReview(OllamaCloudBase):
 
 
 class OllamaCloudShotPlanner(OllamaCloudBase):
-    version = "0.1.3"
+    version = "0.2.0"
     adapter_id = "ollama_cloud_shot_planner"
-    version = "0.1.2"
     capability = Capability.SHOT_PLANNING
+
+    @staticmethod
+    def _normalize_subject(value: Any) -> str:
+        return " ".join(str(value or "").strip().lower().split())
+
+    @classmethod
+    def _scene_alternates(
+        cls,
+        scene: SceneShot,
+        raw_alternates: Any,
+        visuals_by_segment: dict[str, list[str]],
+        used_subjects: set[str],
+    ) -> tuple[str, ...]:
+        own = cls._normalize_subject(scene.main_subject)
+        line_visuals = [
+            visual
+            for segment_id in scene.script_segment_ids
+            for visual in visuals_by_segment.get(segment_id, ())
+        ]
+        candidates: list[str] = []
+        if isinstance(raw_alternates, (list, tuple)):
+            candidates.extend(str(item) for item in raw_alternates)
+        candidates.extend(
+            visual for visual in line_visuals if cls._normalize_subject(visual) not in used_subjects
+        )
+        result: list[str] = []
+        seen: set[str] = set()
+
+        def add_all(values: list[str]) -> None:
+            for candidate in values:
+                if len(result) == 6:
+                    return
+                words = cls._normalize_subject(candidate).split()
+                if not 1 <= len(words) <= 3:
+                    continue
+                cleaned = " ".join(words)
+                if cleaned == own or cleaned in seen:
+                    continue
+                seen.add(cleaned)
+                result.append(cleaned)
+
+        add_all(candidates)
+        if len(result) < 3:
+            add_all(line_visuals)
+        return tuple(result)
 
     def execute(self, request: Any) -> dict[str, Any]:
         ctx = _need_ctx(self.ctx)
@@ -2907,11 +3018,23 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
         ]
 
         segments_lines: list[str] = []
+        visuals_by_segment: dict[str, list[str]] = {}
         for idx, s in enumerate(segments):
             if isinstance(s, dict):
                 sid = str(s.get("segment_id") or f"seg_{idx + 1}")
                 stext = str(s.get("text", "")).strip()
-                segments_lines.append(f"- [{sid}] {stext}")
+                raw_visuals = s.get("visuals")
+                visuals = (
+                    [str(v).strip() for v in raw_visuals if str(v).strip()]
+                    if isinstance(raw_visuals, (list, tuple))
+                    else []
+                )
+                if visuals:
+                    visuals_by_segment[sid] = visuals
+                line = f"- [{sid}] {stext}"
+                if visuals:
+                    line += "\n  Suggested visuals for this line, best first: " + ", ".join(visuals)
+                segments_lines.append(line)
         segments_text = (
             "\n".join(segments_lines) if segments_lines else "(No script segments provided)"
         )
@@ -2960,9 +3083,10 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             '      "script_segment_ids": ["seg_1"],\n'
             '      "visual_source": "stock",\n'
             f'      "visual_query": "{query_hint}",\n'
-            '      "main_subject": "oil tanker",\n'
-            '      "visual_queries": ["oil tanker at sea", "crude tanker ship", "oil tanker port"],\n'
-            '      "exclude_terms": ["passenger ferry", "fishing boat", "harbor crane"],\n'
+            '      "main_subject": "<object>",\n'
+            '      "visual_queries": ["<object>", "<object> <setting>", "<object> <detail>"],\n'
+            '      "alternates": ["<other_object>", "<other_object>", "<other_object>"],\n'
+            '      "exclude_terms": ["<unrelated_object>", "<unrelated_setting>"],\n'
             '      "reason": "explanation for visual choice",\n'
             '      "continuity_group": "main"\n'
             "    }\n"
@@ -2974,6 +3098,11 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             "(the detail). Give the three scenes DIFFERENT main_subject values for those "
             "roles, all about that script line, and give each scene its own visual_queries "
             "whose first entry equals its main_subject and its own exclude_terms.\n"
+            "- Suggested visuals for this line, best first: pick main_subject from these when one "
+            "fits the scene's shot role (wide = setting, medium = person/action, close = detail); "
+            "otherwise follow the rules above.\n"
+            "- Every scene also needs alternates: 3-5 other plain-noun subjects, best first, for "
+            "that same scene role and script line. They must differ from main_subject.\n"
             "- visual_source MUST be 'stock'.\n"
             "- visual_query MUST be a concise English search query describing real representational imagery.\n"
             "- main_subject and visual_queries must name something a camera can film or a stock "
@@ -3029,7 +3158,7 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             user += "\nReturn all visual-intent fields on every scene. Plan each beat as wide, medium, close."
             user += f"\nNarration target: {brief_data.get('target_duration_s')} seconds. Choose enough beats for this duration."
             user += "\nTypical style maximum is 4 seconds: plan wide 4s, medium 3-4s, close 2-3s."
-            user += "\nEvery scene needs visual_query (equal to first visual_queries entry), main_subject, sentence, context, shot_size, exclude_terms, beat_id, section_id. Optional card_kind and card_text."
+            user += "\nEvery scene needs visual_query (equal to first visual_queries entry), main_subject, alternates, sentence, context, shot_size, exclude_terms, beat_id, section_id. Optional card_kind and card_text."
             user += "\nStyle pacing limits: " + json.dumps((request.params or {}).get("pacing", {}))
             user += "\nScript outline (use these section changes): " + json.dumps(
                 script_data.get("outline"), ensure_ascii=False
@@ -3051,6 +3180,7 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                     and isinstance(parsed["scenes"], list)
                 ):
                     parsed_scenes: list[SceneShot] = []
+                    raw_alternates: list[Any] = []
                     for sc in parsed["scenes"]:
                         if not isinstance(sc, dict):
                             continue
@@ -3108,7 +3238,24 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                                 continuity_group=str(sc.get("continuity_group", "main")),
                             )
                         )
+                        raw_alternates.append(sc.get("alternates"))
                     if parsed_scenes:
+                        used_subjects = {
+                            self._normalize_subject(s.main_subject) for s in parsed_scenes
+                        }
+                        parsed_scenes = [
+                            scene.model_copy(
+                                update={
+                                    "alternates": self._scene_alternates(
+                                        scene,
+                                        alternates,
+                                        visuals_by_segment,
+                                        used_subjects,
+                                    )
+                                }
+                            )
+                            for scene, alternates in zip(parsed_scenes, raw_alternates, strict=True)
+                        ]
                         if visual_guide:
                             from vp.visual_story import validate_intents
 
@@ -3155,6 +3302,24 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                 hints=hints,
             )
             if repaired:
+                hint_alternates: dict[tuple[tuple[str, ...], str], Any] = {}
+                hint_alternates_by_subject: dict[str, Any] = {}
+                for item in hints:
+                    raw = item.get("alternates")
+                    if not isinstance(raw, (list, tuple)):
+                        continue
+                    subject = self._normalize_subject(item.get("main_subject"))
+                    segments_key = tuple(str(x) for x in item.get("script_segment_ids") or ())
+                    hint_alternates[(segments_key, subject)] = raw
+                    hint_alternates_by_subject.setdefault(subject, raw)
+                for item in repaired:
+                    segments_key = tuple(str(x) for x in item.get("script_segment_ids") or ())
+                    subject = self._normalize_subject(item.get("main_subject"))
+                    raw = hint_alternates.get((segments_key, subject))
+                    if raw is None:
+                        raw = hint_alternates_by_subject.get(subject)
+                    if raw is not None and "alternates" not in item:
+                        item["alternates"] = raw
                 scenes = _try_parse_scenes(json.dumps({"scenes": repaired}))
         if scenes is None:
             # Retry once on parse failure (§1)
