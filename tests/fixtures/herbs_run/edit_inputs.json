@@ -1,0 +1,756 @@
+{
+ "word_timings": [
+  {
+   "word": "Why",
+   "start_s": 0.0,
+   "end_s": 0.24
+  },
+  {
+   "word": "buy",
+   "start_s": 0.3,
+   "end_s": 0.48
+  },
+  {
+   "word": "herbs",
+   "start_s": 0.547,
+   "end_s": 0.88
+  },
+  {
+   "word": "when",
+   "start_s": 0.928,
+   "end_s": 1.12
+  },
+  {
+   "word": "you",
+   "start_s": 1.16,
+   "end_s": 1.28
+  },
+  {
+   "word": "can",
+   "start_s": 1.3,
+   "end_s": 1.36
+  },
+  {
+   "word": "enjoy",
+   "start_s": 1.427,
+   "end_s": 1.76
+  },
+  {
+   "word": "the",
+   "start_s": 1.78,
+   "end_s": 1.84
+  },
+  {
+   "word": "satisfaction",
+   "start_s": 1.889,
+   "end_s": 2.48
+  },
+  {
+   "word": "of",
+   "start_s": 2.533,
+   "end_s": 2.64
+  },
+  {
+   "word": "harvesting",
+   "start_s": 2.684,
+   "end_s": 3.12
+  },
+  {
+   "word": "your",
+   "start_s": 3.168,
+   "end_s": 3.36
+  },
+  {
+   "word": "own",
+   "start_s": 3.42,
+   "end_s": 3.6
+  },
+  {
+   "word": "fresh,",
+   "start_s": 3.68,
+   "end_s": 4.16
+  },
+  {
+   "word": "homegrown",
+   "start_s": 4.208,
+   "end_s": 4.56
+  },
+  {
+   "word": "supply?",
+   "start_s": 4.617,
+   "end_s": 5.12
+  },
+  {
+   "word": "Grow",
+   "start_s": 5.28,
+   "end_s": 5.92
+  },
+  {
+   "word": "your",
+   "start_s": 5.968,
+   "end_s": 6.16
+  },
+  {
+   "word": "own",
+   "start_s": 6.2,
+   "end_s": 6.32
+  },
+  {
+   "word": "herbs,",
+   "start_s": 6.387,
+   "end_s": 6.8
+  },
+  {
+   "word": "like",
+   "start_s": 6.832,
+   "end_s": 6.96
+  },
+  {
+   "word": "basil",
+   "start_s": 7.027,
+   "end_s": 7.36
+  },
+  {
+   "word": "and",
+   "start_s": 7.38,
+   "end_s": 7.44
+  },
+  {
+   "word": "mint,",
+   "start_s": 7.504,
+   "end_s": 8.08
+  },
+  {
+   "word": "right",
+   "start_s": 8.12,
+   "end_s": 8.32
+  },
+  {
+   "word": "on",
+   "start_s": 8.373,
+   "end_s": 8.48
+  },
+  {
+   "word": "your",
+   "start_s": 8.496,
+   "end_s": 8.56
+  },
+  {
+   "word": "sunny",
+   "start_s": 8.613,
+   "end_s": 8.88
+  },
+  {
+   "word": "windowsill",
+   "start_s": 8.92,
+   "end_s": 9.44
+  },
+  {
+   "word": "in",
+   "start_s": 9.52,
+   "end_s": 9.68
+  },
+  {
+   "word": "just",
+   "start_s": 9.728,
+   "end_s": 9.92
+  },
+  {
+   "word": "a",
+   "start_s": 9.96,
+   "end_s": 10.0
+  },
+  {
+   "word": "few",
+   "start_s": 10.06,
+   "end_s": 10.24
+  },
+  {
+   "word": "easy",
+   "start_s": 10.32,
+   "end_s": 10.64
+  },
+  {
+   "word": "steps.",
+   "start_s": 10.707,
+   "end_s": 11.2
+  },
+  {
+   "word": "Basil",
+   "start_s": 11.333,
+   "end_s": 12.0
+  },
+  {
+   "word": "and",
+   "start_s": 12.04,
+   "end_s": 12.16
+  },
+  {
+   "word": "mint",
+   "start_s": 12.208,
+   "end_s": 12.4
+  },
+  {
+   "word": "thrive",
+   "start_s": 12.469,
+   "end_s": 12.88
+  },
+  {
+   "word": "in",
+   "start_s": 12.907,
+   "end_s": 12.96
+  },
+  {
+   "word": "small",
+   "start_s": 13.027,
+   "end_s": 13.36
+  },
+  {
+   "word": "pots",
+   "start_s": 13.424,
+   "end_s": 13.68
+  },
+  {
+   "word": "on",
+   "start_s": 13.733,
+   "end_s": 13.84
+  },
+  {
+   "word": "a",
+   "start_s": 13.88,
+   "end_s": 13.92
+  },
+  {
+   "word": "sunny",
+   "start_s": 13.96,
+   "end_s": 14.16
+  },
+  {
+   "word": "windowsill.",
+   "start_s": 14.21,
+   "end_s": 14.8
+  },
+  {
+   "word": "You",
+   "start_s": 14.96,
+   "end_s": 15.44
+  },
+  {
+   "word": "can",
+   "start_s": 15.48,
+   "end_s": 15.6
+  },
+  {
+   "word": "start",
+   "start_s": 15.653,
+   "end_s": 15.92
+  },
+  {
+   "word": "your",
+   "start_s": 15.936,
+   "end_s": 16.0
+  },
+  {
+   "word": "herb",
+   "start_s": 16.064,
+   "end_s": 16.32
+  },
+  {
+   "word": "garden",
+   "start_s": 16.377,
+   "end_s": 16.72
+  },
+  {
+   "word": "without",
+   "start_s": 16.76,
+   "end_s": 17.04
+  },
+  {
+   "word": "needing",
+   "start_s": 17.08,
+   "end_s": 17.36
+  },
+  {
+   "word": "a",
+   "start_s": 17.4,
+   "end_s": 17.44
+  },
+  {
+   "word": "large",
+   "start_s": 17.493,
+   "end_s": 17.76
+  },
+  {
+   "word": "space",
+   "start_s": 17.827,
+   "end_s": 18.16
+  },
+  {
+   "word": "or",
+   "start_s": 18.213,
+   "end_s": 18.32
+  },
+  {
+   "word": "outdoor",
+   "start_s": 18.38,
+   "end_s": 18.8
+  },
+  {
+   "word": "garden.",
+   "start_s": 18.846,
+   "end_s": 19.28
+  },
+  {
+   "word": "Most",
+   "start_s": 19.424,
+   "end_s": 20.0
+  },
+  {
+   "word": "herbs",
+   "start_s": 20.067,
+   "end_s": 20.4
+  },
+  {
+   "word": "crave",
+   "start_s": 20.467,
+   "end_s": 20.8
+  },
+  {
+   "word": "around",
+   "start_s": 20.846,
+   "end_s": 21.12
+  },
+  {
+   "word": "six",
+   "start_s": 21.18,
+   "end_s": 21.36
+  },
+  {
+   "word": "hours",
+   "start_s": 21.413,
+   "end_s": 21.68
+  },
+  {
+   "word": "of",
+   "start_s": 21.707,
+   "end_s": 21.76
+  },
+  {
+   "word": "sunlight",
+   "start_s": 21.813,
+   "end_s": 22.24
+  },
+  {
+   "word": "daily.",
+   "start_s": 22.293,
+   "end_s": 22.64
+  },
+  {
+   "word": "Proper",
+   "start_s": 22.777,
+   "end_s": 23.6
+  },
+  {
+   "word": "light",
+   "start_s": 23.653,
+   "end_s": 23.92
+  },
+  {
+   "word": "ensures",
+   "start_s": 23.98,
+   "end_s": 24.4
+  },
+  {
+   "word": "your",
+   "start_s": 24.432,
+   "end_s": 24.56
+  },
+  {
+   "word": "herbs",
+   "start_s": 24.613,
+   "end_s": 24.88
+  },
+  {
+   "word": "flourish,",
+   "start_s": 24.933,
+   "end_s": 25.52
+  },
+  {
+   "word": "offering",
+   "start_s": 25.564,
+   "end_s": 25.92
+  },
+  {
+   "word": "a",
+   "start_s": 25.96,
+   "end_s": 26.0
+  },
+  {
+   "word": "bountiful",
+   "start_s": 26.04,
+   "end_s": 26.56
+  },
+  {
+   "word": "harvest",
+   "start_s": 26.62,
+   "end_s": 27.04
+  },
+  {
+   "word": "for",
+   "start_s": 27.06,
+   "end_s": 27.12
+  },
+  {
+   "word": "your",
+   "start_s": 27.152,
+   "end_s": 27.28
+  },
+  {
+   "word": "meals.",
+   "start_s": 27.347,
+   "end_s": 27.76
+  },
+  {
+   "word": "Regularly",
+   "start_s": 27.87,
+   "end_s": 28.72
+  },
+  {
+   "word": "picking",
+   "start_s": 28.76,
+   "end_s": 29.04
+  },
+  {
+   "word": "leaves",
+   "start_s": 29.097,
+   "end_s": 29.44
+  },
+  {
+   "word": "encourages",
+   "start_s": 29.498,
+   "end_s": 30.08
+  },
+  {
+   "word": "fuller",
+   "start_s": 30.126,
+   "end_s": 30.4
+  },
+  {
+   "word": "growth.",
+   "start_s": 30.457,
+   "end_s": 30.88
+  },
+  {
+   "word": "This",
+   "start_s": 30.976,
+   "end_s": 31.36
+  },
+  {
+   "word": "means",
+   "start_s": 31.413,
+   "end_s": 31.68
+  },
+  {
+   "word": "a",
+   "start_s": 31.8,
+   "end_s": 31.92
+  },
+  {
+   "word": "more",
+   "start_s": 31.968,
+   "end_s": 32.16
+  },
+  {
+   "word": "continuous",
+   "start_s": 32.218,
+   "end_s": 32.8
+  },
+  {
+   "word": "and",
+   "start_s": 32.84,
+   "end_s": 32.96
+  },
+  {
+   "word": "abundant",
+   "start_s": 33.022,
+   "end_s": 33.52
+  },
+  {
+   "word": "supply",
+   "start_s": 33.566,
+   "end_s": 33.84
+  },
+  {
+   "word": "of",
+   "start_s": 33.893,
+   "end_s": 34.0
+  },
+  {
+   "word": "fresh",
+   "start_s": 34.053,
+   "end_s": 34.32
+  },
+  {
+   "word": "herbs",
+   "start_s": 34.373,
+   "end_s": 34.64
+  },
+  {
+   "word": "for",
+   "start_s": 34.68,
+   "end_s": 34.8
+  },
+  {
+   "word": "your",
+   "start_s": 34.832,
+   "end_s": 34.96
+  },
+  {
+   "word": "cooking.",
+   "start_s": 35.01,
+   "end_s": 35.44
+  },
+  {
+   "word": "Experience",
+   "start_s": 35.549,
+   "end_s": 36.64
+  },
+  {
+   "word": "the",
+   "start_s": 36.66,
+   "end_s": 36.72
+  },
+  {
+   "word": "joy",
+   "start_s": 36.8,
+   "end_s": 37.04
+  },
+  {
+   "word": "of",
+   "start_s": 37.093,
+   "end_s": 37.2
+  },
+  {
+   "word": "home",
+   "start_s": 37.248,
+   "end_s": 37.44
+  },
+  {
+   "word": "gardening",
+   "start_s": 37.488,
+   "end_s": 37.92
+  },
+  {
+   "word": "by",
+   "start_s": 37.973,
+   "end_s": 38.08
+  },
+  {
+   "word": "planting",
+   "start_s": 38.133,
+   "end_s": 38.56
+  },
+  {
+   "word": "one",
+   "start_s": 38.64,
+   "end_s": 38.88
+  },
+  {
+   "word": "herb",
+   "start_s": 38.928,
+   "end_s": 39.12
+  },
+  {
+   "word": "pot",
+   "start_s": 39.2,
+   "end_s": 39.44
+  },
+  {
+   "word": "this",
+   "start_s": 39.472,
+   "end_s": 39.6
+  },
+  {
+   "word": "weekend.",
+   "start_s": 39.66,
+   "end_s": 40.36
+  },
+  {
+   "word": "Make",
+   "start_s": 40.416,
+   "end_s": 40.64
+  },
+  {
+   "word": "your",
+   "start_s": 40.656,
+   "end_s": 40.72
+  },
+  {
+   "word": "meals",
+   "start_s": 40.787,
+   "end_s": 41.12
+  },
+  {
+   "word": "fresher",
+   "start_s": 41.168,
+   "end_s": 41.52
+  },
+  {
+   "word": "and",
+   "start_s": 41.58,
+   "end_s": 41.76
+  },
+  {
+   "word": "more",
+   "start_s": 41.808,
+   "end_s": 42.0
+  },
+  {
+   "word": "flavorful.",
+   "start_s": 42.056,
+   "end_s": 42.72
+  }
+ ],
+ "scenes": [
+  {
+   "scene_id": "scene_1",
+   "shot_size": "wide",
+   "beat_id": "beat_1",
+   "section_id": "hook",
+   "card_kind": "",
+   "card_text": "",
+   "main_subject": "home herb garden"
+  },
+  {
+   "scene_id": "scene_2",
+   "shot_size": "medium",
+   "beat_id": "beat_1",
+   "section_id": "hook",
+   "card_kind": "",
+   "card_text": "",
+   "main_subject": "person harvesting"
+  },
+  {
+   "scene_id": "scene_3",
+   "shot_size": "close",
+   "beat_id": "beat_1",
+   "section_id": "hook",
+   "card_kind": "",
+   "card_text": "",
+   "main_subject": "fresh herbs"
+  },
+  {
+   "scene_id": "scene_4",
+   "shot_size": "wide",
+   "beat_id": "beat_2",
+   "section_id": "hook",
+   "card_kind": "",
+   "card_text": "",
+   "main_subject": "potted herbs"
+  },
+  {
+   "scene_id": "scene_5",
+   "shot_size": "medium",
+   "beat_id": "beat_2",
+   "section_id": "hook",
+   "card_kind": "",
+   "card_text": "",
+   "main_subject": "caring for herbs"
+  },
+  {
+   "scene_id": "scene_6",
+   "shot_size": "close",
+   "beat_id": "beat_2",
+   "section_id": "hook",
+   "card_kind": "",
+   "card_text": "",
+   "main_subject": "sunlit herbs"
+  },
+  {
+   "scene_id": "scene_7",
+   "shot_size": "wide",
+   "beat_id": "beat_3",
+   "section_id": "hook",
+   "card_kind": "",
+   "card_text": "",
+   "main_subject": "herbs in sunlight"
+  },
+  {
+   "scene_id": "scene_8",
+   "shot_size": "medium",
+   "beat_id": "beat_3",
+   "section_id": "hook",
+   "card_kind": "",
+   "card_text": "",
+   "main_subject": "growing herbs"
+  },
+  {
+   "scene_id": "scene_9",
+   "shot_size": "close",
+   "beat_id": "beat_3",
+   "section_id": "hook",
+   "card_kind": "",
+   "card_text": "",
+   "main_subject": "herb leaves"
+  },
+  {
+   "scene_id": "scene_10",
+   "shot_size": "wide",
+   "beat_id": "beat_4",
+   "section_id": "key_points",
+   "card_kind": "",
+   "card_text": "",
+   "main_subject": "herb plant"
+  },
+  {
+   "scene_id": "scene_11",
+   "shot_size": "medium",
+   "beat_id": "beat_4",
+   "section_id": "key_points",
+   "card_kind": "",
+   "card_text": "",
+   "main_subject": "hand picking"
+  },
+  {
+   "scene_id": "scene_12",
+   "shot_size": "close",
+   "beat_id": "beat_4",
+   "section_id": "key_points",
+   "card_kind": "",
+   "card_text": "",
+   "main_subject": "hands harvesting"
+  },
+  {
+   "scene_id": "scene_13",
+   "shot_size": "wide",
+   "beat_id": "beat_5",
+   "section_id": "key_points",
+   "card_kind": "",
+   "card_text": "",
+   "main_subject": "herb planter"
+  },
+  {
+   "scene_id": "scene_14",
+   "shot_size": "medium",
+   "beat_id": "beat_5",
+   "section_id": "key_points",
+   "card_kind": "",
+   "card_text": "",
+   "main_subject": "person planting"
+  },
+  {
+   "scene_id": "scene_15",
+   "shot_size": "close",
+   "beat_id": "beat_5",
+   "section_id": "key_points",
+   "card_kind": "",
+   "card_text": "",
+   "main_subject": "hands with soil"
+  }
+ ],
+ "total_duration_s": 42.72,
+ "pacing": {
+  "min_shot_s": 2.0,
+  "max_shot_s": 6.0
+ }
+}

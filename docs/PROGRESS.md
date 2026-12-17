@@ -7,10 +7,11 @@ PR is `—` until a pull request exists.
 **Updated:** 15 Dec 2026, Asia/Karachi.
 
 Status **done** means the offline check passes. **Passes live** is a separate column.
-A style is live only after three different topics reach Approval 1. English news is 3 of 3. English explainer and English marketing each have one topic with Approval 1 granted. Approval 2 has been granted on two English marketing jobs (`job_62e9f2b30037`, `job_da6671ebd847`), both delivered as dry runs.
+A style is live only after three different topics reach Approval 1. English news is 3 of 3. English explainer and English marketing each have one topic with Approval 1 granted. Approval 2 has been granted on three English marketing jobs (`job_62e9f2b30037`, `job_da6671ebd847`, `job_1cda155ea853`), both delivered as dry runs.
 
 ## Changed
 
+- **17 Dec 2026.** First run on a topic other than coffee (herbs) found two general faults, both fixed with a test: the local length trim cut a line mid-sentence (it now drops only whole narration sentences), and the edit planner chose cuts greedily and could strand a shot between two words (it now backtracks). `job_1cda155ea853` passed every QC check and Approval 2 was granted (42.7s, 34¢).
 - **15 Dec 2026.** Seven live coffee runs on the stock work found six faults, each now fixed with a test: a copied prompt example, exclude phrases blocking single words, three-word subjects, a JPEG still hanging the preview render (`movie` `loop=0` on FFmpeg 9.1; stills now use the `loop` filter), peaky narration under the loudness floor (a 3:1 compressor now runs before loudnorm), gerund and contraction openers read as new names, and a script band equal to the narration band (the script is now held to ±10% for the ±15% narration check). `job_da6671ebd847` passed every QC check and Approval 2 was granted (40.7s, 10 subjects, 33¢). Run details are in [the December one-prompt runs](runs/2026-12_one_prompt_runs.md).
 - **15 Dec 2026.** Stock follows the script: the planner gives each line a setting, action and detail shot, each with its own short tag-noun subject, queries and exclude terms; Pixabay searches spread across all queries with `video_type=film` and editor's choice first and rank hits by setting; one vision call compares up to eight thumbnails per scene and checks the setting; the script asks for a filmable object in every line, taken only from the sources; Approval 1 warns when one subject covers more than 40% of lines. An exclude phrase blocks a clip only when every word of it is tagged.
 - **15 Dec 2026.** The planner-to-preview path fits the real voice without dead ends: marketing uses `task16_news` pacing, a shot plan without shot sizes is repaired, a voice faster than the target drops medium shots instead of leaving no legal cut, the video length follows narration within the spoken-length tolerance, off-size stock and preview-only freezes over moving clips are QC warnings shown at Approval 2, and the stock motion check runs on a preview-sized encode. Run details are in [the December one-prompt runs](runs/2026-12_one_prompt_runs.md).
@@ -86,6 +87,8 @@ Text stages only. No finished minute, so **cost/min** is not a video cost. **Sco
 
 | Job | Date (Asia/Karachi) | Style | Format | Cost / min | Score | Outcome |
 |---|---|---|---|---|---|---|
+| `job_1cda155ea853` | 17 Dec 2026, 2:09pm | marketing, en, 45s | 16:9 | 48¢/min (34¢ for a 42.7s dry-run master) | — | Herbs topic. Approval 1 and 2 granted by Shoaib after a resume past the edit-cut fix. 10 footage shots, 3 cards. |
+| `job_fbdf36b791fd` | 17 Dec 2026, 1:48pm | marketing, en, 45s | 16:9 | — (8¢ settled) | — | Herbs topic. Shot plan stopped: a trimmed line ended mid-sentence. Approval 1 granted on that script. |
 | `job_da6671ebd847` | 15 Dec 2026, 10:22pm | marketing, en, 45s | 16:9 | 49¢/min (33¢ for a 40.7s dry-run master) | — | Approval 1 and Approval 2 granted by Shoaib. 10 subjects, all QC passed with no warnings. Last shot a title card. |
 | `job_814b548cf0a6` | 15 Dec 2026, 10:10pm | marketing, en, 45s | 16:9 | — (28¢ settled) | — | Approval 1 granted at -15%. Narration 38.08s under the 38.25s floor; stopped before edit. |
 | `job_34045eec5fa7` | 15 Dec 2026, 10:05pm | marketing, en, 45s | 16:9 | — (text; 4¢ settled) | — | Script stage stopped: `Grinding` and `Don't` read as new names. Approval 1 not reached. |

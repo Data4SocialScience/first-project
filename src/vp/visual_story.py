@@ -640,28 +640,11 @@ def _choose_cuts(
         0 not in card_starts or card_starts[0] == 0,
         "Opening number card must start with its spoken figure",
     )
+    ends = _search_cuts(scenes, bounds, total, pauses, starts, card_starts, speech_end)
     result = []
     cursor = 0.0
     for i, scene in enumerate(scenes):
-        lo, hi = bounds[i]
-        low = max(cursor + lo, total - sum(b[1] for b in bounds[i + 1 :]))
-        high = min(cursor + hi, total - sum(b[0] for b in bounds[i + 1 :]))
-        ideal = (low + high) / 2
-        if i == len(scenes) - 1:
-            end = total
-        else:
-            options = (
-                [card_starts[i + 1]]
-                if i + 1 in card_starts
-                else [t for t in pauses if low <= t <= high]
-                or [t for t in starts if low <= t <= high]
-            )
-            options = [t for t in options if low <= t <= high]
-            if not options and speech_end and high >= speech_end:
-                # After the last word nothing can be cut mid-speech.
-                options = [min(max(ideal, low, speech_end), high)]
-            require(bool(options), f"No legal narration cut for {scene['scene_id']}")
-            end = min(options, key=lambda t: abs(t - ideal))
+        end = ends[i]
         result.append(
             {
                 **scene,
@@ -674,6 +657,66 @@ def _choose_cuts(
         )
         cursor = end
     return result
+
+
+def _search_cuts(
+    scenes: list[dict[str, Any]],
+    bounds: list[tuple[float, float]],
+    total: float,
+    pauses: list[float],
+    starts: list[float],
+    card_starts: dict[int, float],
+    speech_end: float,
+) -> list[float]:
+    """Pick one cut per shot, backtracking when an earlier cut strands a later shot.
+
+    Each shot still prefers a pause, then a word start, nearest the middle of its
+    window. A greedy pass could leave a later window inside a gap between words
+    (job_1cda155ea853: scene_12 between "Experience" and "the") even though
+    another earlier cut makes every window legal.
+    """
+    count = len(scenes)
+    dead: set[tuple[int, float]] = set()
+    stuck = [0]  # furthest shot reached that had no legal cut
+
+    def options_for(i: int, cursor: float) -> list[float]:
+        lo, hi = bounds[i]
+        low = max(cursor + lo, total - sum(b[1] for b in bounds[i + 1 :]))
+        high = min(cursor + hi, total - sum(b[0] for b in bounds[i + 1 :]))
+        if i == count - 1:
+            return [total] if low - 1e-9 <= total <= high + 1e-9 else []
+        ideal = (low + high) / 2
+        if i + 1 in card_starts:
+            forced = card_starts[i + 1]
+            return [forced] if low <= forced <= high else []
+        near_pauses = sorted((t for t in pauses if low <= t <= high), key=lambda t: abs(t - ideal))
+        near_starts = sorted((t for t in starts if low <= t <= high), key=lambda t: abs(t - ideal))
+        ordered = list(dict.fromkeys([*near_pauses, *near_starts]))
+        if not ordered and speech_end and high >= speech_end:
+            # After the last word nothing can be cut mid-speech.
+            ordered = [min(max(ideal, low, speech_end), high)]
+        return ordered
+
+    def walk(i: int, cursor: float) -> list[float] | None:
+        key = (i, round(cursor, 6))
+        if key in dead:
+            return None
+        options = options_for(i, cursor)
+        if not options:
+            stuck[0] = max(stuck[0], i)
+        for end in options:
+            if i == count - 1:
+                return [end]
+            rest = walk(i + 1, end)
+            if rest is not None:
+                return [end, *rest]
+        dead.add(key)
+        return None
+
+    ends = walk(0, 0.0)
+    require(ends is not None, f"No legal narration cut for {scenes[stuck[0]]['scene_id']}")
+    assert ends is not None
+    return ends
 
 
 def visual_story_rows(timeline: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
