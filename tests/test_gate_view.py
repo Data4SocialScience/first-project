@@ -117,3 +117,34 @@ def test_switching_the_text_model_changes_the_cache_key(monkeypatch) -> None:
     assert gpt4o != mini
     assert default_model == gpt4o
     assert unset != gpt4o
+
+
+def test_claim_backed_by_an_owner_offer_fact_is_from_the_brief() -> None:
+    from vp.gate_view import format_claims
+
+    offer = {
+        "identifier": "src_offer_2",
+        "title": "Offer fact 2",
+        "url": None,
+        "publisher": "owner_brief",
+    }
+    web = {"identifier": "src_web", "title": "Elsewhere", "url": None, "publisher": "blog"}
+    brief_claim = {
+        "status": "supported",
+        "statement": "Every value is encrypted.",
+        "source_ids": ["src_offer_2"],
+    }
+    web_claim = {"status": "supported", "statement": "It is popular.", "source_ids": ["src_web"]}
+
+    statement, status, title, url = claim_fields(brief_claim, [offer, web])
+    assert (statement, status, title, url) == (
+        "Every value is encrypted.",
+        "FROM BRIEF",
+        "Offer fact 2",
+        "your brief",
+    )
+    # A URL-less source that is not the owner's brief is still flagged.
+    assert claim_fields(web_claim, [offer, web])[1] == "NO SOURCE"
+    summary = format_claims([brief_claim, web_claim], [offer, web])[0]
+    assert "1 from your brief" in summary
+    assert "1 without a source URL" in summary

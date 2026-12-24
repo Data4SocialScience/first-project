@@ -779,6 +779,46 @@ def test_review_ui_edit_creates_version_and_invalidates(tmp_path: Path) -> None:
         )
         assert res2.status_code == 409
 
+        # invalid edits are rejected with 422 and never create a version
+        rejected = [
+            {"op": "anchor", "clip_id": "c3", "new_anchor": {"kind": "scene", "scene_id": "sc_1"}},
+            {"op": "treatment", "clip_id": "c3", "new_treatment": {"placement": "pip"}},
+            {"op": "treatment", "clip_id": "cap_en", "new_treatment": {"placement": "pip"}},
+            {"op": "caption", "clip_id": "cap_en", "caption_text": ""},
+            {"op": "caption", "clip_id": "cap_en", "caption_text": "   \n"},
+            {"op": "caption", "clip_id": "cap_en"},
+            {"op": "swap", "clip_id": "c3", "new_artifact": {"artifact_id": "x"}},
+            {"op": "swap", "clip_id": "c3", "new_artifact": "not-an-object"},
+            {"op": "anchor", "clip_id": "ins_photo", "new_anchor": {"kind": "nope"}},
+            {"op": "anchor", "clip_id": "ins_photo", "new_anchor": {"kind": "scene"}},
+            {"op": "treatment", "clip_id": "ins_photo", "new_treatment": {"placement": "sideways"}},
+            {"op": "treatment", "clip_id": "ins_photo", "new_treatment": {"bogus": 1}},
+            {"op": "treatment", "clip_id": "ins_photo", "new_treatment": {}},
+            {"op": "treatment", "clip_id": "ins_photo", "new_treatment": {"rect": [0, 0]}},
+        ]
+        for payload in rejected:
+            bad = client.post("/jobs/job_rev/edits", json=payload)
+            assert bad.status_code == 422, (payload, bad.status_code, bad.text)
+        assert client.get("/jobs/job_rev/timeline").json()["version"] == 2
+
+        # valid typed payloads still apply to pinned inserts
+        ok = client.post(
+            "/jobs/job_rev/edits",
+            json={"op": "anchor", "clip_id": "ins_photo", "new_anchor": {"kind": "scene", "scene_id": "sc_1"}},
+        )
+        assert ok.status_code == 200, ok.text
+        ok = client.post(
+            "/jobs/job_rev/edits",
+            json={"op": "treatment", "clip_id": "ins_photo", "new_treatment": {"placement": "pip"}},
+        )
+        assert ok.status_code == 200, ok.text
+        final = client.get("/jobs/job_rev/timeline").json()
+        assert final["version"] == 4
+        photo = next(i for i in final["timeline"]["pinned_inserts"] if i["insert_id"] == "ins_photo")
+        assert photo["anchor"] == {"kind": "scene", "scene_id": "sc_1"}
+        assert photo["treatment"]["placement"] == "pip"
+        assert photo["treatment"]["hold_s"] == 2.0  # unsent fields are kept
+
 
 def test_interchange_round_trip_supported_edits(tmp_path: Path) -> None:
     from vp.media.interchange import export_timeline, import_timeline

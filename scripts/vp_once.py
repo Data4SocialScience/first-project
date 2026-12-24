@@ -13,6 +13,12 @@ ROOT = Path(__file__).resolve().parents[1]
 _STOPPED = frozenset({"need_cap", "need_name", "stopped", "need_presenter", "capacity_unavailable"})
 
 
+def _folder_line(work: Path, job_id: str | None) -> str:
+    """Where this session's brief, approvals, logs, database and outputs are."""
+    line = f"Work folder: {Path(work).resolve()}"
+    return f"{line} (job {job_id})" if job_id else line
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
@@ -62,10 +68,13 @@ def main(argv: list[str] | None = None) -> int:
         answers=StdinAnswers(),
         cap_minor=cap_minor,
     )
+    folder = _folder_line(work, result.job_id)
     if result.status == "delivered":
         print(result.message)
+        print(folder)
         return 0
     print(result.message, file=sys.stderr)
+    print(folder, file=sys.stderr)
     if result.status == "evidence_stopped":
         return 3
     if result.status in _STOPPED:

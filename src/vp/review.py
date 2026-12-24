@@ -21,8 +21,19 @@ from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from vp.contracts.base import ArtifactRef
 from vp.db.models import StageRun, TimelineVersionRow
-from vp.domain.timeline import Timeline, timeline_hash
+from vp.domain.timeline import Anchor, InsertTreatment, Timeline, timeline_hash
+
+
+class TreatmentPatch(InsertTreatment):
+    """Partial insert treatment: only the fields the reviewer sends are applied.
+
+    `rect` is the normalized x,y,w,h crop rectangle for the clip's crop_fit; it
+    is not part of the stored insert treatment.
+    """
+
+    rect: tuple[float, float, float, float] | None = None
 
 
 class EditRequest(PYDBase):
@@ -33,10 +44,10 @@ class EditRequest(PYDBase):
     timeline_start_s: float | None = Field(default=None, ge=0)
     source_in_s: float | None = Field(default=None, ge=0)
     source_out_s: float | None = Field(default=None, gt=0)
-    new_artifact: dict[str, Any] | None = None
+    new_artifact: ArtifactRef | None = None
     caption_text: str | None = None
-    new_treatment: dict[str, Any] | None = None
-    new_anchor: dict[str, Any] | None = None
+    new_treatment: TreatmentPatch | None = None
+    new_anchor: Anchor | None = None
     new_style_profile: str | None = None
     note: str = ""
 
@@ -114,30 +125,42 @@ def apply_edit(session: Session, *, job_id: str, req: EditRequest) -> EditOutcom
             if not req.new_artifact:
                 raise HTTPException(422, "swap requires new_artifact")
             touched_artifacts.add(target["artifact"]["artifact_id"])
-            target["artifact"] = req.new_artifact
+            target["artifact"] = req.new_artifact.model_dump(mode="json")
         elif req.op == "caption":
             if "text" not in target:
                 raise HTTPException(422, "caption edit requires a caption clip")
-            target["text"] = req.caption_text or target["text"]
+            if req.caption_text is None or not req.caption_text.strip():
+                raise HTTPException(422, "caption edit requires non-empty caption_text")
+            target["text"] = req.caption_text
         elif req.op == "regen_mark":
             target["notes"] = (target.get("notes", "") + f" [regen: {req.note}]")[:500]
-        elif req.op == "treatment":
-            if not req.new_treatment:
-                raise HTTPException(422, "treatment requires new_treatment")
-            fit_treatment = req.new_treatment.get("fit", "blur_fill")
-            fit_mode = "cover" if fit_treatment == "crop" else fit_treatment
-            target["crop_fit"] = {"mode": fit_mode, "rect": req.new_treatment.get("rect")}
-            for ins in data.get("pinned_inserts", []):
-                if ins.get("realized_clip_id") == req.clip_id:
-                    ins_treatment = dict(ins.get("treatment", {}))
-                    ins_treatment.update(req.new_treatment)
-                    ins["treatment"] = ins_treatment
-        elif req.op == "anchor":
-            if not req.new_anchor:
-                raise HTTPException(422, "anchor requires new_anchor")
-            for ins in data.get("pinned_inserts", []):
-                if ins.get("realized_clip_id") == req.clip_id:
-                    ins["anchor"] = req.new_anchor
+        elif req.op in ("treatment", "anchor"):
+            inserts = [
+                ins
+                for ins in data.get("pinned_inserts", [])
+                if ins.get("realized_clip_id") == req.clip_id
+            ]
+            if not target.get("is_pinned_insert") or not inserts:
+                raise HTTPException(
+                    422, f"{req.op} edits apply only to pinned insert clips; {req.clip_id!r} is not one"
+                )
+            if req.op == "treatment":
+                if req.new_treatment is None:
+                    raise HTTPException(422, "treatment requires new_treatment")
+                patch = req.new_treatment.model_dump(mode="json", exclude_unset=True)
+                if not patch:
+                    raise HTTPException(422, "treatment requires new_treatment")
+                rect = patch.pop("rect", None)
+                fit_treatment = patch.get("fit", "blur_fill")
+                fit_mode = "cover" if fit_treatment == "crop" else fit_treatment
+                target["crop_fit"] = {"mode": fit_mode, "rect": rect}
+                for ins in inserts:
+                    ins["treatment"] = {**ins.get("treatment", {}), **patch}
+            else:
+                if req.new_anchor is None:
+                    raise HTTPException(422, "anchor requires new_anchor")
+                for ins in inserts:
+                    ins["anchor"] = req.new_anchor.model_dump(mode="json")
         else:
             raise HTTPException(422, f"unknown op {req.op!r}")
 

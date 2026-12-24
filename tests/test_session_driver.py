@@ -29,6 +29,7 @@ from vp.session_driver import (
     _Resolved,
     exact_yes,
     gate_accepted,
+    gate_choice,
     interactive_terminal,
     run_once,
     spend_authorized,
@@ -227,7 +228,7 @@ def test_approval1_correction_needs_a_new_yes(tmp_path: Path) -> None:
         "Green tea harvest",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes", "$2.00", "shorter opening", "no"]),
+        answers=ScriptedAnswers(["yes", "$2.00", "c", "shorter opening", "no"]),
         runner=fake,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -567,6 +568,14 @@ def test_exact_yes_and_spend_match_only_the_typed_value() -> None:
     assert exact_yes("'Y'")
     assert gate_accepted("`yes", "WARNING  only 12 of 34")
     assert not exact_yes("`yes, but remove the hook")
+    # Approval 1 is single-key: only c opens text entry, so a chatty yes or a
+    # typo cannot become a correction and a second paid run.
+    assert gate_choice("yes please") == "other"
+    assert gate_choice("ues") == "other"
+    assert gate_choice("`yes`") == "yes"
+    assert gate_choice("") == "no"
+    assert gate_choice("c") == "correct"
+    assert gate_choice("correct") == "correct"
 
 
 def test_a_pipe_is_not_a_terminal() -> None:
@@ -950,6 +959,220 @@ def test_an_unsupported_fixture_stops_the_driver(tmp_path: Path) -> None:
     assert "fixture unsupported" in result.message
 
 
+def test_dropping_unsupported_claims_archives_the_report_and_starts_a_new_job(
+    tmp_path: Path,
+) -> None:
+    work = tmp_path / "work"
+    report = {
+        "code": "EVIDENCE_UNVERIFIED",
+        "unsupported_count": 1,
+        "conflicting_count": 0,
+        "repair_attempt": 2,
+        "claims": [
+            {
+                "claim_id": "c1",
+                "statement": "The fixture claim has no source.",
+                "status": "unsupported",
+                "note": "fixture unsupported",
+            }
+        ],
+    }
+    original = json.dumps(report, indent=2, ensure_ascii=False) + "\n"
+    topics: list[str] = []
+    jobs = iter(["job_ev1", "job_ev2"])
+
+    def runner(argv: list[str], env: dict[str, str]) -> CommandResult:
+        del env
+        if argv[0] == "run":
+            brief = yaml.safe_load(Path(argv[1]).read_text(encoding="utf-8"))
+            topics.append(str(brief["topic"]))
+            return CommandResult(0, f"Job ID: {next(jobs)}\n", "")
+        if argv[0] == "resume":
+            if argv[1] == "job_ev1":
+                (work / "evidence-claims.json").write_text(original, encoding="utf-8")
+                return CommandResult(
+                    1, "", "error: EVIDENCE_UNVERIFIED: evidence review failed closed\n"
+                )
+            return CommandResult(
+                0,
+                json.dumps({"status": "completed", "outputs": {"master": "/tmp/after-drop.mp4"}})
+                + "\n",
+                "",
+            )
+        return CommandResult(1, "", "unexpected")
+
+    result = run_once(
+        "Green tea harvest",
+        profile_path=_profile(tmp_path / "owner.yaml"),
+        work_dir=work,
+        answers=ScriptedAnswers(["yes", "$2.00", " YES ", "yes", "$2.00"]),
+        runner=runner,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "delivered"
+    assert result.master_path == "/tmp/after-drop.mp4"
+    assert len(topics) == 2
+    assert "Leave out these claims:" in topics[1]
+    assert "The fixture claim has no source." in topics[1]
+    archived = work / "evidence-claims.job_ev1.json"
+    assert archived.read_text(encoding="utf-8") == original
+    decision = json.loads((work / "evidence-drop.job_ev1.json").read_text(encoding="utf-8"))
+    assert decision["old_job_id"] == "job_ev1"
+    assert decision["decided_by"] == "Shoaib"
+    assert decision["answer"] == " YES "
+    assert decision["archived_report"] == "evidence-claims.job_ev1.json"
+    assert decision["dropped_claims"] == report["claims"]
+    assert decision["created_at"].endswith("Z")
+    assert (work / "run_approvals" / "job_ev1.json").is_file()
+    assert "job_ev1" in result.message
+    assert "evidence-claims.job_ev1.json" in result.message
+    _no_auto(result.commands)
+
+
+def test_anything_but_yes_keeps_the_evidence_stop_and_the_report(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    creates: list[list[str]] = []
+
+    def runner(argv: list[str], env: dict[str, str]) -> CommandResult:
+        del env
+        if argv[0] == "demo":
+            creates.append(list(argv))
+            return CommandResult(0, "Job ID: job_ev1\n", "")
+        if argv[0] == "resume":
+            (work / "evidence-claims.json").write_text(
+                json.dumps(
+                    {
+                        "claims": [
+                            {
+                                "claim_id": "c1",
+                                "statement": "The fixture claim has no source.",
+                                "status": "unsupported",
+                                "note": "fixture unsupported",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            return CommandResult(
+                1, "", "error: EVIDENCE_UNVERIFIED: evidence review failed closed\n"
+            )
+        return CommandResult(1, "", "unexpected")
+
+    result = run_once(
+        "Green tea harvest",
+        profile_path=_profile(tmp_path / "owner.yaml", offline=True),
+        work_dir=work,
+        answers=ScriptedAnswers(["yes", "Yes please"]),
+        runner=runner,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "evidence_stopped"
+    assert "The fixture claim has no source." in result.message
+    assert len(creates) == 1
+    assert (work / "evidence-claims.json").is_file()
+    assert list(work.glob("evidence-claims.*.json")) == []
+    assert list(work.glob("evidence-drop.*.json")) == []
+
+
+def test_a_second_evidence_failure_gets_only_one_drop_offer(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    creates: list[list[str]] = []
+    jobs = iter(["job_ev1", "job_ev2"])
+
+    class RecordingAnswers(ScriptedAnswers):
+        def __init__(self, replies: list[str]) -> None:
+            super().__init__(replies)
+            self.prompts: list[str] = []
+
+        def ask(self, prompt: str) -> str:
+            self.prompts.append(prompt)
+            return super().ask(prompt)
+
+    def runner(argv: list[str], env: dict[str, str]) -> CommandResult:
+        del env
+        if argv[0] == "demo":
+            creates.append(list(argv))
+            return CommandResult(0, f"Job ID: {next(jobs)}\n", "")
+        if argv[0] == "resume":
+            statement = (
+                "The first fixture claim has no source."
+                if argv[1] == "job_ev1"
+                else "The second fixture claim has no source."
+            )
+            (work / "evidence-claims.json").write_text(
+                json.dumps({"claims": [{"claim_id": "c1", "statement": statement}]}),
+                encoding="utf-8",
+            )
+            return CommandResult(
+                1, "", "error: EVIDENCE_UNVERIFIED: evidence review failed closed\n"
+            )
+        return CommandResult(1, "", "unexpected")
+
+    answers = RecordingAnswers(["yes", "yes", "yes"])
+    result = run_once(
+        "Green tea harvest",
+        profile_path=_profile(tmp_path / "owner.yaml", offline=True),
+        work_dir=work,
+        answers=answers,
+        runner=runner,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "evidence_stopped"
+    assert len(creates) == 2
+    offers = [prompt for prompt in answers.prompts if prompt.startswith("Drop these")]
+    assert len(offers) == 1
+    archived = json.loads(
+        (work / "evidence-claims.job_ev1.json").read_text(encoding="utf-8")
+    )
+    assert archived["claims"][0]["statement"] == "The first fixture claim has no source."
+    current = json.loads((work / "evidence-claims.json").read_text(encoding="utf-8"))
+    assert current["claims"][0]["statement"] == "The second fixture claim has no source."
+    assert not (work / "evidence-drop.job_ev2.json").exists()
+    assert "job_ev1" in result.message
+    assert "evidence-claims.job_ev1.json" in result.message
+
+
+def test_dropping_claims_refuses_to_overwrite_an_existing_archive(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    archived = work / "evidence-claims.job_ev1.json"
+    archived.write_text("already archived", encoding="utf-8")
+    creates: list[list[str]] = []
+
+    def runner(argv: list[str], env: dict[str, str]) -> CommandResult:
+        del env
+        if argv[0] == "demo":
+            creates.append(list(argv))
+            return CommandResult(0, "Job ID: job_ev1\n", "")
+        if argv[0] == "resume":
+            (work / "evidence-claims.json").write_text(
+                json.dumps(
+                    {"claims": [{"claim_id": "c1", "statement": "A claim without a source."}]}
+                ),
+                encoding="utf-8",
+            )
+            return CommandResult(
+                1, "", "error: EVIDENCE_UNVERIFIED: evidence review failed closed\n"
+            )
+        return CommandResult(1, "", "unexpected")
+
+    result = run_once(
+        "Green tea harvest",
+        profile_path=_profile(tmp_path / "owner.yaml", offline=True),
+        work_dir=work,
+        answers=ScriptedAnswers(["yes", "yes"]),
+        runner=runner,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "failed"
+    assert "overwrite" in result.message
+    assert archived.read_text(encoding="utf-8") == "already archived"
+    assert (work / "evidence-claims.json").is_file()
+    assert not (work / "evidence-drop.job_ev1.json").exists()
+    assert len(creates) == 1
+
+
 def test_approval1_summary_names_the_hook_and_flagged_claims(tmp_path: Path) -> None:
     shown = "\n".join(
         [
@@ -1093,3 +1316,43 @@ def _resolved() -> _Resolved:
         approver="Shoaib",
         offline=True,
     )
+
+
+def test_approval1_lists_brief_claims_without_a_warning() -> None:
+    from vp.session_driver import _approval1_review_lines
+
+    shown = "\n".join(
+        [
+            "Claim 1:",
+            "  Statement:        Every value is encrypted.",
+            "  Status:           FROM BRIEF",
+            "Claim 2:",
+            "  Statement:        It is popular.",
+            "  Status:           NO SOURCE",
+        ]
+    )
+    text = "\n".join(_approval1_review_lines(shown))
+    assert "Flagged  It is popular. (NO SOURCE)" in text
+    assert "Brief    Every value is encrypted." in text
+    assert "Every value is encrypted. (" not in text
+
+
+def test_failure_text_reads_the_readable_stopped_block() -> None:
+    from vp.session_driver import CommandResult, _failure_text
+
+    stderr = "\n".join(
+        [
+            "Stock footage: failed after 2.0s (pixabay_stock)",
+            "Stopped: No precise unique video/photo/card for scene scene_4",
+            "  Type: INTEGRITY_FAILED",
+            "  scene_id: scene_4",
+            "  Full log: /w/vp-log.jsonl",
+        ]
+    )
+    text = _failure_text(CommandResult(1, "", stderr))
+    assert text.splitlines() == [
+        "No precise unique video/photo/card for scene scene_4",
+        "Type: INTEGRITY_FAILED",
+        "scene_id: scene_4",
+        "Full log: /w/vp-log.jsonl",
+    ]

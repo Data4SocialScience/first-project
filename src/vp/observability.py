@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import re
 from collections.abc import MutableMapping
+import contextlib
+from pathlib import Path
+import sys
 from typing import Any
 
 import structlog
@@ -55,10 +58,86 @@ def _redact_event_dict(
     return redacted if isinstance(redacted, dict) else dict(event_dict)
 
 
-def configure_logging(*, level: str = "INFO") -> None:
+_active_log_file: Path | None = None
+_active_log_handle: Any = None
+
+
+def active_log_file() -> Path | None:
+    return _active_log_file
+
+
+def _render_console_line(
+    logger: Any, method_name: str, event_dict: MutableMapping[str, Any]
+) -> str:
+    level = str(event_dict.get("level", method_name)).lower()
+    event = str(event_dict.get("event", ""))
+    parts = [f"{level}: {event}"]
+    for key, value in event_dict.items():
+        if key in {"event", "level", "timestamp", "stack"}:
+            continue
+        text = " ".join(str(value).splitlines())
+        parts.append(f"{key}={text}")
+    return " ".join(parts)
+
+
+class _LazyLogFile:
+    """Opens the log file on the first line, so a command rejected before it
+    logs anything leaves no work folder behind."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._handle: Any = None
+
+    def write(self, text: str) -> int:
+        if self._handle is None:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self._handle = self.path.open("a", encoding="utf-8")
+        return int(self._handle.write(text))
+
+    def flush(self) -> None:
+        if self._handle is not None:
+            self._handle.flush()
+
+    def close(self) -> None:
+        if self._handle is not None:
+            self._handle.close()
+            self._handle = None
+
+
+def configure_logging(
+    *,
+    level: str = "INFO",
+    log_file: str | Path | None = None,
+    console_warnings_only: bool = False,
+) -> None:
+    global _active_log_file, _active_log_handle
     install_redacting_filter()
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
+    if _active_log_handle is not None:
+        with contextlib.suppress(OSError):
+            _active_log_handle.close()
+        _active_log_handle = None
+    _active_log_file = None
+    configured_level = getattr(logging, level.upper(), logging.INFO)
+    if not isinstance(configured_level, int):
+        configured_level = logging.getLevelName(configured_level)
+    logger_factory: Any = None
+    if log_file is not None:
+        path = Path(log_file)
+        handle = _LazyLogFile(path)
+        _active_log_file = path
+        _active_log_handle = handle
+        logger_factory = structlog.PrintLoggerFactory(file=handle)
+        min_level = logging.NOTSET
+        renderer: Any = structlog.processors.JSONRenderer()
+    elif console_warnings_only:
+        logger_factory = structlog.PrintLoggerFactory(file=sys.stderr)
+        min_level = max(logging.WARNING, configured_level)
+        renderer = _render_console_line
+    else:
+        min_level = configured_level
+        renderer = structlog.processors.JSONRenderer()
     structlog.configure(
         processors=[
             structlog.contextvars.merge_contextvars,
@@ -67,12 +146,11 @@ def configure_logging(*, level: str = "INFO") -> None:
             _redact_event_dict,
             structlog.processors.StackInfoRenderer(),
             structlog.processors.format_exc_info,
-            structlog.processors.JSONRenderer(),
+            renderer,
         ],
-        wrapper_class=structlog.make_filtering_bound_logger(
-            getattr(__import__("logging"), level.upper()).level
-        ),
-        cache_logger_on_first_use=True,
+        wrapper_class=structlog.make_filtering_bound_logger(min_level),
+        logger_factory=logger_factory,
+        cache_logger_on_first_use=False,
     )
 
 

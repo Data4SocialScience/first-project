@@ -7,6 +7,7 @@ configuration and database. Offline by default; no command makes a paid call.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from functools import wraps
 import json
 import os
 import sys
@@ -22,20 +23,96 @@ if sys.stdout.encoding and sys.stdout.encoding.lower() not in ("utf-8", "utf8"):
 from vp.adapters.registry import AdapterRegistry
 from vp.contracts.base import Capability
 from vp.db.session import database_url
+from vp.failures import PipelineFailure
+from vp.observability import active_log_file, configure_logging
 from vp.profiles.stack_profile import load_stack_profile
 from vp.profiles.style_profile import load_style_profile
 from vp.profiles.targets import load_targets_document, resolve_targets, targets_hash
 
-app = typer.Typer(help="video_pipeline control CLI (offline by default)", no_args_is_help=True)
-db_app = typer.Typer(help="database migrations", no_args_is_help=True)
+
+def _configure_cli_logging(work_dir: Any = None) -> None:
+    env_path = os.environ.get("VP_LOG_FILE", "").strip()
+    if env_path:
+        configure_logging(level="DEBUG", log_file=Path(env_path))
+    elif isinstance(work_dir, (str, Path)):
+        configure_logging(level="DEBUG", log_file=Path(work_dir) / "vp-log.jsonl")
+    else:
+        configure_logging(console_warnings_only=True)
+
+
+def _print_pipeline_failure(exc: PipelineFailure) -> None:
+    failure_type = exc.failure_type
+    type_name = getattr(failure_type, "name", None) or str(failure_type)
+    lines = [f"Stopped: {exc.message}", f"  Type: {type_name}"]
+    for key, value in (exc.detail or {}).items():
+        text = " ".join(str(value).splitlines())
+        lines.append(f"  {key}: {text[:200]}")
+    log_path = active_log_file()
+    if log_path is not None and log_path.exists():
+        lines.append(f"  Full log: {log_path}")
+    typer.echo("\n".join(lines), err=True)
+
+
+def _wrap_cli_callback(callback: Any) -> Any:
+    if getattr(callback, "_vp_cli_wrapped", False):
+        return callback
+
+    @wraps(callback)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        _configure_cli_logging(kwargs.get("work_dir"))
+        try:
+            return callback(*args, **kwargs)
+        except PipelineFailure as exc:
+            _print_pipeline_failure(exc)
+            raise typer.Exit(code=1) from None
+
+    wrapper._vp_cli_wrapped = True  # type: ignore[attr-defined]
+    return wrapper
+
+
+class _ReadableTyper(typer.Typer):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs["pretty_exceptions_enable"] = False
+        super().__init__(*args, **kwargs)
+
+    def command(self, *args: Any, **kwargs: Any) -> Any:
+        decorator = super().command(*args, **kwargs)
+
+        def register(callback: Any) -> Any:
+            return decorator(_wrap_cli_callback(callback))
+
+        return register
+
+    def callback(self, *args: Any, **kwargs: Any) -> Any:
+        decorator = super().callback(*args, **kwargs)
+
+        def register(callback: Any) -> Any:
+            return decorator(_wrap_cli_callback(callback))
+
+        return register
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return super().__call__(*args, **kwargs)
+        except PipelineFailure as exc:
+            if active_log_file() is None:
+                _configure_cli_logging()
+            _print_pipeline_failure(exc)
+            raise SystemExit(1) from None
+
+
+app = _ReadableTyper(help="video_pipeline control CLI (offline by default)", no_args_is_help=True)
+db_app = _ReadableTyper(help="database migrations", no_args_is_help=True)
 app.add_typer(db_app, name="db")
-approvals_app = typer.Typer(help="manage human approvals (brief §2.1, §5.17)", no_args_is_help=True)
+approvals_app = _ReadableTyper(
+    help="manage human approvals (brief §2.1, §5.17)", no_args_is_help=True
+)
 app.add_typer(approvals_app, name="approvals")
-quarantine_app = typer.Typer(
+quarantine_app = _ReadableTyper(
     help="manage quarantined jobs and artifacts (OPERATIONS.md)", no_args_is_help=True
 )
 app.add_typer(quarantine_app, name="quarantine")
-providers_app = typer.Typer(
+providers_app = _ReadableTyper(
     help="provider credentials and preflight checks (Task 5)", no_args_is_help=True
 )
 app.add_typer(providers_app, name="providers")
@@ -266,15 +343,15 @@ def engine_info() -> None:
     typer.echo(json.dumps({"database": url.split("://")[0], "python": "3.12"}, indent=2))
 
 
-demo_app = typer.Typer(
+demo_app = _ReadableTyper(
     help="offline demonstrations (no network, no paid calls)", no_args_is_help=True
 )
 app.add_typer(demo_app, name="demo")
 
-review_app = typer.Typer(help="review UI (local only)", no_args_is_help=True)
+review_app = _ReadableTyper(help="review UI (local only)", no_args_is_help=True)
 app.add_typer(review_app, name="review")
 
-ix_app = typer.Typer(help="timeline interchange (OTIO, best-effort)", no_args_is_help=True)
+ix_app = _ReadableTyper(help="timeline interchange (OTIO, best-effort)", no_args_is_help=True)
 app.add_typer(ix_app, name="interchange")
 
 
@@ -849,6 +926,34 @@ def approvals_show(
                         lines.append(f"  Licence:          {licence_label(c)}")
                 else:
                     lines.append("  (No stock clips recorded)")
+
+                grades = [str(c.get("grade") or "unknown") for c in stock_clips]
+                if grades:
+                    counts = {g: grades.count(g) for g in ("strict", "good", "weak", "card")}
+                    ungraded = len(grades) - sum(counts.values())
+                    lines.append("\n--- STOCK GRADES ---")
+                    lines.append(
+                        "Strict: {strict} | Good: {good} | Weak: {weak} | Card: {card}".format(
+                            **counts
+                        )
+                    )
+                    if ungraded:
+                        lines.append(f"Ungraded: {ungraded}")
+                    flagged = [c for c in stock_clips if c.get("grade") in ("weak", "card")]
+                    if flagged:
+                        lines.append("Weak or card scenes:")
+                        for c in flagged:
+                            lines.append(
+                                f"  - {c.get('scene_id') or 'unknown'}: "
+                                f"{c.get('subject') or 'unknown subject'} "
+                                f"({c.get('grade')})"
+                            )
+                    low = counts["weak"] + counts["card"]
+                    if low and low / len(grades) > 0.25:
+                        lines.append(
+                            f"WARNING: {low} of {len(grades)} stock scenes are weak or card "
+                            f"({low / len(grades):.0%}); review the picture ladder."
+                        )
 
                 lines.append(f"Bundle hash: {_bundle_hash(bundle)}")
                 lines.append("\n" + "=" * 80)
@@ -1710,7 +1815,9 @@ def demo_offline_e2e(
             typer.echo("=" * 60)
 
 
-bench_app = typer.Typer(help="capability evaluation and benchmarking", no_args_is_help=True)
+bench_app = _ReadableTyper(
+    help="capability evaluation and benchmarking", no_args_is_help=True
+)
 app.add_typer(bench_app, name="bench")
 
 

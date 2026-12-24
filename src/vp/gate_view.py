@@ -68,14 +68,20 @@ def claim_fields(claim: dict[str, Any], sources: list[Any]) -> tuple[str, str, s
     ).strip()
     url = str(claim.get("source_url") or claim.get("url") or "").strip()
     lookup = _source_lookup(sources)
+    from_brief = False
     for source_id in claim.get("source_ids") or []:
         match = lookup.get(str(source_id).strip())
         if match is None:
             continue
         title = title or str(match.get("title") or "").strip()
         url = url or str(match.get("url") or "").strip()
+        from_brief = from_brief or str(match.get("publisher") or "") == "owner_brief"
     status = str(claim.get("status") or "").strip()
     usable_url = url not in {"", "unknown"}
+    if status.lower() == "supported" and statement and not usable_url and from_brief:
+        # Backed by an offer fact the owner typed into the brief. It has no
+        # URL by design; the approver checks the wording against the brief.
+        return statement, "FROM BRIEF", title or "unknown", "your brief"
     if status.lower() == "supported" and (not statement or not usable_url):
         status = "NO SOURCE"
     return statement or "(no statement recorded)", status, title or "unknown", url or "unknown"
@@ -86,6 +92,7 @@ def format_claims(claims: list[Any], sources: list[Any]) -> list[str]:
     no_source = 0
     supported = 0
     unsupported = 0
+    from_brief = 0
     for claim in claims:
         if not isinstance(claim, dict):
             continue
@@ -93,12 +100,15 @@ def format_claims(claims: list[Any], sources: list[Any]) -> list[str]:
         lowered = status.lower()
         if status == "NO SOURCE":
             no_source += 1
+        elif status == "FROM BRIEF":
+            from_brief += 1
         elif lowered == "supported":
             supported += 1
         elif lowered == "unsupported":
             unsupported += 1
     lines.append(
         f"Claim Summary: {len(claims)} total | {supported} supported | "
+        f"{from_brief} from your brief | "
         f"{unsupported} unsupported | {no_source} without a source URL"
     )
     for index, claim in enumerate(claims, 1):

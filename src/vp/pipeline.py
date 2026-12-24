@@ -90,7 +90,7 @@ from vp.profiles.targets import (
     targets_hash,
 )
 from vp.script_styles import load_script_style_guide
-from vp.stages import StageContext, StageRunner
+from vp.stages import StageContext, StageRunner, _emit
 from vp.storage import ArtifactStore, ObjectStore
 
 _logger = get_logger("vp.pipeline")
@@ -642,6 +642,14 @@ class OfflinePipeline:
 
             still_unsupported = list(unsupported)
             if script_style != "marketing":
+                claims_to_recheck = [
+                    str(getattr(c, "statement", "") or "").strip() for c in unsupported
+                ]
+                claims_to_recheck = [stmt for stmt in claims_to_recheck if stmt]
+                for stmt in claims_to_recheck[:8]:
+                    _emit("claim", stmt)
+                if len(claims_to_recheck) > 8:
+                    _emit("claim", f"... and {len(claims_to_recheck) - 8} more")
                 # 1. Run supplemental searches derived from the claim, including at least one neutral or disconfirming query
                 supp_queries: list[str] = []
                 for c in unsupported:
