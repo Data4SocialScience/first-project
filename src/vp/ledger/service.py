@@ -151,9 +151,13 @@ class LedgerService:
 
     def reserve(self, entry_id: str) -> LedgerEntry:
         entry = self._get(entry_id)
-        self._transition(entry, LedgerState.RESERVED)
+        if LedgerState.RESERVED not in _TRANSITIONS[LedgerState(entry.state)]:
+            raise InvalidTransition(f"illegal ledger transition {entry.state} → RESERVED")
         amount = entry.reserved_minor or entry.estimated_minor
+        # Caps first: a refused reservation stays ESTIMATED, so it can never be
+        # sent later as if it had been reserved.
         self._enforce_caps(entry, amount)
+        self._transition(entry, LedgerState.RESERVED)
         entry.reserved_minor = amount
         return entry
 

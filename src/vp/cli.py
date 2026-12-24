@@ -116,6 +116,11 @@ providers_app = _ReadableTyper(
     help="provider credentials and preflight checks (Task 5)", no_args_is_help=True
 )
 app.add_typer(providers_app, name="providers")
+ledger_app = _ReadableTyper(
+    help="paid calls whose outcome is unknown: list them and record the decision",
+    no_args_is_help=True,
+)
+app.add_typer(ledger_app, name="ledger")
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = ROOT / "config"
@@ -2101,6 +2106,91 @@ def quarantine_list(
                 )
     except Exception:
         typer.echo("no quarantined jobs or artifacts")
+
+
+@ledger_app.command("unknown")
+def ledger_unknown_cmd(
+    job_id: str = typer.Argument(..., help="Job ID"),
+    db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
+) -> None:
+    """List paid calls that were sent but whose outcome was never recorded."""
+    from vp.db.session import make_engine, session_scope
+    from vp.ledger.operator import list_unknown
+
+    url, _ = _resolve_job_db_url(job_id, db_url)
+    engine = make_engine(url)
+    try:
+        with session_scope(engine) as session:
+            calls = list_unknown(session, job_id)
+    finally:
+        engine.dispose()
+    if not calls:
+        typer.echo(f"No paid calls with an unknown outcome for {job_id}.")
+        return
+    typer.echo(f"Paid calls with an unknown outcome for {job_id} (never sent again automatically):")
+    for c in calls:
+        typer.echo(
+            f"  {c.entry_id}  {c.provider_id:14s} stage={c.stage or '-'} state={c.state} "
+            f"reserved={c.reserved_minor}c day={c.day} key={c.idempotency_key}"
+        )
+    typer.echo(
+        "Check each provider's own records, then record what they show:\n"
+        f"  vp ledger settle {job_id} <entry> --charged-cents N --by <name> --evidence <what you saw>\n"
+        f"  vp ledger settle {job_id} <entry> --not-charged --by <name> --evidence <what you saw>"
+    )
+
+
+@ledger_app.command("settle")
+def ledger_settle_cmd(
+    job_id: str = typer.Argument(..., help="Job ID"),
+    entry_id: str = typer.Argument(..., help="Ledger entry from `vp ledger unknown`"),
+    charged_cents: int | None = typer.Option(
+        None, "--charged-cents", help="The provider charged this many cents for the call"
+    ),
+    not_charged: bool = typer.Option(
+        False,
+        "--not-charged",
+        help="The provider's records show no charge; one new attempt may run",
+    ),
+    pay_again: bool = typer.Option(
+        False,
+        "--pay-again",
+        help="The call was charged and its answer is lost: allow one new paid attempt",
+    ),
+    by: str = typer.Option("", "--by", help="Name of the person deciding (required)"),
+    evidence: str = typer.Option("", "--evidence", help="What the provider's records show"),
+    db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
+) -> None:
+    """Record the outcome of an unknown paid call. Nothing is sent from here."""
+    from vp.db.session import make_engine, session_scope
+    from vp.ledger.operator import SettleError, settle_unknown
+
+    url, _ = _resolve_job_db_url(job_id, db_url)
+    engine = make_engine(url)
+    try:
+        with session_scope(engine) as session:
+            try:
+                entry = settle_unknown(
+                    session,
+                    job_id=job_id,
+                    entry_id=entry_id,
+                    by=by,
+                    evidence=evidence,
+                    charged_minor=charged_cents,
+                    not_charged=not_charged,
+                    pay_again=pay_again,
+                )
+            except SettleError as exc:
+                typer.echo(f"Not recorded: {exc}", err=True)
+                raise typer.Exit(1) from None
+            state = entry.state
+            session.commit()
+    finally:
+        engine.dispose()
+    if pay_again:
+        typer.echo(f"{entry_id}: one new paid attempt is allowed on the next resume.")
+    else:
+        typer.echo(f"{entry_id}: recorded as {state}. Resume the job to continue.")
 
 
 @providers_app.command("check")

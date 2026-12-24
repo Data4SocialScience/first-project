@@ -232,3 +232,13 @@ def test_estimate_run_cost_dynamic_derivation() -> None:
     voice_call = next(c for c in s2.calls if "voice" in c.capability)
     assert voice_call.marginal_cash_usd == 0.00
     assert voice_call.subscription_covered is True
+
+
+def test_a_refused_reservation_stays_estimated(ledger: LedgerService, job_id: str) -> None:
+    # Over the $3.00 per-video cap: refused, and the entry is not left RESERVED,
+    # so a later resume cannot send it as if the cap had allowed it.
+    e = _estimate(ledger, job_id, amount=301)
+    with pytest.raises(PipelineFailure, match="per-job cap"):
+        ledger.reserve(e.id)
+    assert e.state == LedgerState.ESTIMATED.value
+    assert not e.reserved_minor
