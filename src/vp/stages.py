@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 import time
 from typing import Any
 
@@ -59,9 +60,16 @@ _STAGE_LABELS = {
     "render_vertical": "Vertical render",
     "technical_qc_vertical": "Vertical check",
     "metadata": "Titles and description",
-    "publish_dry_run": "Delivery check",
+    "publish_dry_run": "Publish (dry run, nothing posted)",
     "publish": "Publish",
 }
+
+
+def _heartbeat(stage: str, started: float, stop: threading.Event) -> None:
+    while not stop.wait(60):
+        elapsed = time.monotonic() - started
+        label = _STAGE_LABELS.get(stage, stage.replace("_", " "))
+        print(f"{label}: still running, {elapsed:.0f}s", file=sys.stderr, flush=True)
 
 
 def _announce(stage: str, state: str) -> None:
@@ -106,7 +114,8 @@ def _result_note(result: BaseModel) -> str:
     if not notes:
         artifacts = getattr(result, "artifacts", None)
         if isinstance(artifacts, list | tuple) and artifacts:
-            notes.append(f"{len(artifacts)} file")
+            count = len(artifacts)
+            notes.append("1 file" if count == 1 else f"{count} files")
     return "; ".join(notes)
 
 
@@ -125,11 +134,21 @@ def _finished_state(word: str, elapsed: float, adapter_id: str, result: BaseMode
     return state
 
 
+_DEFAULT_TEXT_MODELS = {
+    "openai": "gpt-4o",
+    "gemini": "gemini-3.5-flash-lite",
+    "ollama": "gemma4:31b",
+}
+
+
 def _text_identity() -> dict[str, str]:
-    provider = os.environ.get("VP_M1_PROVIDER", "").strip()
-    model = os.environ.get("VP_M1_MODEL", "").strip()
-    if not provider and not model:
-        return {}
+    """Resolved provider and model, including defaults, so two models never share a cache entry."""
+    provider = os.environ.get("VP_M1_PROVIDER", "").strip().lower()
+    if provider in {"openapi", "open_ai"}:
+        provider = "openai"
+    if provider not in _DEFAULT_TEXT_MODELS:
+        provider = "unset"
+    model = os.environ.get("VP_M1_MODEL", "").strip() or _DEFAULT_TEXT_MODELS.get(provider, "unset")
     return {"text_provider": provider, "text_model": model}
 
 
@@ -268,6 +287,13 @@ class StageRunner:
             extra={"run_id": getattr(ctx, "run_id", None) or ctx.job_id},
         )
         adapter = manifest_reg.factory(run_ctx)
+        stop_heartbeat = threading.Event()
+        heartbeat = threading.Thread(
+            target=_heartbeat,
+            args=(ctx.stage, started, stop_heartbeat),
+            daemon=True,
+        )
+        heartbeat.start()
         try:
             raw = adapter.execute(request)
             result = result_type.model_validate(raw)
@@ -292,6 +318,8 @@ class StageRunner:
             _announce(ctx.stage, f"failed after {_seconds(started)} ({manifest.adapter_id})")
             _emit("error", repr(exc))
             raise PipelineFailure(FailureType.FATAL, repr(exc)) from exc
+        finally:
+            stop_heartbeat.set()
 
         run.status = "succeeded"
         run.ended_at = utcnow()

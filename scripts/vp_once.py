@@ -7,7 +7,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from vp.session_driver import StdinAnswers, interactive_terminal, run_once
+from vp.session_driver import StdinAnswers, interactive_terminal, parse_dollars, run_once
 
 ROOT = Path(__file__).resolve().parents[1]
 _STOPPED = frozenset({"need_cap", "need_name", "stopped", "need_presenter", "capacity_unavailable"})
@@ -28,6 +28,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Local owner profile. Copy config/owner_profile.example.yaml.",
     )
     parser.add_argument(
+        "--cap",
+        default=None,
+        help="Spend cap in USD, for example 2.00. A number in the topic is not a cap.",
+    )
+    parser.add_argument(
         "--work-dir",
         type=Path,
         default=None,
@@ -44,14 +49,21 @@ def main(argv: list[str] | None = None) -> int:
     if work is None:
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         work = ROOT / "once-runs" / stamp
+    cap_minor = None
+    if args.cap is not None:
+        cap_minor = parse_dollars(str(args.cap))
+        if cap_minor is None:
+            print("The --cap value is not a clear USD amount.", file=sys.stderr)
+            return 2
     result = run_once(
         args.prompt,
         profile_path=args.profile,
         work_dir=work,
         answers=StdinAnswers(),
+        cap_minor=cap_minor,
     )
     if result.status == "delivered":
-        print(result.master_path)
+        print(result.message)
         return 0
     print(result.message, file=sys.stderr)
     if result.status == "evidence_stopped":

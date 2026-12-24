@@ -9,12 +9,14 @@ script or the preview is on screen.
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -34,6 +36,15 @@ _LANGUAGE = re.compile(r"\b(urdu|english)\b", re.IGNORECASE)
 _DURATION = re.compile(r"\b(\d+(?:\.\d+)?)\s*(?:seconds|second|secs|sec|s)\b", re.IGNORECASE)
 _FORMAT = re.compile(r"\b(shorts|long[\s_-]?form)\b", re.IGNORECASE)
 _PROFILE = re.compile(r"\bprofile\s+([a-z0-9_]+)\b", re.IGNORECASE)
+_ALLOWED_PROFILES = frozenset(
+    {
+        "offline_fake",
+        "offline_lipsync_rehearsal",
+        "openai_elevenlabs_pixabay",
+        "ollama_cloud_elevenlabs_pixabay",
+        "ollama_cloud_elevenlabs_pixabay_lipsync",
+    }
+)
 _AUDIENCE = re.compile(r"\baudience\s+([^,.$]{1,60})", re.IGNORECASE)
 _APPROVER = re.compile(r"\b(?:approver|i am)\s+([A-Za-z][\w.' -]{0,40})", re.IGNORECASE)
 _PRESENTER = re.compile(r"\bpresenter\s+(off|footage|photo)\b", re.IGNORECASE)
@@ -86,6 +97,7 @@ class _Resolved:
     cap_minor: int | None
     approver: str
     offline: bool = False
+    sentence_overrides: tuple[str, ...] = ()
 
 
 class ScriptedAnswers:
@@ -111,8 +123,9 @@ class StdinAnswers:
 
 
 _PROGRESS_LINE = re.compile(
-    r"^[A-Za-z][\w .'-]*: (started|finished|failed|cached)"
-    r"( in \d+(?:\.\d+)?s)?(?: \([^)]+\))?(?: — .*)?$"
+    r"^[A-Za-z][\w .'-]*(?: \([^)]*\))?: (?:started|finished|failed|cached)"
+    r"(?: in \d+(?:\.\d+)?s)?(?: \([^)]+\))?(?: — .*)?$"
+    r"|^[A-Za-z][\w .'-]*(?: \([^)]*\))?: still running, \d+s$"
 )
 _PAID_ENV = (
     "VP_M1_PROVIDER",
@@ -222,6 +235,7 @@ def run_once(
     answers: AnswerSource,
     runner: CommandRunner | None = None,
     env: Mapping[str, str] | None = None,
+    cap_minor: int | None = None,
 ) -> SessionResult:
     """Drive one session. Missing cap or a missing yes stops before the next paid step."""
     if isinstance(answers, StdinAnswers) and not interactive_terminal(sys.stdin, sys.stdout):
@@ -239,6 +253,13 @@ def run_once(
     resolved, error = _resolve(prompt, profile)
     if resolved is None:
         return SessionResult("failed", error or "The prompt could not be read.")
+    if cap_minor is not None:
+        if cap_minor <= 0:
+            return SessionResult("failed", "The cap must be a positive number of cents.")
+        resolved.cap_minor = cap_minor
+    rejected = _profile_problem(resolved.stack_profile)
+    if rejected:
+        return SessionResult("stopped", rejected)
 
     if not resolved.offline and resolved.cap_minor is None:
         amount = parse_dollars(answers.ask("Spend cap in USD (for example 2.00)?"))
@@ -284,80 +305,73 @@ def run_once(
 
 
 def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | None, str]:
-    topic = " ".join(prompt.split())
-    if not topic:
+    text = " ".join(prompt.split())
+    if not text:
         return None, "The prompt is empty."
+    # Overrides are only the words before " | ". The topic itself never sets the cap.
+    if " | " in text:
+        lead, topic = text.split(" | ", 1)
+        lead = lead.strip()
+        topic = " ".join(topic.split())
+    else:
+        lead, topic = "", text
 
+    noted: list[str] = []
     language = _text(profile.get("language"), "ur")
-    language_match = _LANGUAGE.search(topic)
+    language_match = _LANGUAGE.search(lead)
     if language_match:
         word = language_match.group(1).lower()
         language = "ur" if word == "urdu" else "en"
-        topic = _cut(topic, language_match.span())
+        noted.append(f"language {language}")
 
     fmt = _text(profile.get("format"), "long_form")
-    format_match = _FORMAT.search(topic)
+    format_match = _FORMAT.search(lead)
     if format_match:
         fmt = "shorts" if format_match.group(1).lower().startswith("short") else "long_form"
-        topic = _cut(topic, format_match.span())
+        noted.append(f"format {fmt}")
 
     duration = _float(profile.get("target_duration_s"), 90.0)
-    duration_match = _DURATION.search(topic)
+    duration_match = _DURATION.search(lead)
     if duration_match:
         duration = float(duration_match.group(1))
-        topic = _cut(topic, duration_match.span())
+        noted.append(f"length {duration:g}s")
 
     offline = (
         _as_bool(profile.get("offline"))
         or _text(profile.get("stack_profile"), "") == "offline_fake"
     )
     stack = _text(profile.get("stack_profile"), "")
-    profile_match = _PROFILE.search(topic)
+    profile_match = _PROFILE.search(lead)
     if profile_match:
         stack = profile_match.group(1)
-        topic = _cut(topic, profile_match.span())
+        noted.append(f"profile {stack}")
     if not stack:
         return None, "The owner profile has no stack_profile."
 
     audience = _text(profile.get("audience_region"), "")
-    audience_match = _AUDIENCE.search(topic)
+    audience_match = _AUDIENCE.search(lead)
     if audience_match:
         audience = audience_match.group(1).strip()
-        topic = _cut(topic, audience_match.span())
+        noted.append(f"audience {audience}")
 
     approver = _text(profile.get("approver"), "")
     presenter = _presenter_choice(profile.get("presenter"))
-    presenter_match = _PRESENTER.search(topic)
+    presenter_match = _PRESENTER.search(lead)
     if presenter_match:
         presenter = presenter_match.group(1).lower()
-        topic = _cut(topic, presenter_match.span())
+        noted.append(f"presenter {presenter}")
     if presenter not in _PRESENTER_CHOICES:
         return None, "presenter must be off, footage, or photo."
-    approver_match = _APPROVER.search(topic)
+    approver_match = _APPROVER.search(lead)
     if approver_match:
         approver = approver_match.group(1).strip()
-        topic = _cut(topic, approver_match.span())
+        noted.append(f"approver {approver}")
 
     cap = _optional_int(profile.get("max_budget_minor"))
     if cap is not None and cap <= 0:
         return None, "max_budget_minor in the owner profile must be a positive number of cents."
-    dollar_matches = list(_DOLLARS.finditer(topic))
-    cent_matches = list(_CENTS.finditer(topic))
-    if len(dollar_matches) + len(cent_matches) > 1:
-        return None, "The prompt names more than one spend cap."
-    if dollar_matches:
-        parsed = parse_dollars(dollar_matches[0].group(0))
-        if parsed is None:
-            return None, "The spend amount in the prompt is not a clear USD value."
-        cap = parsed
-        topic = _cut(topic, dollar_matches[0].span())
-    elif cent_matches:
-        cap = int(cent_matches[0].group(1))
-        if cap <= 0:
-            return None, "The spend amount in the prompt is not a clear USD value."
-        topic = _cut(topic, cent_matches[0].span())
 
-    topic = " ".join(topic.split()).strip(" ,;:-")
+    topic = topic.strip(" ,;:-")
     if not topic:
         return None, "The prompt has no topic after the overrides."
 
@@ -375,6 +389,7 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
             cap_minor=cap,
             approver=approver,
             offline=offline,
+            sentence_overrides=tuple(noted),
         ),
         "",
     )
@@ -391,6 +406,17 @@ def _run_job(
     calls: list[list[str]],
 ) -> SessionResult:
     cap = resolved.cap_minor
+    started_at = time.monotonic()
+    audit = _AuditLog(work_dir / "session.jsonl")
+    audit.event(
+        "start",
+        {
+            "tty": isinstance(answers, StdinAnswers),
+            "env_keys": sorted(env),
+            "overrides": list(resolved.sentence_overrides),
+        },
+    )
+    answers = _LoggingAnswers(answers, audit)
     entry = _entrypoint(resolved.stack_profile)
     if resolved.offline:
         # Fixtures only. Strip paid keys so a parent shell cannot spend them.
@@ -487,7 +513,7 @@ def _run_job(
             "--work-dir",
             str(work_dir),
         ]
-    created = _vp(runner, calls, create_argv, env)
+    created = _vp(runner, calls, create_argv, env, audit)
     if created.returncode != 0:
         return SessionResult("failed", _failure_text(created))
     job_match = _JOB_ID.search(created.stdout)
@@ -520,7 +546,7 @@ def _run_job(
         if retry_edit:
             resume_argv.append("--retry-edit")
             retry_edit = False
-        resumed = _vp(runner, calls, resume_argv, env)
+        resumed = _vp(runner, calls, resume_argv, env, audit)
         if resumed.returncode != 0:
             status, message = _evidence_failure(work_dir, _failure_text(resumed))
             return _with_job(job_id, spend_path, status, message)
@@ -535,7 +561,15 @@ def _run_job(
         report = _report(resumed.stdout)
         master = _master_path(report)
         if report.get("status") == "completed" and master:
-            return _with_job(job_id, spend_path, "delivered", master, master_path=master)
+            closing = _closing(
+                resolved,
+                job_id,
+                master,
+                work_dir,
+                cap,
+                time.monotonic() - started_at,
+            )
+            return _with_job(job_id, spend_path, "delivered", closing, master_path=master)
         gate = _paused_gate(combined)
         if gate is None:
             return _with_job(
@@ -549,8 +583,12 @@ def _run_job(
             calls,
             ["approvals", "show", job_id, gate, "--db-url", db_url, "--work-dir", str(work_dir)],
             env,
+            audit,
         )
-        reply = answers.ask(_gate_prompt(gate, shown.stdout, spend_note))
+        report_path = _write_gate_report(work_dir, gate, shown.stdout, resolved.language)
+        reply = answers.ask(
+            _gate_summary(gate, job_id, shown.stdout, report_path, resolved, cap, spend_note)
+        )
         lowered = reply.strip().lower()
         if gate == "approval2" and "change the pictures" in lowered:
             picture_retries += 1
@@ -578,6 +616,10 @@ def _run_job(
                 spend_path,
                 "stopped",
                 f"{gate} was not accepted. The pipeline was not continued.",
+            )
+        if runner is subprocess_runner:
+            print(
+                _approval_line(gate, resolved.approver, shown.stdout), file=sys.stderr, flush=True
             )
         approved = _vp(
             runner,
@@ -615,6 +657,7 @@ def _vp(
     calls: list[list[str]],
     argv: list[str],
     env: Mapping[str, str],
+    audit: _AuditLog | None = None,
 ) -> CommandResult:
     if "--auto-approve" in argv:
         raise RuntimeError("session driver refuses --auto-approve")
@@ -626,11 +669,16 @@ def _vp(
             "demo": "Creating the offline job. No API calls.",
             "resume": "Continuing the pipeline",
             "approvals": "Reading the gate",
-            "approve": "Recording the approval",
         }.get(argv[0], "")
         if note:
             print(note, file=sys.stderr, flush=True)
-    return runner(argv, env)
+    result = runner(argv, env)
+    if audit is not None:
+        audit.event(
+            "command",
+            {"argv": argv, "exit_code": result.returncode, "env_keys": sorted(env)},
+        )
+    return result
 
 
 def _write_spend_file(
@@ -706,7 +754,9 @@ def _confirm_text(
         f"Format: {resolved.format}\n"
         f"Length: {resolved.duration_s:g}s\n"
         f"{mode}"
-        f"Presenter: {resolved.presenter} (off, footage, or photo)\n"
+        f"Presenter: {resolved.presenter}\n"
+        "Options: off, footage, or photo\n"
+        f"From your sentence: {', '.join(resolved.sentence_overrides) or 'none'}\n"
         f"Network: {network}\n"
         f"Approver: {resolved.approver}\n"
         "Start this run? yes/no"
@@ -728,14 +778,29 @@ def _spend_prompt(resolved: _Resolved, cap: int, text_provider: str, text_model:
     )
 
 
-def _profile_text(stack_profile: str) -> tuple[str, str]:
+def _profile_document(stack_profile: str) -> dict[str, object]:
     path = Path(__file__).resolve().parents[2] / "config" / "profiles" / f"{stack_profile}.yaml"
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except OSError:
-        return "", ""
-    if not isinstance(data, dict):
-        return "", ""
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _profile_problem(stack_profile: str) -> str:
+    if stack_profile not in _ALLOWED_PROFILES:
+        return f"Profile {stack_profile} is not on the one-prompt allowlist. No job was started."
+    document = _profile_document(stack_profile)
+    bindings = document.get("bindings")
+    publishing = bindings.get("publishing") if isinstance(bindings, dict) else None
+    adapter = str(publishing.get("adapter") or "") if isinstance(publishing, dict) else ""
+    if adapter != "dry_run_publisher":
+        return "This path only accepts a dry-run publisher. No job was started."
+    return ""
+
+
+def _profile_text(stack_profile: str) -> tuple[str, str]:
+    data = _profile_document(stack_profile)
     return str(data.get("text_provider") or "").strip(), str(data.get("text_model") or "").strip()
 
 
@@ -806,6 +871,148 @@ def _evidence_failure(work_dir: Path, message: str) -> tuple[str, str]:
     return "evidence_stopped", "\n".join(lines)
 
 
+class _AuditLog:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def event(self, kind: str, fields: Mapping[str, object]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        row = {"at": _stamp(datetime.now(UTC)), "event": kind, **dict(fields)}
+        with self.path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+class _LoggingAnswers:
+    def __init__(self, inner: AnswerSource, audit: _AuditLog) -> None:
+        self._inner = inner
+        self._audit = audit
+
+    def ask(self, prompt: str) -> str:
+        self._audit.event("prompt", {"text": prompt})
+        reply = self._inner.ask(prompt)
+        self._audit.event("reply", {"text": reply})
+        return reply
+
+
+def _write_gate_report(work_dir: Path, gate: str, shown: str, language: str) -> Path:
+    work_dir.mkdir(parents=True, exist_ok=True)
+    path = work_dir / f"{gate}.md"
+    path.write_text(shown, encoding="utf-8")
+    direction = "rtl" if language == "ur" else "ltr"
+    html_path = work_dir / f"{gate}.html"
+    html_path.write_text(
+        '<!DOCTYPE html><html><head><meta charset="utf-8"></head>'
+        f'<body dir="{direction}"><pre>{html.escape(shown)}</pre></body></html>\n',
+        encoding="utf-8",
+    )
+    return path
+
+
+def _approval_line(gate: str, approver: str, shown: str) -> str:
+    label = "Approval 1" if gate == "approval1" else "Approval 2"
+    match = re.search(r"Reviewed Script SHA256:\s*([0-9a-fA-F]+)", shown)
+    if match is None:
+        match = re.search(r"SHA256:\s*([0-9a-fA-F]{8,})", shown)
+    digest = f" (script sha {match.group(1)[:8]}…)" if match else ""
+    subject = "script and shots" if gate == "approval1" else "preview"
+    return f"Recording {label} by {approver}{digest} for the {subject}"
+
+
+def _closing(
+    resolved: _Resolved,
+    job_id: str,
+    master: str,
+    work_dir: Path,
+    cap: int | None,
+    elapsed_s: float,
+) -> str:
+    minutes, seconds = divmod(int(elapsed_s), 60)
+    clock = f"{minutes}m {seconds}s" if minutes else f"{seconds}s"
+    if resolved.offline:
+        headline = f"DONE (OFFLINE REHEARSAL, placeholder content) in {clock}"
+        spend = "spend    $0.00 of $0.00 cap"
+    else:
+        headline = f"DONE in {clock}"
+        amount = f"${(cap or 0) / 100:.2f}"
+        spend = f"spend    {amount} cap, see the spend file before treating this as settled"
+    return "\n".join(
+        [
+            headline,
+            f"  job      {job_id}",
+            f"  master   {master}",
+            "  publish  dry run, nothing posted",
+            f"  {spend}",
+            f"  log      {work_dir / 'session.jsonl'}",
+        ]
+    )
+
+
+def _gate_summary(
+    gate: str,
+    job_id: str,
+    shown: str,
+    report_path: Path,
+    resolved: _Resolved,
+    cap: int | None,
+    spend_note: str,
+) -> str:
+    if gate == "approval1":
+        segments = len(re.findall(r"^\[\d+\] Segment ID:", shown, re.M))
+        spoken = re.search(r"Estimated Spoken Duration:\s+([0-9.]+)s", shown)
+        delta = re.search(r"Against target \d+s: ([+-][0-9.]+)s \(([+-]\d+)%\)", shown)
+        timing = f"{segments} segments"
+        if spoken:
+            timing += f" · ~{spoken.group(1)}s spoken"
+        if delta:
+            timing += f" ({delta.group(1)}s, {delta.group(2)}%)"
+        claims = re.search(r"Claim Summary: (.+)", shown)
+        claim_line = claims.group(1) if claims else "not shown"
+        if "NO SOURCE" in shown:
+            claim_line += "  ⚠"
+        sources = re.findall(r"\| Source: ([A-Za-z0-9_]+)", shown)
+        counts: dict[str, int] = {}
+        for source in sources:
+            counts[source] = counts.get(source, 0) + 1
+        shot_bits = " · ".join(f"{count} {name}" for name, count in counts.items()) or "none"
+        shot_line = f"{len(sources)} ({shot_bits})" if sources else "none"
+        if resolved.presenter == "off" and counts.get("avatar"):
+            shot_line += "  ⚠ presenter is off"
+        dollars = (
+            "$0.00 of $0.00 cap"
+            if resolved.offline or cap is None
+            else f"est. see report · cap ${cap / 100:.2f}"
+        )
+        title = f"APPROVAL 1 · {job_id} · script and shots"
+        question = "Approve the script and shots? yes, or send a correction"
+        body = [
+            title,
+            f"  Script   {timing}",
+            f"  Claims   {claim_line}",
+            f"  Shots    {shot_line}",
+            f"  Cost     {dollars}",
+            f"  Full report: {report_path}",
+        ]
+    else:
+        matched = re.search(r"Scenes Matching Own Query Count:\s*(\d+)/(\d+)", shown)
+        warning = ""
+        if (
+            matched
+            and int(matched.group(2))
+            and int(matched.group(1)) / int(matched.group(2)) < 0.5
+        ):
+            warning = f"  Match    {matched.group(1)}/{matched.group(2)} stock scenes  ⚠"
+        title = f"APPROVAL 2 · {job_id} · preview"
+        question = "Approve the preview? yes, or say 'change the pictures'"
+        body = [title]
+        if warning:
+            body.append(warning)
+        body.append(f"  Full report: {report_path}")
+    if spend_note.strip():
+        body.append(spend_note.strip())
+    body.append(question)
+    return "\n".join(body)
+
+
 def _stamp(when: datetime) -> str:
     return when.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
@@ -821,11 +1028,18 @@ def _gate_prompt(gate: str, shown: str, spend_note: str = "") -> str:
 
 
 def _needs_presenter(resolved: _Resolved) -> bool:
-    return (
-        resolved.presenter in {"photo", "footage"}
-        or resolved.stack_profile.endswith("_lipsync")
-        or (resolved.stack_profile == "offline_lipsync_rehearsal")
-    )
+    if resolved.presenter in {"photo", "footage"}:
+        return True
+    if resolved.offline:
+        return False
+    document = _profile_document(resolved.stack_profile)
+    not_used = document.get("not_used") or []
+    if isinstance(not_used, list) and "avatar" in not_used:
+        return False
+    bindings = document.get("bindings")
+    avatar = bindings.get("avatar") if isinstance(bindings, dict) else None
+    adapter = str(avatar.get("adapter") or "") if isinstance(avatar, dict) else ""
+    return adapter == "lipsync_avatar"
 
 
 def _master_path(report: Mapping[str, object]) -> str:

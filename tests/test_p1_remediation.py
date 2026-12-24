@@ -124,7 +124,7 @@ def test_f05_profile_driven_adapter_selection_swaps_binding(monkeypatch: pytest.
 
             style = StyleProfile(name="fast_explainer")
             report = pipe.run(
-                brief=_minimal_brief(),
+                brief={**_minimal_brief(), "presenter": "footage"},
                 style=style,
                 owner_inserts=[],
                 auto_approve=True,
@@ -205,7 +205,7 @@ def test_f05_profile_driven_fallback_on_primary_failure(monkeypatch: pytest.Monk
 
             style = StyleProfile(name="fast_explainer")
             report = pipe.run(
-                brief=_minimal_brief(),
+                brief={**_minimal_brief(), "presenter": "footage"},
                 style=style,
                 owner_inserts=[],
                 auto_approve=True,

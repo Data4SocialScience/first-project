@@ -870,6 +870,19 @@ class OfflinePipeline:
             "pacing": style.pacing.model_dump(mode="json"),
             "portrait_layout": getattr(style, "portrait_layout", "full_frame"),
         }
+
+        def _shot_source_allowed(cap: str) -> bool:
+            return not (
+                self.resolved_bindings.get(cap, {}).get("not_used", False)
+                or cap in getattr(self.current_stack_profile, "not_used", ())
+            )
+
+        allowed_sources = ["stock"]
+        if str(brief.get("presenter") or "off") in {"photo", "footage"} and _shot_source_allowed(
+            "avatar"
+        ):
+            allowed_sources.append("avatar")
+        shot_params["allowed_visual_sources"] = allowed_sources
         if str(brief.get("script_style") or "") in ("", "news"):
             shot_params["visual_news_guide"] = (
                 _config_dir() / "style_guides" / "visual_news.md"
