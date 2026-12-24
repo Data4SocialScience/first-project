@@ -693,6 +693,57 @@ def test_scripted_answers_cannot_start_a_paid_subprocess(tmp_path: Path) -> None
     assert not (tmp_path / "work" / "jobs.db").exists()
 
 
+def test_a_style_word_before_the_delimiter_sets_script_style(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml", offline=True, script_style="explainer")
+    result = run_once(
+        "english news profile openai_elevenlabs_pixabay | Wheat support price",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["no"]),
+        runner=_FakeVp(),
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "stopped"
+    assert result.commands == []
+    log = (tmp_path / "work" / "session.jsonl").read_text(encoding="utf-8")
+    assert "script style news" in log
+    assert "language en" in log
+    assert "Script style: news" in log
+    assert "Wheat support price" in log
+
+
+def test_a_style_word_inside_the_topic_stays_in_the_topic(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml", offline=True, script_style="explainer")
+    result = run_once(
+        "english | news about the wheat support price",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["no"]),
+        runner=_FakeVp(),
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "stopped"
+    log = (tmp_path / "work" / "session.jsonl").read_text(encoding="utf-8")
+    assert "script style" not in log
+    assert "Script style: explainer" in log
+    assert "news about the wheat support price" in log
+
+
+def test_two_style_words_before_the_delimiter_start_no_job(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml", offline=True)
+    result = run_once(
+        "news explainer | Wheat support price",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes"]),
+        runner=_FakeVp(),
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "failed"
+    assert result.commands == []
+    assert "more than one script style" in result.message
+
+
 def test_an_unrecognized_lead_is_rejected(tmp_path: Path) -> None:
     profile = _profile(tmp_path / "owner.yaml", offline=True)
     result = run_once(

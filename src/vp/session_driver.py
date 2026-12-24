@@ -49,6 +49,7 @@ _AUDIENCE = re.compile(r"\baudience\s+([^,.$]{1,60})", re.IGNORECASE)
 _APPROVER = re.compile(r"\b(?:approver|i am)\s+([A-Za-z][\w.' -]{0,40})", re.IGNORECASE)
 _PRESENTER = re.compile(r"\bpresenter\s+(off|footage|photo)\b", re.IGNORECASE)
 _PRESENTER_CHOICES = frozenset({"off", "footage", "photo"})
+_SCRIPT_STYLE = re.compile(r"\b(news|explainer|marketing)\b", re.IGNORECASE)
 _DOLLARS = re.compile(r"\$(\d+(?:\.\d{1,2})?)")
 _CENTS = re.compile(r"\b(\d+)\s*cents\b", re.IGNORECASE)
 _JOB_ID = re.compile(r"Job ID:\s*(\S+)")
@@ -240,7 +241,16 @@ def _real_runner(runner: CommandRunner | None) -> bool:
 def _unrecognized_lead(lead: str) -> str:
     """Words left in the override section after every known override is removed."""
     cleaned = lead
-    for pattern in (_LANGUAGE, _DURATION, _FORMAT, _PROFILE, _AUDIENCE, _APPROVER, _PRESENTER):
+    for pattern in (
+        _LANGUAGE,
+        _DURATION,
+        _FORMAT,
+        _PROFILE,
+        _AUDIENCE,
+        _APPROVER,
+        _PRESENTER,
+        _SCRIPT_STYLE,
+    ):
         cleaned = pattern.sub(" ", cleaned)
     cleaned = re.sub(r"[,.;:/]+", " ", cleaned)
     return " ".join(cleaned.split())
@@ -405,6 +415,17 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
         approver = approver_match.group(1).strip()
         noted.append(f"approver {approver}")
 
+    script_style = _text(profile.get("script_style"), "")
+    style_words = [match.group(1).lower() for match in _SCRIPT_STYLE.finditer(lead)]
+    if len(set(style_words)) > 1:
+        return None, (
+            "The words before | name more than one script style. "
+            "Use news, explainer, or marketing. No job was started."
+        )
+    if style_words:
+        script_style = style_words[0]
+        noted.append(f"script style {script_style}")
+
     cap = _optional_int(profile.get("max_budget_minor"))
     if cap is not None and cap <= 0:
         return None, "max_budget_minor in the owner profile must be a positive number of cents."
@@ -421,7 +442,7 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
             duration_s=duration,
             stack_profile=stack,
             style=_text(profile.get("style"), "fast_explainer"),
-            script_style=_text(profile.get("script_style"), ""),
+            script_style=script_style,
             audience_region=audience,
             presenter=presenter,
             cap_minor=cap,
@@ -798,6 +819,7 @@ def _confirm_text(
         f"Language: {resolved.language}\n"
         f"Format: {resolved.format}\n"
         f"Length: {resolved.duration_s:g}s\n"
+        f"Script style: {resolved.script_style or 'unset'}\n"
         f"{mode}"
         f"Presenter: {resolved.presenter}\n"
         "Options: off, footage, or photo\n"
