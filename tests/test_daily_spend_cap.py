@@ -150,3 +150,39 @@ def test_a_typed_cap_cannot_exceed_the_configured_limit(cap: int, fmt: str, refu
     assert (problem is not None) is refused
     if refused:
         assert "Only the owner can raise the limits" in problem
+
+
+def test_a_broken_log_does_not_stop_a_reservation(session, monkeypatch) -> None:
+    # In the full suite an earlier test closed the log file; the warning must
+    # still not turn into a failed reservation.
+    import vp.observability as observability
+
+    class Broken:
+        def warning(self, *args: object, **kwargs: object) -> None:
+            raise ValueError("I/O operation on closed file.")
+
+    monkeypatch.setattr(observability, "get_logger", lambda name: Broken())
+    targets = resolve_targets(_shipped(), fmt="long_form")
+    ledger = LedgerService(session, targets)
+    job = new_id("job")
+    session.add(Job(id=job, tenant_id="t1", format="long_form"))
+    session.flush()
+    entry = ledger.estimate(
+        tenant_id="t1",
+        job_id=job,
+        provider_id="openai",
+        estimated_minor=301,
+        currency="USD",
+        idempotency_key=new_id("idem"),
+    )
+    with pytest.raises(PipelineFailure, match="per-job cap"):  # over $3.00: still refused
+        ledger.reserve(entry.id)
+    small = ledger.estimate(
+        tenant_id="t1",
+        job_id=job,
+        provider_id="openai",
+        estimated_minor=299,
+        currency="USD",
+        idempotency_key=new_id("idem"),
+    )
+    assert ledger.reserve(small.id).state == "RESERVED"  # past the $3.00 warning

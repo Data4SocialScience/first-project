@@ -15,6 +15,7 @@ charges that occur despite failed output are recorded as SETTLED.
 
 from __future__ import annotations
 
+import contextlib
 import sys
 from datetime import UTC, date, datetime
 from enum import StrEnum
@@ -270,15 +271,18 @@ class LedgerService:
             f"${cap / 100:.2f} daily cap (warning at ${warn / 100:.2f}); "
             f"${max(cap - day_total_minor, 0) / 100:.2f} left today (UTC day)."
         )
-        print(message, file=sys.stderr, flush=True)
-        from vp.observability import get_logger
+        # A broken log or console must never stop a spend check.
+        with contextlib.suppress(Exception):
+            print(message, file=sys.stderr, flush=True)
+        with contextlib.suppress(Exception):
+            from vp.observability import get_logger
 
-        get_logger("vp.ledger").warning(
-            "ledger.daily_spend_warning",
-            day_total_minor=day_total_minor,
-            warn_minor=warn,
-            cap_minor=cap,
-        )
+            get_logger("vp.ledger").warning(
+                "ledger.daily_spend_warning",
+                day_total_minor=day_total_minor,
+                warn_minor=warn,
+                cap_minor=cap,
+            )
 
     def _sum(
         self,
