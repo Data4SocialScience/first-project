@@ -29,6 +29,7 @@ def test_allowed_secret_env_vars():
         "OLLAMA_API_KEY",
         "ELEVENLABS_API_KEY",
         "PIXABAY_API_KEY",
+        "PEXELS_API_KEY",
         "OPENAI_API_KEY",
         "GEMINI_API_KEY",
         "HF_TOKEN",
