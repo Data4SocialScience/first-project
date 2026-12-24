@@ -44,6 +44,12 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Job directory. Defaults to once-runs/<timestamp> under the repository.",
     )
+    parser.add_argument(
+        "--media",
+        type=Path,
+        default=None,
+        help="Folder of owner pictures/clips to try before stock footage.",
+    )
     args = parser.parse_args(argv)
     if not interactive_terminal(sys.stdin, sys.stdout):
         print(
@@ -67,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
         work_dir=work,
         answers=StdinAnswers(),
         cap_minor=cap_minor,
+        media_dir=args.media,
     )
     folder = _folder_line(work, result.job_id)
     if result.status == "delivered":

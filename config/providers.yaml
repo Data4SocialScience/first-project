@@ -47,6 +47,12 @@ providers:
       - "cdn.pixabay.com"
     documentation: "https://pixabay.com/api/docs/"
 
+  openverse:
+    base_url: "https://api.openverse.org/v1"
+    allowed_hosts:
+      - "api.openverse.org"
+    documentation: "https://api.openverse.org/v1/"
+
   youtube:
     base_url: "https://www.googleapis.com"
     secret_env: "YOUTUBE_REFRESH_TOKEN"

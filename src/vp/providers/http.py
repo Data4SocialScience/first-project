@@ -853,7 +853,11 @@ class ProviderHTTPClient:
         idempotency_key: str | None = None,
         estimated_minor: int = 1,
         provider_id: str | None = None,
+        store_response: bool = True,
     ) -> ProviderCall:
+        """`store_response=False` keeps the response body off disk (e.g. a
+        response that carries an access token); it is never saved under
+        provider_calls/ for resume."""
         self._assert_permitted(url)
         if body is None and json_body is not None:
             body = json.dumps(json_body).encode("utf-8")
@@ -917,17 +921,22 @@ class ProviderHTTPClient:
                     if state == "SETTLED":
                         # previous attempt SETTLED: do not send. Reuse stored result if one exists; otherwise fail with typed error
                         stored = load_stored_call(ledger, self.tenant_id, base_idem)
-                        if stored is not None:
+                        if stored is not None and stored.status < 400:
                             return stored
-                        raise PipelineFailure(
-                            FailureType.FATAL,
-                            f"Idempotency key {base_idem!r} has already SETTLED in ledger entry {latest_entry.id!r}, but no stored result is available to reuse.",
-                            {
-                                "idempotency_key": base_idem,
-                                "ledger_entry_id": latest_entry.id,
-                                "state": state,
-                            },
-                        )
+                        if stored is not None:
+                            # A refusal stored before refusals were marked FAILED:
+                            # it was never billed, so send a fresh attempt.
+                            effective_idem = f"{base_idem[:65]}:retry_{len(existing_entries)}"
+                        else:
+                            raise PipelineFailure(
+                                FailureType.FATAL,
+                                f"Idempotency key {base_idem!r} has already SETTLED in ledger entry {latest_entry.id!r}, but no stored result is available to reuse.",
+                                {
+                                    "idempotency_key": base_idem,
+                                    "ledger_entry_id": latest_entry.id,
+                                    "state": state,
+                                },
+                            )
                     elif state in ("RECONCILING", "UNKNOWN"):
                         # previous attempt RECONCILING or UNKNOWN: do not send. Fail with UNKNOWN_OUTCOME until reconciled
                         raise PipelineFailure(
@@ -1111,7 +1120,21 @@ class ProviderHTTPClient:
 
         # Settle against reported usage (§5.11, F02, Review Addition 2)
         cost_minor = estimated_minor
-        if ledger and ledger_entry and ledger_entry.state == "SUBMITTED":
+        rejected = resp.status_code >= 400
+        if ledger and ledger_entry and ledger_entry.state == "SUBMITTED" and rejected:
+            # The provider refused the request (402 plan required, 401, 422...):
+            # nothing was billed. FAILED, not SETTLED, so a later attempt may
+            # resend it instead of replaying the refusal forever.
+            ledger.fail(
+                ledger_entry.id,
+                reason=f"provider rejected request: HTTP {resp.status_code}; not billed",
+            )
+            cost_minor = 0
+            try:
+                ledger.session.commit()
+            except Exception:
+                ledger.session.flush()
+        elif ledger and ledger_entry and ledger_entry.state == "SUBMITTED":
             actual_minor, evidence = extract_actual_usage_cost(resp, body, ledger_entry)
             ledger.settle(
                 ledger_entry.id,
@@ -1138,15 +1161,16 @@ class ProviderHTTPClient:
             redacted_request_headers=safe_headers,
             headers=dict(resp.headers),
         )
-        if base_idem:
+        if base_idem and not rejected:
             _STORED_CALL_RESULTS[(self.tenant_id, base_idem)] = call_res
-        if effective_idem:
+        if effective_idem and not rejected:
             _STORED_CALL_RESULTS[(self.tenant_id, effective_idem)] = call_res
         if (
             ledger
             and ledger_entry is not None
             and str(getattr(ledger_entry, "state", "")).upper() == "SETTLED"
             and base_idem
+            and store_response
         ):
             save_stored_call(ledger, self.tenant_id, base_idem, call_res)
         return call_res

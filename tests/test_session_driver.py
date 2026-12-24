@@ -1356,3 +1356,112 @@ def test_failure_text_reads_the_readable_stopped_block() -> None:
         "scene_id: scene_4",
         "Full log: /w/vp-log.jsonl",
     ]
+
+
+def _owner_media_dir(tmp_path: Path) -> Path:
+    media = tmp_path / "media"
+    media.mkdir()
+    (media / "screen.png").write_bytes(b"png")
+    (media / "clip.mp4").write_bytes(b"mp4")
+    (media / "notes.txt").write_text("ignored", encoding="utf-8")
+    (media / "nested").mkdir()
+    (media / "nested" / "hidden.jpg").write_bytes(b"jpg")
+    return media
+
+
+def test_media_with_files_asks_the_rights_question_first(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    profile = _profile(tmp_path / "owner.yaml")
+    media = _owner_media_dir(tmp_path)
+    fake = _FakeVp()
+    result = run_once(
+        "Green tea harvest",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes", "yes", "$2.00", "yes", "yes"]),
+        runner=fake,
+        env={"VP_NETWORK_POLICY": "deny"},
+        media_dir=media,
+    )
+    assert result.status == "delivered"
+    assert f"Your media: 2 files from {media.resolve()}" in capsys.readouterr().out
+    events = [
+        json.loads(line)
+        for line in (tmp_path / "work" / "session.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    prompts = [event["text"] for event in events if event["event"] == "prompt"]
+    assert prompts[0] == (
+        "Do you own these files or have the right to use them commercially? Type yes."
+    )
+    assert prompts[1].endswith("Start this run? yes/no")
+    brief = yaml.safe_load((tmp_path / "work" / "brief.yaml").read_text(encoding="utf-8"))
+    assert brief["owner_stock_dir"] == str(media.resolve())
+    assert brief["owner_stock_rights_confirmed_by"] == "Shoaib"
+
+
+def test_media_rights_no_stops_before_any_vp_command(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml")
+    media = _owner_media_dir(tmp_path)
+    fake = _FakeVp()
+    result = run_once(
+        "Green tea harvest",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["no"]),
+        runner=fake,
+        env={"VP_NETWORK_POLICY": "deny"},
+        media_dir=media,
+    )
+    assert result.status == "stopped"
+    assert fake.calls == []
+    assert list((tmp_path / "work").glob("**/run_approvals/*.json")) == []
+    assert not (tmp_path / "work" / "brief.yaml").exists()
+    log = (tmp_path / "work" / "session.jsonl").read_text(encoding="utf-8")
+    assert "Do you own these files or have the right to use them commercially? Type yes." in log
+
+
+def test_media_folder_inside_artifacts_is_refused(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml")
+    media = tmp_path / "artifacts" / "media"
+    fake = _FakeVp()
+    result = run_once(
+        "Green tea harvest",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes"]),
+        runner=fake,
+        env={"VP_NETWORK_POLICY": "deny"},
+        media_dir=media,
+    )
+    assert result.status == "failed"
+    assert "artifacts" in result.message
+    assert fake.calls == []
+    assert not (tmp_path / "work" / "brief.yaml").exists()
+
+
+def test_media_folder_without_supported_files_continues_without_owner_media(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    profile = _profile(tmp_path / "owner.yaml")
+    media = tmp_path / "empty_media"
+    media.mkdir()
+    (media / "notes.txt").write_text("ignored", encoding="utf-8")
+    result = run_once(
+        "Green tea harvest",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["no"]),
+        runner=_FakeVp(),
+        env={"VP_NETWORK_POLICY": "deny"},
+        media_dir=media,
+    )
+    assert result.status == "stopped"
+    assert "No supported media files found" in capsys.readouterr().out
+    events = [
+        json.loads(line)
+        for line in (tmp_path / "work" / "session.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    prompts = [event["text"] for event in events if event["event"] == "prompt"]
+    assert prompts[0].endswith("Start this run? yes/no")
+    assert not (tmp_path / "work" / "brief.yaml").exists()

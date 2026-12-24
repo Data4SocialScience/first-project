@@ -1542,18 +1542,23 @@ class OfflinePipeline:
                 paced_stock = True
                 stock_limit = min(30, stock_shots_needed + 4)
 
+        stock_params: dict[str, Any] = {
+            "tenant_id": tenant_id,
+            "job_id": job.id,
+            "queries": tuple(stock_queries),
+            "aspect_ratio": "16:9" if fmt == "long_form" else "9:16",
+            "max_candidates": stock_limit,
+            "representation_rules": stock_rules,
+            "scenes": ranked_scenes if ranked_reuse else (),
+            "language": language,
+        }
+        owner_dir = str(brief.get("owner_stock_dir") or "").strip()
+        owner_approved = str(brief.get("owner_stock_rights_confirmed_by") or "").strip()
+        if owner_dir and owner_approved:
+            stock_params["owner_media_dir"] = owner_dir
         stock_res = self._run(
             C("stock"),
-            request=StockSearchRequest(
-                tenant_id=tenant_id,
-                job_id=job.id,
-                queries=tuple(stock_queries),
-                aspect_ratio="16:9" if fmt == "long_form" else "9:16",
-                max_candidates=stock_limit,
-                representation_rules=stock_rules,
-                scenes=ranked_scenes if ranked_reuse else (),
-                language=language,
-            ),
+            request=StockSearchRequest(**stock_params),
             result_type=StockSearchResult,
         )
 

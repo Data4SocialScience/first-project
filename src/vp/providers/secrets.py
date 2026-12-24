@@ -7,6 +7,8 @@ Secrets come ONLY from environment variables read at call time:
 - OPENAI_API_KEY
 - GEMINI_API_KEY
 - HF_TOKEN
+- OPENVERSE_CLIENT_ID
+- OPENVERSE_CLIENT_SECRET
 
 Profiles and manifests name the variable, never the value.
 No secret in any file, config, log line, trace, artifact, ledger row,
@@ -29,6 +31,8 @@ ALLOWED_SECRET_ENV_VARS: frozenset[str] = frozenset(
         "OPENAI_API_KEY",
         "GEMINI_API_KEY",
         "HF_TOKEN",
+        "OPENVERSE_CLIENT_ID",
+        "OPENVERSE_CLIENT_SECRET",
         "YOUTUBE_CLIENT_ID",
         "YOUTUBE_CLIENT_SECRET",
         "YOUTUBE_REFRESH_TOKEN",
