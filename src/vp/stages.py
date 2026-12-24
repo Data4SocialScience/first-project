@@ -116,16 +116,84 @@ _STAGE_LABELS = {
 }
 
 
+_PHASES: tuple[tuple[str, frozenset[str]], ...] = (
+    (
+        "Plan",
+        frozenset({"brief", "research", "evidence", "script", "script_review", "shot_planning"}),
+    ),
+    (
+        "Picture and sound",
+        frozenset(
+            {"stock", "voice", "avatar", "video_gen", "image_gen", "music", "sfx", "captions"}
+        ),
+    ),
+    (
+        "Preview",
+        frozenset(
+            {
+                "edit_planning",
+                "timeline_building",
+                "render_proxy",
+                "technical_qc_proxy",
+                "edit_qc",
+                "policy_qc",
+            }
+        ),
+    ),
+    (
+        "Master",
+        frozenset(
+            {"render_master", "technical_qc_master", "metadata", "publish_dry_run", "publish"}
+        ),
+    ),
+    (
+        "Vertical",
+        frozenset(
+            {"reframing", "render_portrait_proxy", "render_vertical", "technical_qc_vertical"}
+        ),
+    ),
+)
+_open_phase = ""
+
+
+def _phase_name(stage: str) -> str:
+    for name, stages in _PHASES:
+        if stage in stages:
+            return name
+    return ""
+
+
+def _paint(text: str, code: str) -> str:
+    if os.environ.get("NO_COLOR") or not sys.stderr.isatty():
+        return text
+    return f"\033[{code}m{text}\033[0m"
+
+
 def _heartbeat(stage: str, started: float, stop: threading.Event) -> None:
     while not stop.wait(60):
         elapsed = time.monotonic() - started
         label = _STAGE_LABELS.get(stage, stage.replace("_", " "))
-        print(f"{label}: still running, {elapsed:.0f}s", file=sys.stderr, flush=True)
+        print(
+            _paint(f"{label}: still running, {elapsed:.0f}s", "33"),
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def _announce(stage: str, state: str) -> None:
+    global _open_phase
+    phase = _phase_name(stage)
+    if phase and phase != _open_phase and sys.stderr.isatty():
+        print(file=sys.stderr)
+        print(_paint(phase, "1;36"), file=sys.stderr, flush=True)
+        _open_phase = phase
     label = _STAGE_LABELS.get(stage, stage.replace("_", " "))
-    print(f"{label}: {state}", file=sys.stderr, flush=True)
+    line = f"{label}: {state}"
+    if "finished" in state or state.startswith("cached"):
+        line = _paint(line, "32")
+    elif "fail" in state.lower():
+        line = _paint(line, "31")
+    print(line, file=sys.stderr, flush=True)
 
 
 def _emit(kind: str, text: str) -> None:

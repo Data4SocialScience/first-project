@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import math
 import re
+from typing import Any
 
 from vp.failures import FailureType, PipelineFailure
 
@@ -52,11 +54,329 @@ def validate_intents(scenes: list[dict], script: dict) -> None:
         )
 
 
+_SUBJECT_STOP = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "of",
+        "and",
+        "to",
+        "in",
+        "on",
+        "at",
+        "for",
+        "this",
+        "that",
+        "is",
+        "are",
+        "was",
+        "were",
+        "be",
+        "been",
+        "will",
+        "with",
+        "from",
+        "or",
+        "as",
+        "by",
+        "into",
+        "over",
+        "after",
+        "before",
+        "not",
+        "just",
+        "their",
+        "them",
+        "they",
+        "it",
+        "its",
+    }
+)
+
+
+def narration_text(script: dict[str, Any]) -> str:
+    return " ".join(
+        str(segment.get("text", ""))
+        for segment in script.get("segments", [])
+        if isinstance(segment, dict)
+    )
+
+
+def narration_sentences(script: dict[str, Any]) -> list[str]:
+    return [
+        part.strip()
+        for part in re.split(r"(?<=[\u06d4.!؟?])\s+", narration_text(script))
+        if part.strip()
+    ]
+
+
+def shot_bounds(pacing: dict[str, Any] | None) -> dict[str, tuple[float, float]]:
+    """Shot-size windows after the style's minimum and maximum shot length."""
+    pacing = pacing or {}
+    try:
+        min_shot = float(pacing.get("min_shot_s") or 0)
+        max_shot = float(pacing.get("max_shot_s") or 1_000_000)
+    except (TypeError, ValueError):
+        return {}
+    bounds: dict[str, tuple[float, float]] = {}
+    for size, (low, high) in SIZES.items():
+        lo = max(low, min_shot)
+        hi = min(high, max_shot)
+        if lo > hi:
+            return {}
+        bounds[size] = (lo, hi)
+    return bounds
+
+
+def fitted_beat_count(
+    duration_s: float, pacing: dict[str, Any] | None, sentence_count: int
+) -> int | None:
+    """How many wide-medium-close beats can cover this narration."""
+    bounds = shot_bounds(pacing)
+    if not bounds or duration_s <= 0 or sentence_count <= 0:
+        return None
+    lo = sum(item[0] for item in bounds.values())
+    hi = sum(item[1] for item in bounds.values())
+    if lo <= 0 or hi < lo:
+        return None
+    least = max(1, math.ceil(duration_s / hi - 1e-9))
+    most = math.floor((duration_s + 1e-9) / lo)
+    if most < least:
+        return None
+    if sentence_count < least:
+        return least
+    return min(most, sentence_count)
+
+
+def _contiguous_groups(items: list[str], count: int) -> list[list[str]]:
+    if count <= 0 or not items:
+        return []
+    if count >= len(items):
+        grouped = [[item] for item in items]
+        index = 0
+        while len(grouped) < count:
+            grouped.append([items[index % len(items)]])
+            index += 1
+        return grouped
+    base, extra = divmod(len(items), count)
+    groups: list[list[str]] = []
+    cursor = 0
+    for index in range(count):
+        size = base + (1 if index < extra else 0)
+        groups.append(items[cursor : cursor + size])
+        cursor += size
+    return groups
+
+
+def _sentence_spans(text: str, sentences: list[str]) -> list[tuple[int, int]] | None:
+    cursor = 0
+    spans: list[tuple[int, int]] = []
+    for sentence in sentences:
+        found = text.find(sentence, cursor)
+        if found < 0:
+            return None
+        spans.append((found, found + len(sentence)))
+        cursor = found + len(sentence)
+    return spans
+
+
+def _hint_subjects(hints: list[dict[str, Any]] | None) -> list[str]:
+    found: list[str] = []
+    for hint in hints or []:
+        words = re.findall(r"[A-Za-z0-9]+", str(hint.get("main_subject") or ""))
+        if not 1 <= len(words) <= 3:
+            continue
+        subject = " ".join(words)
+        if subject not in found:
+            found.append(subject)
+    return found
+
+
+def _subject_for(sentence: str, hints: list[str], index: int) -> str:
+    if hints:
+        return hints[index % len(hints)]
+    words = [
+        word for word in re.findall(r"[A-Za-z0-9]+", sentence) if word.lower() not in _SUBJECT_STOP
+    ]
+    if not words:
+        return "outdoor crowd"
+    return " ".join(words[:2])
+
+
+def _context_word(subject: str, sentence: str) -> str:
+    used = set(subject.lower().split())
+    for word in re.findall(r"[A-Za-z0-9]+", sentence):
+        if len(word) >= 4 and word.lower() not in used and word.lower() not in _SUBJECT_STOP:
+            return str(word).lower()
+    return "field" if "field" not in subject.lower() else "crowd"
+
+
+def _queries(subject: str, context: str) -> list[str]:
+    extra = f"{subject} {context}".strip()
+    if extra.lower() == subject.lower() or len(extra.split()) > 4:
+        extra = f"{subject} view" if len(subject.split()) < 4 else " ".join(subject.split()[:2])
+    if extra.lower() == subject.lower():
+        extra = f"{subject} view"
+    return [subject, extra]
+
+
+def _section_names(script: dict[str, Any], beat_count: int) -> list[str]:
+    outline = script.get("outline") if isinstance(script.get("outline"), dict) else {}
+    names = [
+        key
+        for key in ("hook", "context", "key_points", "audience_impact", "close")
+        if isinstance(outline, dict) and key in outline
+    ] or ["main"]
+    names = names[:beat_count]
+    groups = _contiguous_groups([str(index) for index in range(beat_count)], len(names))
+    assigned: list[str] = []
+    for name, group in zip(names, groups, strict=True):
+        assigned.extend([name] * len(group))
+    return assigned
+
+
+def complete_visual_beats(
+    script: dict[str, Any],
+    *,
+    duration_s: float,
+    pacing: dict[str, Any] | None,
+    hints: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]] | None:
+    """Fill wide, medium, and close shots when a plan names subjects but not shot size.
+
+    Sentences stay copied from the narration. Subjects come from the model's scenes
+    when those names are short enough to search.
+    """
+    text = narration_text(script)
+    sentences = narration_sentences(script)
+    spans = _sentence_spans(text, sentences)
+    beat_count = fitted_beat_count(duration_s, pacing, len(sentences))
+    if spans is None or beat_count is None:
+        return None
+    groups = _contiguous_groups(sentences, beat_count)
+    subjects = _hint_subjects(hints)
+    sections = _section_names(script, len(groups))
+    segments = [segment for segment in script.get("segments", []) if isinstance(segment, dict)]
+    scenes: list[dict[str, Any]] = []
+    cursor = 0
+    for beat_index, group in enumerate(groups):
+        if (
+            cursor + len(group) <= len(sentences)
+            and sentences[cursor : cursor + len(group)] == group
+        ):
+            start = cursor
+            end = cursor + len(group) - 1
+            cursor += len(group)
+            sentence = text[spans[start][0] : spans[end][1]]
+        else:
+            found = text.find(group[0])
+            sentence = group[0] if found < 0 else text[found : found + len(group[0])]
+        subject = _subject_for(sentence, subjects, beat_index)
+        context = _context_word(subject, sentence)
+        queries = _queries(subject, context)
+        segment_ids = []
+        for index, segment in enumerate(segments):
+            segment_text = str(segment.get("text") or "")
+            if any(part and part in segment_text for part in group):
+                segment_ids.append(str(segment.get("segment_id") or f"seg_{index + 1}"))
+        for size in ("wide", "medium", "close"):
+            scenes.append(
+                {
+                    "scene_id": f"scene_{len(scenes) + 1}",
+                    "script_segment_ids": segment_ids or ["seg_1"],
+                    "visual_source": "stock",
+                    "visual_query": queries[0],
+                    "main_subject": subject,
+                    "sentence": sentence,
+                    "context": context,
+                    "shot_size": size,
+                    "exclude_terms": [],
+                    "beat_id": f"beat_{beat_index + 1}",
+                    "section_id": sections[beat_index],
+                    "visual_queries": queries,
+                    "reason": "representational stock for the spoken line",
+                    "continuity_group": "main",
+                }
+            )
+    try:
+        validate_intents(scenes, script)
+    except PipelineFailure:
+        return None
+    return scenes
+
+
+def _stock_token(token: str) -> str:
+    """Pixabay tags are usually singular; a plural subject must still match."""
+    if len(token) > 3 and token.endswith("s") and not token.endswith("ss"):
+        return token[:-1]
+    return token
+
+
+def _stock_tokens(text: str) -> set[str]:
+    return {_stock_token(token) for token in re.findall(r"[a-z0-9]+", str(text).lower())}
+
+
 def hard_tag_match(hit: dict, subject: str, excludes: list[str]) -> bool:
-    tags = set(re.findall(r"[a-z0-9]+", str(hit.get("tags", "")).lower()))
-    tokens = set(re.findall(r"[a-z0-9]+", subject.lower())) - {"in", "at", "on", "the", "of"}
-    forbidden = {t for phrase in excludes for t in re.findall(r"[a-z0-9]+", phrase.lower())}
+    tags = _stock_tokens(hit.get("tags", ""))
+    tokens = _stock_tokens(subject) - {"in", "at", "on", "the", "of"}
+    forbidden = {token for phrase in excludes for token in _stock_tokens(phrase)}
     return bool(tokens) and tokens <= tags and not bool(tags & forbidden)
+
+
+_DISPLAY_SUBJECTS = frozenset(
+    {
+        "screen",
+        "display",
+        "interface",
+        "dashboard",
+        "page",
+        "webpage",
+        "website",
+        "web page",
+        "app",
+        "application",
+        "ui",
+        "user interface",
+    }
+)
+
+
+def _starts_sentence(text: str, index: int) -> bool:
+    before = text[:index].rstrip()
+    return not before or before[-1] in ".!?:\"'"
+
+
+def proper_noun_tokens(text: str, sentence: str) -> set[str]:
+    """Words capitalised mid-sentence in the narration: names, not object nouns."""
+    found: set[str] = set()
+    for word in re.findall(r"[A-Za-z][A-Za-z'\u2019-]*", text):
+        if len(word) < 3:
+            continue
+        for match in re.finditer(rf"\b{re.escape(word)}\b", sentence):
+            if match.group(0)[:1].isupper() and not _starts_sentence(sentence, match.start()):
+                found.add(word.lower())
+                break
+    return found
+
+
+def plain_stock_subject(subject: str, sentence: str) -> str:
+    """Drop a product or company name from a stock subject; keep a filmable object.
+
+    `GitHub screen` becomes `computer screen`, because Pixabay has no brand tags.
+    A subject with no plain word left is returned unchanged, so the caller still
+    fails closed rather than inventing a different scene.
+    """
+    dropped = proper_noun_tokens(subject, sentence)
+    if not dropped:
+        return subject.strip()
+    kept = [word for word in subject.split() if word.strip(",.:;()'\"").lower() not in dropped]
+    cleaned = " ".join(kept).strip()
+    if not cleaned:
+        return subject.strip()
+    if cleaned.lower() in _DISPLAY_SUBJECTS:
+        return "computer screen"
+    return cleaned
 
 
 def validate_picture(item: dict) -> dict:

@@ -999,6 +999,27 @@ def reject_cmd(
         engine.dispose()
 
 
+def _apply_job_text_profile(stack_name: str) -> None:
+    """A resumed live job keeps the text provider its stack profile names.
+
+    Without this the first API key found decides the provider, so a gpt-4o job
+    could silently resume on Ollama. An explicit ``VP_M1_PROVIDER`` still wins,
+    and an offline process (policy ``deny``) is left untouched.
+    """
+    if os.environ.get("VP_M1_PROVIDER", "").strip() or not stack_name:
+        return
+    if os.environ.get("VP_NETWORK_POLICY", "").strip() != "allow_listed":
+        return
+    try:
+        doc = load_stack_profile(ROOT / "config" / "profiles" / f"{stack_name}.yaml")
+    except (OSError, ValueError):
+        return
+    if doc.text_provider:
+        os.environ["VP_M1_PROVIDER"] = doc.text_provider
+    if doc.text_model:
+        os.environ["VP_M1_MODEL"] = doc.text_model
+
+
 def _echo_text_model() -> None:
     from vp.failures import PipelineFailure
     from vp.providers.m1_backend import describe_m1_provider
@@ -1054,6 +1075,7 @@ def resume_job(
                 db_display = url.replace("sqlite:///", "") if url.startswith("sqlite:///") else url
                 typer.echo(f"job not found in {db_display}", err=True)
                 raise typer.Exit(1)
+            _apply_job_text_profile(job.stack_profile or "")
             if "ollama" in (job.stack_profile or ""):
                 _echo_text_model()
 

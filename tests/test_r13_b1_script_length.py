@@ -28,10 +28,15 @@ from vp.providers.ollama import (
     apply_default_segment_kinds,
     classify_offer_fact_claim,
     drop_short_spoken_segments,
+    drop_unsourced_number_sentences,
+    drop_unsourced_region_sentences,
     drop_unsupported_clauses,
+    lengthen_added_name,
+    recover_shortened_script,
     script_json_for_repair,
     spoken_char_budget,
     trim_segments_to_max_chars,
+    unfinished_english_ending,
 )
 
 
@@ -446,7 +451,7 @@ def test_repair_turn_does_not_repeat_the_outline_call(
 ) -> None:
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
-    spoken = ("Clear spoken words for the viewer. " * 20)[:500]
+    spoken = "Clear spoken words for the viewer. " * 14
     requests_received: list[dict[str, Any]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -758,6 +763,70 @@ def test_trim_cuts_a_few_extra_characters_from_narration_not_hook() -> None:
     assert out[-1].kind == "cta"
 
 
+def test_a_number_missing_from_the_sources_is_dropped() -> None:
+    segments = [
+        ScriptSegment(
+            segment_id="seg_1",
+            text="Petrol is now Rs313 per liter. Diesel is Rs341.",
+            kind="hook",
+        )
+    ]
+    out = drop_unsourced_number_sentences(segments, "Diesel cut to Rs341 for three days.")
+    assert len(out) == 1
+    assert out[0].text == "Diesel is Rs341."
+
+
+def test_a_call_to_action_url_stays_when_the_brief_supplies_it() -> None:
+    segments = [
+        ScriptSegment(
+            segment_id="seg_6",
+            text="Start your first box at example.com/noor and embark.",
+            kind="cta",
+        )
+    ]
+    dropped = drop_unsourced_number_sentences(segments, "The first box ships free.")
+    assert dropped == []
+    kept = drop_unsourced_number_sentences(
+        segments, "The first box ships free.\nStart your first box at example.com/noor"
+    )
+    assert kept[0].text == "Start your first box at example.com/noor and embark."
+
+
+def test_a_bare_host_stays_when_a_saved_link_starts_with_it() -> None:
+    segments = [
+        ScriptSegment(
+            segment_id="seg_6",
+            text="Visit github.com to try the open-source repo.",
+            kind="cta",
+        )
+    ]
+    kept = drop_unsourced_number_sentences(
+        segments, "repo github.com/eesa-shoaib/raaz-secrets-manager"
+    )
+    assert kept and kept[0].text == "Visit github.com to try the open-source repo."
+    invented = [
+        ScriptSegment(segment_id="seg_7", text="Visit github.com/other/repo now.", kind="cta")
+    ]
+    assert (
+        drop_unsourced_number_sentences(
+            invented, "repo github.com/eesa-shoaib/raaz-secrets-manager"
+        )
+        == []
+    )
+
+
+def test_a_shorten_that_lands_under_the_window_trims_the_longer_draft() -> None:
+    body = "Sourced diesel is Rs341 and the cut lasts three days for transporters."
+    long = [ScriptSegment(segment_id="n", text=body, kind="narration")]
+    short = [ScriptSegment(segment_id="n", text="Too short.", kind="narration")]
+    trimmed = trim_segments_to_max_chars(long, len(body) - 8)
+    trimmed_n = sum(len(segment.text) for segment in trimmed)
+    assert trimmed_n < len(body)
+    recovered = recover_shortened_script(long, short, min_chars=trimmed_n, max_chars=len(body) - 8)
+    assert recovered is not None
+    assert sum(len(segment.text) for segment in recovered) == trimmed_n
+
+
 def test_missing_kind_becomes_hook_and_marketing_cta() -> None:
     segs = [
         ScriptSegment(segment_id="a", text="Hello there.", kind="narration"),
@@ -842,3 +911,346 @@ def test_four_characters_over_max_is_trimmed_without_a_repair_call(
     assert len(requests_received) == 1
     total = sum(len(s.text) for s in res["segments"])
     assert 459 <= total <= 621
+
+
+def test_unfinished_english_ending_flags_a_cut_off_clause() -> None:
+    assert unfinished_english_ending("As the whistle blows and the players take their positions")
+    assert unfinished_english_ending(
+        "City host Chelsea. As the whistle blows and the players take their positions."
+    )
+    assert unfinished_english_ending("City host Chelsea at the Etihad.") is None
+
+
+def test_a_region_sentence_is_dropped_when_the_sources_do_not_name_it() -> None:
+    segments = [
+        ScriptSegment(
+            segment_id="seg_1",
+            text="City host Chelsea at the Etihad. Fans in Pakistan will watch the match.",
+        )
+    ]
+    kept = drop_unsourced_region_sentences(segments, "City host Chelsea at the Etihad.", "Pakistan")
+    assert kept[0].text == "City host Chelsea at the Etihad."
+    stayed = drop_unsourced_region_sentences(
+        segments, "Fans in Pakistan will watch City host Chelsea.", "Pakistan"
+    )
+    assert "Pakistan" in stayed[0].text
+
+
+def test_a_lengthened_sentence_names_a_place_the_sources_do_not() -> None:
+    before = [ScriptSegment(segment_id="seg_1", text="City host Chelsea at the Etihad.")]
+    after = [
+        ScriptSegment(
+            segment_id="seg_1",
+            text="City host Chelsea at the Etihad. Fans in Pakistan will watch the match.",
+        )
+    ]
+    added = lengthen_added_name(before, after, "City host Chelsea at the Etihad.", "Pakistan")
+    assert added is not None and "Pakistan" in added
+    assert lengthen_added_name(before, before, "City host Chelsea at the Etihad.") is None
+
+
+def test_a_lengthened_sentence_may_open_with_an_ordinary_verb() -> None:
+    """A capital at the start of a sentence is grammar, not a new name."""
+    before = [ScriptSegment(segment_id="seg_1", text="Raaz keeps project secrets in one place.")]
+    after = [
+        ScriptSegment(
+            segment_id="seg_1",
+            text=(
+                "Introducing Raaz Secret Manager. Access it at github.com/eesa-shoaib/raaz. "
+                "Try the open source repo today. Take control now!"
+            ),
+        )
+    ]
+    corpus = "Raaz Secret Manager | github.com/eesa-shoaib/raaz"
+    assert lengthen_added_name(before, after, corpus) is None
+
+
+def test_a_lengthened_sentence_still_flags_a_new_name_at_the_start() -> None:
+    before = [ScriptSegment(segment_id="seg_1", text="City host Chelsea at the Etihad.")]
+    after = [
+        ScriptSegment(
+            segment_id="seg_1",
+            text="City host Chelsea at the Etihad. Nadia praised the plan.",
+        )
+    ]
+    added = lengthen_added_name(before, after, "City host Chelsea at the Etihad.")
+    assert added is not None and "Nadia" in added
+
+
+def test_a_sentence_may_open_with_a_connective_and_a_comma() -> None:
+    """`Additionally, ...` is grammar. The real marketing repair died on it."""
+    before = [ScriptSegment(segment_id="seg_1", text="Raaz keeps project secrets in one place.")]
+    after = [
+        ScriptSegment(
+            segment_id="seg_1",
+            text=(
+                "Raaz keeps project secrets in one place. "
+                "Additionally, it's free to use, offering a cost-effective solution."
+            ),
+        )
+    ]
+    corpus = "Raaz Secret Manager | open source, free option to share and manage keys"
+    assert lengthen_added_name(before, after, corpus) is None
+
+
+def test_an_unlisted_opener_with_a_comma_is_not_a_name() -> None:
+    before = [ScriptSegment(segment_id="seg_1", text="The app stores keys.")]
+    after = [
+        ScriptSegment(segment_id="seg_1", text="The app stores keys. Admittedly, setup is quick.")
+    ]
+    assert lengthen_added_name(before, after, "The app stores keys.") is None
+
+
+def test_an_english_script_that_ends_mid_sentence_does_not_start_a_repair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
+    unit = "City host Chelsea at the Etihad on Saturday. "
+    spoken = unit * 10 + "As the whistle blows and the players take their positions"
+    assert 459 <= len(spoken) <= 621
+    requests_received: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests_received.append(json.loads(request.content.decode("utf-8")))
+        payload = {
+            "segments": [
+                {
+                    "segment_id": "seg_1",
+                    "text": spoken,
+                    "target_duration_s": 45.0,
+                    "source_ids": ["src_1"],
+                    "is_opinion": False,
+                }
+            ]
+        }
+        return httpx.Response(
+            200, json={"message": {"role": "assistant", "content": json.dumps(payload)}}
+        )
+
+    ctx = _make_ctx(
+        tmp_path, "run_b1_mid_sentence", httpx.MockTransport(handler), monkeypatch=monkeypatch
+    )
+    brief_art = ctx.write_artifact(
+        json.dumps({"topic": "City Chelsea", "language": "en", "target_duration_s": 45.0}).encode(
+            "utf-8"
+        ),
+        media_type="application/json",
+    )
+    research_art = ctx.write_artifact(
+        json.dumps(
+            {"sources": [{"identifier": "src_1", "title": "Sky", "content": unit * 10}]}
+        ).encode("utf-8"),
+        media_type="application/json",
+    )
+    with pytest.raises(PipelineFailure) as exc_info:
+        OllamaCloudScript(ctx).execute(
+            ScriptWritingRequest(
+                tenant_id="tenant_test",
+                job_id="job_test",
+                brief_ref=brief_art,
+                research_ref=research_art,
+            )
+        )
+    assert exc_info.value.failure_type == FailureType.INTEGRITY_FAILED
+    assert "mid-sentence" in str(exc_info.value)
+    assert len(requests_received) == 1
+
+
+def test_length_repair_rejects_a_new_place_the_sources_do_not_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
+    unit = "City host Chelsea at the Etihad on Saturday. "
+    short = unit * 4
+    long = unit * 36 + "Fans in Pakistan will watch the match."
+    assert len(short) < 1530
+    assert 1530 <= len(long) <= 2070
+    requests_received: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests_received.append(json.loads(request.content.decode("utf-8")))
+        text = short if len(requests_received) == 1 else long
+        payload = {
+            "segments": [
+                {
+                    "segment_id": "seg_1",
+                    "text": text,
+                    "target_duration_s": 150.0,
+                    "source_ids": ["src_1"],
+                    "is_opinion": False,
+                }
+            ]
+        }
+        return httpx.Response(
+            200, json={"message": {"role": "assistant", "content": json.dumps(payload)}}
+        )
+
+    ctx = _make_ctx(
+        tmp_path, "run_b1_new_place", httpx.MockTransport(handler), monkeypatch=monkeypatch
+    )
+    brief_art = ctx.write_artifact(
+        json.dumps({"topic": "City Chelsea", "language": "en", "target_duration_s": 150.0}).encode(
+            "utf-8"
+        ),
+        media_type="application/json",
+    )
+    research_art = ctx.write_artifact(
+        json.dumps(
+            {"sources": [{"identifier": "src_1", "title": "Sky", "content": unit * 36}]}
+        ).encode("utf-8"),
+        media_type="application/json",
+    )
+    with pytest.raises(PipelineFailure) as exc_info:
+        OllamaCloudScript(ctx).execute(
+            ScriptWritingRequest(
+                tenant_id="tenant_test",
+                job_id="job_test",
+                brief_ref=brief_art,
+                research_ref=research_art,
+            )
+        )
+    assert "not in the saved sources" in str(exc_info.value)
+    assert "Pakistan" in str(exc_info.value)
+    assert len(requests_received) == 2
+    repair = requests_received[1]["messages"][-1]["content"]
+    assert "Lengthen only by expanding a claim already in this script" in repair
+
+
+def test_a_region_line_under_the_window_gets_one_grounded_length_repair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A dropped unsourced region line may be replaced by sourced material only."""
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
+    unit = "City host Chelsea at the Etihad on Saturday. "
+    home = "Fans in Pakistan will watch this fixture from home. "
+    spoken = unit * 8
+    while len(spoken) < 459:
+        spoken += home
+    assert len(spoken) <= 621
+    grounded = unit * 12
+    assert 459 <= len(grounded) <= 621
+    requests_received: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests_received.append(json.loads(request.content.decode("utf-8")))
+        payload = {
+            "segments": [
+                {
+                    "segment_id": "seg_1",
+                    "text": spoken if len(requests_received) == 1 else grounded,
+                    "target_duration_s": 45.0,
+                    "source_ids": ["src_1"],
+                    "is_opinion": False,
+                }
+            ]
+        }
+        return httpx.Response(
+            200, json={"message": {"role": "assistant", "content": json.dumps(payload)}}
+        )
+
+    ctx = _make_ctx(
+        tmp_path, "run_b1_region", httpx.MockTransport(handler), monkeypatch=monkeypatch
+    )
+    brief_art = ctx.write_artifact(
+        json.dumps(
+            {
+                "topic": "City Chelsea",
+                "language": "en",
+                "target_duration_s": 45.0,
+                "audience_region": "Pakistan",
+            }
+        ).encode("utf-8"),
+        media_type="application/json",
+    )
+    research_art = ctx.write_artifact(
+        json.dumps(
+            {"sources": [{"identifier": "src_1", "title": "Sky", "content": unit * 8}]}
+        ).encode("utf-8"),
+        media_type="application/json",
+    )
+    before = set(ctx.artifacts)
+    result = OllamaCloudScript(ctx).execute(
+        ScriptWritingRequest(
+            tenant_id="tenant_test",
+            job_id="job_test",
+            brief_ref=brief_art,
+            research_ref=research_art,
+            params={"repair_instruction": "Keep the sourced sentences."},
+        )
+    )
+    assert result is not None
+    assert len(requests_received) == 2
+    repair = requests_received[1]["messages"][-1]["content"]
+    assert "Lengthen only by expanding a claim already in this script" in repair
+    written = b"".join(data for aid, data in ctx.artifacts.items() if aid not in before).decode(
+        "utf-8", "replace"
+    )
+    assert "Pakistan" not in written
+    assert "Etihad" in written
+
+
+def test_a_region_line_brought_back_by_the_repair_still_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
+    unit = "City host Chelsea at the Etihad on Saturday. "
+    home = "Fans in Pakistan will watch this fixture from home. "
+    spoken = unit * 8
+    while len(spoken) < 459:
+        spoken += home
+    requests_received: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests_received.append(json.loads(request.content.decode("utf-8")))
+        payload = {
+            "segments": [
+                {
+                    "segment_id": "seg_1",
+                    "text": spoken,
+                    "target_duration_s": 45.0,
+                    "source_ids": ["src_1"],
+                    "is_opinion": False,
+                }
+            ]
+        }
+        return httpx.Response(
+            200, json={"message": {"role": "assistant", "content": json.dumps(payload)}}
+        )
+
+    ctx = _make_ctx(
+        tmp_path, "run_b1_region", httpx.MockTransport(handler), monkeypatch=monkeypatch
+    )
+    brief_art = ctx.write_artifact(
+        json.dumps(
+            {
+                "topic": "City Chelsea",
+                "language": "en",
+                "target_duration_s": 45.0,
+                "audience_region": "Pakistan",
+            }
+        ).encode("utf-8"),
+        media_type="application/json",
+    )
+    research_art = ctx.write_artifact(
+        json.dumps(
+            {"sources": [{"identifier": "src_1", "title": "Sky", "content": unit * 8}]}
+        ).encode("utf-8"),
+        media_type="application/json",
+    )
+    with pytest.raises(PipelineFailure) as exc_info:
+        OllamaCloudScript(ctx).execute(
+            ScriptWritingRequest(
+                tenant_id="tenant_test",
+                job_id="job_test",
+                brief_ref=brief_art,
+                research_ref=research_art,
+                params={"repair_instruction": "Keep the sourced sentences."},
+            )
+        )
+    assert "Length repair added a claim that is not in the saved sources" in str(exc_info.value)
+    assert "Pakistan" in str(exc_info.value)
+    assert len(requests_received) == 2

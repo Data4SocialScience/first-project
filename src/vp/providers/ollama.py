@@ -37,6 +37,7 @@ from vp.observability import get_logger
 from vp.providers.m1_backend import (
     chat_completion,
     m1_model,
+    page_text_and_date,
     resolve_m1_provider,
     text_client,
     web_search,
@@ -790,6 +791,405 @@ def trim_segments_to_max_chars(
     return out or list(segments)
 
 
+def _spoken_sentences(text: str) -> list[str]:
+    return [part.strip() for part in re.split(r"(?<=[.!?\u061f\u06d4])\s+", text) if part.strip()]
+
+
+def _unsourced_inventable_tokens(text: str, allowed: set[str]) -> set[str]:
+    """Tokens in the spoken text that the saved sources do not carry.
+
+    A bare host counts as sourced when a saved link starts with that host, so
+    "github.com" names the same place as the saved "github.com/org/repo".
+    A link with its own path must still match a saved link exactly.
+    """
+    unsourced: set[str] = set()
+    for token in _inventable_tokens(text):
+        if token in allowed:
+            continue
+        if "/" not in token and any(
+            seen == token or (not seen[0].isdigit() and seen.startswith(token + "/"))
+            for seen in allowed
+        ):
+            continue
+        unsourced.add(token)
+    return unsourced
+
+
+def drop_unsourced_number_sentences(
+    segments: list[ScriptSegment], corpus: str
+) -> list[ScriptSegment]:
+    """Drop spoken sentences whose numbers or URLs are absent from the saved sources."""
+    allowed = _inventable_tokens(corpus)
+    kept: list[ScriptSegment] = []
+    for seg in segments:
+        parts = _spoken_sentences(seg.text)
+        spoken = [part for part in parts if not _unsourced_inventable_tokens(part, allowed)]
+        text = " ".join(spoken).strip()
+        if len(text) < 8:
+            continue
+        kept.append(seg if text == seg.text else seg.model_copy(update={"text": text}))
+    return kept
+
+
+def drop_unsourced_region_sentences(
+    segments: list[ScriptSegment], corpus: str, region: str
+) -> list[ScriptSegment]:
+    """Drop sentences that name the audience region when the excerpts do not."""
+    name = region.strip()
+    if not name or name.lower() in corpus.lower():
+        return list(segments)
+    pattern = re.compile(rf"\b{re.escape(name)}\b", re.IGNORECASE)
+    kept: list[ScriptSegment] = []
+    for seg in segments:
+        spoken = [part for part in _spoken_sentences(seg.text) if not pattern.search(part)]
+        text = " ".join(spoken).strip()
+        if len(text) < 8:
+            continue
+        kept.append(seg if text == seg.text else seg.model_copy(update={"text": text}))
+    return kept
+
+
+_ENGLISH_SENTENCE_STARTERS = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "this",
+        "that",
+        "these",
+        "those",
+        "it",
+        "they",
+        "he",
+        "she",
+        "we",
+        "you",
+        "i",
+        "and",
+        "but",
+        "or",
+        "if",
+        "when",
+        "as",
+        "for",
+        "with",
+        "after",
+        "before",
+        "both",
+        "each",
+        "there",
+        "here",
+        "some",
+        "many",
+        "one",
+        "then",
+        "so",
+        "yet",
+        "from",
+        "while",
+        "because",
+        "although",
+        "though",
+        "since",
+        "until",
+        "unless",
+        "once",
+        "whether",
+        # Connectives and adverbs. A repair opens sentences with these constantly,
+        # and a capital there is grammar, not a person or place.
+        "absolutely",
+        "actually",
+        "additionally",
+        "again",
+        "also",
+        "automatically",
+        "besides",
+        "better",
+        "best",
+        "businesses",
+        "certainly",
+        "clearly",
+        "customers",
+        "definitely",
+        "developers",
+        "easily",
+        "essentially",
+        "even",
+        "everyone",
+        "everything",
+        "finally",
+        "furthermore",
+        "hence",
+        "however",
+        "importantly",
+        "instantly",
+        "instead",
+        "just",
+        "lastly",
+        "less",
+        "meanwhile",
+        "more",
+        "moreover",
+        "most",
+        "much",
+        "next",
+        "often",
+        "only",
+        "otherwise",
+        "overall",
+        "people",
+        "plus",
+        "quickly",
+        "really",
+        "securely",
+        "simply",
+        "sometimes",
+        "soon",
+        "still",
+        "surprisingly",
+        "teams",
+        "thankfully",
+        "therefore",
+        "thus",
+        "today",
+        "together",
+        "tomorrow",
+        "typically",
+        "ultimately",
+        "usually",
+        "users",
+        "very",
+        "yesterday",
+        # Common imperative or participle openers in narration and ad copy. A
+        # capital here is grammar, not a name, so it must not fail a repair.
+        "access",
+        "ask",
+        "available",
+        "avoid",
+        "boost",
+        "bring",
+        "build",
+        "buy",
+        "call",
+        "choose",
+        "click",
+        "come",
+        "compare",
+        "consider",
+        "contact",
+        "create",
+        "cut",
+        "deliver",
+        "discover",
+        "download",
+        "enjoy",
+        "ensure",
+        "every",
+        "experience",
+        "explore",
+        "find",
+        "get",
+        "give",
+        "go",
+        "grab",
+        "grow",
+        "help",
+        "imagine",
+        "improve",
+        "increase",
+        "introducing",
+        "join",
+        "keep",
+        "know",
+        "launch",
+        "learn",
+        "let",
+        "live",
+        "look",
+        "looking",
+        "make",
+        "manage",
+        "meet",
+        "need",
+        "no",
+        "now",
+        "open",
+        "order",
+        "plan",
+        "protect",
+        "reach",
+        "read",
+        "ready",
+        "reduce",
+        "run",
+        "save",
+        "say",
+        "see",
+        "share",
+        "simplify",
+        "start",
+        "stay",
+        "stop",
+        "streamline",
+        "struggling",
+        "take",
+        "think",
+        "tired",
+        "track",
+        "transform",
+        "try",
+        "turn",
+        "unlock",
+        "upgrade",
+        "use",
+        "visit",
+        "want",
+        "watch",
+        "welcome",
+        "why",
+        "work",
+    }
+)
+_DANGLING_OPENER = re.compile(
+    r"^(as|while|when|if|because|although|though|since|after|before|until|unless|whether|once|whereas|whenever)\b",
+    re.IGNORECASE,
+)
+_NEW_NAME = re.compile(r"\b[A-Z][a-zA-Z]{2,}\b")
+
+
+def unfinished_english_ending(text: str) -> str | None:
+    """Return the last English sentence when it is cut off or only a subordinate clause."""
+    cleaned = " ".join(text.split())
+    if not cleaned:
+        return None
+    parts = _spoken_sentences(cleaned)
+    last = (parts[-1] if parts else cleaned).rstrip("\"'\u201d\u2019)]}")
+    ends = last.endswith((".", "!", "?"))
+    bare = last[:-1].strip() if ends else last
+    if _DANGLING_OPENER.match(bare) and not re.search(r"[,;:]", bare):
+        return last
+    if not ends:
+        return last
+    if re.search(r"\b(and|or|but|to|of|for|with|the|a|an|their|its|his|her)\s*$", bare, re.I):
+        return last
+    return None
+
+
+def lengthen_added_name(
+    before: list[ScriptSegment],
+    after: list[ScriptSegment],
+    corpus: str,
+    region: str = "",
+) -> str | None:
+    """Return a lengthened sentence that names a person or place the sources do not."""
+    known = corpus + "\n" + " ".join(seg.text for seg in before)
+    known_lower = known.lower()
+    region_name = region.strip()
+    region_new = bool(region_name) and region_name.lower() not in corpus.lower()
+    region_pattern = (
+        re.compile(rf"\b{re.escape(region_name)}\b", re.IGNORECASE) if region_new else None
+    )
+    for seg in after:
+        for sentence in _spoken_sentences(seg.text):
+            if region_pattern and region_pattern.search(sentence):
+                return sentence
+            for match in _NEW_NAME.finditer(sentence):
+                word = match.group(0)
+                if word.lower() in known_lower:
+                    continue
+                at_start = sentence[: match.start()].strip() == ""
+                if at_start and (
+                    word.lower() in _ENGLISH_SENTENCE_STARTERS
+                    or sentence[match.end() :].lstrip().startswith(",")
+                ):
+                    continue
+                return sentence
+    return None
+
+
+def recover_shortened_script(
+    long_segments: list[ScriptSegment],
+    short_segments: list[ScriptSegment] | None,
+    min_chars: int,
+    max_chars: int,
+) -> list[ScriptSegment] | None:
+    """Keep a shorten that lands in the window. If it cuts too far, trim the longer draft."""
+
+    def nchars(segs: list[ScriptSegment] | None) -> int:
+        if not segs:
+            return 0
+        return sum(len(seg.text) for seg in segs)
+
+    short_n = nchars(short_segments)
+    if short_segments and min_chars <= short_n <= max_chars:
+        return list(short_segments)
+    if nchars(long_segments) > max_chars and short_n < min_chars:
+        trimmed = trim_segments_to_max_chars(long_segments, max_chars)
+        trimmed_n = nchars(trimmed)
+        if min_chars <= trimmed_n <= max_chars:
+            return trimmed
+    return None
+
+
+def outline_key_points_cited(
+    outline: dict[str, Any] | None,
+    valid_source_ids: set[str],
+    claims: list[dict[str, Any]] | None = None,
+) -> bool:
+    """True when key_points is exactly three points tied to a saved source.
+
+    A point may name source_ids directly. A claim_id counts when that claim
+    lists one of those source ids. The point then keeps the matching ids.
+    """
+    if not isinstance(outline, dict):
+        return False
+    points = outline.get("key_points")
+    if not isinstance(points, list) or len(points) != 3:
+        return False
+    claims_by_id = {
+        str(item.get("claim_id")): item
+        for item in (claims or [])
+        if isinstance(item, dict) and item.get("claim_id")
+    }
+    for point in points:
+        if not isinstance(point, dict):
+            return False
+        raw = point.get("source_ids") or []
+        if isinstance(raw, str):
+            raw = [raw]
+        ids = {str(item) for item in raw} if isinstance(raw, list) else set()
+        claim = claims_by_id.get(str(point.get("claim_id") or ""))
+        claim_sources = claim.get("source_ids") if isinstance(claim, dict) else None
+        if isinstance(claim_sources, list):
+            ids.update(str(item) for item in claim_sources)
+        cited = sorted(ids & valid_source_ids)
+        if not cited:
+            return False
+        point["source_ids"] = cited
+    return True
+
+
+def outline_request_key(system: str, user: str) -> str:
+    """Key the outline call on its instructions. A changed prompt is a new call."""
+    return f"ollama_outline:{sha256_hex((system + user).encode('utf-8'))[:24]}"
+
+
+def search_request_key(topic: str, queries: list[str], language: str, region: str) -> str:
+    """Key a search on the topic and the queries. A later search is a new call."""
+    material = "\n".join([topic, language, region, *queries])
+    return f"m1_search:{sha256_hex(material.encode('utf-8'))[:24]}"
+
+
+def _parse_model_json(text: str) -> dict[str, Any] | None:
+    try:
+        parsed = json.loads(
+            text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+        )
+    except (ValueError, TypeError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def _get_ollama_client(ctx: AdapterRunContext) -> tuple[ProviderHTTPClient, str, str]:
     """Client for the selected text provider. Ollama still fails closed on its key."""
     provider = resolve_m1_provider()
@@ -890,6 +1290,42 @@ def _call_ollama_chat(
     return str(content), call
 
 
+def _content_type(headers: dict[str, str]) -> str:
+    for key, value in headers.items():
+        if key.lower() == "content-type":
+            return value
+    return ""
+
+
+def _read_cited_page(client: ProviderHTTPClient, url: str) -> tuple[str, str | None] | None:
+    """Read one cited page. A link-only citation is not a source."""
+    try:
+        call = client.read_public_page(
+            url,
+            idempotency_key=f"cited_page:{sha256_hex(url.encode('utf-8'))[:24]}",
+        )
+    except PipelineFailure as exc:
+        if exc.failure_type in (FailureType.POLICY_BLOCKED, FailureType.UNKNOWN_OUTCOME):
+            return None
+        raise
+    if call.status != 200 or not call.body:
+        return None
+    content_type = _content_type(call.headers)
+    kind = content_type.lower()
+    if any(token in kind for token in ("pdf", "image/", "video/", "audio/", "zip", "octet-stream")):
+        return None
+    text, raw_dates = page_text_and_date(call.body, content_type)
+    head = text[:500].lower()
+    if len(text) < 80 or "access denied" in head or "you don't have permission" in head:
+        return None
+    page_date = None
+    for candidate in raw_dates:
+        page_date = normalize_publication_date(candidate)
+        if page_date:
+            break
+    return text, page_date
+
+
 def _research_with_selected_provider(
     research: Any,
     ctx: AdapterRunContext,
@@ -904,7 +1340,7 @@ def _research_with_selected_provider(
     audience_region: str,
     now_iso: str,
 ) -> dict[str, Any]:
-    """News and explainer research via Gemini or OpenAI search, not article fetches."""
+    """News and explainer research via Gemini or OpenAI search, then the cited pages."""
     provider = resolve_m1_provider()
     text, hits, search_call, model = web_search(
         client,
@@ -916,13 +1352,14 @@ def _research_with_selected_provider(
         queries=search_queries,
         language=language,
         region=audience_region,
-        idempotency_key=f"m1_search:{sha256_hex(topic.encode('utf-8'))[:24]}",
+        idempotency_key=search_request_key(topic, search_queries, language, audience_region),
     )
     source_records: list[SourceRecord] = []
     date_sources: dict[str, str] = {}
     per_domain: dict[str, int] = {}
     seen_copy: set[str] = set()
     unresolved: list[str] = []
+    reads = 0
     for hit in hits:
         url = str(hit.get("url") or "")
         if not url.startswith("https://"):
@@ -930,9 +1367,14 @@ def _research_with_selected_provider(
         domain = source_domain(url)
         if per_domain.get(domain, 0) >= 2:
             continue
-        excerpt = str(hit.get("excerpt") or "").strip()
-        if not excerpt:
+        if reads >= 8:
+            break
+        reads += 1
+        read = _read_cited_page(client, url)
+        if read is None:
+            unresolved.append(f"could not read cited page {url}")
             continue
+        excerpt, fetched_date = read
         copy_key = sha256_hex(re.sub(r"\s+", " ", excerpt).strip().lower()[:1500].encode("utf-8"))
         if copy_key in seen_copy:
             continue
@@ -947,7 +1389,7 @@ def _research_with_selected_provider(
             adapter_version=research.version,
             exact_params={"source_url": url, "content_sha256": sha},
         )
-        page_date = normalize_publication_date(hit.get("publication_date"))
+        page_date = fetched_date or normalize_publication_date(hit.get("publication_date"))
         inferred = url_inferred_date(url)
         origin = "page" if page_date else ("url" if inferred else "unknown")
         identifier = f"src_{sha[:12]}"
@@ -1468,6 +1910,7 @@ class OllamaCloudScript(OllamaCloudBase):
         # Extract verified sources and bounded article excerpts if research_ref is present (§A1)
         valid_source_ids: set[str] = set()
         sources_context_str = ""
+        number_corpus_parts: list[str] = []
         if hasattr(request, "research_ref") and request.research_ref:
             try:
                 rdata = json.loads(ctx.read_bytes(request.research_ref.artifact_id).decode("utf-8"))
@@ -1513,6 +1956,9 @@ class OllamaCloudScript(OllamaCloudBase):
                         excerpt_str = excerpt_str[:rem]
                     total_excerpt_chars += len(excerpt_str)
 
+                    number_corpus_parts.extend([stitle, excerpt_str])
+                    if spub and spub != "unknown":
+                        number_corpus_parts.append(str(spub))
                     source_blocks.append(
                         f"- [{sid}] '{stitle}'\n"
                         f"  URL: {surl}\n"
@@ -1559,10 +2005,15 @@ class OllamaCloudScript(OllamaCloudBase):
                     f"- [{claim.get('claim_id')}] {claim.get('statement')} "
                     f"sources={claim.get('source_ids')}"
                 )
-            sources_context_str = (
+                number_corpus_parts.append(str(claim.get("statement") or ""))
+                number_corpus_parts.append(str(claim.get("quote") or ""))
+            sources_context_str += (
                 "\n\nAllowed claims only. Do not add facts from outside this list. "
                 "Each spoken sentence must set claim_id to one of these ids. "
-                "A question may omit claim_id.\n" + "\n".join(claim_lines)
+                "A question may omit claim_id.\n"
+                + "\n".join(claim_lines)
+                + "\nThe topic is a search hint. Speak a number only when that same number "
+                "is in the excerpts or these claims."
             )
         outline: dict[str, Any] | None = None
         outline_needs_region = script_style in ("", "news")
@@ -1578,7 +2029,9 @@ class OllamaCloudScript(OllamaCloudBase):
                 f"Build {outline_spec.description}. Return strict JSON with {outline_spec.keys}. "
                 "Each key point must have source_ids "
                 "drawn from the supplied verified sources. A factual hook needs source_ids; a question may be uncited. "
-                "Do not add facts that the excerpts do not support."
+                "Do not add facts that the excerpts do not support. "
+                "key_points is an array of exactly 3 objects. "
+                "Each source_ids value is a src_ id from the excerpts."
             )
             if script_style:
                 narration_label = "Urdu" if lang == "ur" else "English"
@@ -1608,29 +2061,36 @@ class OllamaCloudScript(OllamaCloudBase):
                 outline_system,
                 outline_user,
                 model,
-                idempotency_key=f"ollama_outline:{sha256_hex((prompt_version + outline_user).encode('utf-8'))[:24]}",
+                idempotency_key=outline_request_key(outline_system, outline_user),
                 format="json",
             )
-            try:
-                outline = json.loads(
-                    outline_text.strip()
-                    .removeprefix("```json")
-                    .removeprefix("```")
-                    .removesuffix("```")
-                    .strip()
+            outline = _parse_model_json(outline_text)
+            if not outline_key_points_cited(outline, valid_source_ids, source_claims):
+                repair_user = (
+                    "The outline needs key_points as an array of exactly 3 objects. "
+                    "Each object needs point and source_ids. "
+                    f"Use only these source ids: {', '.join(sorted(valid_source_ids))}. "
+                    "A claim_id does not replace source_ids.\n"
+                    f"Previous outline:\n{outline_text[:2000]}\n"
+                    "Return the JSON outline only."
                 )
-            except (ValueError, TypeError):
-                outline = None
-            points = outline.get("key_points") if isinstance(outline, dict) else None
-            if (
-                not isinstance(points, list)
-                or len(points) != 3
-                or any(
-                    not isinstance(point, dict)
-                    or not set(point.get("source_ids") or ()).intersection(valid_source_ids)
-                    for point in points
+                repair_system = (
+                    "Repair the outline. Return strict JSON with exactly 3 cited key_points."
                 )
-            ):
+                outline_text, _ = _call_ollama_chat(
+                    client,
+                    base_url,
+                    key,
+                    repair_system,
+                    repair_user,
+                    model,
+                    idempotency_key=outline_request_key(repair_system, repair_user).replace(
+                        "ollama_outline:", "ollama_outline_repair:", 1
+                    ),
+                    format="json",
+                )
+                outline = _parse_model_json(outline_text)
+            if not outline_key_points_cited(outline, valid_source_ids, source_claims):
                 raise PipelineFailure(
                     FailureType.INTEGRITY_FAILED,
                     "Source-grounded outline missing three cited key points",
@@ -1651,6 +2111,7 @@ class OllamaCloudScript(OllamaCloudBase):
             f"3. Every factual sentence ('is_opinion': false) MUST specify 'source_ids': ['src_...'] citing the sources it relies on.\n"
             f"4. Citation markers (e.g. [src_...]) MUST NEVER appear inside the narration text itself. The narration text is spoken directly by voice synthesis and must be 100% natural narration without markup.\n"
             f"5. If a beat (stakes, consequence, physics, everyday example) is not in the excerpts, skip it. Never fill gaps from general knowledge.\n"
+            f"6. Every sentence must be complete. The last sentence must end with a full stop, question mark, or exclamation mark.\n"
             f"You must output strict JSON with a list of segments. Each segment must specify 'segment_id', "
             f"'text', 'target_duration_s', 'source_ids' (list of cited source IDs), 'is_opinion' (boolean), and optionally 'sentences'. "
             f"The sum of 'target_duration_s' across all segments must equal {target_s} seconds (within ±10%). "
@@ -1693,7 +2154,13 @@ class OllamaCloudScript(OllamaCloudBase):
             f"at {rate_hint:.1f} characters/second). "
             f"HARD LIMIT: spoken text across all segments must stay at or under {hard_cap} characters.\n"
             f"Audience region: {audience_region or 'not specified'}\n"
-            f"Source-grounded outline: {json.dumps(outline, ensure_ascii=False) if outline else 'not supplied'}\n"
+            + (
+                "Do not name that region in the narration unless a saved excerpt names it; "
+                "say viewers instead. A sentence naming it is removed before Approval 1.\n"
+                if audience_region
+                else ""
+            )
+            + f"Source-grounded outline: {json.dumps(outline, ensure_ascii=False) if outline else 'not supplied'}\n"
             f"{sources_context_str}"
             f"{repair_context_str}\n"
             f"Provide segments with target_duration_s summing to {target_s} seconds. Strict JSON output."
@@ -1863,6 +2330,35 @@ class OllamaCloudScript(OllamaCloudBase):
         needed_chars, min_chars, max_chars = spoken_char_budget(target_s, rate, tol_pct)
         min_allowed_s = target_s * (1.0 - tol_pct)
         max_allowed_s = target_s * (1.0 + tol_pct)
+        if cta_text:
+            number_corpus_parts.append(cta_text)
+        number_corpus = "\n".join(part for part in number_corpus_parts if part.strip())
+        if number_corpus and segments:
+            grounded = drop_unsourced_number_sentences(segments, number_corpus)
+            removed_numbers = [(s.segment_id, s.text) for s in grounded] != [
+                (s.segment_id, s.text) for s in segments
+            ]
+            segments = grounded
+        else:
+            removed_numbers = False
+        removed_region = False
+        if audience_region and segments:
+            region_kept = drop_unsourced_region_sentences(segments, number_corpus, audience_region)
+            removed_region = [(s.segment_id, s.text) for s in region_kept] != [
+                (s.segment_id, s.text) for s in segments
+            ]
+            segments = region_kept
+        if not segments:
+            reason = (
+                "The script names the audience region, and the saved sources do not. "
+                if removed_region
+                else "Spoken numbers are not in the saved sources. "
+            )
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                reason + "No length repair was started.",
+                {"provider": "ollama_cloud", "model": model},
+            )
         char_count = sum(len(s.text) for s in segments)
         length_shortened = False
         est_duration = round(char_count / rate, 1) if rate > 0 else 0.0
@@ -1871,6 +2367,29 @@ class OllamaCloudScript(OllamaCloudBase):
             return min_chars <= n <= max_chars
 
         script_warnings: list[str] = []
+        dropped_grounding = ""
+        if (removed_numbers or removed_region) and char_count < min_chars:
+            # The unsourced sentence padded the length. One repair may expand claims
+            # already in the script and the sources; a repair that brings the dropped
+            # region or a new number back is refused below.
+            dropped_grounding = (
+                "The script named the audience region and the saved sources do not, so that "
+                "sentence was removed. "
+                if removed_region
+                else "Spoken numbers or links were not in the saved sources, so those "
+                "sentences were removed. "
+            )
+            script_warnings.append(
+                dropped_grounding
+                + f"The remaining text is {char_count} characters; one length repair was started."
+            )
+        if char_count > max_chars:
+            trimmed = trim_segments_to_max_chars(segments, max_chars)
+            trimmed_count = sum(len(s.text) for s in trimmed)
+            if _in_char_band(trimmed_count):
+                segments = trimmed
+                char_count = trimmed_count
+                length_shortened = True
         if not _in_char_band(char_count):
             # Send ONE repair request stating current length and length needed (§B1)
             first_text = text
@@ -1882,6 +2401,15 @@ class OllamaCloudScript(OllamaCloudBase):
                 length_shortened = True
 
             current_script_json = script_json_for_repair(segments)
+            if action == "shorten":
+                length_rule = "Shorten only. Do not add facts or claims. "
+            else:
+                length_rule = (
+                    "Lengthen only by expanding a claim already in this script and in the saved sources. "
+                    "Do not add a new event, person, place, number, or a local or household consequence "
+                    "unless the saved excerpts already state it. Do not repeat a claim to fill the window. "
+                    "The last sentence must be complete and end with a full stop, question mark, or exclamation mark. "
+                )
             repair_user = (
                 f"{user}\n\nSCRIPT LENGTH REPAIR REQUIRED (§B1):\n"
                 f"The previous script has {first_chars} characters, which gives an estimated spoken duration of {first_duration:.1f} seconds "
@@ -1889,7 +2417,7 @@ class OllamaCloudScript(OllamaCloudBase):
                 f"(allowed range: {min_allowed_s:.1f}s - {max_allowed_s:.1f}s, or {min_chars} - {max_chars} characters).\n"
                 f"Edit this current script JSON; do not start from scratch:\n{current_script_json}\n"
                 f"Please {action} the script text so that it contains approximately {needed_chars} characters "
-                f"{'Shorten only. Do not add facts or claims. ' if action == 'shorten' else ''}"
+                f"{length_rule}"
                 f"({target_s:.1f} seconds of natural spoken narration in {lang}). "
                 f"Count every character in every segment text field, including spaces and punctuation. "
                 f"Do not exceed {max_chars} characters. Do not go below {min_chars} characters.\n"
@@ -1907,16 +2435,28 @@ class OllamaCloudScript(OllamaCloudBase):
                 format="json",
             )
             segments2 = _try_parse(text2)
+            if segments2 and number_corpus:
+                segments2 = drop_unsourced_number_sentences(segments2, number_corpus)
+            if action == "lengthen" and segments2:
+                added = lengthen_added_name(segments, segments2, number_corpus, audience_region)
+                if added:
+                    raise PipelineFailure(
+                        FailureType.INTEGRITY_FAILED,
+                        "Length repair added a claim that is not in the saved sources "
+                        f"({added}). No further repair was started.",
+                        {"provider": "ollama_cloud", "model": model, "added": added},
+                    )
             if segments2 and sum(len(s.text) for s in segments2) > max_chars:
                 segments2 = trim_segments_to_max_chars(segments2, max_chars)
             char_count2 = sum(len(s.text) for s in segments2) if segments2 else 0
             est_duration2 = round(char_count2 / rate, 1) if (segments2 and rate > 0) else 0.0
 
-            if segments2 and _in_char_band(char_count2):
-                # Successfully repaired
-                segments = segments2
-                text = text2
-                call = call2
+            recovered = recover_shortened_script(segments, segments2, min_chars, max_chars)
+            if recovered and _in_char_band(sum(len(s.text) for s in recovered)):
+                segments = recovered
+                if segments2 and recovered == segments2:
+                    text = text2
+                    call = call2
             else:
                 # Repair failed: save BOTH raw replies as artifacts before raising typed error
                 art1 = ctx.write_artifact(
@@ -1961,6 +2501,7 @@ class OllamaCloudScript(OllamaCloudBase):
                 if strict_checks:
                     raise PipelineFailure(
                         FailureType.INTEGRITY_FAILED,
+                        f"{dropped_grounding}"
                         f"Script spoken duration is {actual2_str} after repair attempt (initial: {first_duration:.1f}s, {first_chars} characters), "
                         f"missing target {target_s:.1f}s by more than {int(tol_pct * 100)}% "
                         f"(allowed range: {min_allowed_s:.1f}s - {max_allowed_s:.1f}s, {min_chars} - {max_chars} characters). "
@@ -1987,6 +2528,15 @@ class OllamaCloudScript(OllamaCloudBase):
                         segments = segments2
                         text = text2
                         call = call2
+
+        if str(lang).lower().startswith("en") and segments:
+            ending = unfinished_english_ending(" ".join(segment.text for segment in segments))
+            if ending:
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    f"Script ends mid-sentence ({ending}). No further repair was started.",
+                    {"provider": "ollama_cloud", "model": model, "ending": ending},
+                )
 
         # Latin script words detection and allowlist (§B3)
         allowlist = getattr(request, "latin_script_allowlist", None) or getattr(
@@ -2428,6 +2978,9 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             "- main_subject must name a common visible object in 1-3 words, not an abstract concept, "
             "price, political situation or geographical region. Use generic representative imagery, "
             "not location-specific streets, landmarks or identifiable people.\n"
+            "- When the story names a company, product, service or logo, never put that name or "
+            "the word 'logo' in main_subject or a query. Show the physical setting around it, such as "
+            "a server room, data centre, network cables, office desks or screens.\n"
             "- The first visual_queries entry must equal main_subject exactly; the second may add "
             "one visual modifier. Keep queries at most four words. Avoid filler like 'close up', "
             "'concept', 'increase', 'distant', or full sentence descriptions.\n"
@@ -2450,6 +3003,11 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
         user = "\n".join(user_parts)
         visual_guide = (getattr(request, "params", {}) or {}).get("visual_news_guide", "")
         if visual_guide:
+            system += (
+                "\nEach scene also needs sentence copied from the narration, context, "
+                "shot_size of wide, medium, or close, beat_id, and section_id. "
+                "Each beat_id is exactly three scenes in this order: wide, medium, close.\n"
+            )
             user += "\n\nOwner visual style guide:\n" + visual_guide
             user += "\nReturn all visual-intent fields on every scene. Plan each beat as wide, medium, close."
             user += f"\nNarration target: {brief_data.get('target_duration_s')} seconds. Choose enough beats for this duration."
@@ -2485,6 +3043,21 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                             if str(q).strip()
                         )
                         subject = str(sc.get("main_subject") or "").strip()
+                        sentence = str(sc.get("sentence") or "")
+                        from vp.visual_story import plain_stock_subject
+
+                        plain = plain_stock_subject(subject, sentence)
+                        if plain != subject:
+                            queries = (plain,) + tuple(
+                                q
+                                for q in queries
+                                if plain_stock_subject(q, sentence) == q and q != plain
+                            )
+                            subject = plain
+                            if len(queries) < 2:
+                                context = str(sc.get("context") or "").strip()
+                                if context:
+                                    queries = queries + (f"{plain} {context}",)
                         if require_subject_queries and (not subject or not 2 <= len(queries) <= 3):
                             return None
                         parsed_scenes.append(
@@ -2536,12 +3109,34 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
         )
 
         scenes = _try_parse_scenes(text)
+        if scenes is None and visual_guide:
+            from vp.visual_story import complete_visual_beats
+
+            hints: list[dict[str, Any]] = []
+            try:
+                payload = json.loads(text.strip().strip("`").removeprefix("json").strip())
+                if isinstance(payload, dict) and isinstance(payload.get("scenes"), list):
+                    hints = [item for item in payload["scenes"] if isinstance(item, dict)]
+            except (json.JSONDecodeError, AttributeError):
+                hints = []
+            duration = float(brief_data.get("target_duration_s") or 0)
+            repaired = complete_visual_beats(
+                script_data,
+                duration_s=duration,
+                pacing=(getattr(request, "params", {}) or {}).get("pacing") or {},
+                hints=hints,
+            )
+            if repaired:
+                scenes = _try_parse_scenes(json.dumps({"scenes": repaired}))
         if scenes is None:
             # Retry once on parse failure (§1)
             retry_user = (
-                f"{user}\n\nIMPORTANT FORMAT REMINDER: The previous output was not valid JSON. "
-                f"You must output valid JSON only, matching format: "
-                f'{{"scenes": [{{"scene_id": "scene_1", "script_segment_ids": ["seg_1"], "visual_source": "stock", "visual_query": "oil tanker at sea", "main_subject": "oil tanker", "visual_queries": ["oil tanker at sea", "crude tanker ship"], "reason": "...", "continuity_group": "main"}}]}}'
+                f"{user}\n\nThe previous scenes did not pass the visual check. "
+                "Return JSON only. Copy sentence from the narration. "
+                "Every scene needs main_subject, context, beat_id, section_id, and "
+                "shot_size of wide, medium, or close. "
+                "Each beat_id is three scenes in order: wide, medium, close. "
+                "Cover every spoken sentence."
             )
             retry_idemp = (
                 f"ollama_shots_r:{sha256_hex((request.job_id + retry_user).encode('utf-8'))[:24]}"
@@ -3205,6 +3800,35 @@ class OllamaCloudEvidenceReview:
                     "Evidence review response could not be parsed as a JSON array",
                     {"raw": text, "provider": "ollama_cloud"},
                 )
+            expected_ids = {c["claim_id"] for c in claims_to_review}
+            returned_ids = [str(item.get("claim_id", "")) for item in parsed_claims]
+            if expected_ids - set(returned_ids) or len(returned_ids) != len(expected_ids):
+                # One retry when the array is valid but a claim is missing or repeated.
+                retry_prompt = (
+                    user_prompt
+                    + "\n\nCRITICAL: Return every claim id exactly once: "
+                    + ", ".join(sorted(expected_ids))
+                    + ". Respond ONLY with a valid JSON array."
+                )
+                retry_text, retry_call = _call_ollama_chat(
+                    client,
+                    base_url,
+                    key,
+                    system_prompt,
+                    retry_prompt,
+                    model,
+                    idempotency_key=(
+                        "ollama_ev_gap:"
+                        + sha256_hex(
+                            (request.job_id + ",".join(sorted(expected_ids))).encode("utf-8")
+                        )[:24]
+                    ),
+                )
+                retry_parsed = _parse_claims_json(retry_text)
+                if retry_parsed is not None:
+                    text = retry_text
+                    call = retry_call
+                    parsed_claims = retry_parsed
 
         # 2. Every claim sent must come back exactly once, or review fails
         reviewed_claims = parsed_claims or []

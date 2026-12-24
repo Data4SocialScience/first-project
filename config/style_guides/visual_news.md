@@ -12,6 +12,10 @@ script outline; do not invent section changes. Respect total duration: wide
 An oil tanker is not a yacht or cruise ship; ocean alone is not a strait.
 List likely confusions as exclude terms. Stock is illustrative, never evidence
 that the pictured people, ship or place were involved in today's events.
+When the story names a company, product, service or logo, do not put that name
+or the word "logo" in `main_subject` or a query; show the physical setting
+around it instead (server room, data centre, network cables, office desks,
+screens). A brand mark is not stock footage.
 No repeated Pixabay IDs. Prefer another query/page, then a photo. For a
 number card, provide `card_text` copied exactly from the sourced sentence
 and `card_kind: number`. Never invent figures. A map requires an owner-supplied

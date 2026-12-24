@@ -7,7 +7,9 @@ does; it cannot observe or prevent arbitrary subprocess or OS egress.
 
 Network policy (§4.1/§4.2):
 - default `deny`: no outbound provider call is possible;
-- `allow_listed`: only hosts declared in the adapter manifest may be called;
+- `allow_listed`: only hosts declared in the adapter manifest may be called,
+  except a cited-page read, which may GET a public https page the search tool
+  already returned;
 - a live run additionally requires a run-approval record
   (`artifacts/run_approvals/<run_id>.json`) naming provider, budget and
   purpose — created by the owner, never by the pipeline.
@@ -15,9 +17,13 @@ Network policy (§4.1/§4.2):
 
 from __future__ import annotations
 
+import base64
 import contextlib
+import hashlib
+import ipaddress
 import json
 import logging
+import socket
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -53,6 +59,84 @@ MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 
 _STORED_CALL_RESULTS: dict[tuple[str, str], ProviderCall] = {}
 _SUBMITTED_CALLS: set[tuple[str, str]] = set()
+
+
+_BLOCKED_HOST_SUFFIXES = (".local", ".localhost", ".internal", ".localdomain")
+
+
+def _ip_literal(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        return ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return None
+
+
+def assert_cited_page_url(url: str, *, resolve: bool) -> None:
+    """A cited page is one public https URL. Private, loopback, and link-local targets are refused."""
+    parsed = httpx.URL(url)
+    if (
+        parsed.username
+        or parsed.password
+        or parsed.scheme != "https"
+        or parsed.port not in (None, 443)
+    ):
+        raise PipelineFailure(
+            FailureType.POLICY_BLOCKED,
+            "a cited page must be https on port 443 with no credentials",
+            {"url": redact_url(url)},
+        )
+    host = (parsed.host or "").lower().rstrip(".")
+    if (
+        not host
+        or host in {"localhost", "localhost.localdomain"}
+        or host.endswith(_BLOCKED_HOST_SUFFIXES)
+    ):
+        raise PipelineFailure(
+            FailureType.POLICY_BLOCKED,
+            "cited page host is not a public site",
+            {"host": host},
+        )
+    literal = _ip_literal(host)
+    if literal is not None:
+        if not literal.is_global:
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                "cited page address is not public",
+                {"host": host},
+            )
+        return
+    if not resolve:
+        return
+    try:
+        infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise PipelineFailure(
+            FailureType.POLICY_BLOCKED,
+            "cited page host could not be resolved",
+            {"host": host},
+        ) from exc
+    if not infos:
+        raise PipelineFailure(
+            FailureType.POLICY_BLOCKED,
+            "cited page host could not be resolved",
+            {"host": host},
+        )
+    for info in infos:
+        address = str(info[4][0])
+        try:
+            ip = ipaddress.ip_address(address)
+        except ValueError as exc:
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                "cited page host resolved to an unreadable address",
+                {"host": host},
+            ) from exc
+        if not ip.is_global:
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                "cited page host resolved to a non-public address",
+                {"host": host},
+            )
 
 
 def network_policy() -> str:
@@ -202,6 +286,64 @@ class ProviderCall:
         return dict(data) if isinstance(data, dict) else {}
 
 
+def _stored_call_path(ledger: Any, tenant_id: str, idempotency_key: str) -> Path | None:
+    """A settled response lives beside the job database so a new process can reuse it."""
+    try:
+        bind = ledger.session.get_bind()
+        url = getattr(bind, "url", None)
+        database = getattr(url, "database", None) if url is not None else None
+        if not database or database == ":memory:":
+            return None
+        folder = Path(database).parent / "provider_calls"
+        folder.mkdir(parents=True, exist_ok=True)
+        digest = hashlib.sha256(f"{tenant_id}\n{idempotency_key}".encode()).hexdigest()
+        return folder / f"{digest}.json"
+    except Exception:
+        return None
+
+
+def load_stored_call(ledger: Any, tenant_id: str, idempotency_key: str) -> ProviderCall | None:
+    """Return a settled response from this process, or from the job database's folder."""
+    found = _STORED_CALL_RESULTS.get((tenant_id, idempotency_key))
+    if found is not None:
+        return found
+    path = _stored_call_path(ledger, tenant_id, idempotency_key)
+    if path is None or not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        call = ProviderCall(
+            url=str(raw.get("url") or ""),
+            status=int(raw["status"]),
+            provider_request_id=raw.get("provider_request_id") or None,
+            body=base64.b64decode(raw["body_b64"]),
+            elapsed_s=float(raw.get("elapsed_s") or 0),
+            redacted_request_headers={},
+            headers={str(key): str(value) for key, value in (raw.get("headers") or {}).items()},
+        )
+    except (OSError, json.JSONDecodeError, KeyError, ValueError, TypeError):
+        return None
+    _STORED_CALL_RESULTS[(tenant_id, idempotency_key)] = call
+    return call
+
+
+def save_stored_call(ledger: Any, tenant_id: str, idempotency_key: str, call: ProviderCall) -> None:
+    """Keep a settled response for a later resume. A write failure still returns the call."""
+    path = _stored_call_path(ledger, tenant_id, idempotency_key)
+    if path is None:
+        return
+    payload = {
+        "url": call.url,
+        "status": call.status,
+        "provider_request_id": call.provider_request_id,
+        "elapsed_s": call.elapsed_s,
+        "headers": redact_headers(call.headers),
+        "body_b64": base64.b64encode(call.body).decode("ascii"),
+    }
+    with contextlib.suppress(OSError):
+        path.write_text(json.dumps(payload), encoding="utf-8")
+
+
 def allow_loopback_mock() -> bool:
     import os
 
@@ -267,6 +409,8 @@ def extract_actual_usage_cost(
     """Extract actual usage and cost from provider response body/headers (Review Addition 2)."""
     url_str = str(resp.url).lower()
     provider_id_str = str(getattr(ledger_entry, "provider_id", "")).lower() if ledger_entry else ""
+    if provider_id_str == "cited_page":
+        return 0, "cited page read; no provider charge"
 
     # 1. Direct explicit cost headers (for testing or billing gateways)
     for h in ("x-cost-minor", "x-usage-minor", "x-billing-minor"):
@@ -450,6 +594,7 @@ class ProviderHTTPClient:
         self.approval_id = approval_id or run_id
         self._timeout = timeout_s
         self._transport = transport
+        self._page_read = False
         self._ledger = ledger
         self.tenant_id = tenant_id
         self.job_id = job_id or run_id
@@ -492,25 +637,30 @@ class ProviderHTTPClient:
             )
         if policy != "allow_listed":
             raise PipelineFailure(FailureType.POLICY_BLOCKED, f"unknown network policy {policy!r}")
-        host = (httpx.URL(url).host or "").lower()
-        if host in ("127.0.0.1", "localhost"):
-            if not allow_loopback_mock():
+        if self._page_read:
+            assert_cited_page_url(url, resolve=self._transport is None)
+        else:
+            host = (httpx.URL(url).host or "").lower()
+            if host in ("127.0.0.1", "localhost"):
+                if not allow_loopback_mock():
+                    raise PipelineFailure(
+                        FailureType.POLICY_BLOCKED,
+                        "loopback addresses (127.0.0.1, localhost) are prohibited to prevent SSRF against local services (§4.6)",
+                        {"host": host},
+                    )
+            elif host not in self.allowed_hosts:
                 raise PipelineFailure(
                     FailureType.POLICY_BLOCKED,
-                    "loopback addresses (127.0.0.1, localhost) are prohibited to prevent SSRF against local services (§4.6)",
-                    {"host": host},
+                    f"host {host!r} is not on the adapter allowlist",
+                    {"allowed": list(self.allowed_hosts)},
                 )
-        elif host not in self.allowed_hosts:
-            raise PipelineFailure(
-                FailureType.POLICY_BLOCKED,
-                f"host {host!r} is not on the adapter allowlist",
-                {"allowed": list(self.allowed_hosts)},
-            )
-        if httpx.URL(url).scheme != "https" and self._transport is None:
-            if host in ("127.0.0.1", "localhost") and allow_loopback_mock():
-                pass  # test-only loopback mock server may use http
-            else:
-                raise PipelineFailure(FailureType.POLICY_BLOCKED, "provider calls must use https")
+            if httpx.URL(url).scheme != "https" and self._transport is None:
+                if host in ("127.0.0.1", "localhost") and allow_loopback_mock():
+                    pass  # test-only loopback mock server may use http
+                else:
+                    raise PipelineFailure(
+                        FailureType.POLICY_BLOCKED, "provider calls must use https"
+                    )
 
         # Refuse to send when run_id is missing (§4.2, F02)
         if not self.run_id:
@@ -666,6 +816,32 @@ class ProviderHTTPClient:
             except Exception:
                 pass
 
+    def read_public_page(self, url: str, *, idempotency_key: str) -> ProviderCall:
+        """GET one public https page. The adapter allowlist does not apply to this call."""
+        previous_read = self._page_read
+        previous_timeout = self._timeout
+        self._page_read = True
+        self._timeout = min(self._timeout, 20.0)
+        try:
+            return self.request(
+                "GET",
+                url,
+                headers={
+                    "Accept": "text/html,application/xhtml+xml,text/plain;q=0.8,*/*;q=0.5",
+                    "Accept-Language": "en",
+                    "User-Agent": (
+                        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                    ),
+                },
+                idempotency_key=idempotency_key,
+                estimated_minor=0,
+                provider_id="cited_page",
+            )
+        finally:
+            self._page_read = previous_read
+            self._timeout = previous_timeout
+
     def request(
         self,
         method: str,
@@ -740,7 +916,7 @@ class ProviderHTTPClient:
                     state = latest_entry.state.upper()
                     if state == "SETTLED":
                         # previous attempt SETTLED: do not send. Reuse stored result if one exists; otherwise fail with typed error
-                        stored = _STORED_CALL_RESULTS.get((self.tenant_id, base_idem))
+                        stored = load_stored_call(ledger, self.tenant_id, base_idem)
                         if stored is not None:
                             return stored
                         raise PipelineFailure(
@@ -891,20 +1067,23 @@ class ProviderHTTPClient:
                     location = resp.headers.get("location", "")
                     target = httpx.URL(url).join(location)
                     target_host = (target.host or "").lower()
-                    if target.scheme != "https" and not (
-                        target_host in ("127.0.0.1", "localhost") and allow_loopback_mock()
-                    ):
-                        raise PipelineFailure(
-                            FailureType.POLICY_BLOCKED,
-                            "redirects must use https",
-                            {"url": redact_url(url), "target": redact_url(str(target))},
-                        )
-                    if target_host not in self.allowed_hosts:
-                        raise PipelineFailure(
-                            FailureType.POLICY_BLOCKED,
-                            f"redirect to non-allowlisted host {target.host!r} refused",
-                            {"url": redact_url(url), "target": redact_url(str(target))},
-                        )
+                    if self._page_read:
+                        assert_cited_page_url(str(target), resolve=self._transport is None)
+                    else:
+                        if target.scheme != "https" and not (
+                            target_host in ("127.0.0.1", "localhost") and allow_loopback_mock()
+                        ):
+                            raise PipelineFailure(
+                                FailureType.POLICY_BLOCKED,
+                                "redirects must use https",
+                                {"url": redact_url(url), "target": redact_url(str(target))},
+                            )
+                        if target_host not in self.allowed_hosts:
+                            raise PipelineFailure(
+                                FailureType.POLICY_BLOCKED,
+                                f"redirect to non-allowlisted host {target.host!r} refused",
+                                {"url": redact_url(url), "target": redact_url(str(target))},
+                            )
                     resp = client.request(
                         method, str(target), content=body, headers=outbound_headers
                     )
@@ -963,6 +1142,13 @@ class ProviderHTTPClient:
             _STORED_CALL_RESULTS[(self.tenant_id, base_idem)] = call_res
         if effective_idem:
             _STORED_CALL_RESULTS[(self.tenant_id, effective_idem)] = call_res
+        if (
+            ledger
+            and ledger_entry is not None
+            and str(getattr(ledger_entry, "state", "")).upper() == "SETTLED"
+            and base_idem
+        ):
+            save_stored_call(ledger, self.tenant_id, base_idem, call_res)
         return call_res
 
     def request_json(

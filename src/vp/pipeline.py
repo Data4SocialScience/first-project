@@ -837,7 +837,23 @@ class OfflinePipeline:
                     ).lower()
                     in ("unsupported", "conflicting")
                 ]
-                if final_unsupported:
+                if len(final_unsupported) > len(still_unsupported):
+                    earlier = [
+                        getattr(c, "statement", "") or getattr(c, "claim_id", "")
+                        for c in still_unsupported
+                    ]
+                    raise PipelineFailure(
+                        FailureType.POLICY_BLOCKED,
+                        "EVIDENCE_UNVERIFIED: the repair added unsupported claims, so the run "
+                        f"stopped on the earlier {len(still_unsupported)} claim(s). "
+                        + "; ".join(earlier),
+                        {
+                            "code": "EVIDENCE_UNVERIFIED",
+                            "repair_regressed": True,
+                            "unsupported_count": len(still_unsupported),
+                        },
+                    )
+                elif final_unsupported:
                     stripped_segs = drop_unsupported_clauses(repaired_segs, final_unsupported)
                     before_keys = [
                         (str(s.get("segment_id")), str(s.get("text") or ""))
@@ -2055,7 +2071,9 @@ class OfflinePipeline:
                 "application/json",
             )
             prior = clip_ids_in_timeline(
-                json.loads(self.store.get_bytes(data["timeline_ref"]["artifact_id"]).decode("utf-8"))
+                json.loads(
+                    self.store.get_bytes(data["timeline_ref"]["artifact_id"]).decode("utf-8")
+                )
                 if isinstance(data.get("timeline_ref"), dict)
                 and data["timeline_ref"].get("artifact_id")
                 else {}

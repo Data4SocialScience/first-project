@@ -12,7 +12,11 @@ import pytest
 from m1_helpers import make_ctx
 from vp.contracts.capabilities import ScriptWritingRequest
 from vp.failures import PipelineFailure
-from vp.providers.ollama import OllamaCloudScript
+from vp.providers.ollama import (
+    OllamaCloudScript,
+    outline_key_points_cited,
+    outline_request_key,
+)
 from vp.script_styles import (
     LEGACY_PROMPT_VERSION,
     OUTLINE_SPECS,
@@ -110,7 +114,7 @@ def _run_script(
             }
         else:
             first, last = kinds.get(script_style or "news", ("narration", "narration"))
-            text = ("Clear spoken words for the viewer. " * 8)[:120]
+            text = "Clear spoken words for the viewer. " * 3
             reply = {
                 "segments": [
                     {
@@ -236,3 +240,124 @@ def test_legacy_script_prompt_is_unchanged_without_a_script_style(
     assert "SCRIPT STYLE" not in script_system
     assert LEGACY_PROMPT_VERSION in script_system
     assert "Script style:" not in seen[1]["messages"][-1]["content"]
+
+
+def test_outline_key_changes_when_the_instructions_change() -> None:
+    user = "Topic: City\nReturn the JSON outline only."
+    first = outline_request_key("Build the outline.", user)
+    second = outline_request_key(
+        "Build the outline. key_points is an array of exactly 3 objects.", user
+    )
+    assert first.startswith("ollama_outline:")
+    assert first != second
+
+
+def test_outline_accepts_a_claim_id_that_names_a_saved_source() -> None:
+    outline = {
+        "key_points": [{"point": "City host Chelsea", "claim_id": "claim_1"} for _ in range(3)]
+    }
+    assert outline_key_points_cited(
+        outline,
+        {"src_a"},
+        [{"claim_id": "claim_1", "source_ids": ["src_a"]}],
+    )
+    assert outline["key_points"][0]["source_ids"] == ["src_a"]
+    unknown = {
+        "key_points": [{"point": "City host Chelsea", "claim_id": "claim_9"} for _ in range(3)]
+    }
+    assert not outline_key_points_cited(
+        unknown,
+        {"src_a"},
+        [{"claim_id": "claim_1", "source_ids": ["src_a"]}],
+    )
+
+
+def test_a_bad_outline_is_repaired_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    systems: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        system = body["messages"][0]["content"]
+        systems.append(system)
+        if system.startswith("Repair the outline"):
+            reply: dict[str, Any] = {
+                "key_points": [
+                    {"point": "City host Chelsea at 5.30pm", "source_ids": ["src_a"]}
+                    for _ in range(3)
+                ]
+            }
+        elif system.startswith("Build "):
+            reply = {"hook": {"claim_id": "claim_1", "message": "City host Chelsea"}}
+        else:
+            text = "Clear spoken words for the viewer. " * 3
+            reply = {
+                "segments": [
+                    {
+                        "segment_id": "seg_1",
+                        "text": text,
+                        "target_duration_s": 5.0,
+                        "kind": "hook",
+                        "source_ids": ["src_a"],
+                        "is_opinion": False,
+                    },
+                    {
+                        "segment_id": "seg_2",
+                        "text": text,
+                        "target_duration_s": 5.0,
+                        "kind": "narration",
+                        "source_ids": ["src_a"],
+                        "is_opinion": False,
+                    },
+                ]
+            }
+        return httpx.Response(200, json={"message": {"content": json.dumps(reply)}})
+
+    ctx = make_ctx(tmp_path, "run_outline_repair", httpx.MockTransport(handler), monkeypatch)
+    excerpt = ctx.write_artifact(
+        b"Manchester City host Chelsea at 5.30pm.", media_type="text/plain"
+    )
+    research = ctx.write_artifact(
+        json.dumps(
+            {
+                "sources": [
+                    {
+                        "identifier": "src_a",
+                        "title": "Sky",
+                        "url": "https://www.skysports.com/football/news/city-chelsea",
+                        "publication_date": "2026-12-12",
+                        "excerpt_ref": excerpt.model_dump(mode="json"),
+                    }
+                ]
+            }
+        ).encode()
+    )
+    brief_ref = ctx.write_artifact(
+        json.dumps(
+            {
+                "topic": "Manchester City host Chelsea",
+                "language": "en",
+                "target_duration_s": 20,
+                "script_style": "news",
+                "audience_region": "Pakistan",
+            }
+        ).encode()
+    )
+    guide = load_script_style_guide(CONFIG, "news", "en")
+    OllamaCloudScript(ctx).execute(
+        ScriptWritingRequest(
+            tenant_id="tenant_default",
+            job_id="job_m1_styles",
+            brief_ref=brief_ref,
+            research_ref=research,
+            params={
+                "style_guide": guide.text,
+                "script_prompt_version": guide.prompt_version,
+                "script_style": "news",
+                "urdu_chars_per_second": 12.0,
+                "spoken_duration_tolerance_pct": 0.15,
+            },
+        )
+    )
+    assert systems[0].startswith("Build ")
+    assert systems[1].startswith("Repair the outline")
+    assert sum(item.startswith("Repair the outline") for item in systems) == 1
