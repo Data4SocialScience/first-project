@@ -81,3 +81,4 @@ desktop.ini
 .DS_Store
 *.tmp
 *.log
+.vp_jobs/
