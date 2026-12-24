@@ -8,6 +8,7 @@ rate cards, eliminating drift between planning and execution.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
@@ -25,6 +26,23 @@ OPENAI_RATES: dict[str, dict[str, float]] = {
         "output_per_million": 0.60,
     },
 }
+
+# Output ceiling sent on the request, so the reserve matches what the provider can bill.
+OPENAI_MAX_OUTPUT_TOKENS = 8192
+GEMINI_MAX_OUTPUT_TOKENS = 8192
+# https://developers.openai.com/api/docs/pricing — web_search is $10 / 1,000 calls.
+# gpt-4o-mini also bills a fixed 8,000 search-content input tokens per call.
+OPENAI_WEB_SEARCH_CALL_MINOR = 1
+OPENAI_SEARCH_CONTENT_TOKENS = 8000
+# https://ai.google.dev/gemini-api/docs/pricing — gemini-3.5-flash-lite paid tier.
+# Search grounding is $14 / 1,000 queries after the monthly free queries.
+GEMINI_RATES: dict[str, dict[str, float]] = {
+    "gemini-3.5-flash-lite": {
+        "input_per_million": 0.30,
+        "output_per_million": 2.50,
+    },
+}
+GEMINI_SEARCH_PER_THOUSAND_USD = 14.0
 
 ELEVENLABS_RATE_PER_CHAR = 0.00030
 ELEVENLABS_STARTER_MONTHLY_USD = 5.00
@@ -89,6 +107,81 @@ class RunCostEstimate(BaseModel):
                 f"marginal=${p.marginal_cash_usd:.2f} ({p.notes})"
             )
         return lines
+
+
+class UnknownPrice(ValueError):
+    """A billed model has no rate-card row. The call must not be sent."""
+
+
+def _ceil_cents(dollars: float) -> int:
+    if dollars <= 0:
+        return 0
+    return max(1, math.ceil(dollars * 100 - 1e-9))
+
+
+def openai_rate(model: str) -> dict[str, float]:
+    name = model.strip().lower()
+    if name in OPENAI_RATES:
+        return OPENAI_RATES[name]
+    if "gpt-4o" in name and "mini" in name:
+        return OPENAI_RATES["gpt-4o-mini"]
+    if name.startswith("gpt-4o"):
+        return OPENAI_RATES["gpt-4o"]
+    raise UnknownPrice(f"no price entry for OpenAI model {model!r}")
+
+
+def gemini_rate(model: str) -> dict[str, float]:
+    name = model.strip().lower()
+    if name in GEMINI_RATES:
+        return GEMINI_RATES[name]
+    raise UnknownPrice(f"no price entry for Gemini model {model!r}")
+
+
+def _token_cents(rates: dict[str, float], prompt_tokens: int, completion_tokens: int) -> int:
+    dollars = (
+        max(0, prompt_tokens) * rates["input_per_million"]
+        + max(0, completion_tokens) * rates["output_per_million"]
+    ) / 1_000_000
+    return _ceil_cents(dollars)
+
+
+def openai_token_minor(model: str, prompt_tokens: int, completion_tokens: int) -> int:
+    return _token_cents(openai_rate(model), prompt_tokens, completion_tokens)
+
+
+def gemini_token_minor(model: str, prompt_tokens: int, completion_tokens: int) -> int:
+    return _token_cents(gemini_rate(model), prompt_tokens, completion_tokens)
+
+
+def openai_reserve_minor(*, model: str, input_chars: int, search_calls: int) -> int:
+    """Worst case before the call: dense input, the output cap, and each search."""
+    input_tokens = max(1, (max(0, input_chars) + 1) // 2)
+    searches = max(0, search_calls)
+    if searches:
+        input_tokens += searches * OPENAI_SEARCH_CONTENT_TOKENS
+    minor = openai_token_minor(model, input_tokens, OPENAI_MAX_OUTPUT_TOKENS)
+    minor += searches * OPENAI_WEB_SEARCH_CALL_MINOR
+    return max(minor, 1)
+
+
+def gemini_settled_minor(
+    model: str, prompt_tokens: int, completion_tokens: int, search_calls: int
+) -> int:
+    minor = gemini_token_minor(model, prompt_tokens, completion_tokens)
+    searches = max(0, search_calls)
+    if searches:
+        minor += _ceil_cents(searches * GEMINI_SEARCH_PER_THOUSAND_USD / 1000)
+    return max(minor, 1)
+
+
+def gemini_reserve_minor(*, model: str, input_chars: int, search_calls: int) -> int:
+    """Worst case before the call, including a paid Google Search query."""
+    input_tokens = max(1, (max(0, input_chars) + 1) // 2)
+    minor = gemini_token_minor(model, input_tokens, GEMINI_MAX_OUTPUT_TOKENS)
+    searches = max(0, search_calls)
+    if searches:
+        minor += _ceil_cents(searches * GEMINI_SEARCH_PER_THOUSAND_USD / 1000)
+    return max(minor, 1)
 
 
 def _calc_llm_cost(

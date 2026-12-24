@@ -27,6 +27,7 @@ def make_ctx(
                 "currency": "USD",
                 "purpose": "M1 script style test",
                 "approved_by": "owner",
+                "expires_at": "2099-01-01T00:00:00Z",
             }
         ),
         encoding="utf-8",

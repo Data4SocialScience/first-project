@@ -84,6 +84,7 @@ def test_pixabay_skips_frozen_candidate_and_keeps_moving_clip(tmp_path: Path, mo
                 "currency": "USD",
                 "purpose": "test",
                 "approved_by": "owner",
+                "expires_at": "2099-01-01T00:00:00Z",
             }
         )
     )
@@ -159,6 +160,7 @@ def test_pixabay_curated_ids_skip_unrelated_video_before_download(
                 "currency": "USD",
                 "purpose": "test",
                 "approved_by": "owner",
+                "expires_at": "2099-01-01T00:00:00Z",
             }
         )
     )

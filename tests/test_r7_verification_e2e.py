@@ -511,6 +511,7 @@ def test_news_middle_east_oil_urdu_e2e_verification(tmp_path: Path, monkeypatch)
                     "currency": "USD",
                     "purpose": "E2E oil urdu run",
                     "approved_by": "owner",
+                    "expires_at": "2099-01-01T00:00:00Z",
                 }
             ),
             encoding="utf-8",
@@ -928,6 +929,7 @@ def test_negative_zero_pixabay_hits_fails_closed_before_paid_call(tmp_path: Path
                     "currency": "USD",
                     "purpose": "Negative zero hits test",
                     "approved_by": "owner",
+                    "expires_at": "2099-01-01T00:00:00Z",
                 }
             ),
             encoding="utf-8",

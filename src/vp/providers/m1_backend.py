@@ -13,6 +13,13 @@ import os
 from typing import Any
 
 from vp.failures import FailureType, PipelineFailure
+from vp.ledger.estimate import (
+    GEMINI_MAX_OUTPUT_TOKENS,
+    OPENAI_MAX_OUTPUT_TOKENS,
+    UnknownPrice,
+    gemini_reserve_minor,
+    openai_reserve_minor,
+)
 from vp.providers.config import get_provider_config
 from vp.providers.http import ProviderCall, ProviderHTTPClient
 from vp.providers.secrets import resolve_secret
@@ -66,6 +73,30 @@ def m1_model(provider: str, requested: str) -> str:
     return _DEFAULT_MODEL.get(provider, requested)
 
 
+def _credit_reserve(provider: str, model: str, input_chars: int, search_calls: int) -> int:
+    """Reserve the worst case. A model with no price entry is not sent."""
+    try:
+        if provider == "openai":
+            return openai_reserve_minor(
+                model=model, input_chars=input_chars, search_calls=search_calls
+            )
+        if provider == "gemini":
+            return gemini_reserve_minor(
+                model=model, input_chars=input_chars, search_calls=search_calls
+            )
+    except UnknownPrice as exc:
+        raise PipelineFailure(
+            FailureType.POLICY_BLOCKED,
+            str(exc),
+            {"provider": provider, "model": model},
+        ) from exc
+    raise PipelineFailure(
+        FailureType.POLICY_BLOCKED,
+        f"chat provider {provider!r} is not gemini or openai",
+        {"provider": provider},
+    )
+
+
 def describe_m1_provider() -> str:
     provider = resolve_m1_provider()
     requested = "gemma4:31b" if provider == "ollama" else ""
@@ -107,7 +138,10 @@ def chat_completion(
     """One chat call. The key is a header, never a URL query."""
     model = m1_model(provider, model)
     if provider == "gemini":
-        generation: dict[str, Any] = {"temperature": 0.2}
+        generation: dict[str, Any] = {
+            "temperature": 0.2,
+            "maxOutputTokens": GEMINI_MAX_OUTPUT_TOKENS,
+        }
         if json_mode:
             generation["responseMimeType"] = "application/json"
         body: dict[str, Any] = {
@@ -118,10 +152,11 @@ def chat_completion(
             body["systemInstruction"] = {"parts": [{"text": system}]}
         url = f"{base_url}/models/{model}:generateContent"
         headers = {"x-goog-api-key": key}
-        estimated = 0
+        estimated = _credit_reserve(provider, model, len(system) + len(user), 0)
     elif provider == "openai":
         body = {
             "model": model,
+            "max_tokens": OPENAI_MAX_OUTPUT_TOKENS,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user},
@@ -131,7 +166,7 @@ def chat_completion(
             body["response_format"] = {"type": "json_object"}
         url = f"{base_url}/chat/completions"
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-        estimated = 5
+        estimated = _credit_reserve(provider, model, len(system) + len(user), 0)
     else:
         raise PipelineFailure(
             FailureType.POLICY_BLOCKED,
@@ -172,24 +207,28 @@ def web_search(
         "only when the page itself states one.\n"
         f"Topic: {topic}\nLanguage: {language}\nRegion: {region}\nQueries:\n{query_lines}"
     )
+    searches = max(1, len(queries))
+    body: dict[str, Any]
     if provider == "gemini":
         body = {
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {"maxOutputTokens": GEMINI_MAX_OUTPUT_TOKENS},
             "tools": [{"google_search": {}}],
         }
         url = f"{base_url}/models/{model}:generateContent"
         headers = {"x-goog-api-key": key}
-        estimated = 0
+        estimated = _credit_reserve(provider, model, len(prompt), searches)
     elif provider == "openai":
         body = {
             "model": model,
+            "max_output_tokens": OPENAI_MAX_OUTPUT_TOKENS,
             "instructions": "Cite only pages the search tool returned.",
             "input": prompt,
             "tools": [{"type": "web_search"}],
         }
         url = f"{base_url}/responses"
         headers = {"Authorization": f"Bearer {key}"}
-        estimated = 5
+        estimated = _credit_reserve(provider, model, len(prompt), searches)
     else:
         raise PipelineFailure(
             FailureType.POLICY_BLOCKED,

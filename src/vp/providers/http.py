@@ -19,7 +19,7 @@ import contextlib
 import json
 import logging
 from dataclasses import dataclass, field
-from datetime import UTC
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +35,12 @@ install_redacting_filter()
 
 from vp.failures import FailureType, PipelineFailure
 from vp.ids import new_id
+from vp.ledger.estimate import (  # noqa: E402
+    OPENAI_WEB_SEARCH_CALL_MINOR,
+    UnknownPrice,
+    gemini_settled_minor,
+    openai_token_minor,
+)
 from vp.providers.secrets import (
     _SENSITIVE_HEADER_PATTERN as _REDACT_KEYS,
     redact_headers,
@@ -202,6 +208,57 @@ def allow_loopback_mock() -> bool:
     return os.environ.get("VP_ALLOW_LOOPBACK_MOCK", "").strip().lower() in ("1", "true")
 
 
+def paid_expiry_error(approval: dict[str, Any] | None) -> str:
+    """A credit-bearing call needs a still-valid expires_at on the spend file."""
+    if not isinstance(approval, dict):
+        return "paid call refused: the spend file is missing"
+    raw = approval.get("expires_at")
+    if not raw:
+        return "paid call refused: the spend file has no expires_at"
+    try:
+        expires = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return "paid call refused: the spend file expires_at is not a timestamp"
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=UTC)
+    if datetime.now(UTC) > expires:
+        return "paid call refused: the spend file has expired"
+    return ""
+
+
+def web_search_calls(payload: dict[str, Any] | None, request_body: bytes | None) -> int:
+    """Search-tool calls that are billed on top of tokens."""
+    found = 0
+    if isinstance(payload, dict):
+        for item in payload.get("output") or []:
+            if isinstance(item, dict) and item.get("type") == "web_search_call":
+                found += 1
+    if found:
+        return found
+    if request_body and b"web_search" in request_body:
+        return 1
+    return 0
+
+
+def _gemini_model_name(url: str, payload: dict[str, Any] | None) -> str:
+    if isinstance(payload, dict) and payload.get("model"):
+        return str(payload["model"])
+    marker = "/models/"
+    if marker in url:
+        return url.split(marker, 1)[1].split(":", 1)[0].split("?", 1)[0]
+    return ""
+
+
+def _character_credit(chars: int, source: str) -> tuple[int, str]:
+    actual_minor = round(chars * 0.03)
+    if chars > 0 and actual_minor == 0:
+        actual_minor = 1
+    return (
+        actual_minor,
+        f"elevenlabs characters billed: characters={chars} credits={chars} ({source})",
+    )
+
+
 def extract_actual_usage_cost(
     resp: httpx.Response,
     request_body: bytes | None,
@@ -236,11 +293,41 @@ def extract_actual_usage_cost(
     if "pixabay.com" in url_str or "pixabay" in provider_id_str:
         return 0, "included usage (from pixabay api free tier)"
 
-    # Gemini generateContent has no invoice amount in the body. Record 0; do not invent a rate.
+    # Gemini bills tokens, and Google Search queries after the free monthly allowance.
     if "generativelanguage.googleapis.com" in url_str:
+        usage = json_data.get("usageMetadata") if isinstance(json_data, dict) else None
+        prompt_tokens = 0
+        completion_tokens = 0
+        if isinstance(usage, dict):
+            prompt_tokens = int(usage.get("promptTokenCount") or 0)
+            completion_tokens = int(usage.get("candidatesTokenCount") or 0) + int(
+                usage.get("thoughtsTokenCount") or 0
+            )
+        model = _gemini_model_name(url_str, json_data)
+        searches = 1 if request_body and b"google_search" in request_body else 0
+        held = int(
+            getattr(ledger_entry, "reserved_minor", 0)
+            or getattr(ledger_entry, "estimated_minor", 0)
+            or 0
+        )
+        if prompt_tokens + completion_tokens == 0:
+            return (
+                max(held, 1),
+                "credits kept at reserve: Gemini response had no usageMetadata "
+                f"model={model or 'unset'} search_calls={searches}",
+            )
+        try:
+            actual_minor = gemini_settled_minor(model, prompt_tokens, completion_tokens, searches)
+        except UnknownPrice:
+            return (
+                max(held, 1),
+                f"credits kept at reserve: no price entry for Gemini model {model or 'unset'}",
+            )
         return (
-            0,
-            "Gemini response has no billed amount; recorded at 0 minor, not a settled invoice",
+            actual_minor,
+            "credits: "
+            f"prompt_tokens={prompt_tokens} completion_tokens={completion_tokens} "
+            f"search_calls={searches} model={model} (from response body usageMetadata)",
         )
 
     # 4. YouTube Data API zero cost in ledger (NEXT_DEV_TASK_9.md §3)
@@ -252,22 +339,38 @@ def extract_actual_usage_cost(
         usage = json_data["usage"]
         prompt_tokens = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
         completion_tokens = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
-        model = str(json_data.get("model", "")).lower()
-        if "mini" in model or "gpt-4o-mini" in model:
-            # gpt-4o-mini: $0.15/1M prompt, $0.60/1M completion
-            prompt_rate = 0.15 / 1_000_000
-            comp_rate = 0.60 / 1_000_000
-        else:
-            # gpt-4o: $2.50/1M prompt, $10.00/1M completion
-            prompt_rate = 2.50 / 1_000_000
-            comp_rate = 10.00 / 1_000_000
-        cost_dollars = (prompt_tokens * prompt_rate) + (completion_tokens * comp_rate)
-        actual_minor = round(cost_dollars * 100)
-        if (prompt_tokens + completion_tokens > 0) and actual_minor == 0 and cost_dollars > 0:
-            actual_minor = 1
+        model = str(json_data.get("model") or "")
+        if not model and request_body:
+            with contextlib.suppress(Exception):
+                req_json = json.loads(request_body.decode("utf-8"))
+                if isinstance(req_json, dict):
+                    model = str(req_json.get("model") or "")
+        searches = web_search_calls(json_data, request_body)
+        held = int(
+            getattr(ledger_entry, "reserved_minor", 0)
+            or getattr(ledger_entry, "estimated_minor", 0)
+            or 0
+        )
+        try:
+            actual_minor = openai_token_minor(model or "gpt-4o", prompt_tokens, completion_tokens)
+        except UnknownPrice:
+            return (
+                max(held, 1),
+                "credits kept at reserve: "
+                f"no price entry for OpenAI model {model or 'unset'} "
+                f"prompt_tokens={prompt_tokens} completion_tokens={completion_tokens} "
+                f"search_calls={searches}",
+            )
+        actual_minor += searches * OPENAI_WEB_SEARCH_CALL_MINOR
+        if prompt_tokens + completion_tokens + searches > 0:
+            actual_minor = max(actual_minor, 1)
         return (
             actual_minor,
-            f"openai token usage: prompt_tokens={prompt_tokens}, completion_tokens={completion_tokens}, model={model or 'default'} (from response body 'usage')",
+            "openai token usage: "
+            f"prompt_tokens={prompt_tokens}, completion_tokens={completion_tokens}, "
+            f"credits: prompt_tokens={prompt_tokens} completion_tokens={completion_tokens} "
+            f"search_calls={searches} model={model or 'gpt-4o'} "
+            "(from response body 'usage')",
         )
 
     # 5. ElevenLabs usage reporting (Requirement 6: characters billed)
@@ -276,26 +379,13 @@ def extract_actual_usage_cost(
         if char_cost_header is not None:
             with contextlib.suppress(ValueError):
                 chars = int(char_cost_header)
-                # $0.30 per 1,000 characters = $0.00030/char = 0.03 cents/char
-                actual_minor = round(chars * 0.03)
-                if chars > 0 and actual_minor == 0:
-                    actual_minor = 1
-                return (
-                    actual_minor,
-                    f"elevenlabs characters billed: characters={chars} (from header '{h}')",
-                )
+                return _character_credit(chars, f"from header '{h}'")
 
     if json_data:
         if "character_cost" in json_data:
             with contextlib.suppress(ValueError, TypeError):
                 chars = int(json_data["character_cost"])
-                actual_minor = round(chars * 0.03)
-                if chars > 0 and actual_minor == 0:
-                    actual_minor = 1
-                return (
-                    actual_minor,
-                    f"elevenlabs characters billed: characters={chars} (from response body 'character_cost')",
-                )
+                return _character_credit(chars, "from response body 'character_cost'")
         alignment = json_data.get("alignment")
         if (
             isinstance(alignment, dict)
@@ -303,26 +393,14 @@ def extract_actual_usage_cost(
             and isinstance(alignment["characters"], list)
         ):
             chars = len(alignment["characters"])
-            actual_minor = round(chars * 0.03)
-            if chars > 0 and actual_minor == 0:
-                actual_minor = 1
-            return (
-                actual_minor,
-                f"elevenlabs characters billed: characters={chars} (from response body alignment.characters)",
-            )
+            return _character_credit(chars, "from response body alignment.characters")
 
     if ("/text-to-speech/" in url_str or "/tts" in url_str) and request_body:
         with contextlib.suppress(Exception):
             req_json = json.loads(request_body.decode("utf-8"))
             if isinstance(req_json, dict) and "text" in req_json:
                 chars = len(req_json["text"])
-                actual_minor = round(chars * 0.03)
-                if chars > 0 and actual_minor == 0:
-                    actual_minor = 1
-                return (
-                    actual_minor,
-                    f"elevenlabs characters billed: characters={chars} (from request payload text)",
-                )
+                return _character_credit(chars, "from request payload text")
 
     # 4. GPU seconds / predict_time (Modal, Replicate, RunPod)
     if json_data:
@@ -345,7 +423,8 @@ def extract_actual_usage_cost(
     provider_req_id = resp.headers.get("x-request-id") or ""
     return (
         ledger_entry.reserved_minor,
-        f"fallback_to_estimate (no usage reported): status={resp.status_code}, req_id={provider_req_id}",
+        "fallback_to_estimate (no usage reported): "
+        f"status={resp.status_code}, req_id={provider_req_id} credits kept at reserve",
     )
 
 
@@ -627,6 +706,10 @@ class ProviderHTTPClient:
                 approval = run_approval(approval_key)
         max_budget_minor = approval.get("max_budget_minor", 0) if approval else 0
         job_id = self.job_id or self.run_id
+        if estimated_minor > 0:
+            expiry_error = paid_expiry_error(approval if isinstance(approval, dict) else None)
+            if expiry_error:
+                raise PipelineFailure(FailureType.POLICY_BLOCKED, expiry_error)
 
         if ledger and self.run_id:
             from vp.db.models import LedgerEntry

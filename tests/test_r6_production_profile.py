@@ -156,6 +156,7 @@ def test_ollama_cloud_evidence_review_checks_sources_and_records_dates(tmp_path:
             "currency": "USD",
             "purpose": "evidence review",
             "approved_by": "owner",
+            "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )
@@ -273,6 +274,7 @@ def test_ollama_cloud_evidence_review_fails_closed_on_unsupported_or_conflicting
             "currency": "USD",
             "purpose": "evidence review",
             "approved_by": "owner",
+            "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )

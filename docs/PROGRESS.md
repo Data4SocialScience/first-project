@@ -8,10 +8,12 @@ PR is `—` until a pull request exists.
 
 ## Changed
 
+- **10 Dec 2026.** `job_26b93a039a65` Gemini cost corrected from the local ledger. Eight calls on `gemini-3.5-flash-lite` are settled at 0¢ with evidence "no billed amount; not a settled invoice". That 0 is not Google's bill. The script ran, evidence succeeded after HTTP 503, and the claim-check search did not finish (HTTP 429, four tries). No new paid run was executed.
+- **10 Dec 2026.** Credit recording on `feat/one-prompt-session`: avatar is planned only for presenter `photo` or `footage`, and `presenter: off` stays on the brief. A paid call refuses a spend file with no `expires_at`. OpenAI and Gemini reserves include the output cap and web search, and the ledger evidence records token, search, and ElevenLabs character credits. A job's committed spend includes earlier days. No credit-costing run was executed. Approval 1 and Approval 2 were not granted.
 - **10 Dec 2026.** One-prompt follow-up on `feat/one-prompt-session`: an unrecognized lead says to put the topic after `|`. A warning on screen needs the word `yes`. `session.jsonl` is mode 0600. A planned visual source outside the allowed list fails the stage. Approval 1 prints the hook and flagged claims. The next `vp` command stops when under 20 minutes of spend authorization remain. `--seen-hash` is documented as a drift check. No paid run. Approval 1 and Approval 2 were not granted.
 - **10 Dec 2026.** One-prompt session on `feat/one-prompt-session`: scripted answers cannot start the real `vp` command. Spend is authorized only by typing the cap as `$2.00`. Approval 2 shows the proxy, QC counts, clip licence, and bundle hash, and `vp approve` records the decision only when that hash still matches the checkpoint. Offline suite passed. No paid run. Approval 1 and Approval 2 were not granted.
 - **5 Dec 2026.** Added this file. Brief/research/script path exists on `lab/m1-brief-research-script` (not pushed). Live `gpt-4o-mini` runs wrote news, explainer and marketing scripts (Urdu and English). None reached Approval 1: length or unsupported claims. Ads must not web-search; live search stored no confirmed dates.
-- **4 Dec 2026.** Gemini wrote the English marketing script (hook + CTA labelled). Gemini search then 429. Ollama script call had already 402.
+- **4 Dec 2026.** Gemini ran on `job_26b93a039a65` (`gemini-3.5-flash-lite`, Asia/Karachi). The script call wrote a hook-through-CTA script (20:26). Evidence review returned HTTP 503, then succeeded on retry (20:27). The claim-check search did not finish: HTTP 429 `RESOURCE_EXHAUSTED` at 20:27, 20:30, 20:37, and 21:17. The ledger settled all 8 Gemini calls at 0¢ because the response has no billed amount. That is not an invoice. Ollama's earlier script call had already returned HTTP 402.
 - **3 Dec 2026.** Product cut in use locally: three script styles (news, explainer, marketing), not sad / motivational / extra storytelling. Offline fake path reaches Approval 1 for those three.
 
 ## Need from you
@@ -31,7 +33,7 @@ Text stages only. No finished minute, so **cost/min** is not a video cost. **Sco
 | `job_81f1978b618c` | 5 Dec 2026 | explainer, ur, 60s | 16:9 | — (text; ~7¢ + one web search) | — | Urdu script written (wind, not moon). Evidence failed closed (11 claims). |
 | `job_d19f2bfc51f8` | 5 Dec 2026 | marketing, ur, 45s | 16:9 | — (text; ~6¢, no web search) | — | Urdu script written. Evidence passed. Length repair 52.1s vs max 51.7s. |
 | `job_4cd031be94bb` | 5 Dec 2026 | explainer, en, 90s | 16:9 | — (text; ~4¢ + search) | — | Script written. Length 106.7s vs max 103.5s. |
-| `job_26b93a039a65` | 4–5 Dec 2026 | marketing, en, 45s | 16:9 | — (Gemini 0¢ then OpenAI text) | — | Gemini script had hook+CTA. OpenAI rewrite then evidence failed (name + CTA URL). |
+| `job_26b93a039a65` | 4–5 Dec 2026 | marketing, en, 45s | 16:9 | — (8 Gemini calls recorded at 0¢, not an invoice; then OpenAI text) | — | Gemini script ran (hook+CTA). Evidence succeeded after HTTP 503. Search did not finish: HTTP 429, four tries. OpenAI rewrite then evidence failed (name + CTA URL). |
 
 Offline fake: `tests/test_m1_offline_approval1.py` reaches Approval 1 for the three example briefs. Not a scored video.
 

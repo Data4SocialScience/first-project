@@ -58,7 +58,8 @@ def test_idempotency_key_dedupes_estimate(ledger: LedgerService, job_id: str) ->
     e2 = _estimate(ledger, job_id, key=key)
     assert e1.id == e2.id  # same logical paid operation
     from vp.pipeline import _release_fixture_entry
-    fixture = _estimate(ledger, job_id, amount=0, provider='fixture_stock', key='fixture-retry')
+
+    fixture = _estimate(ledger, job_id, amount=0, provider="fixture_stock", key="fixture-retry")
     _release_fixture_entry(ledger, fixture)
     _release_fixture_entry(ledger, fixture)
     assert fixture.state == LedgerState.RELEASED.value
@@ -91,6 +92,22 @@ def test_job_cap_allows_exact_fit(ledger: LedgerService, job_id: str) -> None:
     e2 = _estimate(ledger, job_id, amount=500, key=new_id("idem"))
     ledger.reserve(e2.id)  # 1500 == cap is allowed; only exceeding blocks
     assert ledger.committed_for_job("t1", job_id) == 1500
+
+
+def test_job_cap_counts_credits_from_an_earlier_day(ledger: LedgerService, job_id: str) -> None:
+    from datetime import timedelta
+
+    older = ledger.estimate(
+        tenant_id="t1",
+        job_id=job_id,
+        provider_id="openai",
+        estimated_minor=40,
+        currency="USD",
+        idempotency_key=new_id("idem"),
+        day=ledger._today() - timedelta(days=1),
+    )
+    ledger.reserve(older.id)
+    assert ledger.committed_for_job("t1", job_id) == 40
 
 
 def test_short_job_uses_short_cap(ledger: LedgerService, session, targets) -> None:

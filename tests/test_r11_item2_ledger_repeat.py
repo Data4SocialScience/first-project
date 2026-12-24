@@ -54,6 +54,7 @@ def _setup_env(tmp_path: Path, run_id: str, budget_minor: int = 1000):
             "currency": "USD",
             "purpose": "repeat prevention tests",
             "approved_by": "owner",
+            "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )

@@ -116,6 +116,7 @@ def test_f02_kill_switch_blocks_paid_call(monkeypatch: pytest.MonkeyPatch, tmp_p
                 "currency": "USD",
                 "purpose": "ks test",
                 "approved_by": "owner",
+                "expires_at": "2099-01-01T00:00:00Z",
             }
         ),
         encoding="utf-8",
@@ -175,6 +176,7 @@ def test_f02_budget_amount_enforced(monkeypatch: pytest.MonkeyPatch, tmp_path: P
                 "currency": "USD",
                 "purpose": "budget test",
                 "approved_by": "owner",
+                "expires_at": "2099-01-01T00:00:00Z",
             }
         ),
         encoding="utf-8",
@@ -243,6 +245,7 @@ def test_f03_run_approval_rejects_artifacts_path(
                 "currency": "USD",
                 "purpose": "illegal inside artifacts",
                 "approved_by": "owner",
+                "expires_at": "2099-01-01T00:00:00Z",
             }
         ),
         encoding="utf-8",

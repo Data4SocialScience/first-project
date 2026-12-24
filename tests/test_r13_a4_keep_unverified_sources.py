@@ -62,6 +62,7 @@ def test_research_keeps_sources_when_fetch_fails(tmp_path: Path, monkeypatch: py
             "currency": "USD",
             "purpose": "Test keep unverified sources",
             "approved_by": "owner",
+            "expires_at": "2099-01-01T00:00:00Z",
         }),
         encoding="utf-8",
     )
