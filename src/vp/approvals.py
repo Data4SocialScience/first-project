@@ -3,6 +3,19 @@
 An approval binds to the exact hash of the bundle it reviews (timeline hash +
 config hashes). Downstream invalidation: any recorded hash change makes a
 previously granted approval stale — it must be re-decided before continuing.
+
+Every decision also records whose it is (`approver_role`):
+
+- `owner`: recorded only when the person says so explicitly (`vp approve
+  --as-owner`, or `approver_role: owner` in the gitignored owner profile).
+- `developer_test`: any other named person. Marked TEST wherever it is shown;
+  such a job can never be published.
+- `automatic_test`: `--auto-approve`, which only offline jobs may use.
+- `policy_check`: the automatic rejection when policy QC blocks publishing.
+- `unknown`: decided before 24 Dec 2026. Not the owner's.
+
+There is no login yet, so `owner` means "the person at the keyboard said they
+are the owner". That stays open until there is an owner login or signature.
 """
 
 from __future__ import annotations
@@ -34,6 +47,88 @@ class ApprovalError(Exception):
     pass
 
 
+OWNER = "owner"
+DEVELOPER_TEST = "developer_test"
+AUTOMATIC_TEST = "automatic_test"
+POLICY_CHECK = "policy_check"  # automatic rejection only
+UNKNOWN = "unknown"
+DECIDING_ROLES = frozenset({OWNER, DEVELOPER_TEST, AUTOMATIC_TEST, POLICY_CHECK})
+AUTOMATIC_NAME = "automatic (offline test)"
+POLICY_CHECK_NAME = "policy check"
+
+# Words that are not a person's name; an approval must name a person.
+_NOT_A_NAME = frozenset(
+    {
+        "",
+        "owner",
+        "the owner",
+        "channel owner",
+        "admin",
+        "system",
+        "cli",
+        "cli:auto",
+        "auto",
+        "automatic",
+        "test",
+        "user",
+        "wrapper",
+        "driver",
+        "session-driver",
+        "the wrapper",
+        "your name",
+        "<your-name>",
+        "<name>",
+    }
+)
+
+
+def approver_name_problem(name: str) -> str:
+    """Why this is not a person's name, or '' when it is."""
+    cleaned = " ".join(name.split()).lower()
+    if cleaned in _NOT_A_NAME:
+        return (
+            f"{name!r} is not a person's name. Give your own name with --by; "
+            "add --as-owner only if you are the owner."
+        )
+    return ""
+
+
+def role_label(role: str) -> str:
+    return {
+        OWNER: "OWNER",
+        DEVELOPER_TEST: "DEVELOPER TEST: this job can never be published",
+        AUTOMATIC_TEST: "AUTOMATIC TEST (offline only): this job can never be published",
+        POLICY_CHECK: "AUTOMATIC POLICY REJECTION",
+    }.get(role, "UNKNOWN ROLE: recorded before 24 Dec 2026, not the owner's")
+
+
+def describe(row: Approval) -> str:
+    """How an approval is shown everywhere: the decision, the name and whose it is."""
+    if row.decision == "pending":
+        return "pending"
+    return f"{row.decision} by {row.decided_by or '-'} [{role_label(row.approver_role)}]"
+
+
+def owner_approved(session: Session, job_id: str) -> bool:
+    """Both gates approved, and both by the owner."""
+    for kind in ("approval1", "approval2"):
+        row = latest(session, job_id=job_id, kind=kind)
+        if row is None or row.decision != "approved" or row.approver_role != OWNER:
+            return False
+    return True
+
+
+def require_owner_approvals_for_publish(session: Session, job_id: str) -> None:
+    if not owner_approved(session, job_id):
+        shown = []
+        for kind in ("approval1", "approval2"):
+            row = latest(session, job_id=job_id, kind=kind)
+            shown.append(f"{kind}: {describe(row) if row else 'missing'}")
+        raise ApprovalError(
+            "Not published: both approvals must be the owner's. " + "; ".join(shown)
+        )
+
+
 def create_approval(
     session: Session,
     *,
@@ -62,9 +157,23 @@ def decide(
     approval_id: str,
     decision: str,  # approved | rejected
     decided_by: str,
+    approver_role: str,
     notes: str = "",
     bundle_hash: str | None = None,
 ) -> Approval:
+    """Record a decision. The role is always stated by the caller; there is no default."""
+    if approver_role not in DECIDING_ROLES:
+        raise ApprovalError(f"unknown approver role {approver_role!r}")
+    if approver_role == POLICY_CHECK and decision != "rejected":
+        raise ApprovalError("the policy check can only reject")
+    if approver_role == AUTOMATIC_TEST:
+        decided_by = AUTOMATIC_NAME
+    elif approver_role == POLICY_CHECK:
+        decided_by = POLICY_CHECK_NAME
+    else:
+        problem = approver_name_problem(decided_by)
+        if problem:
+            raise ApprovalError(problem)
     row = session.get(Approval, approval_id)
     if row is None:
         raise ApprovalError(f"unknown approval {approval_id!r}")
@@ -75,6 +184,7 @@ def decide(
         )
     row.decision = decision
     row.decided_by = decided_by
+    row.approver_role = approver_role
     row.notes = notes
     row.decided_at = utcnow()
     return row

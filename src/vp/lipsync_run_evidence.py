@@ -201,6 +201,7 @@ def consolidate_lipsync_run_evidence(
                     approvals[kind] = {
                         "decision": apr.decision,
                         "decided_by": apr.decided_by,
+                        "approver_role": apr.approver_role,
                         "notes": apr.notes,
                     }
         finally:

@@ -29,6 +29,14 @@ owner scores or grant Approval 1 or 2.
 - Never stage secrets, media, model weights, generated artifacts, owner media
   or private blind-review mappings. Stage explicit paths; check
   `git status --short` and the staged diff before every commit.
+- Approvals record whose they are (`approvals.approver_role`). `vp approve`
+  needs `--by <your name>` (no default; "owner" and other non-names are
+  refused). Only `--as-owner`, or `approver_role: owner` in the gitignored owner
+  profile, records the owner's approval; anything else is a DEVELOPER TEST,
+  shown as such everywhere, and that job can never be published (a real
+  publisher needs two owner approvals). `--auto-approve` is refused on a real
+  or paid job. Rows decided before 24 Dec 2026 are `unknown`, not the owner's.
+  There is no login yet: `--as-owner` is the word of the person at the keyboard.
 - Job records: one file per job in `.vp_jobs/<job_id>.json` (cwd, work folder
   and repository), written atomically so concurrent jobs never overwrite each
   other; the old shared `.vp_jobs.json` is read only. Tests set

@@ -235,7 +235,13 @@ def test_failed_job_recorded_and_resumed_to_approval1(tmp_path: Path, monkeypatc
         assert pending.status == "waiting_approval"
         assert "approval1" in pending.approvals
         apr = latest(session, job_id=job_id, kind="approval1")
-        decide(session, approval_id=apr.id, decision="approved", decided_by="test")
+        decide(
+            session,
+            approval_id=apr.id,
+            decision="approved",
+            decided_by="Dev Tester",
+            approver_role="developer_test",
+        )
         def retry_stock(**kwargs: Any) -> None:
             raise RuntimeError("stock retry reached")
         monkeypatch.setattr(pipeline, "_run_step5_to_7", retry_stock)
@@ -247,7 +253,13 @@ def test_failed_job_recorded_and_resumed_to_approval1(tmp_path: Path, monkeypatc
         from vp.approvals import create_approval
         apr2 = create_approval(session, tenant_id='tenant_default', job_id=job_id,
                                kind='approval2', bundle={'preview':'rejected'})
-        decide(session, approval_id=apr2.id, decision='rejected', decided_by='test')
+        decide(
+            session,
+            approval_id=apr2.id,
+            decision="rejected",
+            decided_by="Dev Tester",
+            approver_role="developer_test",
+        )
         session.get(Job, job_id).state = 'waiting_approval_2'
         with pytest.raises(RuntimeError, match="stock retry reached"):
             pipeline.resume(job_id, retry_edit=True)

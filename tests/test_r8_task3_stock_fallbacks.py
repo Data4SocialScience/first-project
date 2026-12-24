@@ -134,7 +134,8 @@ def test_no_usable_english_queries_fails_with_typed_error(tmp_path: Path) -> Non
             session,
             approval_id=apr1.id,
             decision="approved",
-            decided_by="owner",
+            decided_by="Test Owner",
+            approver_role="owner",
             bundle_hash=apr1.required_config_hash,
         )
 
@@ -151,7 +152,7 @@ def test_no_usable_english_queries_fails_with_typed_error(tmp_path: Path) -> Non
 
         # Must fail closed with typed error PipelineFailure(FailureType.INTEGRITY_FAILED)
         with pytest.raises(PipelineFailure) as exc_info:
-            pipeline.resume(job_id, auto_approve=True, approver="owner")
+            pipeline.resume(job_id, auto_approve=False)
 
         assert exc_info.value.failure_type == FailureType.INTEGRITY_FAILED
         assert "visual quer" in str(exc_info.value).lower()

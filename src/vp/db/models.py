@@ -142,6 +142,10 @@ class Approval(Base):
         String(16), default="pending"
     )  # approved|rejected|pending
     decided_by: Mapped[str] = mapped_column(String(128), default="")
+    # owner | developer_test | automatic_test | unknown (decided before roles existed)
+    approver_role: Mapped[str] = mapped_column(
+        String(24), default="unknown", server_default="unknown"
+    )
     notes: Mapped[str] = mapped_column(String(1024), default="")
     decided_at: Mapped[Any] = mapped_column(DateTime, nullable=True, default=None)
 

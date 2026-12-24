@@ -15,3 +15,7 @@ style: task15_news
 # Quote it. Unquoted off is a YAML boolean and the run rejects it.
 presenter: "off"
 approver: "Your Name"
+# Approvals from this profile are DEVELOPER TEST approvals: marked as tests and
+# never publishable. Only the owner, on their own machine, sets:
+#   approver_role: owner
+# A prompt cannot set this.

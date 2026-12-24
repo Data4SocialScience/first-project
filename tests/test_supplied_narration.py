@@ -97,7 +97,8 @@ def test_supplied_script_reaches_review_without_generator(session, tmp_path, mon
         session,
         approval_id=approval.id,
         decision="approved",
-        decided_by="test",
+        decided_by="Dev Tester",
+        approver_role="developer_test",
         notes="Fixture test",
         bundle_hash=approval.required_config_hash,
     )
@@ -331,7 +332,8 @@ def test_main_pipeline_binds_presenter_to_canonical_supplied_audio(
                 session,
                 approval_id=approval.id,
                 decision="approved",
-                decided_by="test",
+                decided_by="Dev Tester",
+                approver_role="developer_test",
                 notes="Offline test",
                 bundle_hash=approval.required_config_hash,
             )

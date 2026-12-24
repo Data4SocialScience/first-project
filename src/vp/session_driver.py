@@ -101,6 +101,8 @@ class _Resolved:
     cap_minor: int | None
     approver: str
     offline: bool = False
+    # Only the gitignored owner profile can make this "owner"; never a prompt.
+    approver_is_owner: bool = False
     sentence_overrides: tuple[str, ...] = ()
     offer_facts: tuple[str, ...] = ()
     cta: str = ""
@@ -316,7 +318,10 @@ def spend_authorized(reply: str, approver: str, cap_minor: int) -> bool:
 
 
 def valid_approver(name: str) -> bool:
-    return name.strip().lower() not in _PLACEHOLDER_NAMES
+    """A person's own name: not a placeholder, and not a role such as 'owner'."""
+    from vp.approvals import approver_name_problem
+
+    return name.strip().lower() not in _PLACEHOLDER_NAMES and not approver_name_problem(name)
 
 
 def _real_runner(runner: CommandRunner | None) -> bool:
@@ -653,6 +658,7 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
             presenter=presenter,
             cap_minor=cap,
             approver=approver,
+            approver_is_owner=_text(profile.get("approver_role"), "") == "owner",
             offline=offline,
             sentence_overrides=tuple(noted),
             offer_facts=offer_facts,
@@ -945,7 +951,14 @@ def _run_job(
             )
         if runner is subprocess_runner:
             print(
-                _approval_line(gate, resolved.approver, shown.stdout), file=sys.stdout, flush=True
+                _approval_line(gate, resolved.approver, shown.stdout)
+                + (
+                    " as the OWNER"
+                    if resolved.approver_is_owner
+                    else " as a DEVELOPER TEST (this job can never be published)"
+                ),
+                file=sys.stdout,
+                flush=True,
             )
         approve_argv = [
             "approve",
@@ -958,6 +971,8 @@ def _run_job(
             "--notes",
             "accepted in this session",
         ]
+        if resolved.approver_is_owner:
+            approve_argv.append("--as-owner")
         seen = _seen_hash(shown.stdout)
         if seen:
             approve_argv.extend(["--seen-hash", seen])
