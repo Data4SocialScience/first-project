@@ -2974,12 +2974,19 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             "- Plan one scene per segment or per group of segments.\n"
             "- visual_source MUST be 'stock'.\n"
             "- visual_query MUST be a concise English search query describing real representational imagery.\n"
-            "- Give each scene 2-3 concrete English visual_queries naming the same visible main_subject.\n"
+            "- main_subject and visual_queries must name something a camera can film or a stock "
+            "photo can show: people, devices, places, hands, or screens. Translate an abstract "
+            "idea into the physical things a viewer would see where that idea happens, taken "
+            "from this script, not the idea itself.\n"
+            "- Give each scene 2-3 concrete English visual_queries naming the same visible main_subject. "
+            "Each scene's queries must come from that scene's own narration sentence so the picture "
+            "matches what is being said at that moment.\n"
             "- main_subject must name a common visible object in 1-3 words, not an abstract concept, "
             "price, political situation or geographical region. Use generic representative imagery, "
             "not location-specific streets, landmarks or identifiable people.\n"
-            "- When the story names a company, product, service or logo, never put that name or "
-            "the word 'logo' in main_subject or a query. Show the physical setting around it, such as "
+            "- Never put brand names, product names, logos, or the UI of a specific product in "
+            "main_subject or visual_queries; stock libraries do not have them. When the story names "
+            "a company, product, service or logo, show the physical setting around it, such as "
             "a server room, data centre, network cables, office desks or screens.\n"
             "- The first visual_queries entry must equal main_subject exactly; the second may add "
             "one visual modifier. Keep queries at most four words. Avoid filler like 'close up', "
@@ -3044,21 +3051,26 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                         )
                         subject = str(sc.get("main_subject") or "").strip()
                         sentence = str(sc.get("sentence") or "")
+                        context = str(sc.get("context") or "").strip()
+                        shot_size = str(sc.get("shot_size") or "").strip()
                         from vp.visual_story import plain_stock_subject
 
                         plain = plain_stock_subject(subject, sentence)
                         if plain != subject:
-                            queries = (plain,) + tuple(
-                                q
-                                for q in queries
-                                if plain_stock_subject(q, sentence) == q and q != plain
-                            )
+                            # Strip names from each query instead of dropping it:
+                            # "Rakaposhi peak panorama" still searches as "peak panorama".
+                            seen: dict[str, str] = {plain.lower(): plain}
+                            for q in queries:
+                                cleaned = plain_stock_subject(q, sentence)
+                                seen.setdefault(cleaned.lower(), cleaned)
+                            queries = tuple(seen.values())[:3]
                             subject = plain
-                            if len(queries) < 2:
-                                context = str(sc.get("context") or "").strip()
-                                if context:
-                                    queries = queries + (f"{plain} {context}",)
-                        if require_subject_queries and (not subject or not 2 <= len(queries) <= 3):
+                        if require_subject_queries and (
+                            not subject
+                            or not 2 <= len(queries) <= 3
+                            or not context
+                            or shot_size not in {"wide", "medium", "close"}
+                        ):
                             return None
                         parsed_scenes.append(
                             SceneShot(
@@ -3072,8 +3084,8 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                                 else str(sc.get("visual_query") or sc.get("query", "")),
                                 main_subject=subject,
                                 sentence=str(sc.get("sentence") or ""),
-                                context=str(sc.get("context") or ""),
-                                shot_size=str(sc.get("shot_size") or ""),
+                                context=context,
+                                shot_size=shot_size,
                                 exclude_terms=tuple(str(x) for x in sc.get("exclude_terms", ())),
                                 beat_id=str(sc.get("beat_id") or ""),
                                 section_id=str(sc.get("section_id") or ""),
@@ -3109,16 +3121,20 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
         )
 
         scenes = _try_parse_scenes(text)
-        if scenes is None and visual_guide:
-            from vp.visual_story import complete_visual_beats
-
-            hints: list[dict[str, Any]] = []
+        hints: list[dict[str, Any]] = []
+        if scenes is None:
             try:
                 payload = json.loads(text.strip().strip("`").removeprefix("json").strip())
                 if isinstance(payload, dict) and isinstance(payload.get("scenes"), list):
                     hints = [item for item in payload["scenes"] if isinstance(item, dict)]
             except (json.JSONDecodeError, AttributeError):
                 hints = []
+        if scenes is None and (visual_guide or hints):
+            # The model planned scenes but left out shot sizes or context: fill
+            # them from the narration without another model call. A reply with
+            # no scenes at all still goes to the retry and then stops.
+            from vp.visual_story import complete_visual_beats
+
             duration = float(brief_data.get("target_duration_s") or 0)
             repaired = complete_visual_beats(
                 script_data,
@@ -3157,6 +3173,18 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                 call = retry_call
 
         if not scenes:
+            from vp.visual_story import pacing_gap_message
+
+            pacing_problem = pacing_gap_message(
+                float(brief_data.get("target_duration_s") or 0),
+                (getattr(request, "params", {}) or {}).get("pacing") or {},
+            )
+            if pacing_problem:
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    pacing_problem,
+                    {"raw": text, "provider": "ollama_cloud"},
+                )
             raise PipelineFailure(
                 FailureType.INTEGRITY_FAILED,
                 "Shot planner response could not be parsed into scenes",

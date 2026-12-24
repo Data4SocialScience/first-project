@@ -522,8 +522,15 @@ def _append_download_param(video_url: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, parts.path, new_query, parts.fragment))
 
 
+# Encode like the proxy preview (media/renderer.py preset "proxy") before
+# looking for freezes: subtle motion such as steam survives full resolution
+# but flattens to a "freeze" at 960 px / CRF 28, which preview QC then rejects.
+_PREVIEW_ENCODE = "scale='min(960,iw)':-2,fps=30"
+
+
 def stock_video_has_motion(data: bytes) -> bool:
-    """Reject freezes anywhere: later source offsets may be used during editing."""
+    """Reject freezes anywhere, as the preview will show them: later source
+    offsets may be used during editing."""
     with tempfile.TemporaryDirectory(prefix="vp_stock_probe_") as directory:
         path = Path(directory) / "candidate.mp4"
         path.write_bytes(data)
@@ -531,12 +538,22 @@ def stock_video_has_motion(data: bytes) -> bool:
             probe = ffprobe(path)
             if not probe.has_video or probe.duration_s < 4.0:
                 return False
+            preview = Path(directory) / "preview.mp4"
+            run_ffmpeg(
+                [
+                    "-loglevel", "error", "-i", str(path), "-an",
+                    "-vf", _PREVIEW_ENCODE,
+                    "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
+                    "-pix_fmt", "yuv420p", "-y", str(preview),
+                ],
+                timeout_s=120,
+            )
             scan = run_ffmpeg(
                 [
                     "-loglevel",
                     "info",
                     "-i",
-                    str(path),
+                    str(preview),
                     "-vf",
                     "freezedetect=n=-60dB:d=1",
                     "-f",

@@ -460,6 +460,19 @@ def run_once(
         topic = f"{topic} Leave out these claims: {'; '.join(statements)}"
 
 
+# A news style's tight pacing leaves gaps in the narration lengths it can cut
+# (task15_news: only 40-44s or 50-55s for 4-5 beats). task16_news is the same
+# look with 2-6s shots, so any narration over 36s fits.
+_DEFAULT_MARKETING_STYLE = "task16_news"
+
+
+def _visual_style(profile: Mapping[str, object], script_style: str) -> str:
+    """Marketing runs use `marketing_style`, so the news style keeps its pacing."""
+    if script_style == "marketing":
+        return _text(profile.get("marketing_style"), _DEFAULT_MARKETING_STYLE)
+    return _text(profile.get("style"), "fast_explainer")
+
+
 def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | None, str]:
     text = " ".join(prompt.split())
     if not text:
@@ -570,7 +583,7 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
             format=fmt,
             duration_s=duration,
             stack_profile=stack,
-            style=_text(profile.get("style"), "fast_explainer"),
+            style=_visual_style(profile, script_style),
             script_style=script_style,
             audience_region=audience,
             presenter=presenter,
@@ -1033,6 +1046,7 @@ def _confirm_text(
         f"Length: {resolved.duration_s:g}s\n"
         f"{'Vertical extra: off\n' if resolved.format == 'long_form' else ''}"
         f"Script style: {resolved.script_style or 'unset'}\n"
+        f"Visual style: {resolved.style}\n"
         f"{_offer_lines(resolved)}"
         f"{mode}"
         f"Presenter: {resolved.presenter}\n"
@@ -1432,6 +1446,12 @@ def _gate_summary(
                     f"  WARNING  only {matched_n} of {total_n} stock scenes match their "
                     f"own query (threshold 50%, needs {needs})"
                 )
+        labels = {"visual_shot_sizes": "shot size", "no_visual_jump_cuts": "repeat", "subtle_motion": "motion"}
+        for name, detail in re.findall(r"^\s*- (visual_shot_sizes|no_visual_jump_cuts|subtle_motion): warning — (.+)$", shown, re.M):
+            label = labels[name]
+            parts = [part.strip() for part in detail.split(";") if part.strip()]
+            body.append(f"  WARNING  {label}: {parts[0]}")
+            body.extend(f"           {part}" for part in parts[1:])
         body.append(f"  Report   {report_path}")
     if spend_note.strip():
         body.append(spend_note.strip())

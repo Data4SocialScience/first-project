@@ -149,6 +149,31 @@ def fitted_beat_count(
     return min(most, sentence_count)
 
 
+def pacing_gap_message(duration_s: float, pacing: dict[str, Any] | None) -> str:
+    """Why this style cannot cut a narration of about `duration_s`, or "".
+
+    Each beat is one wide, one medium and one close shot, so the narration must
+    fit n beats of [lo, hi] seconds for some whole n. Tight pacing leaves gaps.
+    """
+    bounds = shot_bounds(pacing)
+    if not bounds or duration_s <= 0:
+        return ""
+    lo = sum(item[0] for item in bounds.values())
+    hi = sum(item[1] for item in bounds.values())
+    if fitted_beat_count(duration_s, pacing, 1) is not None:
+        return ""
+    fits = [
+        f"{n * lo:g}-{n * hi:g}s"
+        for n in range(max(1, math.floor(duration_s / hi)), math.ceil(duration_s / lo) + 1)
+        if n * lo <= n * hi
+    ]
+    return (
+        f"The style's pacing cannot cut about {duration_s:g}s of narration: each "
+        f"wide-medium-close beat must last {lo:g}-{hi:g}s, so only "
+        f"{' or '.join(fits)} fits. Choose another visual style or length."
+    )
+
+
 def _contiguous_groups(items: list[str], count: int) -> list[list[str]]:
     if count <= 0 or not items:
         return []
@@ -191,6 +216,39 @@ def _hint_subjects(hints: list[dict[str, Any]] | None) -> list[str]:
         if subject not in found:
             found.append(subject)
     return found
+
+
+def _matched_subject(
+    sentence: str, segment_ids: list[str], hints: list[dict[str, Any]] | None
+) -> tuple[str, list[str]]:
+    """The model subject that belongs to this sentence, with the model's own
+    search phrases for it; ("", []) when none fits.
+
+    Prefer a subject whose words are spoken in the sentence; else one whose
+    script_segment_ids cover this beat. Index order alone pairs subjects with
+    the wrong lines when the model's scene count differs from the beat count.
+    """
+    spoken = _stock_tokens(sentence)
+    best: tuple[str, list[str]] = ("", [])
+    best_overlap = 0
+    by_segment: tuple[str, list[str]] = ("", [])
+    for hint in hints or []:
+        words = re.findall(r"[A-Za-z0-9]+", str(hint.get("main_subject") or ""))
+        if not 1 <= len(words) <= 3:
+            continue
+        subject = " ".join(words)
+        queries = [
+            str(query).strip()
+            for query in hint.get("visual_queries") or ()
+            if str(query).strip() and len(str(query).split()) <= 4
+        ]
+        overlap = len(_stock_tokens(subject) & spoken - _SUBJECT_STOP)
+        if overlap > best_overlap:
+            best, best_overlap = (subject, queries), overlap
+        hint_segments = {str(item) for item in hint.get("script_segment_ids") or []}
+        if not by_segment[0] and hint_segments & set(segment_ids):
+            by_segment = (subject, queries)
+    return best if best[0] else by_segment
 
 
 def _subject_for(sentence: str, hints: list[str], index: int) -> str:
@@ -272,14 +330,22 @@ def complete_visual_beats(
         else:
             found = text.find(group[0])
             sentence = group[0] if found < 0 else text[found : found + len(group[0])]
-        subject = _subject_for(sentence, subjects, beat_index)
-        context = _context_word(subject, sentence)
-        queries = _queries(subject, context)
         segment_ids = []
         for index, segment in enumerate(segments):
             segment_text = str(segment.get("text") or "")
             if any(part and part in segment_text for part in group):
                 segment_ids.append(str(segment.get("segment_id") or f"seg_{index + 1}"))
+        subject, model_queries = _matched_subject(sentence, segment_ids, hints)
+        subject = subject or _subject_for(sentence, subjects, beat_index)
+        context = _context_word(subject, sentence)
+        queries = _queries(subject, context)
+        if model_queries:
+            # The model's own phrases ("blue lake landscape") search better than
+            # the subject plus a word lifted from the sentence.
+            ordered = [subject, *model_queries]
+            queries = list(dict.fromkeys(q for q in ordered if q))[:3]
+            if len(queries) < 2:
+                queries = _queries(subject, context)
         for size in ("wide", "medium", "close"):
             scenes.append(
                 {
@@ -392,8 +458,46 @@ def source_key(ref: dict) -> str:
     return f"{ref.get('media_kind', 'video')}:{ref['provider_clip_id']}"
 
 
+def _shot_minimum(scene: dict, pacing: dict) -> float:
+    return max(SIZES[scene["shot_size"]][0], float(pacing["min_shot_s"]))
+
+
+def fit_beats_to_speech(scenes: list[dict], pacing: dict, speech_end_s: float) -> list[dict]:
+    """Drop medium shots, latest beat first, until the shots fit the speech.
+
+    The beat count is chosen at shot planning from the target length, before
+    the voice exists; a faster read leaves too little speech to cut on. Each
+    sentence keeps its wide and close shot, so narration coverage is unchanged.
+    """
+    kept = list(scenes)
+    if speech_end_s <= 0:
+        return kept
+    mediums = [i for i, s in enumerate(kept) if s.get("shot_size") == "medium"]
+    while mediums and sum(_shot_minimum(s, pacing) for s in kept) > speech_end_s:
+        kept.pop(mediums.pop())
+    return kept
+
+
 def story_plan(scenes: list[dict], params: dict) -> list[dict]:
-    """Choose legal pause boundaries while preserving requested visual order."""
+    """Choose legal pause boundaries while preserving requested visual order.
+
+    When fewer seconds of speech leave no legal cut for a shot, one more
+    medium shot is dropped (latest beat first) and the cuts are chosen again.
+    """
+    words_in = params.get("word_timings", [])
+    speech_end = max((float(w["end_s"]) for w in words_in), default=0.0)
+    scenes = fit_beats_to_speech(scenes, params["pacing"], speech_end)
+    while True:
+        try:
+            return _choose_cuts(scenes, params, speech_end)
+        except PipelineFailure as failure:
+            mediums = [i for i, s in enumerate(scenes) if s.get("shot_size") == "medium"]
+            if not speech_end or not mediums or "No legal narration cut" not in str(failure):
+                raise
+            scenes = scenes[: mediums[-1]] + scenes[mediums[-1] + 1 :]
+
+
+def _choose_cuts(scenes: list[dict], params: dict, speech_end: float) -> list[dict]:
     total = float(params["total_duration_s"])
     pacing = params["pacing"]
     overlaps = [
@@ -452,6 +556,9 @@ def story_plan(scenes: list[dict], params: dict) -> list[dict]:
                 or [t for t in starts if low <= t <= high]
             )
             options = [t for t in options if low <= t <= high]
+            if not options and speech_end and high >= speech_end:
+                # After the last word nothing can be cut mid-speech.
+                options = [min(max(ideal, low, speech_end), high)]
             require(bool(options), f"No legal narration cut for {scene['scene_id']}")
             end = min(options, key=lambda t: abs(t - ideal))
         result.append(

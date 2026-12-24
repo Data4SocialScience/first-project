@@ -403,7 +403,9 @@ class EditPlanCompiler:
                         identity = source_key(ref)
                         require(identity not in used_provider_ids, f"Repeated Pixabay source {identity}")
                         used_provider_ids.add(identity)
-                    require(ref.get("actual_shot_size") == scene["shot_size"], "Actual shot size does not match visual beat")
+                    # Shot size is a preference: when stock had no clip at the planned
+                    # size, the clip's real size is kept and render QC warns, so the
+                    # owner judges it at Approval 2 instead of the run stopping.
                     current = (scene["main_subject"], scene["shot_size"])
                     require(current != story_previous, "Consecutive subject/size jump cut")
                     story_previous = current

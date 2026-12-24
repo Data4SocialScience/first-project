@@ -7,6 +7,7 @@ is dry-run only (§5.15) and writes an auditable intent record (§4).
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 import tempfile
@@ -126,6 +127,57 @@ class FFmpegRenderer:
             },
         )
 
+def _source_moves_under(
+    request: Any, ctx: AdapterRunContext, f_start: float, f_end: float
+) -> str:
+    """Name the stock clip under a preview freeze if its source moves there.
+
+    Subtle motion (steam, slow pans) can fall under the freeze threshold
+    once encoded at proxy size while the source itself moves. Such a span is
+    reported as a warning for the owner, not as a frozen picture. Returns ""
+    when the freeze is real or cannot be traced to one moving source.
+    """
+    params = getattr(request, "params", {}) or {}
+    tl_ref = getattr(request, "timeline_ref", None) or (
+        params.get("timeline_ref") if isinstance(params, dict) else None
+    )
+    aid = getattr(tl_ref, "artifact_id", None) or (
+        tl_ref.get("artifact_id") if isinstance(tl_ref, dict) else None
+    )
+    if not aid:
+        return ""
+    try:
+        timeline = json.loads(ctx.read_bytes(aid).decode("utf-8"))
+        for clip in timeline.get("video_clips", []):
+            if clip.get("track_id") not in ("V1", "V3") or clip.get("kind") == "still":
+                continue
+            speed = float(clip.get("speed", 1.0)) or 1.0
+            start = float(clip.get("timeline_start_s", 0.0))
+            src_in = float(clip.get("source_in_s", 0.0))
+            end = start + (float(clip.get("source_out_s", 0.0)) - src_in) / speed
+            if not (start - 0.25 <= f_start and f_end <= end + 0.25):
+                continue
+            with tempfile.TemporaryDirectory(prefix="vp_freeze_src_") as directory:
+                src = Path(directory) / "source.mp4"
+                src.write_bytes(ctx.read_bytes(clip["artifact"]["artifact_id"]))
+                at = src_in + max(0.0, f_start - start) * speed
+                scan = run_ffmpeg(
+                    [
+                        "-loglevel", "info", "-ss", f"{at:.3f}",
+                        "-t", f"{max(1.0, (f_end - f_start) * speed):.3f}",
+                        "-i", str(src), "-vf", "freezedetect=n=-60dB:d=1", "-f", "null", "-",
+                    ],
+                    timeout_s=120,
+                    full_stderr=True,
+                )
+            if "freeze_start" in scan:
+                return ""
+            return str(clip.get("clip_id") or "")
+    except Exception:
+        return ""
+    return ""
+
+
 def _extract_intentional_static_intervals(
     request: Any, ctx: AdapterRunContext
 ) -> list[tuple[float, float]]:
@@ -226,8 +278,11 @@ class FFMpegTechnicalQC:
             p.write_bytes(ctx.read_bytes(request.subject_ref.artifact_id))
             probe = ffprobe(p)
 
-            def check(name: str, passed: bool, message: str = "") -> None:
-                checks.append({"check": name, "passed": passed, "message": message})
+            def check(name: str, passed: bool, message: str = "", warning: bool = False) -> None:
+                item: dict[str, Any] = {"check": name, "passed": passed, "message": message}
+                if warning:
+                    item["warning"] = True
+                checks.append(item)
 
             check("container_playable", probe.has_video and probe.duration_s > 0)
             expect = {c.split(":")[0]: c.split(":", 1)[1] for c in request.checks if ":" in c}
@@ -313,19 +368,33 @@ class FFMpegTechnicalQC:
             BOUNDARY_TOLERANCE_S = 0.25
 
             unintended_freezes: list[str] = []
+            subtle_motion: list[str] = []
             for f_start, f_end in freeze_intervals:
                 is_intentional = any(
                     f_start >= (i_start - BOUNDARY_TOLERANCE_S)
                     and f_end <= (i_end + BOUNDARY_TOLERANCE_S)
                     for i_start, i_end in intentional_intervals
                 )
-                if not is_intentional:
+                if is_intentional:
+                    continue
+                moving = _source_moves_under(request, ctx, f_start, f_end)
+                if moving:
+                    subtle_motion.append(f"{moving} {f_start:.2f}s-{f_end:.2f}s")
+                else:
                     unintended_freezes.append(f"freeze_{f_start:.2f}s_{f_end:.2f}s")
 
             # long black/freeze at the very end may be legal (still hold), long
             # runs anywhere else fail:
             check("no_black_gaps", len(blacks) == 0, "; ".join(blacks[:3]))
             check("no_frozen_gaps", len(unintended_freezes) == 0, "; ".join(unintended_freezes[:3]))
+            if subtle_motion:
+                # The source moves; only the preview encode flattens it.
+                check(
+                    "subtle_motion",
+                    True,
+                    "looks still in the preview: " + "; ".join(subtle_motion[:5]),
+                    warning=True,
+                )
             check("no_long_silence", len(silences) == 0, "; ".join(silences[:3]))
 
             loud = run_ffmpeg(
@@ -428,8 +497,11 @@ class EditQCChecker:
         )
         checks: list[dict[str, Any]] = []
 
-        def check(name: str, passed: bool, message: str = "") -> None:
-            checks.append({"check": name, "passed": passed, "message": message})
+        def check(name: str, passed: bool, message: str = "", warning: bool = False) -> None:
+            item: dict[str, Any] = {"check": name, "passed": passed, "message": message}
+            if warning:
+                item["warning"] = True
+            checks.append(item)
 
         # Base visual tracks (V1 and V3 transition alternate) for scene boundaries and anchor reconciliation
         base_visual_clips = sorted(
@@ -462,16 +534,38 @@ class EditQCChecker:
         if rows:
             override = all(r.get("reuse_override") for r in rows)
             check("unique_pixabay_ids", unique or override, "Owner reuse override active" if override else "Each Pixabay source must appear at most once")
-            check("visual_shot_sizes", all(not r.get("shot_size") or r.get("actual_shot_size") == r.get("shot_size") for r in rows))
+            # Planned size is a preference (no stock at that size keeps the real
+            # size), so a mismatch is a warning the owner sees at Approval 2.
+            off_size = [
+                f"{r.get('scene_id')} planned {r.get('shot_size')}, got {r.get('actual_shot_size')}"
+                for r in rows
+                if r.get("shot_size") and r.get("actual_shot_size") != r.get("shot_size")
+            ]
+            check("visual_shot_sizes", True, "; ".join(off_size), warning=bool(off_size))
             beats: dict[str, list[Any]] = {}
             for row in rows:
                 if row.get("beat_id"):
-                    beats.setdefault(row["beat_id"], []).append(row.get("actual_shot_size"))
+                    beats.setdefault(row["beat_id"], []).append(row.get("shot_size"))
             if beats:
-                check("visual_beat_order", all(sizes == ["wide", "medium", "close"] for sizes in beats.values()))
-                check("no_visual_jump_cuts", all(
-                    (a.get("main_subject"), a.get("actual_shot_size")) != (b.get("main_subject"), b.get("actual_shot_size"))
-                    for a, b in zip(rows, rows[1:])))
+                # A fast voice may drop a beat's medium shot (fit_beats_to_speech).
+                check("visual_beat_order", all(
+                    sizes in (["wide", "medium", "close"], ["wide", "close"]) for sizes in beats.values()))
+                planned_jumps = [
+                    b for a, b in itertools.pairwise(rows)
+                    if (a.get("main_subject"), a.get("shot_size")) == (b.get("main_subject"), b.get("shot_size"))
+                ]
+                size_jumps = [
+                    str(b.get("scene_id")) for a, b in itertools.pairwise(rows)
+                    if (a.get("main_subject"), a.get("actual_shot_size")) == (b.get("main_subject"), b.get("actual_shot_size"))
+                ]
+                # A plan that repeats subject and size still fails; a repeat caused
+                # only by off-size stock is a warning with the size mismatches.
+                check(
+                    "no_visual_jump_cuts",
+                    not planned_jumps,
+                    ("same subject and size before " + ", ".join(size_jumps)) if size_jumps else "",
+                    warning=bool(size_jumps) and not planned_jumps,
+                )
         realized = {c.insert_id: c for c in timeline.video_clips if c.insert_id}
         for p in timeline.pinned_inserts:
             insert_clip = realized.get(p.insert_id)

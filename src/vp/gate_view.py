@@ -39,6 +39,13 @@ def format_qc(qc: dict[str, Any]) -> list[str]:
             message = str(item.get("message") or "").strip()
             detail = f" — {message}" if message else ""
             lines.append(f"  - {name}: failed{detail}")
+        for item in passed:
+            if not item.get("warning"):
+                continue
+            name = check_name(item) or "(unnamed check)"
+            message = str(item.get("message") or "").strip()
+            detail = f" — {message}" if message else ""
+            lines.append(f"  - {name}: warning{detail}")
     return lines
 
 
