@@ -70,6 +70,9 @@ def _scene(scene_id: str = "scene_1", *, ranked: bool = False) -> dict[str, obje
 
 
 def _install_http_stub(monkeypatch) -> list[str]:
+    # Pixabay HTTP is stubbed below; the adapter still resolves its key first, so a
+    # clean machine with no PIXABAY_API_KEY needs a placeholder.
+    monkeypatch.setenv("PIXABAY_API_KEY", "test_pixabay_key")
     calls: list[str] = []
 
     class Client:

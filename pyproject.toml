@@ -99,6 +99,9 @@ packages = ["src/vp"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Some tests import shared helpers as `tests.<module>`; `uv run pytest` needs the
+# repository root on sys.path for that, as `python -m pytest` already has.
+pythonpath = ["."]
 addopts = "-q"
 asyncio_mode = "auto"
 markers = [
