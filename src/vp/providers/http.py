@@ -77,6 +77,16 @@ def attempt_stem(base_idem: str) -> str:
     return f"{base_idem[:48]}~{hashlib.sha256(base_idem.encode('utf-8')).hexdigest()[:16]}"
 
 
+def configured_daily_cap_minor() -> int:
+    """The daily cap from config/targets.yaml (the lower of the two formats)."""
+    from vp.profiles.targets import load_targets_document, resolve_targets
+
+    doc = load_targets_document(Path(__file__).resolve().parents[3] / "config" / "targets.yaml")
+    return min(
+        resolve_targets(doc, fmt=fmt).daily_spend_cap_minor for fmt in ("long_form", "shorts")
+    )
+
+
 def _settle_hint(job_id: str | None) -> str:
     job_id = job_id or "<job>"
     return (
@@ -699,7 +709,8 @@ class ProviderHTTPClient:
         if ledger and ledger.kill_switch_enabled():
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED,
-                "kill switch active: new paid submissions are blocked",
+                "kill switch active: new paid submissions are blocked "
+                "(or the shared spend record is unavailable; see `vp spend status`)",
                 {"run_id": self.run_id},
             )
 
@@ -901,6 +912,7 @@ class ProviderHTTPClient:
 
         ledger = self._get_ledger()
         ledger_entry = None
+        shared_key: str | None = None
         target_approval_id = getattr(self, "approval_id", None) or self.run_id
         approval = getattr(self, "_bound_approval", None)
         approval_key = target_approval_id if isinstance(target_approval_id, str) else None
@@ -1121,6 +1133,27 @@ class ProviderHTTPClient:
                         "max_budget_minor": max_budget_minor,
                     },
                 )
+            if estimated_minor > 0:
+                # No job ledger here, but a paid call still counts against today's
+                # total for every session, and the kill switch still applies.
+                from vp.ledger import shared
+
+                if shared.kill_switch_enabled():
+                    raise PipelineFailure(
+                        FailureType.POLICY_BLOCKED,
+                        "kill switch active: new paid submissions are blocked "
+                        "(or the shared spend record is unavailable; see `vp spend status`)",
+                        {"run_id": self.run_id},
+                    )
+                shared_key = f"noledger:{self.tenant_id}:{effective_idem}:{new_id('call')}"
+                shared.reserve(
+                    entry_key=shared_key,
+                    job_id=str(job_id or ""),
+                    provider_id=provider_id or (httpx.URL(url).host or "provider"),
+                    amount_minor=estimated_minor,
+                    daily_cap_minor=configured_daily_cap_minor(),
+                )
+                shared.update(shared_key, "SUBMITTED")
 
         if base_idem:
             _SUBMITTED_CALLS.add((self.tenant_id, base_idem))
@@ -1179,6 +1212,10 @@ class ProviderHTTPClient:
                     )
             except httpx.HTTPError as exc:
                 exc_msg = redact_text(repr(exc))
+                if shared_key:
+                    from vp.ledger import shared
+
+                    shared.update(shared_key, "RECONCILING")
                 if ledger and ledger_entry:
                     ledger.mark_unknown(ledger_entry.id, detail=exc_msg)
                     with contextlib.suppress(Exception):
@@ -1230,6 +1267,13 @@ class ProviderHTTPClient:
         elif "x-cost-minor" in resp.headers:
             with contextlib.suppress(ValueError):
                 cost_minor = int(resp.headers["x-cost-minor"])
+        if shared_key:
+            from vp.ledger import shared
+
+            if rejected:
+                shared.update(shared_key, "FAILED")
+            else:
+                shared.update(shared_key, "SETTLED", cost_minor)
 
         self._record_spend(cost_minor)
 

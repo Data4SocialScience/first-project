@@ -120,6 +120,35 @@ ledger_app = _ReadableTyper(
     no_args_is_help=True,
 )
 app.add_typer(ledger_app, name="ledger")
+spend_app = _ReadableTyper(
+    help="today's spend across all sessions (UTC day), the daily cap and the kill switch",
+    no_args_is_help=True,
+)
+app.add_typer(spend_app, name="spend")
+
+
+def _spend_limits() -> tuple[int, int]:
+    doc = load_targets_document(CONFIG_DIR / "targets.yaml")
+    targets = [resolve_targets(doc, fmt=fmt) for fmt in ("long_form", "shorts")]
+    return (
+        min(t.daily_spend_cap_minor for t in targets),
+        min(t.daily_spend_warn_minor for t in targets),
+    )
+
+
+def _echo_spend_line_if_live() -> None:
+    """Before a run that may spend, say what has been spent today and what is left."""
+    if os.environ.get("VP_NETWORK_POLICY", "").strip() == "allow_listed":
+        typer.echo(spend_line(), err=True)
+
+
+def spend_line() -> str:
+    """Today's spend and what is left, shown before each paid run."""
+    from vp.ledger import shared
+
+    cap, warn = _spend_limits()
+    return shared.status_line(cap, warn)
+
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = ROOT / "config"
@@ -1164,6 +1193,7 @@ def resume_job(
     from vp.pipeline import OfflinePipeline, PipelinePaths
     from vp.storage import FilesystemObjectStore
 
+    _echo_spend_line_if_live()
     url, rec_work = _resolve_job_db_url(job_id, db_url, work_dir)
     if work_dir is not None:
         work = work_dir
@@ -1443,6 +1473,7 @@ def run_job(
             raise typer.BadParameter("Offline rehearsal only permits a fake Avatar backend")
         data["synthetic_disclosure"] = True
         synthetic_disclosure = True
+    _echo_spend_line_if_live()
     profile_directory = (ROOT / "config" / "profiles").resolve()
     profile_path = profile_directory / f"{profile_name}.yaml"
     if (
@@ -2151,6 +2182,75 @@ def ledger_settle_cmd(
         typer.echo(f"{entry_id}: one new paid attempt is allowed on the next resume.")
     else:
         typer.echo(f"{entry_id}: recorded as {state}. Resume the job to continue.")
+
+
+@spend_app.command("init")
+def spend_init_cmd(
+    by: str = typer.Option("", "--by", help="Owner's name (required)"),
+) -> None:
+    """Create the shared spend record once. Without it no paid call is made."""
+    from vp.ledger import shared
+
+    try:
+        where, created = shared.init(by)
+    except ValueError as exc:
+        typer.echo(f"Not created: {exc}", err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"{'Created' if created else 'Already present'}: {where}")
+    typer.echo(spend_line())
+
+
+@spend_app.command("status")
+def spend_status_cmd() -> None:
+    """Today's spend across all sessions, what is left, and the kill switch."""
+    from vp.failures import PipelineFailure
+    from vp.ledger import shared
+
+    cap, warn = _spend_limits()
+    try:
+        s = shared.status(cap, warn)
+    except PipelineFailure as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"Day (UTC):        {s['day_utc']}  (the day starts at 05:00 Pakistan time)")
+    spent = s["total_minor"] / 100
+    typer.echo(f"Spent today:      ${spent:.2f} across {s['paid_calls_today']} paid calls")
+    cap, warn = s["cap_minor"] / 100, s["warn_minor"] / 100
+    typer.echo(f"Daily cap:        ${cap:.2f}  (warning at ${warn:.2f})")
+    typer.echo(f"Left today:       ${s['left_minor'] / 100:.2f}")
+    if s["kill_switch"]:
+        typer.echo(
+            f"Kill switch:      ON ({s['kill_reason']}; "
+            f"set by {s['kill_changed_by']} at {s['kill_changed_at']})"
+        )
+    else:
+        typer.echo("Kill switch:      off")
+    typer.echo(f"Record:           {s['path']}")
+
+
+@spend_app.command("kill-switch")
+def spend_kill_switch_cmd(
+    state: str = typer.Argument(..., help="on | off"),
+    by: str = typer.Option("", "--by", help="Name of the person deciding (required)"),
+    reason: str = typer.Option("", "--reason", help="Why (required)"),
+) -> None:
+    """Turn the kill switch on or off for every session on this computer."""
+    from vp.failures import PipelineFailure
+    from vp.ledger import shared
+
+    if state not in ("on", "off"):
+        typer.echo("State must be on or off.", err=True)
+        raise typer.Exit(1)
+    if not by.strip() or not reason.strip():
+        typer.echo("Not changed: --by and --reason are both required.", err=True)
+        raise typer.Exit(1)
+    try:
+        shared.set_kill_switch(state == "on", reason=reason.strip(), by=by.strip())
+    except PipelineFailure as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"Kill switch {state}, by {by.strip()}: {reason.strip()}")
+    typer.echo(spend_line())
 
 
 @providers_app.command("check")

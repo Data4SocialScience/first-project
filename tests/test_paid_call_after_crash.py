@@ -39,6 +39,8 @@ from vp.providers.http import ProviderHTTPClient
 from vp.failures import PipelineFailure
 
 db, sent_log, mode, run_id, key = sys.argv[1:6]
+import vp.ledger.shared as shared_spend
+shared_spend.SPEND_DB_PATH = Path(os.environ["VP_TEST_SPEND_DB"])  # the test's own record
 
 def handler(request):
     with open(sent_log, "a", encoding="utf-8") as fh:
@@ -94,8 +96,14 @@ def _setup(tmp_path: Path) -> tuple[str, Path, dict[str, str]]:
         ),
         encoding="utf-8",
     )
+    from vp.ledger import shared
+
     env = dict(os.environ)
-    env.update(VP_NETWORK_POLICY="allow_listed", VP_RUN_APPROVALS_DIR=str(approvals))
+    env.update(
+        VP_NETWORK_POLICY="allow_listed",
+        VP_RUN_APPROVALS_DIR=str(approvals),
+        VP_TEST_SPEND_DB=str(shared.SPEND_DB_PATH),
+    )
     return db, tmp_path / "sent.log", env
 
 

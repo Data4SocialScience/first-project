@@ -19,6 +19,13 @@ owner scores or grant Approval 1 or 2.
   providers, a warning at $3.00, at most $3.00 per video (long-form or
   Short, presenter work included). Only an edit to `config/targets.yaml` can raise them; a brief,
   prompt, profile or typed cap is refused above them (`docs/TARGETS.md`).
+- The daily cap and kill switch count every session on this computer together,
+  in one shared record at `~/.vp/spend.db` (UTC day). The owner creates it once
+  with `vp spend init --by <name>`; while it is missing, damaged or locked no
+  paid call is made. `vp spend status` shows today's total, what is left and the
+  kill switch; `vp spend kill-switch on|off --by <name> --reason <why>` changes
+  it. Live `vp run`/`vp resume` and the one-prompt session print what is left
+  first. Tests use their own record per test and fail if the real one changes.
 - Never stage secrets, media, model weights, generated artifacts, owner media
   or private blind-review mappings. Stage explicit paths; check
   `git status --short` and the staged diff before every commit.

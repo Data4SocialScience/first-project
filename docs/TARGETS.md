@@ -75,3 +75,7 @@ The resolved target configuration is frozen, hashed, and stored alongside the jo
 No per-video cap may be above the daily cap, at any layer. A typed or profile
 spend cap in the one-prompt session above the per-video cap stops the session
 before any job starts. The day is the UTC calendar day.
+
+The daily cap and the kill switch are counted across every session on the
+computer in `~/.vp/spend.db` (`src/vp/ledger/shared.py`). Its place is fixed in
+code, not read from the environment. See `vp spend --help`.
