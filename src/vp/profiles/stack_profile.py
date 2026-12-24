@@ -72,6 +72,9 @@ class StackProfileDocument(BaseModel):
     )  # capabilities explicitly exempted/disabled
     secret_refs: dict[str, str] = Field(default_factory=dict)  # name → env var name (refs only!)
     synthetic_disclosure: bool = False
+    # Paid text stages read these. Empty means the process environment decides.
+    text_provider: str = ""
+    text_model: str = ""
 
 
 def load_stack_profile(path: Path) -> StackProfileDocument:

@@ -6,12 +6,17 @@ This document specifies the human procedure for authorizing paid external API an
 
 ## 1. Security Invariant: No Self-Written Approvals
 
-It is an inviolable architectural invariant that **neither the pipeline, the CLI, nor any test may ever create a run approval record**.
+The pipeline and the `vp` commands do not create a run approval record. `vp run` creates the job and prints an unfilled template. It does not run a stage, and it does not write the file. There is no `--auto-approve-run` flag.
 
-- There is no `--auto-approve-run` or CLI command that mints a run approval file.
-- `run_approval(run_id)` checks and enforces file paths strictly **outside** the `artifacts/` tree. Any file located in or below a directory named `artifacts` is rejected immediately.
-- Attempting to pass a run approval created by automated tooling will fail integrity verification.
-- Only the human owner/operator may create the authorization record.
+A file's bytes are always written by software. What matters is a human decision that demonstrably comes first. The one-prompt session (`scripts/vp_once.py`) may write `run_approvals/<job_id>.json` only when all of these are true:
+
+- Standard input and standard output are both terminals. A pipe, including `echo yes |`, is refused with exit code 2.
+- The person has typed an exact `yes` to the brief. `yes, but…`, an empty line, and end of file are not a yes.
+- A later prompt, separate from the brief, states the amount, currency, approver, text provider and model, voice, stock source, and the three-hour expiry. The person authorizes it by typing the approver name or the cap amount. Typing `yes` does not authorize it.
+- The file records `tty: true`, `created_at`, `expires_at` (three hours, not the end of the UTC day), `approved_by`, `text_provider`, and `text_model`.
+- Before every resume, the session checks the time left. An expired file stops the session and does not start the next stage.
+
+`run_approval(run_id)` still rejects a file inside any directory named `artifacts`. A test may write a file to prove this writer. A test must not use that file to make a provider call.
 
 ---
 

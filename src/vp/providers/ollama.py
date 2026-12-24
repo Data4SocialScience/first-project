@@ -2756,17 +2756,6 @@ def compute_evidence_request_key(
     return ev_key_str, idempotency_key
 
 
-def _evidence_fail_closed(unsupported_count: int, conflicting_count: int, risks: list[str]) -> str:
-    head = (
-        "Evidence review failed closed: factual claims unverified or conflicting "
-        f"({unsupported_count} unsupported, {conflicting_count} conflicting claims) (§5.9)"
-    )
-    notes = [str(item).strip() for item in risks if str(item).strip()][:8]
-    if not notes:
-        return head
-    return head + "\n" + "\n".join(notes)
-
-
 class OllamaCloudEvidenceReview:
     adapter_id = "ollama_cloud_evidence_review"
     version = "1.0.0"
@@ -2960,21 +2949,6 @@ class OllamaCloudEvidenceReview:
                     "schema_version": "offer_facts_v1",
                 },
             )
-            allow_repair = bool(
-                getattr(request, "allow_repair", False)
-                or (getattr(request, "params", {}) or {}).get("allow_repair", False)
-            )
-            if (unsupported_count > 0 or conflicting_count > 0) and not allow_repair:
-                raise PipelineFailure(
-                    FailureType.POLICY_BLOCKED,
-                    _evidence_fail_closed(unsupported_count, conflicting_count, offer_risks),
-                    {
-                        "provider": "offer_facts",
-                        "unsupported_count": unsupported_count,
-                        "conflicting_count": conflicting_count,
-                        "unresolved_risks": offer_risks,
-                    },
-                )
             return _result(
                 request,
                 ctx,
@@ -3224,22 +3198,6 @@ class OllamaCloudEvidenceReview:
                 "schema_version": schema_version,
             },
         )
-
-        allow_repair = bool(
-            getattr(request, "allow_repair", False)
-            or (getattr(request, "params", {}) or {}).get("allow_repair", False)
-        )
-        if (unsupported_count > 0 or conflicting_count > 0) and not allow_repair:
-            raise PipelineFailure(
-                FailureType.POLICY_BLOCKED,
-                _evidence_fail_closed(unsupported_count, conflicting_count, unresolved_risks),
-                {
-                    "provider": "ollama_cloud",
-                    "unsupported_count": unsupported_count,
-                    "conflicting_count": conflicting_count,
-                    "unresolved_risks": unresolved_risks,
-                },
-            )
 
         return _result(
             request,

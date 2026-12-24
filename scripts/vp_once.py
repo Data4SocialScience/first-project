@@ -7,7 +7,7 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from vp.session_driver import StdinAnswers, run_once
+from vp.session_driver import StdinAnswers, interactive_terminal, run_once
 
 ROOT = Path(__file__).resolve().parents[1]
 _STOPPED = frozenset({"need_cap", "need_name", "stopped", "need_presenter", "capacity_unavailable"})
@@ -34,6 +34,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Job directory. Defaults to once-runs/<timestamp> under the repository.",
     )
     args = parser.parse_args(argv)
+    if not interactive_terminal(sys.stdin, sys.stdout):
+        print(
+            "This session only accepts answers typed in a terminal. A pipe is not a yes.",
+            file=sys.stderr,
+        )
+        return 2
     work = args.work_dir
     if work is None:
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -48,6 +54,8 @@ def main(argv: list[str] | None = None) -> int:
         print(result.master_path)
         return 0
     print(result.message, file=sys.stderr)
+    if result.status == "evidence_stopped":
+        return 3
     if result.status in _STOPPED:
         return 2
     return 1

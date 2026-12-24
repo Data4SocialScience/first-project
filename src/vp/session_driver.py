@@ -17,15 +17,16 @@ import sys
 import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Protocol, TextIO
 
 import yaml
 
-_YES = frozenset({"yes", "y", "approve"})
+_YES = frozenset({"yes", "y"})
 _NO = frozenset({"", "no", "n", "stop"})
+_SPEND_TTL = timedelta(hours=3)
 _PLACEHOLDER_NAMES = frozenset(
     {"", "cli:auto", "auto", "wrapper", "driver", "session-driver", "the wrapper", "your name"}
 )
@@ -111,7 +112,7 @@ class StdinAnswers:
 
 _PROGRESS_LINE = re.compile(
     r"^[A-Za-z][\w .'-]*: (started|finished|failed|cached)"
-    r"( in \d+(?:\.\d+)?s)?(?: \([^)]+\))?$"
+    r"( in \d+(?:\.\d+)?s)?(?: \([^)]+\))?(?: — .*)?$"
 )
 _PAID_ENV = (
     "VP_M1_PROVIDER",
@@ -182,6 +183,26 @@ def parse_dollars(text: str) -> int | None:
     return cents
 
 
+def exact_yes(reply: str) -> bool:
+    """An exact yes after trimming. A longer sentence is not a yes."""
+    return reply.strip().lower() in _YES
+
+
+def interactive_terminal(stdin: TextIO, stdout: TextIO) -> bool:
+    """A piped yes is not a person at the keyboard."""
+    return bool(stdin.isatty() and stdout.isatty())
+
+
+def spend_authorized(reply: str, approver: str, cap_minor: int) -> bool:
+    """The person must type the approver name or the cap. yes does not authorize spend."""
+    text = reply.strip()
+    if not text or exact_yes(text):
+        return False
+    if text.casefold() == approver.strip().casefold():
+        return True
+    return parse_dollars(text) == cap_minor
+
+
 def valid_approver(name: str) -> bool:
     return name.strip().lower() not in _PLACEHOLDER_NAMES
 
@@ -203,6 +224,11 @@ def run_once(
     env: Mapping[str, str] | None = None,
 ) -> SessionResult:
     """Drive one session. Missing cap or a missing yes stops before the next paid step."""
+    if isinstance(answers, StdinAnswers) and not interactive_terminal(sys.stdin, sys.stdout):
+        return SessionResult(
+            "stopped",
+            "This session only accepts answers typed in a terminal. A pipe is not a yes.",
+        )
     if "artifacts" in work_dir.parts or "artifacts" in profile_path.parts:
         return SessionResult("failed", "Refusing to use a path inside artifacts/.")
     try:
@@ -382,10 +408,12 @@ def _run_job(
             return SessionResult("need_cap", "No spend cap was given. The run was not started.")
         # A real profile calls the text model, ElevenLabs, and Pixabay. The process default is deny.
         env["VP_NETWORK_POLICY"] = "allow_listed"
-        # The stack name still says ollama because voice and stock stay on that profile.
-        # Text stages follow VP_M1_PROVIDER. This session uses OpenAI gpt-4o.
-        env["VP_M1_PROVIDER"] = "openai"
-        env["VP_M1_MODEL"] = "gpt-4o"
+        # The registered profile names the text provider. This session does not pick one itself.
+        text_provider, text_model = _profile_text(resolved.stack_profile)
+        if text_provider:
+            env["VP_M1_PROVIDER"] = text_provider
+        if text_model:
+            env["VP_M1_MODEL"] = text_model
     confirm = answers.ask(
         _confirm_text(
             resolved,
@@ -396,8 +424,27 @@ def _run_job(
             env.get("VP_M1_MODEL", ""),
         )
     )
-    if confirm.strip().lower() not in _YES:
+    if not exact_yes(confirm):
         return SessionResult("stopped", "The brief was not accepted. No job was started.")
+    confirmed_with = ""
+    if entry == "run":
+        assert cap is not None
+        typed = answers.ask(
+            _spend_prompt(
+                resolved,
+                cap,
+                env.get("VP_M1_PROVIDER", ""),
+                env.get("VP_M1_MODEL", ""),
+            )
+        )
+        if not spend_authorized(typed, resolved.approver, cap):
+            return SessionResult(
+                "stopped",
+                "The spend was not authorized. No job was started.",
+            )
+        confirmed_with = (
+            "name" if typed.strip().casefold() == resolved.approver.strip().casefold() else "cap"
+        )
 
     work_dir.mkdir(parents=True, exist_ok=True)
     approvals = work_dir / "run_approvals"
@@ -447,7 +494,7 @@ def _run_job(
     if job_match is None:
         return SessionResult("failed", "vp did not report a job id. No spend file was written.")
     job_id = job_match.group(1)
-    if resolved.offline:
+    if entry != "run":
         spend_path = work_dir / "offline.txt"
     else:
         assert cap is not None
@@ -457,19 +504,26 @@ def _run_job(
             cap_minor=cap,
             purpose=f"Video run: {topic[:50]}",
             approved_by=resolved.approver,
+            text_provider=env.get("VP_M1_PROVIDER", ""),
+            text_model=env.get("VP_M1_MODEL", ""),
+            confirmed_with=confirmed_with,
         )
 
     needs_presenter = _needs_presenter(resolved)
     retry_edit = False
     picture_retries = 0
     while True:
+        spend_note, spend_error = _authorization_status(spend_path)
+        if spend_error:
+            return _with_job(job_id, spend_path, "stopped", spend_error)
         resume_argv = ["resume", job_id, "--db-url", db_url, "--work-dir", str(work_dir)]
         if retry_edit:
             resume_argv.append("--retry-edit")
             retry_edit = False
         resumed = _vp(runner, calls, resume_argv, env)
         if resumed.returncode != 0:
-            return _with_job(job_id, spend_path, "failed", _failure_text(resumed))
+            status, message = _evidence_failure(work_dir, _failure_text(resumed))
+            return _with_job(job_id, spend_path, status, message)
         combined = resumed.stdout + resumed.stderr
         if "CAPACITY_UNAVAILABLE" in combined:
             return _with_job(
@@ -496,7 +550,7 @@ def _run_job(
             ["approvals", "show", job_id, gate, "--db-url", db_url, "--work-dir", str(work_dir)],
             env,
         )
-        reply = answers.ask(_gate_prompt(gate, shown.stdout))
+        reply = answers.ask(_gate_prompt(gate, shown.stdout, spend_note))
         lowered = reply.strip().lower()
         if gate == "approval2" and "change the pictures" in lowered:
             picture_retries += 1
@@ -509,7 +563,7 @@ def _run_job(
                 )
             retry_edit = True
             continue
-        if lowered not in _YES:
+        if not exact_yes(reply):
             if gate == "approval1" and reply.strip() and lowered not in _NO:
                 result = _with_job(
                     job_id,
@@ -547,7 +601,7 @@ def _run_job(
             accepted = answers.ask(
                 "Accept the presenter still for this job before any face render? yes/no"
             )
-            if accepted.strip().lower() not in _YES:
+            if not exact_yes(accepted):
                 return _with_job(
                     job_id,
                     spend_path,
@@ -586,17 +640,25 @@ def _write_spend_file(
     cap_minor: int,
     purpose: str,
     approved_by: str,
+    text_provider: str,
+    text_model: str,
+    confirmed_with: str,
 ) -> Path:
     if not valid_approver(approved_by):
         raise RuntimeError("refusing to write a spend file without the person's name")
-    end = datetime.now(UTC).replace(hour=23, minute=59, second=59, microsecond=0)
+    now = datetime.now(UTC)
     payload = {
         "provider": provider,
         "max_budget_minor": cap_minor,
         "currency": "USD",
         "purpose": purpose,
         "approved_by": approved_by,
-        "expires_at": end.isoformat().replace("+00:00", "Z"),
+        "text_provider": text_provider,
+        "text_model": text_model,
+        "confirmed_with": confirmed_with,
+        "tty": True,
+        "created_at": _stamp(now),
+        "expires_at": _stamp(now + _SPEND_TTL),
         "consumed": False,
     }
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -651,15 +713,111 @@ def _confirm_text(
     )
 
 
-def _gate_prompt(gate: str, shown: str) -> str:
+def _spend_prompt(resolved: _Resolved, cap: int, text_provider: str, text_model: str) -> str:
+    voice, stock = _media_sources(resolved.stack_profile)
+    model = f"{text_provider} ({text_model})" if text_provider and text_model else "not set"
+    return (
+        "Authorize this spend. This is separate from accepting the brief.\n"
+        f"Amount: ${cap / 100:.2f} USD\n"
+        f"Approver: {resolved.approver}\n"
+        f"Text: {model}\n"
+        f"Voice: {voice}\n"
+        f"Stock: {stock}\n"
+        "Expires: 3 hours after this authorization\n"
+        "Type the approver name or the cap amount. yes does not authorize."
+    )
+
+
+def _profile_text(stack_profile: str) -> tuple[str, str]:
+    path = Path(__file__).resolve().parents[2] / "config" / "profiles" / f"{stack_profile}.yaml"
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except OSError:
+        return "", ""
+    if not isinstance(data, dict):
+        return "", ""
+    return str(data.get("text_provider") or "").strip(), str(data.get("text_model") or "").strip()
+
+
+def _media_sources(stack_profile: str) -> tuple[str, str]:
+    path = Path(__file__).resolve().parents[2] / "config" / "profiles" / f"{stack_profile}.yaml"
+    voice, stock = "unspecified voice", "unspecified stock"
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except OSError:
+        return voice, stock
+    bindings = data.get("bindings") if isinstance(data, dict) else None
+    if not isinstance(bindings, dict):
+        return voice, stock
+    voice_adapter = str((bindings.get("voice") or {}).get("adapter") or "")
+    stock_adapter = str((bindings.get("stock_broll") or {}).get("adapter") or "")
+    voices = {"elevenlabs_voice": "ElevenLabs", "fake_voice": "local fixture voice"}
+    stocks = {"pixabay_stock": "Pixabay", "fake_stock": "local fixture stock"}
+    return voices.get(voice_adapter, voice_adapter or voice), stocks.get(
+        stock_adapter, stock_adapter or stock
+    )
+
+
+def _authorization_status(path: Path) -> tuple[str, str]:
+    """Return a minutes-left note, or an error that stops the next stage."""
+    if not path.is_file() or path.suffix != ".json":
+        return "", ""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return "", "The spend file cannot be read. No further stage was started."
+    if not isinstance(data, dict):
+        return "", "The spend file cannot be read. No further stage was started."
+    raw = str(data.get("expires_at") or "")
+    try:
+        expires = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return "", "The spend file has no usable expiry. No further stage was started."
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=UTC)
+    left = expires - datetime.now(UTC)
+    if left.total_seconds() <= 0:
+        return "", "The spend authorization expired. No further stage was started."
+    minutes = max(1, int(left.total_seconds() // 60))
+    return f"Spend authorization has {minutes} minutes left.", ""
+
+
+def _evidence_failure(work_dir: Path, message: str) -> tuple[str, str]:
+    path = work_dir / "evidence-claims.json"
+    if not path.is_file() and "EVIDENCE_UNVERIFIED" not in message:
+        return "failed", message
+    lines = [message]
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            data = {}
+        claims = data.get("claims") if isinstance(data, dict) else None
+        if isinstance(claims, list):
+            for claim in claims:
+                if not isinstance(claim, dict):
+                    continue
+                statement = str(claim.get("statement") or claim.get("claim_id") or "").strip()
+                note = str(claim.get("note") or "").strip()
+                if statement and note:
+                    lines.append(f"{statement} — {note}")
+                elif statement:
+                    lines.append(statement)
+    return "evidence_stopped", "\n".join(lines)
+
+
+def _stamp(when: datetime) -> str:
+    return when.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _gate_prompt(gate: str, shown: str, spend_note: str = "") -> str:
     if gate == "approval1":
         question = "Approve the script and shots? yes, or send a correction"
     else:
         question = "Approve the preview? yes, or say 'change the pictures'"
     body = shown.strip()
-    if not body:
-        return question
-    return f"{body}\n\n{question}"
+    parts = [part for part in (body, spend_note.strip(), question) if part]
+    return "\n\n".join(parts)
 
 
 def _needs_presenter(resolved: _Resolved) -> bool:
