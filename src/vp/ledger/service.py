@@ -310,6 +310,11 @@ def _charged_minor(row: LedgerEntry) -> int:
     return int(row.estimated_minor or 0)
 
 
+def job_spend_usd(rows: list[LedgerEntry]) -> float:
+    """Dollars already charged or still reserved. A missing cost column is not zero."""
+    return round(sum(_charged_minor(row) for row in rows) / 100.0, 4)
+
+
 def spend_by_stage(session: Session, job_id: str) -> dict[str, Any]:
     rows = session.execute(select(LedgerEntry).where(LedgerEntry.job_id == job_id)).scalars().all()
     grouped: dict[str, dict[str, Any]] = {}
