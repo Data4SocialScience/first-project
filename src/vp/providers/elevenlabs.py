@@ -5,6 +5,7 @@ Documentation source:
   Authentication: xi-api-key header containing $ELEVENLABS_API_KEY.
   Base URL: https://api.elevenlabs.io/v1
   Endpoint: POST https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/with-timestamps
+  Query output_format=wav_24000 so the bytes are WAV. The API default is MP3.
   Supported voice model: eleven_v3 (verified to support Urdu).
   Owner voice ID: EYuRJHRGEiUhUtCLc33A
 
@@ -30,6 +31,10 @@ from vp.providers.secrets import resolve_secret
 
 DEFAULT_OWNER_VOICE_ID = "EYuRJHRGEiUhUtCLc33A"
 DEFAULT_MODEL = "eleven_v3"
+# Documented with-timestamps query value. 44.1 kHz WAV needs a Pro plan;
+# 24 kHz WAV is a WAV file on the plans below that.
+VOICE_OUTPUT_FORMAT = "wav_24000"
+VOICE_PCM_RATE = 24000
 
 # ElevenLabs official per-request character limit for eleven_v3:
 # Official documentation: https://elevenlabs.io/docs/api-reference/text-to-speech/convert-with-timestamps
@@ -109,6 +114,43 @@ def split_text_into_chunks(text: str, max_chars: int = MAX_REQUEST_CHARACTERS) -
         chunks.append(" ".join(current_chunk))
 
     return chunks
+
+
+def _is_mp3(audio: bytes) -> bool:
+    if audio.startswith(b"ID3"):
+        return True
+    return len(audio) >= 2 and audio[0] == 0xFF and (audio[1] & 0xE0) == 0xE0
+
+
+def _pcm16_to_wav(pcm: bytes, sample_rate: int) -> bytes:
+    """Wrap signed 16-bit mono PCM in a WAV header."""
+    import io
+    import wave
+
+    if len(pcm) % 2:
+        pcm += b"\x00"
+    out = io.BytesIO()
+    with wave.open(out, "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(sample_rate)
+        handle.writeframes(pcm)
+    return out.getvalue()
+
+
+def _wav_bytes(audio: bytes) -> bytes:
+    """Keep a WAV or MP3 payload. Wrap anything else as 24 kHz PCM WAV."""
+    if len(audio) >= 12 and audio.startswith(b"RIFF") and b"WAVE" in audio[:12]:
+        return audio
+    if _is_mp3(audio):
+        return audio
+    return _pcm16_to_wav(audio, VOICE_PCM_RATE)
+
+
+def _voice_media_type(audio: bytes) -> str:
+    if _is_mp3(audio):
+        return "audio/mpeg"
+    return "audio/wav"
 
 
 def _stitch_audio_chunks(chunks: list[bytes]) -> bytes:
@@ -282,7 +324,10 @@ class ElevenLabsVoice:
             voice_id = DEFAULT_OWNER_VOICE_ID
         model_id = getattr(request, "model_id", None) or self.default_model
 
-        url = f"{base_url}/text-to-speech/{voice_id}/with-timestamps"
+        url = (
+            f"{base_url}/text-to-speech/{voice_id}/with-timestamps"
+            f"?output_format={VOICE_OUTPUT_FORMAT}"
+        )
         headers = {
             "xi-api-key": key,
             "Content-Type": "application/json",
@@ -314,7 +359,9 @@ class ElevenLabsVoice:
                 url,
                 json_body=body,
                 headers=headers,
-                idempotency_key=f"el_tts:{request.text_ref.sha256[:20]}_c{chunk_idx}",
+                idempotency_key=(
+                    f"el_tts:{request.text_ref.sha256[:20]}_c{chunk_idx}:{VOICE_OUTPUT_FORMAT}"
+                ),
                 estimated_minor=max(1, round(len(chunk_text) * 0.03)),
                 provider_id="elevenlabs",
             )
@@ -346,7 +393,7 @@ class ElevenLabsVoice:
 
             resp_data = call.json()
             audio_b64 = resp_data.get("audio_base64", "")
-            chunk_audio = base64.b64decode(audio_b64) if audio_b64 else b""
+            chunk_audio = _wav_bytes(base64.b64decode(audio_b64) if audio_b64 else b"")
             audio_chunks.append(chunk_audio)
             if call.provider_request_id:
                 provider_request_ids.append(call.provider_request_id)
@@ -402,13 +449,14 @@ class ElevenLabsVoice:
         combined_req_id = ",".join(provider_request_ids) if provider_request_ids else "tts_req"
         art_audio = ctx.write_artifact(
             stitched_audio,
-            media_type="audio/wav",
+            media_type=_voice_media_type(stitched_audio),
             parent_ids=(request.text_ref.artifact_id,),
             adapter_id=self.adapter_id,
             adapter_version=self.version,
             exact_params={
                 "voice_id": voice_id,
                 "model_id": model_id,
+                "output_format": VOICE_OUTPUT_FORMAT,
                 "provider_request_id": combined_req_id,
                 "chunks_count": len(chunks),
             },

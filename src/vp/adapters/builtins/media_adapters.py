@@ -740,4 +740,6 @@ def _ext_for(media_type: str) -> str:
         "image/png": ".png",
         "image/jpeg": ".jpg",
         "audio/wav": ".wav",
+        "audio/mpeg": ".mp3",
+        "audio/mp3": ".mp3",
     }.get(media_type, ".bin")
