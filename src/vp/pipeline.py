@@ -2876,8 +2876,11 @@ class OfflinePipeline:
         if not tl_obj.caption_clips and word_timings:
             from vp.domain.timeline import CaptionClip, CaptionWord, Track, TrackKind
 
-            from vp.media.captions import group_caption_words
+            from vp.media.captions import caption_typeface, group_caption_words
 
+            face, face_px = caption_typeface(
+                language, style.captions.font, style.captions.font_size_px
+            )
             clips = []
             for i, chunk in enumerate(group_caption_words(word_timings)):
                 clips.append(
@@ -2892,8 +2895,8 @@ class OfflinePipeline:
                             for w in chunk
                         ),
                         animation="word_highlight",
-                        font_asset_id=style.captions.font,
-                        font_size_px=style.captions.font_size_px,
+                        font_asset_id=face,
+                        font_size_px=face_px,
                         timeline_start_s=chunk[0]["start_s"],
                         timeline_end_s=chunk[-1]["end_s"],
                     )

@@ -23,10 +23,24 @@ def _ass_time(t: float) -> str:
     return f"{h}:{m:02d}:{s:02d}.{c:02d}"
 
 
+# News profiles size Nastaliq at 160/220. That size is the Urdu face, not Latin.
+ENGLISH_CAPTION_FONT = "bundled/NotoSans-Regular.ttf"
+ENGLISH_CAPTION_MAX_PX = 64
+
+
+def caption_typeface(language: str, font: str | None, font_size_px: int) -> tuple[str | None, int]:
+    """Keep the style face for Urdu. English uses the bundled Latin face, smaller."""
+    if str(language or "").strip().lower() != "en":
+        return font, font_size_px
+    return ENGLISH_CAPTION_FONT, min(int(font_size_px), ENGLISH_CAPTION_MAX_PX)
+
+
 def _font_name(font_asset: str | None) -> str:
     """Libass matches by family name; the file comes from fontsdir."""
     if font_asset and "NotoNastaliq" in font_asset:
         return "Noto Nastaliq Urdu"
+    if font_asset and "NotoSans" in font_asset:
+        return "Noto Sans"
     if font_asset and "NotoNaskhArabic" in font_asset:
         return "Noto Naskh Arabic"
     if font_asset and "Gulzar" in font_asset:
@@ -87,6 +101,10 @@ def build_ass(timeline: Timeline, font_dir: Path, font_asset: str | None, font_s
         first_clip = timeline.caption_clips[0]
         if first_clip.font_size_px:
             font_size_px = first_clip.font_size_px
+        if first_clip.font_asset_id:
+            font_asset = first_clip.font_asset_id
+        if {clip.language for clip in timeline.caption_clips} == {"en"}:
+            font_asset, font_size_px = caption_typeface("en", font_asset, font_size_px)
         if first_clip.position in ("center", "middle"):
             align = 5
             margin_v = 0
