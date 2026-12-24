@@ -483,7 +483,13 @@ def test_real_clip_durations_recorded_in_media_meta(tmp_path: Path):
 
     report = PipelineReport(job_id=job.id, status="running")
     style = StyleProfile(name="fast_explainer")
-    targets = MagicMock(currency="USD", cost_cap_long_minor=10000, cost_cap_short_minor=10000, daily_spend_cap_minor=100000)
+    targets = MagicMock(
+        currency="USD",
+        cost_cap_long_minor=10000,
+        cost_cap_short_minor=10000,
+        daily_spend_cap_minor=100000,
+        daily_spend_warn_minor=100000,
+    )
 
     pipeline._run_step5_to_7(
         job=job,

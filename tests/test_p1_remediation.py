@@ -253,7 +253,7 @@ def test_addition1_explicit_per_job_ledger_binding_concurrent_jobs(monkeypatch):
             "vp.providers.http.run_approval",
             lambda run_id: {
                 "job_id": run_id,
-                "max_budget_minor": 1000 if run_id == "job_test_1" else 5000,
+                "max_budget_minor": 100 if run_id == "job_test_1" else 300,
                 "approved_by": "owner",
                 "expires_at": "2099-01-01T00:00:00Z",
             },
@@ -266,12 +266,12 @@ def test_addition1_explicit_per_job_ledger_binding_concurrent_jobs(monkeypatch):
         def mock_transport_1(req):
             import httpx
             transport_calls_1.append(req)
-            return httpx.Response(200, json={"result": "ok_1"}, headers={"x-cost-minor": "500"})
+            return httpx.Response(200, json={"result": "ok_1"}, headers={"x-cost-minor": "50"})
 
         def mock_transport_2(req):
             import httpx
             transport_calls_2.append(req)
-            return httpx.Response(200, json={"result": "ok_2"}, headers={"x-cost-minor": "300"})
+            return httpx.Response(200, json={"result": "ok_2"}, headers={"x-cost-minor": "30"})
 
         monkeypatch.setattr("vp.providers.http.network_policy", lambda: "allow_listed")
         import httpx
@@ -294,18 +294,21 @@ def test_addition1_explicit_per_job_ledger_binding_concurrent_jobs(monkeypatch):
         spend1 = client1.get_cumulative_spend()
         spend2 = client2.get_cumulative_spend()
 
-        assert spend1 == 500, f"Expected spend 500 for job 1, got {spend1}"
-        assert spend2 == 300, f"Expected spend 300 for job 2, got {spend2}"
+        assert spend1 == 50, f"Expected spend 50 for job 1, got {spend1}"
+        assert spend2 == 30, f"Expected spend 30 for job 2, got {spend2}"
 
         # Verify that spending in job 1 to its cap does not block job 2
-        client1.request("POST", "https://example.api.local/endpoint1", json_body={"k": 1})  # adds 500 -> total 1000 (cap reached)
+        # adds 50 -> total 100 (cap reached)
+        client1.request("POST", "https://example.api.local/endpoint1", json_body={"k": 1})
         with pytest.raises(PipelineFailure, match="budget exceeded") as exc_info:
-            client1.request("POST", "https://example.api.local/endpoint1", json_body={"k": 1})  # 3rd call exceeds budget 1000
+            # 3rd call exceeds budget 100
+            client1.request("POST", "https://example.api.local/endpoint1", json_body={"k": 1})
         assert exc_info.value.failure_type == FailureType.BUDGET_BLOCKED
 
         # Job 2 must still succeed and not be affected by job 1's cap!
-        client2.request("POST", "https://example.api.local/endpoint2", json_body={"k": 2})  # adds 300 -> total 600 < 5000
-        assert client2.get_cumulative_spend() == 600
+        # adds 30 -> total 60 < 300
+        client2.request("POST", "https://example.api.local/endpoint2", json_body={"k": 2})
+        assert client2.get_cumulative_spend() == 60
     finally:
         session.close()
         engine.dispose()
@@ -1072,12 +1075,12 @@ def test_addition2_real_provider_settlement(monkeypatch):
                 run_id="job_settle",
                 transport=httpx.MockTransport(mock_openai),
             )
-            # Reserve 500 cents ($5.00)
+            # Reserve 250 cents ($2.50), under the $3.00 per-video cap
             entry = ledger.estimate(
                 tenant_id="tenant_default",
                 job_id="job_settle",
                 provider_id="openai",
-                estimated_minor=500,
+                estimated_minor=250,
                 currency="USD",
                 idempotency_key="job_settle:openai:1",
             )
@@ -1091,7 +1094,7 @@ def test_addition2_real_provider_settlement(monkeypatch):
                 idempotency_key="job_settle:openai:1",
             )
 
-            # Check settled entry: must be settled to actual cost based on tokens, NOT 500 cents reservation!
+            # Check settled entry: must be settled to actual cost based on tokens, NOT the 250 cents reservation!
             session.refresh(entry)
             assert entry.state == "SETTLED"
             assert entry.settled_minor is not None
@@ -1116,7 +1119,7 @@ def test_addition2_real_provider_settlement(monkeypatch):
                 tenant_id="tenant_default",
                 job_id="job_settle",
                 provider_id="elevenlabs",
-                estimated_minor=300,
+                estimated_minor=200,
                 currency="USD",
                 idempotency_key="job_settle:elevenlabs:1",
             )
