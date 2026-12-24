@@ -41,7 +41,7 @@ the prompt is built in [src/vp/providers/ollama.py](../src/vp/providers/ollama.p
   publisher `owner_brief`) and no web search runs, including during evidence repair.
 
 Prompt versions are `<style>_<lang>_v3`, so cached scripts for old briefs are not reused. The script
-adapter accepts a segment `kind` (`hook`, `narration`, `cta`, `chapter`) and shows it in Approval 1.
+adapter accepts a segment `kind` (`hook`, `narration`, `cta`, `chapter`) and shows it in Approval 1. Each segment also carries 4-6 `visuals`: short plain-noun camera search hints, best first. Visuals are never spoken and never enter narration text, character counts or TTS.
 Evidence review marks questions as opinion without a model call. After the A4 rewrite, leftover
 unsupported clauses are stripped from the script before fail-closed.
 

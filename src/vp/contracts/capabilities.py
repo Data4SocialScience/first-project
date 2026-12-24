@@ -162,6 +162,10 @@ class ScriptSegment(BaseModel):
     is_opinion: bool = False
     claim_id: str = ""
     sentences: tuple[dict[str, Any], ...] = ()
+    # What the viewer could see during this line: 4-6 short stock-searchable
+    # descriptions (1-3 plain nouns each), best first. Later entries are
+    # substitutes when the first ones have no usable footage.
+    visuals: tuple[str, ...] = ()
 
 
 class ScriptWritingResult(BaseResult):
@@ -216,6 +220,11 @@ class SceneShot(BaseModel):
     visual_queries: tuple[str, ...] = ()
     reason: str = ""  # why this source was chosen (§5.7)
     continuity_group: str = ""
+    # Substitute subjects for this shot, best first, tried when main_subject has
+    # too little matching stock (from the line's visuals and the planner).
+    alternates: tuple[str, ...] = ()
+    # The subject this shot had before plan grounding replaced it; empty if kept.
+    grounded_from: str = ""
 
 
 class ShotPlanningResult(BaseResult):
@@ -337,6 +346,7 @@ class StockCandidate(BaseModel):
     sentence: str = ""
     requested_shot_size: str = ""
     grade: str | None = None
+    grounded_from: str = ""
 
     def __getitem__(self, item: str) -> Any:
         val = getattr(self, item)

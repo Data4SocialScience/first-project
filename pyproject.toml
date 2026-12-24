@@ -136,6 +136,12 @@ disallow_untyped_defs = false
 disallow_untyped_calls = false
 warn_return_any = false
 
+# Typer 0.27's command decorators are untyped, so every CLI command trips
+# untyped-decorator under strict mode; the command bodies stay checked.
+[[tool.mypy.overrides]]
+module = ["vp.cli"]
+disable_error_code = ["untyped-decorator"]
+
 # opentimelineio ships no type stubs.
 [[tool.mypy.overrides]]
 module = ["opentimelineio.*"]
