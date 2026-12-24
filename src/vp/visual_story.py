@@ -721,5 +721,13 @@ def _search_cuts(
 
 def visual_story_rows(timeline: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
     rows = [c["visual_intent"] for c in timeline.get("video_clips", []) if c.get("visual_intent")]
-    ids = [r["source_key"] for r in rows if r.get("provider") == "pixabay"]
+    ids = [
+        (
+            f"{r.get('provider')}:{r.get('media_kind') or 'video'}:{r.get('provider_clip_id')}"
+            if r.get("provider_clip_id")
+            else str(r.get("source_key") or "")
+        )
+        for r in rows
+        if r.get("provider_clip_id") or r.get("provider") == "pixabay"
+    ]
     return rows, len(ids) == len(set(ids))

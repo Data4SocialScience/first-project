@@ -533,7 +533,13 @@ class EditQCChecker:
         rows, unique = visual_story_rows(timeline.model_dump(mode="json"))
         if rows:
             override = all(r.get("reuse_override") for r in rows)
-            check("unique_pixabay_ids", unique or override, "Owner reuse override active" if override else "Each Pixabay source must appear at most once")
+            check(
+                "unique_pixabay_ids",
+                unique or override,
+                "Owner reuse override active"
+                if override
+                else "Each stock source must appear at most once",
+            )
             # Planned size is a preference (no stock at that size keeps the real
             # size), so a mismatch is a warning the owner sees at Approval 2.
             off_size = [
@@ -725,6 +731,33 @@ class EditQCChecker:
         )
 
 
+def _stock_licence_allowed(provider: str, licence_type: str) -> bool:
+    """Allow commercial use only for stock libraries whose licence is known."""
+    name = provider.strip().lower()
+    licence = licence_type.strip().lower()
+    if not name:
+        return True
+    if name == "pexels":
+        return licence == "pexels license"
+    if name == "pixabay":
+        return not licence or licence in {
+            "pixabay content license",
+            "pixabay license",
+            "cc0",
+            "cc0-1.0",
+        }
+    if name == "openverse":
+        return not licence or licence in {"cc0", "cc0-1.0", "public domain mark", "pdm"}
+    if name in {"local_card", "card"}:
+        return not licence or licence in {
+            "commercial",
+            "local card",
+            "local_card",
+            "owner-supplied map",
+        }
+    return name in {"owner", "vp-fixtures", "fixture_stock", "stock"}
+
+
 class PolicyChecker:
     adapter_id = "policy_checker"
     version = "1.0.0"
@@ -767,11 +800,18 @@ class PolicyChecker:
             cleared = bool(r.get("commercial_use_cleared", False))
             consent = r.get("consent", "pending")
             licence_type = r.get("licence_type", "")
+            provider = str(r.get("provider") or subject or "").strip()
+            licence_ok = kind != "stock_footage" or _stock_licence_allowed(provider, licence_type)
 
             # Commercial use clearance requires commercial_use_cleared=True and valid consent
-            passed = cleared and (consent in ("granted", "not_applicable"))
+            passed = cleared and (consent in ("granted", "not_applicable")) and licence_ok
             if passed:
                 msg = ""
+            elif kind == "stock_footage" and not licence_ok:
+                msg = (
+                    f"BLOCKED: stock licence not cleared for provider "
+                    f"'{provider or 'unknown'}' ({licence_type or 'missing'})"
+                )
             elif licence_type and "fixture" in licence_type.lower():
                 msg = f"BLOCKED: fixture asset not cleared for commercial publication ({licence_type})"
             elif not cleared:

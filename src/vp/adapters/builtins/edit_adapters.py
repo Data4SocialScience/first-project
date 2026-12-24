@@ -390,6 +390,14 @@ class EditPlanCompiler:
                     matching_clips = [c for c in matching_clips if not c.get("provider_clip_id") or source_key(c) not in used_provider_ids]
                 if plan.get("require_scene_match"):
                     base_scene_id = str(scene["scene_id"]).split("_part_")[0]
+                    if not matching_clips:
+                        # A clip found through a substitute subject keeps its scene id
+                        # but was searched under the substitute, not the planned query.
+                        matching_clips = [
+                            c
+                            for c in stock_clips
+                            if c.get("scene_id") == base_scene_id and c.get("grounded_from")
+                        ]
                     matching_clips = [c for c in matching_clips if c.get("scene_id") == base_scene_id]
                     if not matching_clips:
                         raise PipelineFailure(FailureType.INTEGRITY_FAILED, f"No subject-matched stock for {base_scene_id}")
@@ -498,9 +506,25 @@ class EditPlanCompiler:
                 source_out_s=max(round(in_s + 0.2, 3), round(src_out, 3)),
                 timeline_start_s=round(start, 6),
                 continuity_group=scene.get("continuity_group", ""),
-                visual_intent={**scene, **{key: ref.get(key) for key in ("provider", "provider_clip_id", "media_kind", "visual_score", "actual_shot_size", "source_page_url")},
-                               "source_key": f"{ref.get('media_kind', 'video')}:{ref.get('provider_clip_id')}",
-                               "reuse_override": bool(plan.get("reuse_override"))} if plan.get("visual_story") or ref.get("provider_clip_id") else {},
+                visual_intent={
+                    **scene,
+                    **{
+                        key: ref.get(key)
+                        for key in (
+                            "provider",
+                            "provider_clip_id",
+                            "media_kind",
+                            "visual_score",
+                            "actual_shot_size",
+                            "source_page_url",
+                            "grounded_from",
+                        )
+                    },
+                    "source_key": f"{ref.get('media_kind', 'video')}:{ref.get('provider_clip_id')}",
+                    "reuse_override": bool(plan.get("reuse_override")),
+                }
+                if plan.get("visual_story") or ref.get("provider_clip_id")
+                else {},
             )
             if primary == "avatar" and media_meta.get(aid, {}).get("narration_aligned") is True:
                 common["visual_intent"].update(
