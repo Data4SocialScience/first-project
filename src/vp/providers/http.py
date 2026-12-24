@@ -60,6 +60,31 @@ MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 _STORED_CALL_RESULTS: dict[tuple[str, str], ProviderCall] = {}
 _SUBMITTED_CALLS: set[tuple[str, str]] = set()
 
+# Evidence prefix written only by `vp ledger settle --pay-again`: the operator
+# accepts paying once more for a call that was charged but whose answer was lost.
+PAY_AGAIN_MARK = "OPERATOR PAY-AGAIN"
+
+
+def attempt_stem(base_idem: str) -> str:
+    """Prefix for retry and attempt keys, unique per call and short enough to store.
+
+    Keys are stored in 80 characters. A long call key (for example `openverse:`
+    plus a full hash) is shortened to 48 characters plus a hash of the whole key,
+    so two different calls never share a stem and a retry is always found again.
+    """
+    if len(base_idem) <= 65:
+        return base_idem
+    return f"{base_idem[:48]}~{hashlib.sha256(base_idem.encode('utf-8')).hexdigest()[:16]}"
+
+
+def _settle_hint(job_id: str | None) -> str:
+    job_id = job_id or "<job>"
+    return (
+        f"Check the provider's dashboard, then run `vp ledger unknown {job_id}` and "
+        f"`vp ledger settle {job_id} <entry> --charged-cents N | --not-charged "
+        "--by <name> --evidence <what you saw>`."
+    )
+
 
 _BLOCKED_HOST_SUFFIXES = (".local", ".localhost", ".internal", ".localdomain")
 
@@ -902,7 +927,10 @@ class ProviderHTTPClient:
                     .where(
                         LedgerEntry.tenant_id == self.tenant_id,
                         (LedgerEntry.idempotency_key == base_idem)
-                        | (LedgerEntry.idempotency_key.like(f"{base_idem}:%")),
+                        | (LedgerEntry.idempotency_key.like(f"{base_idem}:%"))
+                        | (LedgerEntry.idempotency_key.like(f"{attempt_stem(base_idem)}:%"))
+                        # Attempts recorded before attempt_stem cut the key at 65.
+                        | (LedgerEntry.idempotency_key.like(f"{base_idem[:65]}:%")),
                     )
                     .order_by(LedgerEntry.created_at.desc(), LedgerEntry.id.desc())
                 )
@@ -910,6 +938,7 @@ class ProviderHTTPClient:
                 .all()
             )
             latest_entry = existing_entries[0] if existing_entries else None
+            stem = attempt_stem(base_idem)
             is_paid = estimated_minor > 0 or (
                 latest_entry is not None
                 and (latest_entry.estimated_minor > 0 or latest_entry.settled_minor > 0)
@@ -926,11 +955,15 @@ class ProviderHTTPClient:
                         if stored is not None:
                             # A refusal stored before refusals were marked FAILED:
                             # it was never billed, so send a fresh attempt.
-                            effective_idem = f"{base_idem[:65]}:retry_{len(existing_entries)}"
+                            effective_idem = f"{stem}:retry_{len(existing_entries)}"
+                        elif str(latest_entry.evidence or "").startswith(PAY_AGAIN_MARK):
+                            # The operator recorded the charge and chose to pay once more.
+                            effective_idem = f"{stem}:retry_{len(existing_entries)}"
                         else:
                             raise PipelineFailure(
                                 FailureType.FATAL,
-                                f"Idempotency key {base_idem!r} has already SETTLED in ledger entry {latest_entry.id!r}, but no stored result is available to reuse.",
+                                f"Idempotency key {base_idem!r} has already SETTLED in ledger entry {latest_entry.id!r}, but no stored result is available to reuse. "
+                                f"It is not sent again. To pay for one new attempt, run `vp ledger settle {job_id} {latest_entry.id} --pay-again --by <name> --evidence <why>`.",
                                 {
                                     "idempotency_key": base_idem,
                                     "ledger_entry_id": latest_entry.id,
@@ -941,7 +974,8 @@ class ProviderHTTPClient:
                         # previous attempt RECONCILING or UNKNOWN: do not send. Fail with UNKNOWN_OUTCOME until reconciled
                         raise PipelineFailure(
                             FailureType.UNKNOWN_OUTCOME,
-                            f"Previous attempt for idempotency key {base_idem!r} is in state {state}; refusing to resend until outcome is reconciled.",
+                            f"Previous attempt for idempotency key {base_idem!r} is in state {state}; refusing to resend until outcome is reconciled. "
+                            + _settle_hint(job_id),
                             {
                                 "idempotency_key": base_idem,
                                 "ledger_entry_id": latest_entry.id,
@@ -949,25 +983,39 @@ class ProviderHTTPClient:
                             },
                         )
                     elif state == "SUBMITTED":
-                        if (self.tenant_id, base_idem) in _SUBMITTED_CALLS:
-                            # previous attempt SUBMITTED: do not send. Fail with UNKNOWN_OUTCOME until reconciled
-                            raise PipelineFailure(
-                                FailureType.UNKNOWN_OUTCOME,
-                                f"Previous attempt for idempotency key {base_idem!r} is in state SUBMITTED; refusing to resend until outcome is reconciled.",
-                                {
-                                    "idempotency_key": base_idem,
-                                    "ledger_entry_id": latest_entry.id,
-                                    "state": state,
-                                },
+                        # previous attempt SUBMITTED: it was sent and its answer was never
+                        # recorded, in this process or an earlier one that stopped. The
+                        # provider may have charged for it, so it is never sent again
+                        # automatically. One sent by an earlier process is marked
+                        # RECONCILING so the operator sees it in `vp ledger unknown`.
+                        if (self.tenant_id, base_idem) not in _SUBMITTED_CALLS:
+                            ledger.mark_unknown(
+                                latest_entry.id,
+                                "SUBMITTED by an earlier process that never recorded the answer; "
+                                "the provider may have charged",
                             )
+                            try:
+                                ledger.session.commit()
+                            except Exception:
+                                ledger.session.flush()
+                        raise PipelineFailure(
+                            FailureType.UNKNOWN_OUTCOME,
+                            f"Previous attempt for idempotency key {base_idem!r} was sent and its outcome is unknown; refusing to resend until outcome is reconciled. "
+                            + _settle_hint(job_id),
+                            {
+                                "idempotency_key": base_idem,
+                                "ledger_entry_id": latest_entry.id,
+                                "state": state,
+                            },
+                        )
                     elif state in ("FAILED", "RELEASED"):
                         # previous attempt FAILED or RELEASED: a new attempt is allowed, as a new ledger entry, counted against budget
-                        effective_idem = f"{base_idem[:65]}:retry_{len(existing_entries)}"
+                        effective_idem = f"{stem}:retry_{len(existing_entries)}"
                     else:
                         effective_idem = base_idem
                 else:
                     # Free calls (Ollama included usage) may be re-sent. Each sent request must still have its own ledger record
-                    effective_idem = f"{base_idem[:65]}:att_{len(existing_entries)}"
+                    effective_idem = f"{stem}:att_{len(existing_entries)}"
             else:
                 effective_idem = base_idem
 
@@ -1020,13 +1068,46 @@ class ProviderHTTPClient:
                 idempotency_key=effective_idem,
                 stage=current_text_stage.get(),
             )
+            # A call is only sent by the attempt that has just recorded it as
+            # SUBMITTED. An entry that was already SUBMITTED (an earlier attempt
+            # that never recorded its answer) is an unknown outcome, never a send.
+            submitted_now = False
             if ledger_entry.state == "ESTIMATED":
                 ledger.reserve(ledger_entry.id)
+            if ledger_entry.state == "RESERVED":
+                # Reserved but never sent (for example the kill switch stopped it):
+                # it still passes the kill switch check before it goes out.
                 ledger.submit(ledger_entry.id)
-                try:
-                    ledger.session.commit()
-                except Exception:
-                    ledger.session.flush()
+                submitted_now = True
+            if not submitted_now:
+                if ledger_entry.state == "SUBMITTED":
+                    ledger.mark_unknown(
+                        ledger_entry.id,
+                        "SUBMITTED by an earlier attempt that never recorded the answer; "
+                        "the provider may have charged",
+                    )
+                    with contextlib.suppress(Exception):
+                        ledger.session.commit()
+                raise PipelineFailure(
+                    FailureType.UNKNOWN_OUTCOME,
+                    f"ledger entry {ledger_entry.id!r} for {effective_idem!r} is "
+                    f"{ledger_entry.state}; a call is only sent by the attempt that records it. "
+                    + _settle_hint(job_id),
+                    {"ledger_entry_id": ledger_entry.id, "state": ledger_entry.state},
+                )
+            try:
+                ledger.session.commit()
+            except Exception as exc:
+                # Without a saved SUBMITTED record a crash would leave no trace of a
+                # paid call, so it is not sent.
+                with contextlib.suppress(Exception):
+                    ledger.session.rollback()
+                raise PipelineFailure(
+                    FailureType.POLICY_BLOCKED,
+                    "the paid call's SUBMITTED record could not be saved, so it was not sent: "
+                    + redact_text(repr(exc)),
+                    {"ledger_entry_id": ledger_entry.id},
+                ) from exc
         else:
             # Enforce cumulative spend tracked on approval record
             current_spent = approval.get("spent_minor", 0) if approval else 0

@@ -1018,6 +1018,16 @@ def test_f12_voice_adapter_sends_plain_text_not_json_and_handles_402(monkeypatch
             engine.dispose()
 
 
+def _ledger_entry(session, key: str):
+    from sqlalchemy import select
+
+    from vp.db.models import LedgerEntry
+
+    return session.execute(
+        select(LedgerEntry).where(LedgerEntry.idempotency_key == key)
+    ).scalar_one()
+
+
 def test_addition2_real_provider_settlement(monkeypatch):
     """Review Addition 2: Real provider settlement from actual response fields
     (OpenAI usage tokens and ElevenLabs character counts), not falling back to estimate.
@@ -1051,7 +1061,8 @@ def test_addition2_real_provider_settlement(monkeypatch):
             session = Session()
 
             targets = ResolvedTargets(currency="USD")
-            ledger = LedgerService(session, targets, job_id="job_settle")
+            # Registers the job's ledger, which the clients below use.
+            LedgerService(session, targets, job_id="job_settle")
 
             # 1. OpenAI chat completions call:
             # 1,000 prompt tokens ($2.50/M = $0.0025) + 500 completion tokens ($10.00/M = $0.0050) = $0.0075 -> 1 cent (minor)
@@ -1075,24 +1086,19 @@ def test_addition2_real_provider_settlement(monkeypatch):
                 run_id="job_settle",
                 transport=httpx.MockTransport(mock_openai),
             )
-            # Reserve 250 cents ($2.50), under the $3.00 per-video cap
-            entry = ledger.estimate(
-                tenant_id="tenant_default",
-                job_id="job_settle",
-                provider_id="openai",
-                estimated_minor=250,
-                currency="USD",
-                idempotency_key="job_settle:openai:1",
-            )
-            ledger.reserve(entry.id)
-            ledger.submit(entry.id)
-
+            # The client records the call itself: it reserves 250 cents ($2.50, under
+            # the $3.00 per-video cap) and marks it SUBMITTED before sending. A call
+            # SUBMITTED by anyone else is an unknown outcome and is not sent.
             client.request_json(
                 "POST",
                 "https://example.api.local/v1/chat/completions",
                 json_body={"model": "gpt-4o", "messages": []},
                 idempotency_key="job_settle:openai:1",
+                estimated_minor=250,
+                provider_id="openai",
             )
+            entry = _ledger_entry(session, "job_settle:openai:1")
+            assert entry.estimated_minor == 250
 
             # Check settled entry: must be settled to actual cost based on tokens, NOT the 250 cents reservation!
             session.refresh(entry)
@@ -1115,23 +1121,16 @@ def test_addition2_real_provider_settlement(monkeypatch):
                 run_id="job_settle",
                 transport=httpx.MockTransport(mock_elevenlabs),
             )
-            entry_el = ledger.estimate(
-                tenant_id="tenant_default",
-                job_id="job_settle",
-                provider_id="elevenlabs",
-                estimated_minor=200,
-                currency="USD",
-                idempotency_key="job_settle:elevenlabs:1",
-            )
-            ledger.reserve(entry_el.id)
-            ledger.submit(entry_el.id)
-
             client_el.request_json(
                 "POST",
                 "https://example.api.local/v1/tts/with-timestamps",
                 json_body={"text": "a" * 500},
                 idempotency_key="job_settle:elevenlabs:1",
+                estimated_minor=200,
+                provider_id="elevenlabs",
             )
+            entry_el = _ledger_entry(session, "job_settle:elevenlabs:1")
+            assert entry_el.estimated_minor == 200
 
             session.refresh(entry_el)
             assert entry_el.state == "SETTLED"
