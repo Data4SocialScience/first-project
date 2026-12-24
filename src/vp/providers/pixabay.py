@@ -46,6 +46,82 @@ from vp.hashing import sha256_hex
 _SEARCH_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 
 
+def card_canvas(aspect_ratio: str) -> tuple[int, int]:
+    """Information cards use the brief canvas. A 9:16 card is portrait."""
+    if str(aspect_ratio or "").strip() in {"9:16", "9x16"}:
+        return 1080, 1920
+    return 1920, 1080
+
+
+def card_typeface(language: str) -> tuple[str, str, str, int]:
+    """English figures use Noto Sans. Urdu figures keep Nastaliq."""
+    if str(language or "").strip().lower() == "en":
+        return "en", "ltr", "bundled/NotoSans-Regular.ttf", 120
+    return "ur", "rtl", "bundled/NotoNastaliqUrdu-VF.ttf", 100
+
+
+def render_figure_card(
+    *,
+    text: str,
+    language: str,
+    aspect_ratio: str,
+    font_dir: Path,
+    job_id: str,
+    tenant_id: str,
+) -> tuple[bytes, str]:
+    """Draw a sourced figure on a plain frame. Returns the PNG and the ASS used."""
+    from vp.domain.timeline import CaptionClip, Timeline, Track, TrackKind
+    from vp.media.captions import ass_escape_path, build_ass
+
+    width, height = card_canvas(aspect_ratio)
+    card_language, direction, font, size = card_typeface(language)
+    safe = text.replace("{", "").replace("}", "").replace("\\", "")
+    timeline = Timeline(
+        timeline_id="card",
+        job_id=job_id,
+        tenant_id=tenant_id,
+        duration_s=1,
+        width=width,
+        height=height,
+        aspect_ratio="9:16" if (width, height) == (1080, 1920) else "16:9",
+        tracks=(Track(track_id="C1", kind=TrackKind.CAPTION),),
+        caption_clips=(
+            CaptionClip(
+                clip_id="number",
+                track_id="C1",
+                language=card_language,
+                direction=direction,
+                text=safe,
+                position="center",
+                font_asset_id=font,
+                font_size_px=size,
+                timeline_start_s=0,
+                timeline_end_s=1,
+            ),
+        ),
+    )
+    ass = build_ass(timeline, font_dir, font, size)
+    with tempfile.TemporaryDirectory(prefix="vp_card_") as directory:
+        root = Path(directory)
+        ass_path = root / "card.ass"
+        ass_path.write_text(ass, encoding="utf-8")
+        output = root / "card.png"
+        run_ffmpeg(
+            [
+                "-f",
+                "lavfi",
+                "-i",
+                f"color=c=0x102030:s={width}x{height}:d=1",
+                "-vf",
+                f"subtitles=filename='{ass_escape_path(ass_path)}':fontsdir='{ass_escape_path(font_dir)}'",
+                "-frames:v",
+                "1",
+                str(output),
+            ]
+        )
+        return output.read_bytes(), ass
+
+
 def excluded_clip_ids(request: Any) -> set[str]:
     """Clip ids a picture retry must not select again. The search cache may still hold them."""
     rules = getattr(request, "representation_rules", None)
@@ -407,7 +483,6 @@ class PixabayStock:
     def _execute_visual_scenes(self, request, ctx, client, base_url, key, scenes):
         from vp.visual_story import hard_tag_match, require, validate_picture
         from vp.hashing import canonical_hash
-        from vp.media.captions import ass_escape_path
         used = set()
         excluded = excluded_clip_ids(request)
         candidates = []
@@ -500,30 +575,23 @@ class PixabayStock:
                 kind = scene["card_kind"]
                 text = scene.get("card_text", "")
                 require(bool(text) and text in scene["sentence"], "Information card must quote the sourced sentence")
-                with tempfile.TemporaryDirectory(prefix="vp_card_") as directory:
-                    root = Path(directory)
-                    if kind == "map":
-                        map_path = Path((request.representation_rules or {}).get("owner_map_path", ""))
-                        require(map_path.is_file(), "Map card needs an owner-supplied map image")
-                        data = map_path.read_bytes()
-                        media_type = "image/png" if map_path.suffix.lower() == ".png" else "image/jpeg"
-                    else:
-                        require(bool(re.search(r"\d", text)), "Number card has no sourced figure")
-                        from vp.domain.timeline import Timeline, CaptionClip, Track, TrackKind
-                        from vp.media.captions import build_ass
-                        timeline = Timeline(timeline_id="card", job_id=ctx.job_id, tenant_id=ctx.tenant_id, duration_s=1,
-                            tracks=(Track(track_id="C1", kind=TrackKind.CAPTION),),
-                            caption_clips=(CaptionClip(clip_id="number", track_id="C1", language="ur", direction="rtl",
-                                text=text.replace("{", "").replace("}", "").replace("\\", ""), position="center",
-                                font_size_px=100, timeline_start_s=0, timeline_end_s=1),))
-                        font_dir = Path(__file__).resolve().parents[3] / "config/fonts"
-                        ass = root / "card.ass"
-                        ass.write_text(build_ass(timeline, font_dir, "NotoNastaliqUrdu-VF.ttf", 100), encoding="utf-8")
-                        output = root / "card.png"
-                        run_ffmpeg(["-f", "lavfi", "-i", "color=c=0x102030:s=1920x1080:d=1",
-                                    "-vf", f"subtitles=filename='{ass_escape_path(ass)}':fontsdir='{ass_escape_path(font_dir)}'",
-                                    "-frames:v", "1", str(output)])
-                        data, media_type = output.read_bytes(), "image/png"
+                if kind == "map":
+                    map_path = Path((request.representation_rules or {}).get("owner_map_path", ""))
+                    require(map_path.is_file(), "Map card needs an owner-supplied map image")
+                    data = map_path.read_bytes()
+                    media_type = "image/png" if map_path.suffix.lower() == ".png" else "image/jpeg"
+                else:
+                    require(bool(re.search(r"\d", text)), "Number card has no sourced figure")
+                    font_dir = Path(__file__).resolve().parents[3] / "config/fonts"
+                    data, _ass = render_figure_card(
+                        text=text,
+                        language=str(getattr(request, "language", "") or ""),
+                        aspect_ratio=str(getattr(request, "aspect_ratio", "") or ""),
+                        font_dir=font_dir,
+                        job_id=ctx.job_id,
+                        tenant_id=ctx.tenant_id,
+                    )
+                    media_type = "image/png"
                 art = ctx.write_artifact(data, media_type=media_type, adapter_id=self.adapter_id, adapter_version=self.version,
                                          exact_params={"card_kind": kind, "text": text})
                 selected = StockCandidate(clip=art, clip_ref=art, provider="local_card", licence_type="owner-supplied map" if kind == "map" else "commercial",
