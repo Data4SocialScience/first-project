@@ -196,6 +196,19 @@ def visual_source_error(source: object, allowed: object) -> str:
     return f"Shot plan requested {shown}, which is outside the allowed visual sources ({listed})."
 
 
+def clip_ids_in_timeline(payload: dict[str, Any]) -> list[str]:
+    """Pixabay ids already placed on a preview. A picture retry leaves these out."""
+    found: list[str] = []
+    for clip in payload.get("video_clips") or []:
+        if not isinstance(clip, dict):
+            continue
+        intent = clip.get("visual_intent") or {}
+        clip_id = intent.get("provider_clip_id")
+        if clip_id:
+            found.append(str(clip_id))
+    return list(dict.fromkeys(found))
+
+
 class OfflinePipeline:
     """One top-level orchestration of the offline workflow.
 
@@ -1396,6 +1409,7 @@ class OfflinePipeline:
         owner_inserts: list[dict[str, Any]],
         t1: float,
         stock_curation: dict[str, Any] | None = None,
+        excluded_clip_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         def C(stage: str) -> StageContext:
             return self._ctx(tenant_id, job.id, stage, profile_hashes)
@@ -1472,6 +1486,12 @@ class OfflinePipeline:
             stock_rules = {
                 **(stock_rules if isinstance(stock_rules, dict) else {}),
                 "allowed_pixabay_ids": curated_ids,
+            }
+        excluded = [str(item) for item in dict.fromkeys(excluded_clip_ids or []) if str(item)]
+        if excluded:
+            stock_rules = {
+                **(stock_rules if isinstance(stock_rules, dict) else {}),
+                "excluded_pixabay_ids": excluded,
             }
         paced_stock = False
         stock_shots_needed = 0
@@ -2033,6 +2053,14 @@ class OfflinePipeline:
                 json.dumps(data).encode("utf-8"),
                 "application/json",
             )
+            prior = clip_ids_in_timeline(
+                json.loads(self.store.get_bytes(data["timeline_ref"]["artifact_id"]).decode("utf-8"))
+                if isinstance(data.get("timeline_ref"), dict)
+                and data["timeline_ref"].get("artifact_id")
+                else {}
+            )
+            kept = [str(item) for item in data.get("excluded_pixabay_ids") or []]
+            data["excluded_pixabay_ids"] = list(dict.fromkeys([*kept, *prior]))
             old_review.decision = "superseded"
             old_review.notes += (
                 " | Superseded by explicit operator edit retry; prior preview retained."
@@ -2160,6 +2188,7 @@ class OfflinePipeline:
                     owner_inserts=data.get("owner_inserts", []),
                     t1=data.get("t1", time.monotonic()),
                     stock_curation=data.get("stock_curation"),
+                    excluded_clip_ids=list(data.get("excluded_pixabay_ids") or []),
                 )
                 timeline_ref = rep_mid["timeline_ref"]
                 tl_hash = rep_mid["tl_hash"]

@@ -44,6 +44,16 @@ from vp.hashing import sha256_hex
 
 # In-memory 24-hour search cache: query_string -> (timestamp, results)
 _SEARCH_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+
+
+def excluded_clip_ids(request: Any) -> set[str]:
+    """Clip ids a picture retry must not select again. The search cache may still hold them."""
+    rules = getattr(request, "representation_rules", None)
+    if not isinstance(rules, dict):
+        return set()
+    return {str(value) for value in rules.get("excluded_pixabay_ids") or [] if str(value)}
+
+
 _CACHE_TTL_S: float = 24 * 3600.0
 
 # Rate limiter: tracks timestamps of requests in the last 60 seconds
@@ -291,6 +301,7 @@ class PixabayStock:
         if scenes:
             return self._execute_ranked_scenes(request, ctx, client, base_url, key, now_mono, now_iso, scenes)
 
+        excluded = excluded_clip_ids(request)
         for query in queries[:max_candidates]:
             query_added = 0
             # 1. Check 24-hour cache
@@ -314,6 +325,8 @@ class PixabayStock:
                 if len(candidates) >= max_candidates or query_added >= per_query_limit:
                     break
                 item_id = str(item.get("id", "0"))
+                if item_id in excluded:
+                    continue
                 if allowed_ids is not None and item_id not in allowed_ids:
                     continue
                 if any(str(getattr(c, "provider_clip_id", "")) == item_id for c in candidates):
@@ -396,6 +409,7 @@ class PixabayStock:
         from vp.hashing import canonical_hash
         from vp.media.captions import ass_escape_path
         used = set()
+        excluded = excluded_clip_ids(request)
         candidates = []
         artifacts = []
 
@@ -447,6 +461,7 @@ class PixabayStock:
                     for query in scene["visual_queries"]:
                         hits = [h for h in search(query, kind, page)
                                 if (kind, str(h.get("id"))) not in used
+                                and str(h.get("id") or "") not in excluded
                                 and hard_tag_match(h, scene["main_subject"], list(scene.get("exclude_terms", [])))]
                         for hit in hits[:3]:
                             review = inspect(hit, kind, scene)
@@ -531,6 +546,7 @@ class PixabayStock:
         candidates: list[StockCandidate] = []
         previous_uploader = ""
         vision_available: bool | None = None
+        excluded = excluded_clip_ids(request)
 
         def search(query: str) -> list[dict[str, Any]]:
             cache_key = f"40:{query}"
@@ -604,7 +620,7 @@ class PixabayStock:
                 for query in query_group:
                     for hit in search(query):
                         clip_id = str(hit.get("id") or "")
-                        if clip_id and clip_id not in seen_ids:
+                        if clip_id and clip_id not in seen_ids and clip_id not in excluded:
                             hits.append(hit)
                             seen_ids.add(clip_id)
                 ranked = rank_pixabay_hits(hits, subject, shot_length_s=4.0, previous_uploader=previous_uploader)
