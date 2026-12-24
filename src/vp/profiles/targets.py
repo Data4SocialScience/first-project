@@ -22,6 +22,14 @@ TARGETS_SCHEMA_VERSION = "1"
 
 FORMATS = ("long_form", "shorts")
 
+# Spend limits a brief (the job layer) may lower but never raise.
+SPEND_CAP_FIELDS = (
+    "cost_cap_long_minor",
+    "cost_cap_short_minor",
+    "daily_spend_cap_minor",
+    "daily_spend_warn_minor",
+)
+
 
 class ResolvedTargets(BaseModel):
     """Typed view of every target field from brief §2.4 (defaults shown there)."""
@@ -64,10 +72,11 @@ class ResolvedTargets(BaseModel):
     proxy_width: int = Field(default=960, ge=1)
     proxy_height: int = Field(default=540, ge=1)
 
-    # Cost caps (minor units; brief §2.4 defaults in USD)
-    cost_cap_long_minor: int = Field(default=1500, ge=0)  # $15.00
+    # Cost caps (minor units, USD). Owner decision 24 Dec 2026: $4.00 a day, warn at $3.00.
+    cost_cap_long_minor: int = Field(default=300, ge=0)  # $3.00
     cost_cap_short_minor: int = Field(default=300, ge=0)  # $3.00
-    daily_spend_cap_minor: int = Field(default=7500, ge=0)  # $75.00
+    daily_spend_cap_minor: int = Field(default=400, ge=0)  # $4.00
+    daily_spend_warn_minor: int = Field(default=300, ge=0)  # $3.00
     currency: str = "USD"
     avatar_cost_per_accepted_minute_minor: int = Field(default=60, ge=0)  # $0.60
 
@@ -141,21 +150,42 @@ def resolve_targets(
         ("defaults", doc.defaults),
         ("tenant", doc.per_tenant.get(tenant_id or "", {})),
         ("format", doc.per_format.get(fmt, {})),
-        ("job", job_overrides or {}),
     ]
     for layer_name, layer in layers:
-        for key, value in layer.items():
-            if key not in ResolvedTargets.model_fields:
-                raise ValueError(
-                    f"unknown target field {key!r} in {layer_name} overrides; "
-                    f"valid fields: {sorted(ResolvedTargets.model_fields)}"
-                )
-            merged[key] = value
+        _merge_layer(merged, layer_name, layer)
+
+    try:
+        configured = ResolvedTargets(**merged)
+    except ValidationError as exc:
+        raise ValueError(f"invalid resolved targets: {exc}") from exc
+    _check_spend_caps(configured)
+
+    job = dict(job_overrides or {})
+    for key in SPEND_CAP_FIELDS:
+        if key not in job:
+            continue
+        value = job[key]
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ValueError(f"job override {key!r} must be a whole number of cents")
+        if value > getattr(configured, key):
+            raise ValueError(
+                f"a brief cannot raise {key} above the configured "
+                f"{getattr(configured, key)} cents; only config/targets.yaml can"
+            )
+    _merge_layer(merged, "job", job)
+    if "daily_spend_cap_minor" in job:
+        # A brief that lowers the daily stop also lowers any limit it did not set
+        # that would now be above it; the warning then comes at the stop.
+        daily = int(job["daily_spend_cap_minor"])
+        for key in ("cost_cap_long_minor", "cost_cap_short_minor", "daily_spend_warn_minor"):
+            if key not in job:
+                merged[key] = min(getattr(configured, key), daily)
 
     try:
         resolved = ResolvedTargets(**merged)
     except ValidationError as exc:
         raise ValueError(f"invalid resolved targets: {exc}") from exc
+    _check_spend_caps(resolved)
 
     # Cross-field sanity: lengths must stay ordered.
     if not (
@@ -171,6 +201,31 @@ def resolve_targets(
     ):
         raise ValueError("shorts min/target/max durations are inconsistent")
     return resolved
+
+
+def _merge_layer(merged: dict[str, Any], layer_name: str, layer: dict[str, Any]) -> None:
+    for key, value in layer.items():
+        if key not in ResolvedTargets.model_fields:
+            raise ValueError(
+                f"unknown target field {key!r} in {layer_name} overrides; "
+                f"valid fields: {sorted(ResolvedTargets.model_fields)}"
+            )
+        merged[key] = value
+
+
+def _check_spend_caps(t: ResolvedTargets) -> None:
+    """No single video may be allowed to spend more than a whole day."""
+    daily = t.daily_spend_cap_minor
+    for key in ("cost_cap_long_minor", "cost_cap_short_minor"):
+        if getattr(t, key) > daily:
+            raise ValueError(
+                f"{key} ({getattr(t, key)} cents) is above daily_spend_cap_minor ({daily} cents)"
+            )
+    if t.daily_spend_warn_minor > daily:
+        raise ValueError(
+            f"daily_spend_warn_minor ({t.daily_spend_warn_minor} cents) is above "
+            f"daily_spend_cap_minor ({daily} cents)"
+        )
 
 
 def targets_hash(resolved: ResolvedTargets) -> str:

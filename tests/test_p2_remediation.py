@@ -182,28 +182,44 @@ def test_f17_ledger_daily_cap_trips_kill_switch_and_no_double_counting(tmp_path:
             targets = resolve_targets(load_targets_document(ROOT / "config" / "targets.yaml"), fmt="long_form")
             led = LedgerService(session, targets)
 
-            # 1. No double counting: reserve 500 -> submit -> settle 500
+            # 1. No double counting: reserve 250 -> submit -> settle 250
             session.add(Job(id="job_p1", tenant_id="t_def", format="long_form"))
             session.flush()
-            e = led.estimate(tenant_id="t_def", job_id="job_p1", provider_id="prov", estimated_minor=500, currency="USD", idempotency_key="key1")
+            e = led.estimate(
+                tenant_id="t_def",
+                job_id="job_p1",
+                provider_id="prov",
+                estimated_minor=250,
+                currency="USD",
+                idempotency_key="key1",
+            )
             led.reserve(e.id)
             led.submit(e.id)
-            led.settle(e.id, actual_minor=500, evidence="test")
+            led.settle(e.id, actual_minor=250, evidence="test")
             session.flush()
 
-            # Must equal 500, NOT 1000
+            # Must equal 250, NOT 500
             committed = led.committed_for_job("t_def", "job_p1")
-            assert committed == 500, f"Settled spend was double counted: {committed} != 500"
+            assert committed == 250, f"Settled spend was double counted: {committed} != 250"
 
             # 2. Daily cap breach must actually trip the kill switch
             session.add(Job(id="job_other", tenant_id="t_def", format="long_form"))
             session.add(Job(id="job_daily", tenant_id="t_def", format="long_form"))
-            # Pre-load near daily cap (7500 minor across jobs)
-            session.add(LedgerEntry(
-                id="led_near_cap", tenant_id="t_def", job_id="job_other", provider_id="other",
-                idempotency_key="pre", state="SETTLED", estimated_minor=0, reserved_minor=0,
-                settled_minor=7450, day=led._today()
-            ))
+            # Pre-load near the daily cap (400 minor across jobs): 250 + 120 = 370
+            session.add(
+                LedgerEntry(
+                    id="led_near_cap",
+                    tenant_id="t_def",
+                    job_id="job_other",
+                    provider_id="other",
+                    idempotency_key="pre",
+                    state="SETTLED",
+                    estimated_minor=0,
+                    reserved_minor=0,
+                    settled_minor=120,
+                    day=led._today(),
+                )
+            )
             session.flush()
 
             e_breach = led.estimate(tenant_id="t_def", job_id="job_daily", provider_id="prov", estimated_minor=100, currency="USD", idempotency_key="key_breach")

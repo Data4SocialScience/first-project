@@ -15,9 +15,11 @@ from vp.profiles.targets import (
 
 def test_defaults_match_brief() -> None:
     r = ResolvedTargets()
-    assert r.cost_cap_long_minor == 1500
+    # Owner decision 24 Dec 2026: $4.00 a day, warning at $3.00.
+    assert r.cost_cap_long_minor == 300
     assert r.cost_cap_short_minor == 300
-    assert r.daily_spend_cap_minor == 7500
+    assert r.daily_spend_cap_minor == 400
+    assert r.daily_spend_warn_minor == 300
     assert r.loudness_lufs == -14.0
     assert r.true_peak_dbtp == -1.0
     assert r.gen_footage_max_long_s == 45

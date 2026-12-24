@@ -27,9 +27,18 @@ defaults:
   master_render_short_s: 900
   proxy_width: 960
   proxy_height: 540
-  cost_cap_long_minor: 1500   # $15.00 hard cap per long-form, excluding avatar
-  cost_cap_short_minor: 300   # $3.00 hard cap per Short
-  daily_spend_cap_minor: 7500 # $75.00 across all providers; breach triggers kill switch
+  # Spend caps. The owner set the daily cap (24 Dec 2026): a hard stop at $4.00 and a
+  # warning at $3.00, across every provider, presenter work included. No per-video
+  # cap may be above the daily cap, and a brief can only lower these values, never
+  # raise them (src/vp/profiles/targets.py). Raising the daily cap is an edit to
+  # this file, reviewed like any other change.
+  # December costs: finished videos $0.35-$0.62; the Urdu presenter job $1.86.
+  # Long-form and Short share one limit: presenter work counts towards it, and the
+  # next goal is a vertical Urdu video with a presenter (coordinator, 24 Dec 2026).
+  cost_cap_long_minor: 300    # $3.00 per long-form video: the $1.86 presenter job plus ~60% headroom
+  cost_cap_short_minor: 300   # $3.00 per Short, the same, so a vertical presenter video fits
+  daily_spend_cap_minor: 400  # $4.00 per day across all providers; breach triggers kill switch
+  daily_spend_warn_minor: 300 # $3.00 per day: a clear warning before the next paid call
   currency: USD
   avatar_cost_per_accepted_minute_minor: 60  # $0.60 reference value
   gen_footage_max_long_s: 45

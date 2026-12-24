@@ -50,9 +50,10 @@ The resolved target configuration is frozen, hashed, and stored alongside the jo
 | `master_render_long_s` | seconds | 5400 (90 min) | Renderer | Max allowable render time for 8-min master. |
 | `master_render_short_s` | seconds | 900 (15 min) | Renderer | Max allowable render time for 45-s Short. |
 | `proxy_width` / `proxy_height`| pixels | 960×540 (540×960)| Renderer | Fast-preset proxy resolution for human review. |
-| `cost_cap_long_minor` | cents (minor) | 1500 ($15.00) | Spend Ledger | Hard cost cap per long-form video (excl. avatar). |
-| `cost_cap_short_minor` | cents (minor) | 300 ($3.00) | Spend Ledger | Hard cost cap per Short. |
-| `daily_spend_cap_minor` | cents (minor) | 7500 ($75.00) | Spend Ledger | Max daily spend across all providers; triggers kill switch. |
+| `cost_cap_long_minor` | cents (minor) | 300 ($3.00) | Spend Ledger | Hard cost cap per long-form video, presenter work included. Never above the daily cap. |
+| `cost_cap_short_minor` | cents (minor) | 300 ($3.00) | Spend Ledger | Hard cost cap per Short, presenter work included (same as long-form). Never above the daily cap. |
+| `daily_spend_cap_minor` | cents (minor) | 400 ($4.00) | Spend Ledger | Max spend per UTC day across all providers; reaching it triggers the kill switch. Owner decision, 24 Dec 2026. |
+| `daily_spend_warn_minor` | cents (minor) | 300 ($3.00) | Spend Ledger | Above this, a clear warning is printed before the next paid call. Never above the daily cap. |
 | `currency` | ISO code | "USD" | Spend Ledger | Currency unit for ledger calculations. |
 | `avatar_cost_per_accepted_minute_minor` | cents | 60 ($0.60) | Evaluation Harness | Benchmark reference value for avatar cost comparisons. |
 | `gen_footage_max_long_s` | seconds | 45 | Edit Planner | Cap on synthetic AI video footage in 16:9. |
@@ -65,3 +66,12 @@ The resolved target configuration is frozen, hashed, and stored alongside the jo
 | `retention_failed_days` | days | 30 | Retention Service | Lifecycle retention for failed attempt artifacts. |
 | `object_store_cap_gb` | gigabytes | 25.0 | Storage Manager | Max storage allocated before evicting cache/intermediates. |
 | `min_free_disk_gb` | gigabytes | 8.0 | Storage / Intake | Blocks new job submissions if host free disk drops below limit. |
+
+## Spend limits can only be raised in this repository
+
+`cost_cap_long_minor`, `cost_cap_short_minor`, `daily_spend_cap_minor` and
+`daily_spend_warn_minor` are set in `config/targets.yaml`. A brief's
+`target_overrides` may lower them and is refused if it tries to raise one.
+No per-video cap may be above the daily cap, at any layer. A typed or profile
+spend cap in the one-prompt session above the per-video cap stops the session
+before any job starts. The day is the UTC calendar day.

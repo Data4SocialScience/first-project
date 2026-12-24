@@ -15,6 +15,8 @@ charges that occur despite failed output are recorded as SETTLED.
 
 from __future__ import annotations
 
+import contextlib
+import sys
 from datetime import UTC, date, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -88,6 +90,7 @@ class LedgerService:
         self.session = session
         self.targets = targets
         self.job_id = job_id
+        self._warned_day: date | None = None
         if job_id:
             LedgerService.register_for_job(job_id, self)
 
@@ -252,6 +255,33 @@ class LedgerService:
                 FailureType.BUDGET_BLOCKED,
                 "global daily spend cap exceeded — kill switch triggers (§2.4)",
                 {"cap_minor": self.targets.daily_spend_cap_minor},
+            )
+        self._warn_near_daily_cap(self.committed_for_day(entry.tenant_id) + amount)
+
+    def _warn_near_daily_cap(self, day_total_minor: int) -> None:
+        """Say clearly, once a day per job, when today's spend passes the warning point."""
+        warn = self.targets.daily_spend_warn_minor
+        cap = self.targets.daily_spend_cap_minor
+        today = self._today()
+        if day_total_minor <= warn or self._warned_day == today:
+            return
+        self._warned_day = today
+        message = (
+            f"WARNING: today's spend reaches ${day_total_minor / 100:.2f} of the "
+            f"${cap / 100:.2f} daily cap (warning at ${warn / 100:.2f}); "
+            f"${max(cap - day_total_minor, 0) / 100:.2f} left today (UTC day)."
+        )
+        # A broken log or console must never stop a spend check.
+        with contextlib.suppress(Exception):
+            print(message, file=sys.stderr, flush=True)
+        with contextlib.suppress(Exception):
+            from vp.observability import get_logger
+
+            get_logger("vp.ledger").warning(
+                "ledger.daily_spend_warning",
+                day_total_minor=day_total_minor,
+                warn_minor=warn,
+                cap_minor=cap,
             )
 
     def _sum(

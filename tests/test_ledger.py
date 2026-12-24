@@ -77,21 +77,21 @@ def test_illegal_transitions_rejected(ledger: LedgerService, job_id: str) -> Non
 
 
 def test_job_cap_enforced(ledger: LedgerService, job_id: str) -> None:
-    # long_form cap = 1500 minor: 1000 reserved, 501 more would exceed it.
-    e1 = _estimate(ledger, job_id, amount=1000)
+    # long_form cap = 300 minor ($3.00): 200 reserved, 101 more would exceed it.
+    e1 = _estimate(ledger, job_id, amount=200)
     ledger.reserve(e1.id)
-    e2 = _estimate(ledger, job_id, amount=501, key=new_id("idem"))
+    e2 = _estimate(ledger, job_id, amount=101, key=new_id("idem"))
     with pytest.raises(PipelineFailure) as exc:
         ledger.reserve(e2.id)
     assert exc.value.failure_type is FailureType.BUDGET_BLOCKED
 
 
 def test_job_cap_allows_exact_fit(ledger: LedgerService, job_id: str) -> None:
-    e1 = _estimate(ledger, job_id, amount=1000)
+    e1 = _estimate(ledger, job_id, amount=200)
     ledger.reserve(e1.id)
-    e2 = _estimate(ledger, job_id, amount=500, key=new_id("idem"))
-    ledger.reserve(e2.id)  # 1500 == cap is allowed; only exceeding blocks
-    assert ledger.committed_for_job("t1", job_id) == 1500
+    e2 = _estimate(ledger, job_id, amount=100, key=new_id("idem"))
+    ledger.reserve(e2.id)  # 300 == cap is allowed; only exceeding blocks
+    assert ledger.committed_for_job("t1", job_id) == 300
 
 
 def test_job_cap_counts_credits_from_an_earlier_day(ledger: LedgerService, job_id: str) -> None:
@@ -121,7 +121,7 @@ def test_short_job_uses_short_cap(ledger: LedgerService, session, targets) -> No
 def test_global_daily_cap_and_kill_switch_trigger(
     ledger: LedgerService, session, targets, job_id: str
 ) -> None:
-    # Pre-existing committed spend near the $75 daily cap, under another job so
+    # Pre-existing committed spend near the $4.00 daily cap, under another job so
     # the per-job cap is not what trips first.
     other_job = new_id("job")
     session.add(Job(id=other_job, tenant_id="t1", format="shorts"))
@@ -135,7 +135,7 @@ def test_global_daily_cap_and_kill_switch_trigger(
             state="SETTLED",
             estimated_minor=0,
             reserved_minor=0,
-            settled_minor=7400,
+            settled_minor=390,
             day=ledger._today(),
         )
     )

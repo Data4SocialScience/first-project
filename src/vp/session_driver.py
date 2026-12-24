@@ -248,6 +248,32 @@ def interactive_terminal(stdin: TextIO, stdout: TextIO) -> bool:
 _TYPED_CAP = re.compile(r"^\$(\d+\.\d{2})$")
 
 
+def _cap_limit_problem(cap_minor: int, fmt: str) -> str | None:
+    """A typed cap cannot exceed what config/targets.yaml lets one video spend.
+
+    The per-video cap is never above the daily cap, so this also keeps a typed
+    cap under the daily one. Raising either is an edit to config/targets.yaml.
+    """
+    from vp.profiles.targets import load_targets_document, resolve_targets
+
+    try:
+        targets = resolve_targets(
+            load_targets_document(Path(__file__).resolve().parents[2] / "config" / "targets.yaml"),
+            fmt=fmt,
+        )
+    except (OSError, ValueError) as exc:
+        return f"Spend limits cannot be read, so no paid run starts: {exc}"
+    video_cap = targets.cost_cap_long_minor if fmt == "long_form" else targets.cost_cap_short_minor
+    if cap_minor > video_cap:
+        return (
+            f"The cap ${cap_minor / 100:.2f} is above the ${video_cap / 100:.2f} one "
+            f"{'long-form video' if fmt == 'long_form' else 'Short'} may spend "
+            f"(daily cap ${targets.daily_spend_cap_minor / 100:.2f}). "
+            "The run was not started. Only the owner can raise the limits, in config/targets.yaml."
+        )
+    return None
+
+
 def spend_authorized(reply: str, approver: str, cap_minor: int) -> bool:
     """The person must type the cap as $2.00. A name or yes does not authorize spend."""
     del approver
@@ -342,6 +368,11 @@ def run_once(
                 "No spend cap was given. The run was not started.",
             )
         resolved.cap_minor = amount
+
+    if not resolved.offline and resolved.cap_minor is not None:
+        limit_problem = _cap_limit_problem(resolved.cap_minor, resolved.format)
+        if limit_problem:
+            return SessionResult("stopped", limit_problem)
 
     if not valid_approver(resolved.approver):
         name = answers.ask("Your name for the approval record?").strip()
