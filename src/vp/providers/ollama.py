@@ -1862,6 +1862,14 @@ class OllamaCloudResearch(OllamaCloudBase):
 class OllamaCloudScript(OllamaCloudBase):
     adapter_id = "ollama_cloud_script"
     capability = Capability.SCRIPT_WRITING
+    FILMABLE_LINE_RULE = (
+        "FILMABLE LINES: Every sentence must name at least one visible object, person, or action "
+        "that stock footage could show. Tie any abstract benefit to a concrete thing, but take "
+        "that thing only from the saved excerpts, the offer facts, or the current script; never "
+        "introduce a new tool, product, person, or place to make a line visual. "
+        "This is a wording rule only: do not change facts or claims, and keep the source and claim "
+        "rules exactly as they are."
+    )
 
     def execute(self, request: Any) -> dict[str, Any]:
         ctx = _need_ctx(self.ctx)
@@ -2112,6 +2120,7 @@ class OllamaCloudScript(OllamaCloudBase):
             f"4. Citation markers (e.g. [src_...]) MUST NEVER appear inside the narration text itself. The narration text is spoken directly by voice synthesis and must be 100% natural narration without markup.\n"
             f"5. If a beat (stakes, consequence, physics, everyday example) is not in the excerpts, skip it. Never fill gaps from general knowledge.\n"
             f"6. Every sentence must be complete. The last sentence must end with a full stop, question mark, or exclamation mark.\n"
+            f"7. {self.FILMABLE_LINE_RULE}\n"
             f"You must output strict JSON with a list of segments. Each segment must specify 'segment_id', "
             f"'text', 'target_duration_s', 'source_ids' (list of cited source IDs), 'is_opinion' (boolean), and optionally 'sentences'. "
             f"The sum of 'target_duration_s' across all segments must equal {target_s} seconds (within ±10%). "
@@ -2402,13 +2411,16 @@ class OllamaCloudScript(OllamaCloudBase):
 
             current_script_json = script_json_for_repair(segments)
             if action == "shorten":
-                length_rule = "Shorten only. Do not add facts or claims. "
+                length_rule = (
+                    f"Shorten only. Do not add facts or claims. {self.FILMABLE_LINE_RULE} "
+                )
             else:
                 length_rule = (
                     "Lengthen only by expanding a claim already in this script and in the saved sources. "
                     "Do not add a new event, person, place, number, or a local or household consequence "
                     "unless the saved excerpts already state it. Do not repeat a claim to fill the window. "
                     "The last sentence must be complete and end with a full stop, question mark, or exclamation mark. "
+                    f"{self.FILMABLE_LINE_RULE} "
                 )
             repair_user = (
                 f"{user}\n\nSCRIPT LENGTH REPAIR REQUIRED (§B1):\n"
@@ -2587,6 +2599,7 @@ class OllamaCloudScript(OllamaCloudBase):
                 f"In Urdu narration, foreign terms and names must be written in Urdu script "
                 f"(using Urdu transliteration or Urdu translation), except for allowed terms.\n"
                 f"Please rewrite the script segments so that these words are expressed in proper Urdu wording.\n"
+                f"{self.FILMABLE_LINE_RULE}\n"
                 f"You must output valid strict JSON matching format:\n"
                 f'{{"segments": [{{"segment_id": "seg_1", "text": "...", "target_duration_s": <seconds>, "source_ids": ["src_..."], "is_opinion": false}}]}}'
             )
@@ -2965,13 +2978,18 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             f'      "visual_query": "{query_hint}",\n'
             '      "main_subject": "oil tanker",\n'
             '      "visual_queries": ["oil tanker at sea", "crude tanker ship", "oil tanker port"],\n'
+            '      "exclude_terms": ["passenger ferry", "fishing boat", "harbor crane"],\n'
             '      "reason": "explanation for visual choice",\n'
             '      "continuity_group": "main"\n'
             "    }\n"
             "  ]\n"
             "}\n"
             "Rules:\n"
-            "- Plan one scene per segment or per group of segments.\n"
+            "- For every script segment plan three scenes with the same script_segment_ids "
+            "and beat_id, in this order: wide (the setting), medium (the action), close "
+            "(the detail). Give the three scenes DIFFERENT main_subject values for those "
+            "roles, all about that script line, and give each scene its own visual_queries "
+            "whose first entry equals its main_subject and its own exclude_terms.\n"
             "- visual_source MUST be 'stock'.\n"
             "- visual_query MUST be a concise English search query describing real representational imagery.\n"
             "- main_subject and visual_queries must name something a camera can film or a stock "
@@ -2981,17 +2999,25 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
             "- Give each scene 2-3 concrete English visual_queries naming the same visible main_subject. "
             "Each scene's queries must come from that scene's own narration sentence so the picture "
             "matches what is being said at that moment.\n"
-            "- main_subject must name a common visible object in 1-3 words, not an abstract concept, "
+            "- main_subject must be 1-2 plain nouns that a stock site would put in the clip's tags "
+            "and names an object from this script. Every main_subject word must be a tag on "
+            "the clip, so no adjectives and no verbs; put an action or modifier in the second "
+            "visual_queries entry instead.\n"
+            "- main_subject must name a common visible object, not an abstract concept, "
             "price, political situation or geographical region. Use generic representative imagery, "
             "not location-specific streets, landmarks or identifiable people.\n"
             "- Never put brand names, product names, logos, or the UI of a specific product in "
             "main_subject or visual_queries; stock libraries do not have them. When the story names "
-            "a company, product, service or logo, show the physical setting around it, such as "
-            "a server room, data centre, network cables, office desks or screens.\n"
+            "a company, product, service or logo, show the physical setting or object around "
+            "it that this script describes.\n"
             "- The first visual_queries entry must equal main_subject exactly; the second may add "
             "one visual modifier. Keep queries at most four words. Avoid filler like 'close up', "
             "'concept', 'increase', 'distant', or full sentence descriptions.\n"
-            "- Every script segment must be covered by at least one scene's script_segment_ids."
+            "- Every scene must include exclude_terms: 2-5 short words or phrases that a stock "
+            "search for this main_subject commonly returns but that do NOT fit this script's "
+            "setting: look-alike objects or settings that share this subject's tags. An empty "
+            "list is valid when no such mismatch applies.\n"
+            "- Every script segment must have three scenes naming it in script_segment_ids."
         )
 
         user_parts = []
@@ -3086,7 +3112,9 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                                 sentence=str(sc.get("sentence") or ""),
                                 context=context,
                                 shot_size=shot_size,
-                                exclude_terms=tuple(str(x) for x in sc.get("exclude_terms", ())),
+                                exclude_terms=tuple(
+                                    str(x) for x in (sc.get("exclude_terms") or ())
+                                ),
                                 beat_id=str(sc.get("beat_id") or ""),
                                 section_id=str(sc.get("section_id") or ""),
                                 card_kind=str(sc.get("card_kind") or ""),

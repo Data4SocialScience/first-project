@@ -16,11 +16,11 @@ def require(condition: bool, message: str) -> None:
         raise PipelineFailure(FailureType.INTEGRITY_FAILED, message)
 
 
-def validate_intents(scenes: list[dict], script: dict) -> None:
+def validate_intents(scenes: list[dict[str, Any]], script: dict[str, Any]) -> None:
     text = " ".join(str(s.get("text", "")) for s in script.get("segments", []))
     require(bool(scenes), "Visual story contains no shots")
     beats: dict[str, list[str]] = {}
-    seen_beats = []
+    seen_beats: list[str] = []
     for scene in scenes:
         require(
             bool(scene.get("main_subject") and scene.get("context") and scene.get("beat_id")),
@@ -218,37 +218,112 @@ def _hint_subjects(hints: list[dict[str, Any]] | None) -> list[str]:
     return found
 
 
-def _matched_subject(
-    sentence: str, segment_ids: list[str], hints: list[dict[str, Any]] | None
-) -> tuple[str, list[str]]:
-    """The model subject that belongs to this sentence, with the model's own
-    search phrases for it; ("", []) when none fits.
+def _hint_exclude_terms(hint: dict[str, Any]) -> list[str]:
+    raw = hint.get("exclude_terms")
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return [str(term).strip() for term in raw if str(term).strip()]
 
-    Prefer a subject whose words are spoken in the sentence; else one whose
-    script_segment_ids cover this beat. Index order alone pairs subjects with
-    the wrong lines when the model's scene count differs from the beat count.
-    """
+
+def _hint_role(hint: dict[str, Any]) -> tuple[str, list[str], list[str]] | None:
+    words = re.findall(r"[A-Za-z0-9]+", str(hint.get("main_subject") or ""))
+    if not 1 <= len(words) <= 3:
+        return None
+    subject = " ".join(words)
+    queries = [
+        str(query).strip()
+        for query in hint.get("visual_queries") or ()
+        if str(query).strip() and len(str(query).split()) <= 4
+    ]
+    return subject, queries, _hint_exclude_terms(hint)
+
+
+def _matched_hint(
+    sentence: str,
+    segment_ids: list[str],
+    hints: list[dict[str, Any]] | None,
+    *,
+    common_tokens: frozenset[str] | set[str] = frozenset(),
+) -> tuple[tuple[str, list[str], list[str]], set[str]]:
     spoken = _stock_tokens(sentence)
-    best: tuple[str, list[str]] = ("", [])
+    distinctive_spoken = spoken - _SUBJECT_STOP - set(common_tokens)
+    best: tuple[str, list[str], list[str]] = ("", [], [])
     best_overlap = 0
-    by_segment: tuple[str, list[str]] = ("", [])
+    by_segment: tuple[str, list[str], list[str]] = ("", [], [])
+    by_segment_overlap = -1
+    by_segment_segments: set[str] = set()
+    segment_set = set(segment_ids)
     for hint in hints or []:
-        words = re.findall(r"[A-Za-z0-9]+", str(hint.get("main_subject") or ""))
-        if not 1 <= len(words) <= 3:
+        role = _hint_role(hint)
+        if role is None:
             continue
-        subject = " ".join(words)
-        queries = [
-            str(query).strip()
-            for query in hint.get("visual_queries") or ()
-            if str(query).strip() and len(str(query).split()) <= 4
-        ]
-        overlap = len(_stock_tokens(subject) & spoken - _SUBJECT_STOP)
-        if overlap > best_overlap:
-            best, best_overlap = (subject, queries), overlap
+        subject, queries, exclude_terms = role
+        overlap = len((_stock_tokens(subject) & spoken) - _SUBJECT_STOP)
         hint_segments = {str(item) for item in hint.get("script_segment_ids") or []}
-        if not by_segment[0] and hint_segments & set(segment_ids):
-            by_segment = (subject, queries)
-    return best if best[0] else by_segment
+        if hint_segments & segment_set:
+            if overlap > by_segment_overlap:
+                by_segment = (subject, queries, exclude_terms)
+                by_segment_overlap = overlap
+                by_segment_segments = hint_segments & segment_set
+            continue
+        distinctive_words = _stock_tokens(subject) - _SUBJECT_STOP - set(common_tokens)
+        distinctive_overlap = len(distinctive_words & distinctive_spoken)
+        if distinctive_overlap > best_overlap:
+            best = (subject, queries, exclude_terms)
+            best_overlap = distinctive_overlap
+    if by_segment[0]:
+        return by_segment, by_segment_segments
+    return best, set()
+
+
+def _matched_subject(
+    sentence: str,
+    segment_ids: list[str],
+    hints: list[dict[str, Any]] | None,
+    *,
+    common_tokens: frozenset[str] | set[str] = frozenset(),
+) -> tuple[str, list[str], list[str]]:
+    """The model subject that belongs to this sentence, with its search
+    phrases and exclude terms; ("", [], []) when none fits.
+
+    A scene that names this beat's segments wins; when several do, word overlap
+    picks the one matching the spoken line. Only when no scene names a segment
+    fall back to word overlap, ignoring words that recur in most sentences of
+    the script because they say nothing about one line. Index order alone pairs
+    subjects with the wrong lines when the model's scene count differs from the
+    beat count.
+    """
+    return _matched_hint(sentence, segment_ids, hints, common_tokens=common_tokens)[0]
+
+
+def _matched_shot_roles(
+    sentence: str,
+    segment_ids: list[str],
+    hints: list[dict[str, Any]] | None,
+    *,
+    common_tokens: frozenset[str] | set[str] = frozenset(),
+) -> list[tuple[str, list[str], list[str]]]:
+    """Wide/medium/close role scenes when the plan gives three for this segment.
+
+    Plans that name one scene per segment keep the same subject at all three
+    sizes; only an explicit three-role plan supplies different subjects.
+    """
+    matched, matched_segments = _matched_hint(
+        sentence, segment_ids, hints, common_tokens=common_tokens
+    )
+    if not matched[0] or not matched_segments:
+        return []
+    roles: list[tuple[str, list[str], list[str]]] = []
+    for hint in hints or []:
+        role = _hint_role(hint)
+        if role is None:
+            continue
+        hint_segments = {str(item) for item in hint.get("script_segment_ids") or []}
+        if hint_segments & matched_segments:
+            roles.append(role)
+            if len(roles) == 3:
+                return roles
+    return []
 
 
 def _subject_for(sentence: str, hints: list[str], index: int) -> str:
@@ -314,6 +389,14 @@ def complete_visual_beats(
         return None
     groups = _contiguous_groups(sentences, beat_count)
     subjects = _hint_subjects(hints)
+    sentence_tokens = [_stock_tokens(item) - _SUBJECT_STOP for item in sentences]
+    document_counts: dict[str, int] = {}
+    for tokens in sentence_tokens:
+        for token in tokens:
+            document_counts[token] = document_counts.get(token, 0) + 1
+    common_tokens = {
+        token for token, count in document_counts.items() if count * 2 > len(sentences)
+    }
     sections = _section_names(script, len(groups))
     segments = [segment for segment in script.get("segments", []) if isinstance(segment, dict)]
     scenes: list[dict[str, Any]] = []
@@ -335,18 +418,28 @@ def complete_visual_beats(
             segment_text = str(segment.get("text") or "")
             if any(part and part in segment_text for part in group):
                 segment_ids.append(str(segment.get("segment_id") or f"seg_{index + 1}"))
-        subject, model_queries = _matched_subject(sentence, segment_ids, hints)
-        subject = subject or _subject_for(sentence, subjects, beat_index)
-        context = _context_word(subject, sentence)
-        queries = _queries(subject, context)
-        if model_queries:
-            # The model's own phrases ("blue lake landscape") search better than
-            # the subject plus a word lifted from the sentence.
-            ordered = [subject, *model_queries]
-            queries = list(dict.fromkeys(q for q in ordered if q))[:3]
-            if len(queries) < 2:
-                queries = _queries(subject, context)
-        for size in ("wide", "medium", "close"):
+        roles = _matched_shot_roles(sentence, segment_ids, hints, common_tokens=common_tokens)
+        if roles:
+            shots = list(zip(("wide", "medium", "close"), roles, strict=True))
+        else:
+            subject, model_queries, exclude_terms = _matched_subject(
+                sentence, segment_ids, hints, common_tokens=common_tokens
+            )
+            subject = subject or _subject_for(sentence, subjects, beat_index)
+            shots = [
+                (size, (subject, model_queries, exclude_terms))
+                for size in ("wide", "medium", "close")
+            ]
+        for size, (subject, model_queries, exclude_terms) in shots:
+            context = _context_word(subject, sentence)
+            queries = _queries(subject, context)
+            if model_queries:
+                # The model's own phrases ("blue lake landscape") search better than
+                # the subject plus a word lifted from the sentence.
+                ordered = [subject, *model_queries]
+                queries = list(dict.fromkeys(q for q in ordered if q))[:3]
+                if len(queries) < 2:
+                    queries = _queries(subject, context)
             scenes.append(
                 {
                     "scene_id": f"scene_{len(scenes) + 1}",
@@ -357,7 +450,7 @@ def complete_visual_beats(
                     "sentence": sentence,
                     "context": context,
                     "shot_size": size,
-                    "exclude_terms": [],
+                    "exclude_terms": list(exclude_terms),
                     "beat_id": f"beat_{beat_index + 1}",
                     "section_id": sections[beat_index],
                     "visual_queries": queries,
@@ -383,11 +476,14 @@ def _stock_tokens(text: str) -> set[str]:
     return {_stock_token(token) for token in re.findall(r"[a-z0-9]+", str(text).lower())}
 
 
-def hard_tag_match(hit: dict, subject: str, excludes: list[str]) -> bool:
+def hard_tag_match(hit: dict[str, Any], subject: str, excludes: list[str]) -> bool:
     tags = _stock_tokens(hit.get("tags", ""))
     tokens = _stock_tokens(subject) - {"in", "at", "on", "the", "of"}
-    forbidden = {token for phrase in excludes for token in _stock_tokens(phrase)}
-    return bool(tokens) and tokens <= tags and not bool(tags & forbidden)
+    # A phrase excludes a hit only when every word of it is tagged, so a two-word
+    # exclude does not block every clip that shares one of its words.
+    phrases = [_stock_tokens(phrase) for phrase in excludes]
+    excluded = any(phrase and phrase <= tags for phrase in phrases)
+    return bool(tokens) and tokens <= tags and not excluded
 
 
 _DISPLAY_SUBJECTS = frozenset(
@@ -445,7 +541,7 @@ def plain_stock_subject(subject: str, sentence: str) -> str:
     return cleaned
 
 
-def validate_picture(item: dict) -> dict:
+def validate_picture(item: dict[str, Any]) -> dict[str, Any]:
     require(isinstance(item.get("obviously_else"), bool), "Picture review omitted mismatch verdict")
     require(item.get("shot_size") in SIZES, "Picture review omitted actual shot size")
     score = float(item["score"])
@@ -453,16 +549,18 @@ def validate_picture(item: dict) -> dict:
     return {**item, "score": score}
 
 
-def source_key(ref: dict) -> str:
+def source_key(ref: dict[str, Any]) -> str:
     # Photo and video namespaces differ at Pixabay; media type is part of identity.
     return f"{ref.get('media_kind', 'video')}:{ref['provider_clip_id']}"
 
 
-def _shot_minimum(scene: dict, pacing: dict) -> float:
+def _shot_minimum(scene: dict[str, Any], pacing: dict[str, Any]) -> float:
     return max(SIZES[scene["shot_size"]][0], float(pacing["min_shot_s"]))
 
 
-def fit_beats_to_speech(scenes: list[dict], pacing: dict, speech_end_s: float) -> list[dict]:
+def fit_beats_to_speech(
+    scenes: list[dict[str, Any]], pacing: dict[str, Any], speech_end_s: float
+) -> list[dict[str, Any]]:
     """Drop medium shots, latest beat first, until the shots fit the speech.
 
     The beat count is chosen at shot planning from the target length, before
@@ -478,7 +576,7 @@ def fit_beats_to_speech(scenes: list[dict], pacing: dict, speech_end_s: float) -
     return kept
 
 
-def story_plan(scenes: list[dict], params: dict) -> list[dict]:
+def story_plan(scenes: list[dict[str, Any]], params: dict[str, Any]) -> list[dict[str, Any]]:
     """Choose legal pause boundaries while preserving requested visual order.
 
     When fewer seconds of speech leave no legal cut for a shot, one more
@@ -497,7 +595,9 @@ def story_plan(scenes: list[dict], params: dict) -> list[dict]:
             scenes = scenes[: mediums[-1]] + scenes[mediums[-1] + 1 :]
 
 
-def _choose_cuts(scenes: list[dict], params: dict, speech_end: float) -> list[dict]:
+def _choose_cuts(
+    scenes: list[dict[str, Any]], params: dict[str, Any], speech_end: float
+) -> list[dict[str, Any]]:
     total = float(params["total_duration_s"])
     pacing = params["pacing"]
     overlaps = [
@@ -530,6 +630,7 @@ def _choose_cuts(scenes: list[dict], params: dict, speech_end: float) -> list[di
         if scene.get("card_kind") == "number" and scene.get("card_text"):
             number = re.search(r"\d+(?:[.,]\d+)*", scene["card_text"])
             require(number is not None, "Number card lacks spoken figure")
+            assert number is not None
             matches = [float(w["start_s"]) for w in words if number.group() in str(w["word"])]
             require(
                 len(matches) == 1, "Number card timing ambiguous or figure not in word alignment"
@@ -575,7 +676,7 @@ def _choose_cuts(scenes: list[dict], params: dict, speech_end: float) -> list[di
     return result
 
 
-def visual_story_rows(timeline: dict) -> tuple[list[dict], bool]:
+def visual_story_rows(timeline: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
     rows = [c["visual_intent"] for c in timeline.get("video_clips", []) if c.get("visual_intent")]
     ids = [r["source_key"] for r in rows if r.get("provider") == "pixabay"]
     return rows, len(ids) == len(set(ids))

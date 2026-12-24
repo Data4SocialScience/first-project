@@ -1,0 +1,88 @@
+{
+ "segments": [
+  {
+   "segment_id": "seg_1",
+   "text": "Are you struggling to make your home-brewed coffee taste as good as your favorite caf\u00e9?",
+   "target_duration_s": 5.0,
+   "source_ids": [],
+   "is_opinion": true,
+   "kind": "hook"
+  },
+  {
+   "segment_id": "seg_2",
+   "text": "Enhance your coffee's flavor by tweaking a single brewing technique.",
+   "target_duration_s": 4.0,
+   "source_ids": [],
+   "is_opinion": true,
+   "kind": "narration"
+  },
+  {
+   "segment_id": "seg_3",
+   "text": "Freshly ground beans keep more aroma than pre-ground coffee. This ensures your coffee has a richer and more aromatic flavor profile.",
+   "target_duration_s": 12.0,
+   "source_ids": [
+    "src_offer_1"
+   ],
+   "is_opinion": false,
+   "kind": "narration",
+   "sentences": [
+    {
+     "text": "Freshly ground beans keep more aroma than pre-ground coffee.",
+     "claim_id": "claim_1"
+    },
+    {
+     "text": "This ensures your coffee has a richer and more aromatic flavor profile.",
+     "claim_id": "claim_1"
+    }
+   ]
+  },
+  {
+   "segment_id": "seg_4",
+   "text": "Water just off the boil, around 93 degrees Celsius, extracts flavor without burning it. Using the right water temperature guarantees smoother and balanced flavors.",
+   "target_duration_s": 12.0,
+   "source_ids": [
+    "src_offer_2"
+   ],
+   "is_opinion": false,
+   "kind": "narration",
+   "sentences": [
+    {
+     "text": "Water just off the boil, around 93 degrees Celsius, extracts flavor without burning it.",
+     "claim_id": "claim_2"
+    },
+    {
+     "text": "Using the right water temperature guarantees smoother and balanced flavors.",
+     "claim_id": "claim_2"
+    }
+   ]
+  },
+  {
+   "segment_id": "seg_5",
+   "text": "A scale helps you repeat the same ratio every morning. Consistency in measurements leads to a reliably satisfying cup of coffee each time.",
+   "target_duration_s": 8.0,
+   "source_ids": [
+    "src_offer_3"
+   ],
+   "is_opinion": false,
+   "kind": "narration",
+   "sentences": [
+    {
+     "text": "A scale helps you repeat the same ratio every morning.",
+     "claim_id": "claim_3"
+    },
+    {
+     "text": "Consistency in measurements leads to a reliably satisfying cup of coffee each time.",
+     "claim_id": "claim_3"
+    }
+   ]
+  },
+  {
+   "segment_id": "seg_6",
+   "text": "Try one change in your next brew to elevate your coffee experience at home.",
+   "target_duration_s": 4.0,
+   "source_ids": [],
+   "is_opinion": true,
+   "kind": "cta"
+  }
+ ]
+}

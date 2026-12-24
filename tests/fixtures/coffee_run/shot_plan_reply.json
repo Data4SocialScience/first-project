@@ -1,0 +1,100 @@
+{
+ "scenes": [
+  {
+   "scene_id": "scene_1",
+   "script_segment_ids": [
+    "seg_1"
+   ],
+   "visual_source": "stock",
+   "visual_query": "barista making coffee",
+   "main_subject": "barista",
+   "visual_queries": [
+    "barista making coffee",
+    "coffee cups on counter",
+    "barista pouring espresso"
+   ],
+   "reason": "Match scene at a caf\u00e9 with expert brewing technique.",
+   "continuity_group": "main"
+  },
+  {
+   "scene_id": "scene_2",
+   "script_segment_ids": [
+    "seg_2"
+   ],
+   "visual_source": "stock",
+   "visual_query": "person brewing coffee",
+   "main_subject": "person",
+   "visual_queries": [
+    "person brewing coffee",
+    "hand adjusting coffee machine",
+    "coffee brewing setup"
+   ],
+   "reason": "Illustrates the idea of enhancing coffee by adjusting technique.",
+   "continuity_group": "main"
+  },
+  {
+   "scene_id": "scene_3",
+   "script_segment_ids": [
+    "seg_3"
+   ],
+   "visual_source": "stock",
+   "visual_query": "fresh coffee beans",
+   "main_subject": "coffee beans",
+   "visual_queries": [
+    "fresh coffee beans",
+    "coffee grinder with beans",
+    "fresh ground coffee"
+   ],
+   "reason": "Represents the concept of freshness and aroma in coffee.",
+   "continuity_group": "main"
+  },
+  {
+   "scene_id": "scene_4",
+   "script_segment_ids": [
+    "seg_4"
+   ],
+   "visual_source": "stock",
+   "visual_query": "boiling water",
+   "main_subject": "boiling water",
+   "visual_queries": [
+    "boiling water",
+    "kettle pouring hot water",
+    "brewing water steam"
+   ],
+   "reason": "Emphasizes water temperature control for coffee extraction.",
+   "continuity_group": "main"
+  },
+  {
+   "scene_id": "scene_5",
+   "script_segment_ids": [
+    "seg_5"
+   ],
+   "visual_source": "stock",
+   "visual_query": "digital kitchen scale",
+   "main_subject": "kitchen scale",
+   "visual_queries": [
+    "digital kitchen scale",
+    "weighing coffee beans",
+    "consistent coffee measurement"
+   ],
+   "reason": "Shows the importance of measuring for consistency.",
+   "continuity_group": "main"
+  },
+  {
+   "scene_id": "scene_6",
+   "script_segment_ids": [
+    "seg_6"
+   ],
+   "visual_source": "stock",
+   "visual_query": "home coffee setup",
+   "main_subject": "coffee setup",
+   "visual_queries": [
+    "home coffee setup",
+    "personal coffee brewing",
+    "simple coffee gear at home"
+   ],
+   "reason": "Depicts an approachable home coffee brewing change.",
+   "continuity_group": "main"
+  }
+ ]
+}

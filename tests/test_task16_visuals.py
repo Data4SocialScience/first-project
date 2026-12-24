@@ -1,5 +1,6 @@
 import base64
 import json
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +16,12 @@ from vp.visual_story import (
     validate_picture,
     visual_story_rows,
 )
+
+
+def _ids_from_prompt(prompt):
+    match = re.search(r"Candidate ids in image order: (\[.*?\])\.", prompt, flags=re.S)
+    assert match is not None
+    return json.loads(match.group(1))
 
 
 class MemoryContext:
@@ -306,17 +313,22 @@ def test_a_good_match_at_the_wrong_size_is_used_when_strict_is_past_the_budget(m
         def request(self, method, url, **kwargs):
             if method == "POST":
                 body = kwargs["json_body"]
-                image = base64.b64decode(body["messages"][0]["images"][0])
-                size = "close" if image == b"img-7" else "wide"
+                prompt = body["messages"][0]["content"]
+                ids = _ids_from_prompt(prompt)
+                images = [base64.b64decode(raw) for raw in body["messages"][0]["images"]]
+                size = "close" if images[0] == b"img-7" else "wide"
+                reviews = [
+                    {
+                        "id": clip_id,
+                        "score": 9,
+                        "obviously_else": False,
+                        "shot_size": size,
+                    }
+                    for clip_id in ids
+                ]
                 return SimpleNamespace(
                     status=200,
-                    json=lambda: {
-                        "message": {
-                            "content": json.dumps(
-                                {"score": 9, "obviously_else": False, "shot_size": size}
-                            )
-                        }
-                    },
+                    json=lambda: {"message": {"content": json.dumps({"reviews": reviews})}},
                 )
             number = url.rsplit("-", 1)[-1].split(".", 1)[0]
             return SimpleNamespace(status=200, body=f"img-{number}".encode())
@@ -376,15 +388,20 @@ def test_a_subject_without_the_planned_size_uses_its_best_reviewed_shot(monkeypa
 
         def request(self, method, url, **kwargs):
             if method == "POST":
+                body = kwargs["json_body"]
+                ids = _ids_from_prompt(body["messages"][0]["content"])
+                reviews = [
+                    {
+                        "id": clip_id,
+                        "score": 9,
+                        "obviously_else": False,
+                        "shot_size": "close",
+                    }
+                    for clip_id in ids
+                ]
                 return SimpleNamespace(
                     status=200,
-                    json=lambda: {
-                        "message": {
-                            "content": json.dumps(
-                                {"score": 9, "obviously_else": False, "shot_size": "close"}
-                            )
-                        }
-                    },
+                    json=lambda: {"message": {"content": json.dumps({"reviews": reviews})}},
                 )
             number = url.rsplit("-", 1)[-1].split(".", 1)[0]
             return SimpleNamespace(status=200, body=f"img-{number}".encode())
@@ -443,15 +460,20 @@ def test_a_graded_match_below_strict_is_used_after_the_budget(monkeypatch):
 
         def request(self, method, url, **kwargs):
             if method == "POST":
+                body = kwargs["json_body"]
+                ids = _ids_from_prompt(body["messages"][0]["content"])
+                reviews = [
+                    {
+                        "id": clip_id,
+                        "score": 7,
+                        "obviously_else": False,
+                        "shot_size": "wide",
+                    }
+                    for clip_id in ids
+                ]
                 return SimpleNamespace(
                     status=200,
-                    json=lambda: {
-                        "message": {
-                            "content": json.dumps(
-                                {"score": 7, "obviously_else": False, "shot_size": "wide"}
-                            )
-                        }
-                    },
+                    json=lambda: {"message": {"content": json.dumps({"reviews": reviews})}},
                 )
             return SimpleNamespace(status=200, body=b"img")
 
@@ -507,15 +529,20 @@ def test_a_picture_below_the_floor_is_rescued_by_a_title_card(monkeypatch):
 
         def request(self, method, url, **kwargs):
             if method == "POST":
+                body = kwargs["json_body"]
+                ids = _ids_from_prompt(body["messages"][0]["content"])
+                reviews = [
+                    {
+                        "id": clip_id,
+                        "score": 3,
+                        "obviously_else": True,
+                        "shot_size": "close",
+                    }
+                    for clip_id in ids
+                ]
                 return SimpleNamespace(
                     status=200,
-                    json=lambda: {
-                        "message": {
-                            "content": json.dumps(
-                                {"score": 3, "obviously_else": True, "shot_size": "close"}
-                            )
-                        }
-                    },
+                    json=lambda: {"message": {"content": json.dumps({"reviews": reviews})}},
                 )
             return SimpleNamespace(status=200, body=b"img")
 
@@ -546,7 +573,7 @@ def test_a_picture_below_the_floor_is_rescued_by_a_title_card(monkeypatch):
 
 
 def test_the_review_cap_is_six_and_a_floor_match_is_graded_weak(monkeypatch):
-    """A subject that only ever scores 6 is reviewed six times, then kept as weak."""
+    """A subject that only ever scores 6 is reviewed once, then kept as weak."""
     from vp.contracts.capabilities import StockSearchRequest
     from vp.providers import pixabay
 
@@ -576,15 +603,20 @@ def test_the_review_cap_is_six_and_a_floor_match_is_graded_weak(monkeypatch):
         def request(self, method, url, **kwargs):
             if method == "POST":
                 reviews.append(url)
+                body = kwargs["json_body"]
+                ids = _ids_from_prompt(body["messages"][0]["content"])
+                reply = [
+                    {
+                        "id": clip_id,
+                        "score": 6,
+                        "obviously_else": False,
+                        "shot_size": "wide",
+                    }
+                    for clip_id in ids
+                ]
                 return SimpleNamespace(
                     status=200,
-                    json=lambda: {
-                        "message": {
-                            "content": json.dumps(
-                                {"score": 6, "obviously_else": False, "shot_size": "wide"}
-                            )
-                        }
-                    },
+                    json=lambda: {"message": {"content": json.dumps({"reviews": reply})}},
                 )
             return SimpleNamespace(status=200, body=b"img")
 
@@ -608,7 +640,9 @@ def test_the_review_cap_is_six_and_a_floor_match_is_graded_weak(monkeypatch):
             scenes=(scene,),
         )
     )
-    assert len(reviews) == pixabay._MAX_VISUAL_REVIEWS_PER_SCENE == 6
+    # Named per-clip reviews are no longer a legacy one-shot reply, so the weak
+    # first batch is followed by a second review pass over the remaining hits.
+    assert len(reviews) == 2
     assert result["candidates"][0].grade == "weak"
 
 
@@ -902,3 +936,20 @@ def test_a_beat_without_its_medium_shot_keeps_a_legal_order():
         {"scene_id": "scene_3", "beat_id": "b1", "main_subject": "kettle", "shot_size": "close", "actual_shot_size": "close"},
     ]
     assert _edit_qc(ctx, _story_timeline(ctx, rows))["visual_beat_order"]["passed"]
+
+
+def test_multiword_exclude_blocks_only_the_whole_phrase() -> None:
+    """Run job_88c9690d4577: 'bathroom scale' blocked every 'scale' clip for a
+    'digital kitchen scale' subject, so most scenes fell back to stills."""
+    kitchen = {"tags": "digital, kitchen, scale, coffee"}
+    assert hard_tag_match(kitchen, "digital kitchen scale", ["weighing meat", "bathroom scale"])
+    assert not hard_tag_match(
+        {"tags": "digital, kitchen, scale, bathroom"},
+        "digital kitchen scale",
+        ["bathroom scale"],
+    )
+    grounds = {"tags": "freshly, ground, coffee, beans"}
+    assert hard_tag_match(grounds, "freshly ground coffee", ["instant coffee", "flour"])
+    assert not hard_tag_match(
+        {"tags": "freshly, ground, coffee, instant"}, "freshly ground coffee", ["instant coffee"]
+    )
