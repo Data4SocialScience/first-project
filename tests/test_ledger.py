@@ -113,7 +113,7 @@ def test_job_cap_counts_credits_from_an_earlier_day(ledger: LedgerService, job_i
 def test_short_job_uses_short_cap(ledger: LedgerService, session, targets) -> None:
     short_job = new_id("job")
     session.add(Job(id=short_job, tenant_id="t1", format="shorts"))
-    e = _estimate(ledger, short_job, amount=150)  # short cap = 100
+    e = _estimate(ledger, short_job, amount=400)  # short cap = 300
     with pytest.raises(PipelineFailure, match="cap"):
         ledger.reserve(e.id)
 

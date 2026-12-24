@@ -36,8 +36,10 @@ def test_shipped_limits_are_the_owner_decision(fmt: str) -> None:
     assert t.daily_spend_warn_minor == 300
     assert t.cost_cap_long_minor <= t.daily_spend_cap_minor
     assert t.cost_cap_short_minor <= t.daily_spend_cap_minor
-    # December's most expensive job (Urdu presenter, $1.86) still fits one video.
+    # December's most expensive job (Urdu presenter, $1.86) fits one video of
+    # either format: the next goal is a vertical Urdu video with a presenter.
     assert t.cost_cap_long_minor >= 186
+    assert t.cost_cap_short_minor >= 186
 
 
 @pytest.mark.parametrize("field", SPEND_CAP_FIELDS)
@@ -62,6 +64,16 @@ def test_a_brief_may_lower_the_daily_cap_and_then_warns_at_the_stop() -> None:
     )
     assert t.daily_spend_cap_minor == 180
     assert t.daily_spend_warn_minor == 180
+    assert t.cost_cap_short_minor == 180  # not set by the brief: pulled down to the new stop
+
+
+def test_a_brief_cannot_set_a_per_video_cap_above_its_own_lower_daily_cap() -> None:
+    with pytest.raises(ValueError, match="above"):
+        resolve_targets(
+            _shipped(),
+            fmt="long_form",
+            job_overrides={"daily_spend_cap_minor": 100, "cost_cap_long_minor": 200},
+        )
 
 
 @pytest.mark.parametrize(
@@ -128,8 +140,8 @@ def test_ledger_warns_once_past_three_dollars_and_stops_past_four(
     [
         (300, "long_form", False),
         (301, "long_form", True),
-        (100, "shorts", False),
-        (200, "shorts", True),
+        (300, "shorts", False),
+        (301, "shorts", True),
         (7500, "long_form", True),
     ],
 )

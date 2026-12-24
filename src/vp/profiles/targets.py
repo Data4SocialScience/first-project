@@ -74,7 +74,7 @@ class ResolvedTargets(BaseModel):
 
     # Cost caps (minor units, USD). Owner decision 24 Dec 2026: $4.00 a day, warn at $3.00.
     cost_cap_long_minor: int = Field(default=300, ge=0)  # $3.00
-    cost_cap_short_minor: int = Field(default=100, ge=0)  # $1.00
+    cost_cap_short_minor: int = Field(default=300, ge=0)  # $3.00
     daily_spend_cap_minor: int = Field(default=400, ge=0)  # $4.00
     daily_spend_warn_minor: int = Field(default=300, ge=0)  # $3.00
     currency: str = "USD"
@@ -173,11 +173,13 @@ def resolve_targets(
                 f"{getattr(configured, key)} cents; only config/targets.yaml can"
             )
     _merge_layer(merged, "job", job)
-    if "daily_spend_cap_minor" in job and "daily_spend_warn_minor" not in job:
-        # A brief that lowers the daily stop below the warning point warns at the stop.
-        merged["daily_spend_warn_minor"] = min(
-            configured.daily_spend_warn_minor, int(job["daily_spend_cap_minor"])
-        )
+    if "daily_spend_cap_minor" in job:
+        # A brief that lowers the daily stop also lowers any limit it did not set
+        # that would now be above it; the warning then comes at the stop.
+        daily = int(job["daily_spend_cap_minor"])
+        for key in ("cost_cap_long_minor", "cost_cap_short_minor", "daily_spend_warn_minor"):
+            if key not in job:
+                merged[key] = min(getattr(configured, key), daily)
 
     try:
         resolved = ResolvedTargets(**merged)

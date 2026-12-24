@@ -33,8 +33,10 @@ defaults:
   # raise them (src/vp/profiles/targets.py). Raising the daily cap is an edit to
   # this file, reviewed like any other change.
   # December costs: finished videos $0.35-$0.62; the Urdu presenter job $1.86.
+  # Long-form and Short share one limit: presenter work counts towards it, and the
+  # next goal is a vertical Urdu video with a presenter (coordinator, 24 Dec 2026).
   cost_cap_long_minor: 300    # $3.00 per long-form video: the $1.86 presenter job plus ~60% headroom
-  cost_cap_short_minor: 100   # $1.00 per Short: the $0.62 December maximum plus ~60% headroom
+  cost_cap_short_minor: 300   # $3.00 per Short, the same, so a vertical presenter video fits
   daily_spend_cap_minor: 400  # $4.00 per day across all providers; breach triggers kill switch
   daily_spend_warn_minor: 300 # $3.00 per day: a clear warning before the next paid call
   currency: USD

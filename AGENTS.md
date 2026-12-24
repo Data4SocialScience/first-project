@@ -16,8 +16,8 @@ owner scores or grant Approval 1 or 2.
   addresses (`127.0.0.1`, `localhost`) are strictly blocked unless `VP_ALLOW_LOOPBACK_MOCK=1`
   is set in the test fixture. No other policy values exist.
 - Spend limits (owner decision, 24 Dec 2026): $4.00 per UTC day across all
-  providers, a warning at $3.00, at most $3.00 per long-form video and $1.00
-  per Short. Only an edit to `config/targets.yaml` can raise them; a brief,
+  providers, a warning at $3.00, at most $3.00 per video (long-form or
+  Short, presenter work included). Only an edit to `config/targets.yaml` can raise them; a brief,
   prompt, profile or typed cap is refused above them (`docs/TARGETS.md`).
 - Never stage secrets, media, model weights, generated artifacts, owner media
   or private blind-review mappings. Stage explicit paths; check

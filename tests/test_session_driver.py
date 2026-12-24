@@ -160,14 +160,13 @@ def test_missing_approval_yes_does_not_approve_or_auto_approve(tmp_path: Path) -
 
 
 def test_happy_path_records_the_person_and_never_auto_approves(tmp_path: Path) -> None:
-    # A Short may spend at most $1.00 (config/targets.yaml).
-    profile = _profile(tmp_path / "owner.yaml", max_budget_minor=100)
+    profile = _profile(tmp_path / "owner.yaml")
     fake = _FakeVp()
     result = run_once(
         "60s, english, shorts, audience Pakistan | A video about green tea",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes", "$1.00", "yes", "yes"]),
+        answers=ScriptedAnswers(["yes", "$2.00", "yes", "yes"]),
         runner=fake,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -186,7 +185,7 @@ def test_happy_path_records_the_person_and_never_auto_approves(tmp_path: Path) -
     ]
     spend = json.loads(Path(result.spend_path).read_text(encoding="utf-8"))
     assert spend["approved_by"] == "Shoaib"
-    assert spend["max_budget_minor"] == 100
+    assert spend["max_budget_minor"] == 200
     assert spend["confirmed_with"] == "cap"
     assert spend["tty"] is True
     assert spend["text_provider"] == ""

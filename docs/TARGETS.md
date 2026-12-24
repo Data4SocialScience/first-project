@@ -51,7 +51,7 @@ The resolved target configuration is frozen, hashed, and stored alongside the jo
 | `master_render_short_s` | seconds | 900 (15 min) | Renderer | Max allowable render time for 45-s Short. |
 | `proxy_width` / `proxy_height`| pixels | 960×540 (540×960)| Renderer | Fast-preset proxy resolution for human review. |
 | `cost_cap_long_minor` | cents (minor) | 300 ($3.00) | Spend Ledger | Hard cost cap per long-form video, presenter work included. Never above the daily cap. |
-| `cost_cap_short_minor` | cents (minor) | 100 ($1.00) | Spend Ledger | Hard cost cap per Short. Never above the daily cap. |
+| `cost_cap_short_minor` | cents (minor) | 300 ($3.00) | Spend Ledger | Hard cost cap per Short, presenter work included (same as long-form). Never above the daily cap. |
 | `daily_spend_cap_minor` | cents (minor) | 400 ($4.00) | Spend Ledger | Max spend per UTC day across all providers; reaching it triggers the kill switch. Owner decision, 24 Dec 2026. |
 | `daily_spend_warn_minor` | cents (minor) | 300 ($3.00) | Spend Ledger | Above this, a clear warning is printed before the next paid call. Never above the daily cap. |
 | `currency` | ISO code | "USD" | Spend Ledger | Currency unit for ledger calculations. |
