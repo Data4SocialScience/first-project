@@ -6,17 +6,27 @@ preview with nine Pixabay/Openverse photos hit the 600s render timeout.
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 import pytest
 
 from vp.contracts.base import ArtifactRef
 from vp.domain.timeline import AudioClip, StillClip, Timeline, Track, TrackKind
-from vp.media.ffmpeg import run_ffmpeg
+from vp.media.ffmpeg import FFmpegError, ffmpeg_bin, run_ffmpeg
 from vp.media.renderer import build_render_plan, execute_plan, probe_or_raise
 
-pytestmark = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+
+def _ffmpeg_missing() -> bool:
+    # Same lookup as the renderer (VP_FFMPEG, the stack folder, then PATH), so the
+    # test runs wherever the product can render.
+    try:
+        ffmpeg_bin()
+    except FFmpegError:
+        return True
+    return False
+
+
+pytestmark = pytest.mark.skipif(_ffmpeg_missing(), reason="ffmpeg not installed")
 
 
 def _ref(artifact_id: str, media_type: str) -> ArtifactRef:
