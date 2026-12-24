@@ -22,6 +22,10 @@ owner scores or grant Approval 1 or 2.
 - Never stage secrets, media, model weights, generated artifacts, owner media
   or private blind-review mappings. Stage explicit paths; check
   `git status --short` and the staged diff before every commit.
+- Job records: one file per job in `.vp_jobs/<job_id>.json` (cwd, work folder
+  and repository), written atomically so concurrent jobs never overwrite each
+  other; the old shared `.vp_jobs.json` is read only. Tests set
+  `VP_JOBS_REGISTRY_DIR` to a temporary folder and fail if real records change.
 - Windows host, PowerShell; the local service stack is driven through Git Bash
   explicitly (`C:\Program Files\Git\bin\bash.exe`). Never WSL, never Docker.
 - All Python commands go through `uv run` (project venv, Python 3.12).

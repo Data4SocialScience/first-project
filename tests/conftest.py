@@ -177,14 +177,35 @@ def clean_ledger_registry():
 
 
 @pytest.fixture(autouse=True, scope="session")
-def clean_jobs_registry():
-    yield
-    jobs_file = ROOT / ".vp_jobs.json"
-    if jobs_file.exists():
-        try:
-            jobs_file.unlink()
-        except OSError:
-            pass
+def isolated_jobs_registry(tmp_path_factory: pytest.TempPathFactory):
+    """Tests keep job records in their own folder and never touch real ones.
+
+    Child processes inherit the variable. Earlier the session deleted the
+    repository's `.vp_jobs.json` at the end, which also deleted the owner's
+    live-job records and, with several test processes, records in use.
+    """
+    import os
+
+    registry = tmp_path_factory.mktemp("vp_jobs_registry")
+    previous = os.environ.get("VP_JOBS_REGISTRY_DIR")
+    os.environ["VP_JOBS_REGISTRY_DIR"] = str(registry)
+    real = [ROOT / ".vp_jobs.json", ROOT / ".vp_jobs"]
+
+    def snapshot() -> dict[Path, float]:
+        found: dict[Path, float] = {}
+        for item in real:
+            paths = [item] if item.is_file() else list(item.rglob("*")) if item.is_dir() else []
+            for path in paths:
+                found[path] = path.stat().st_mtime
+        return found
+
+    before = snapshot()
+    yield registry
+    if previous is None:
+        os.environ.pop("VP_JOBS_REGISTRY_DIR", None)
+    else:
+        os.environ["VP_JOBS_REGISTRY_DIR"] = previous
+    assert snapshot() == before, "the test session changed the repository's real job records"
 
 
 @pytest.fixture()

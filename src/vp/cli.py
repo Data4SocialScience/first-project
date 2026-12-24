@@ -6,7 +6,6 @@ configuration and database. Offline by default; no command makes a paid call.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from functools import wraps
 import json
 import os
@@ -136,60 +135,21 @@ def _normalize_db_url(url: str) -> str:
 
 
 def record_job_db(job_id: str, db_url: str, work_dir: Path | None = None) -> None:
-    """Record which database and working directory a job was created in (Item 4)."""
-    norm_url = _normalize_db_url(db_url)
-    entry = {
-        "db_url": norm_url,
-        "work_dir": str(work_dir.resolve().as_posix()) if work_dir else None,
-        "recorded_at": datetime.now(timezone.utc).isoformat(),
-    }
+    """Record which database and working directory a job was created in (Item 4).
 
-    locations = [Path.cwd() / JOBS_REGISTRY_FILENAME]
-    if work_dir:
-        locations.append(work_dir / JOBS_REGISTRY_FILENAME)
-    locations.append(ROOT / JOBS_REGISTRY_FILENAME)
+    One file per job, written atomically (`vp.job_registry`), so jobs started at
+    the same time never overwrite each other's records.
+    """
+    from vp import job_registry
 
-    seen: set[Path] = set()
-    for loc in locations:
-        loc_res = loc.resolve()
-        if loc_res in seen:
-            continue
-        seen.add(loc_res)
-        try:
-            loc.parent.mkdir(parents=True, exist_ok=True)
-            data: dict[str, Any] = {}
-            if loc.exists():
-                try:
-                    data = json.loads(loc.read_text(encoding="utf-8"))
-                except Exception:
-                    data = {}
-            data[job_id] = entry
-            loc.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        except Exception:
-            pass
+    job_registry.record(job_id, _normalize_db_url(db_url), root=ROOT, work_dir=work_dir)
 
 
 def get_recorded_job_info(job_id: str, work_dir: Path | None = None) -> dict[str, Any] | None:
     """Find recorded database info for job_id across cwd, work_dir, and ROOT."""
-    locations = [Path.cwd() / JOBS_REGISTRY_FILENAME]
-    if work_dir:
-        locations.append(work_dir / JOBS_REGISTRY_FILENAME)
-    locations.append(ROOT / JOBS_REGISTRY_FILENAME)
+    from vp import job_registry
 
-    seen: set[Path] = set()
-    for loc in locations:
-        loc_res = loc.resolve()
-        if loc_res in seen:
-            continue
-        seen.add(loc_res)
-        if loc.exists():
-            try:
-                data = json.loads(loc.read_text(encoding="utf-8"))
-                if isinstance(data, dict) and job_id in data:
-                    return dict(data[job_id]) if isinstance(data[job_id], dict) else None
-            except Exception:
-                pass
-    return None
+    return job_registry.lookup(job_id, root=ROOT, work_dir=work_dir)
 
 
 def _resolve_job_db_url(
@@ -201,7 +161,7 @@ def _resolve_job_db_url(
 
     Order of precedence:
     1. Explicit db_url CLI option.
-    2. Recorded database in .vp_jobs.json for job_id.
+    2. Recorded database in the job registry (.vp_jobs/<job_id>.json).
     3. VP_DATABASE_URL environment variable.
     4. Default database_url() (vp_dev.db).
 
