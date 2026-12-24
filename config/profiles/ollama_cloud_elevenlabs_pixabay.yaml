@@ -55,4 +55,5 @@ secret_refs:
   ollama_api_key: OLLAMA_API_KEY
   elevenlabs_api_key: ELEVENLABS_API_KEY
   pixabay_api_key: PIXABAY_API_KEY
+  pexels_api_key: PEXELS_API_KEY      # optional; leave unset to skip Pexels search
 synthetic_disclosure: true

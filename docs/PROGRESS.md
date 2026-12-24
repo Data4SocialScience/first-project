@@ -7,10 +7,11 @@ PR is `—` until a pull request exists.
 **Updated:** 15 Dec 2026, Asia/Karachi.
 
 Status **done** means the offline check passes. **Passes live** is a separate column.
-A style is live only after three different topics reach Approval 1. English news is 3 of 3. English explainer and English marketing each have one topic with Approval 1 granted. Approval 2 has been granted on three English marketing jobs (`job_62e9f2b30037`, `job_da6671ebd847`, `job_1cda155ea853`), both delivered as dry runs.
+A style is live only after three different topics reach Approval 1. English news is 3 of 3. English explainer and English marketing each have one topic with Approval 1 granted. Approval 2 has been granted on five English marketing jobs (`job_62e9f2b30037`, `job_da6671ebd847`, `job_1cda155ea853`, `job_17dc9cdef434`, `job_13cd3534832d`), both delivered as dry runs.
 
 ## Changed
 
+- **17 Dec 2026.** AGENTS.md, the visual editing guide and the Pixabay profiles describe the stock ladder and optional Pexels key; an offline four-scene replay covers every rung. Recorded `job_17dc9cdef434` (herbs, 0 cards, was 3) and `job_13cd3534832d` (morning walk, 0 cards, both approvals first pass).
 - **17 Dec 2026.** The stock step now tries a shot's alternates after a free tag probe, then one grounded-subject text call, then Openverse, then a card, and searches Pexels with Pixabay when the key is set. Every stock provider's licence is checked; a substitute-subject clip is placed by its scene id (`job_17dc9cdef434` stopped on that before the fix). Approval 2 shows a replaced subject.
 - **17 Dec 2026.** Added a Pexels search client (optional `PEXELS_API_KEY`, redacted like other keys; Pexels has paused new keys, so it stays off until one is issued), a free stock tag probe, and the prompt and parser for one text call that picks a replacement subject only from tags real clips carry. Not wired into the stock step yet.
 - **17 Dec 2026.** The script writes 4-6 stock-searchable `visuals` per line (never spoken, never counted in length) and the shot plan keeps up to 6 `alternates` per shot, filled from the line visuals. Approval 1 shows both. Script and planner adapter versions are bumped so old cached plans are not reused.
@@ -82,7 +83,7 @@ A style is live only after three different topics reach Approval 1. English news
 - Confirm script styles: three (news, explainer, marketing) vs the original six (also sad, motivational, storytelling). Local work used three.
 - Score the live scripts below, or say to fix length + evidence first and re-run. Do not resume the failed jobs unless you want to pay for another rewrite.
 - Approval 1 is yours. It is recorded on five jobs; Approval 2 has not been granted on any.
-- Still open from the original plan: presenter footage/photos + consent; second stock library; music/SFX library; map cards vs skip; AI images in or out; face-detector replace vs buy; owner screen vs CLI; YouTube default privacy.
+- Still open from the original plan: presenter footage/photos + consent; second stock library (Pexels added 17 Dec; new Pexels keys are paused); music/SFX library; map cards vs skip; AI images in or out; face-detector replace vs buy; owner screen vs CLI; YouTube default privacy.
 
 ## Real runs
 
@@ -90,6 +91,8 @@ Text stages only. No finished minute, so **cost/min** is not a video cost. **Sco
 
 | Job | Date (Asia/Karachi) | Style | Format | Cost / min | Score | Outcome |
 |---|---|---|---|---|---|---|
+| `job_13cd3534832d` | 17 Dec 2026, 5:05pm | marketing, en, 45s | 16:9 | 51¢/min (34¢ for a 40.1s dry-run master) | — | Morning walk topic. Both approvals by Shoaib first pass. 15/15 good stock, 0 cards. |
+| `job_17dc9cdef434` | 17 Dec 2026, 4:30pm | marketing, en, 45s | 16:9 | 50¢/min (35¢ for a 41.7s dry-run master) | — | Herbs with per-line visuals. Stopped once on a substitute-subject clip, fixed, resumed; Approval 2 by Shoaib. 0 cards (was 3). |
 | `job_1cda155ea853` | 17 Dec 2026, 2:09pm | marketing, en, 45s | 16:9 | 48¢/min (34¢ for a 42.7s dry-run master) | — | Herbs topic. Approval 1 and 2 granted by Shoaib after a resume past the edit-cut fix. 10 footage shots, 3 cards. |
 | `job_fbdf36b791fd` | 17 Dec 2026, 1:48pm | marketing, en, 45s | 16:9 | — (8¢ settled) | — | Herbs topic. Shot plan stopped: a trimmed line ended mid-sentence. Approval 1 granted on that script. |
 | `job_da6671ebd847` | 15 Dec 2026, 10:22pm | marketing, en, 45s | 16:9 | 49¢/min (33¢ for a 40.7s dry-run master) | — | Approval 1 and Approval 2 granted by Shoaib. 10 subjects, all QC passed with no warnings. Last shot a title card. |
