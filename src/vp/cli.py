@@ -640,10 +640,6 @@ def approvals_show(
                         c for c in claim_map if str(c.get("status", "")).lower() == "unsupported"
                     ]
 
-                from vp.gate_view import format_claims
-
-                lines.extend(format_claims(claim_map, sources if isinstance(sources, list) else []))
-
                 if unsupported_claims:
                     lines.append("\n*** WARNING: UNSUPPORTED CLAIMS DETECTED ***")
                     for uc in unsupported_claims:
@@ -673,6 +669,10 @@ def approvals_show(
                         cid = uc.get("claim_id", "")
                         stmt = uc.get("statement", "")
                         lines.append(f"  - [{cid}] {stmt} (Publication Date: unknown)")
+
+                from vp.gate_view import format_claims
+
+                lines.extend(format_claims(claim_map, sources if isinstance(sources, list) else []))
 
                 if not claim_map:
                     lines.append("  (No claims in claim map)")
@@ -733,6 +733,7 @@ def approvals_show(
                 curr = cost.get("currency", "USD") if isinstance(cost, dict) else "USD"
                 lines.append(f"Estimated Cost: ${usd:.4f} {curr}")
 
+                lines.append(f"Bundle hash: {_bundle_hash(bundle)}")
                 lines.append("\n" + "=" * 80)
 
             elif kind == "approval2":
@@ -766,6 +767,18 @@ def approvals_show(
                             proxy_path = "unknown"
 
                 lines.append(f"\nProxy Video Path: {proxy_path}")
+                duration = ckpt.get("total_duration")
+                if isinstance(duration, int | float):
+                    lines.append(f"Proxy duration s: {float(duration):.1f}")
+                timeline_hash = str(bundle.get("timeline_hash") or "").strip()
+                if timeline_hash:
+                    lines.append(f"Timeline hash: {timeline_hash}")
+                proxy_art = bundle.get("proxy_artifact")
+                proxy_sha = ""
+                if isinstance(proxy_art, dict):
+                    proxy_sha = str(proxy_art.get("sha256") or "").strip()
+                if proxy_sha:
+                    lines.append(f"Proxy SHA256: {proxy_sha}")
                 portrait_art = bundle.get("portrait_proxy_artifact")
                 if portrait_art:
                     portrait_path = outputs_dir / f"{job_id}_portrait_proxy.mp4"
@@ -837,6 +850,7 @@ def approvals_show(
                 else:
                     lines.append("  (No stock clips recorded)")
 
+                lines.append(f"Bundle hash: {_bundle_hash(bundle)}")
                 lines.append("\n" + "=" * 80)
 
             summary_text = "\n".join(lines)
@@ -849,6 +863,26 @@ def approvals_show(
         engine.dispose()
 
 
+def _bundle_hash(bundle: dict[str, Any]) -> str:
+    from vp.hashing import canonical_hash
+
+    return canonical_hash(bundle)
+
+
+def _stored_bundle(work: Path, job_id: str, kind: str) -> dict[str, Any] | None:
+    from vp.storage import FilesystemObjectStore
+
+    try:
+        raw = FilesystemObjectStore(work / "objects").get(f"checkpoints/{job_id}.json")
+        data = json.loads(raw)
+    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    bundle = data.get(f"{kind}_bundle")
+    return bundle if isinstance(bundle, dict) and bundle else None
+
+
 @app.command("approve")
 def approve_cmd(
     job_id: str = typer.Argument(..., help="Job ID to approve"),
@@ -856,13 +890,21 @@ def approve_cmd(
     db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
     by: str = typer.Option("owner", "--by", help="Name/identity of the approver"),
     notes: str = typer.Option("", "--notes", help="Approval notes"),
+    seen_hash: str = typer.Option(
+        "",
+        "--seen-hash",
+        help="Bundle hash printed on the gate. It must match the stored bundle.",
+    ),
+    work_dir: Path | None = typer.Option(  # noqa: B008
+        None, "--work-dir", help="Work directory"
+    ),
 ) -> None:
     """Approve a pending gate (approval1 or approval2) for a job."""
-    from vp.approvals import decide, latest
+    from vp.approvals import bundle_decision_error, decide, latest
     from vp.db.models import Job
     from vp.db.session import make_engine, session_scope
 
-    url, _ = _resolve_job_db_url(job_id, db_url)
+    url, recorded_work = _resolve_job_db_url(job_id, db_url, work_dir)
     engine = make_engine(url)
     try:
         with session_scope(engine) as session:
@@ -882,13 +924,32 @@ def approve_cmd(
                 )
                 return
 
+            work = work_dir or recorded_work
+            if work is None and url.startswith("sqlite:///"):
+                work = Path(url.removeprefix("sqlite:///")).parent
+            bundle = _stored_bundle(work, job_id, kind) if work is not None else None
+            if bundle is None:
+                typer.echo(
+                    "No approval bundle is stored for this job. This approval was not recorded.",
+                    err=True,
+                )
+                raise typer.Exit(1)
+            problem = bundle_decision_error(
+                stored_hash=apr.required_config_hash,
+                bundle=bundle,
+                seen_hash=seen_hash.strip(),
+            )
+            if problem:
+                typer.echo(problem, err=True)
+                raise typer.Exit(1)
+
             decide(
                 session,
                 approval_id=apr.id,
                 decision="approved",
                 decided_by=by,
                 notes=notes or f"approved via CLI by {by}",
-                bundle_hash=apr.required_config_hash,
+                bundle_hash=_bundle_hash(bundle),
             )
             session.commit()
             typer.echo(f"Approved {kind} for job {job_id} by {by} (approval_id: {apr.id}).")
@@ -1612,6 +1673,8 @@ def demo_offline_e2e(
             auto_approve=auto_approve,
             render_shorts=render_shorts_variant,
         )
+        if report.job_id:
+            record_job_db(report.job_id, url, work_dir=work)
         typer.echo(report.to_json())
         if report.status == "waiting_approval":
             typer.echo("\n" + "=" * 60)

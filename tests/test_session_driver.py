@@ -4,24 +4,33 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 import yaml
 from typer.testing import CliRunner
 
+from vp.approvals import bundle_decision_error
 from vp.cli import app
+from vp.hashing import canonical_hash
 from vp.providers.http import ProviderHTTPClient
 from vp.session_driver import (
     CommandResult,
+    InjectedAnswersError,
     ScriptedAnswers,
+    _authorization_status,
     _failure_text,
+    _gate_summary,
+    _Resolved,
     exact_yes,
+    gate_accepted,
     interactive_terminal,
     run_once,
     spend_authorized,
+    subprocess_runner,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -135,11 +144,13 @@ def test_missing_approval_yes_does_not_approve_or_auto_approve(tmp_path: Path) -
         "Green tea harvest",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes", "Shoaib", ""]),
+        answers=ScriptedAnswers(["yes", "$2.00", ""]),
         runner=fake,
         env={"VP_NETWORK_POLICY": "deny"},
     )
     assert result.status == "stopped"
+    assert result.correction == ""
+    assert "not accepted" in result.message
     assert not any(argv[0] == "approve" for argv in result.commands)
     _no_auto(result.commands)
     assert [argv[0] for argv in result.commands] == ["run", "resume", "approvals"]
@@ -152,7 +163,7 @@ def test_happy_path_records_the_person_and_never_auto_approves(tmp_path: Path) -
         "60s, english, shorts, audience Pakistan | A video about green tea",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes", "Shoaib", "yes", "yes"]),
+        answers=ScriptedAnswers(["yes", "$2.00", "yes", "yes"]),
         runner=fake,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -172,7 +183,7 @@ def test_happy_path_records_the_person_and_never_auto_approves(tmp_path: Path) -
     spend = json.loads(Path(result.spend_path).read_text(encoding="utf-8"))
     assert spend["approved_by"] == "Shoaib"
     assert spend["max_budget_minor"] == 200
-    assert spend["confirmed_with"] == "name"
+    assert spend["confirmed_with"] == "cap"
     assert spend["tty"] is True
     assert spend["text_provider"] == ""
     assert spend["text_model"] == ""
@@ -196,7 +207,7 @@ def test_picture_change_retries_the_edit_without_auto_approve(tmp_path: Path) ->
         "Green tea harvest",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes", "Shoaib", "yes", "change the pictures", "yes"]),
+        answers=ScriptedAnswers(["yes", "$2.00", "yes", "change the pictures", "yes"]),
         runner=fake,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -214,7 +225,7 @@ def test_approval1_correction_needs_a_new_yes(tmp_path: Path) -> None:
         "Green tea harvest",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes", "Shoaib", "shorter opening", "no"]),
+        answers=ScriptedAnswers(["yes", "$2.00", "shorter opening", "no"]),
         runner=fake,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -234,7 +245,7 @@ def test_face_profile_stops_without_presenter_yes(tmp_path: Path) -> None:
         "Green tea harvest",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes", "Shoaib", "yes", "no"]),
+        answers=ScriptedAnswers(["yes", "$2.00", "yes", "no"]),
         runner=fake,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -252,7 +263,7 @@ def test_capacity_failure_does_not_submit_another_job(tmp_path: Path) -> None:
         "Green tea harvest",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes", "Shoaib", "yes", "yes"]),
+        answers=ScriptedAnswers(["yes", "$2.00", "yes", "yes"]),
         runner=fake,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -353,7 +364,7 @@ def test_production_run_uses_allow_listed_when_the_shell_denies_network(tmp_path
         "Green tea harvest in Hunza",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes", "Shoaib"]),
+        answers=ScriptedAnswers(["yes", "$2.00"]),
         runner=runner,
         env={"VP_NETWORK_POLICY": "deny", "VP_M1_PROVIDER": "ollama", "VP_M1_MODEL": "gemma4:31b"},
     )
@@ -391,7 +402,7 @@ def test_unquoted_presenter_off_is_written_as_the_word_off(tmp_path: Path) -> No
         "presenter photo | Green tea harvest in Hunza",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes", "Shoaib"]),
+        answers=ScriptedAnswers(["yes", "$1.80"]),
         runner=runner,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -406,7 +417,7 @@ def test_unquoted_presenter_off_is_written_as_the_word_off(tmp_path: Path) -> No
         "Green tea harvest in Hunza",
         profile_path=profile,
         work_dir=tmp_path / "plain",
-        answers=ScriptedAnswers(["yes", "Shoaib"]),
+        answers=ScriptedAnswers(["yes", "$1.80"]),
         runner=runner,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -489,7 +500,7 @@ def test_typing_the_cap_authorizes_the_spend(tmp_path: Path) -> None:
         "Green tea harvest",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes", "2.00", ""]),
+        answers=ScriptedAnswers(["yes", "$2.00", ""]),
         runner=fake,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -506,7 +517,7 @@ def test_yes_but_at_the_gate_is_a_correction(tmp_path: Path) -> None:
         "Green tea harvest",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes", "Shoaib", "yes, but cut the opening"]),
+        answers=ScriptedAnswers(["yes", "$2.00", "yes, but cut the opening"]),
         runner=fake,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -520,10 +531,16 @@ def test_exact_yes_and_spend_match_only_the_typed_value() -> None:
     assert exact_yes("  Y \n")
     assert not exact_yes("yes, but remove X")
     assert not exact_yes("")
-    assert spend_authorized("Shoaib", "Shoaib", 200)
-    assert spend_authorized("2.00", "Shoaib", 200)
+    assert spend_authorized("$2.00", "Shoaib", 200)
+    assert not spend_authorized("$2", "Shoaib", 200)
+    assert not spend_authorized("$2.0", "Shoaib", 200)
+    assert not spend_authorized("Shoaib", "Shoaib", 200)
+    assert not spend_authorized("2.00", "Shoaib", 200)
     assert not spend_authorized("yes", "Shoaib", 200)
     assert not spend_authorized("", "Shoaib", 200)
+    assert gate_accepted("y", "Approve the preview? yes")
+    assert gate_accepted("yes", "WARNING  only 12 of 34")
+    assert not gate_accepted("y", "WARNING  only 12 of 34")
 
 
 def test_a_pipe_is_not_a_terminal() -> None:
@@ -581,7 +598,7 @@ def test_a_dollar_amount_in_the_topic_does_not_set_the_cap(tmp_path: Path) -> No
         "The $5 billion IMF loan",
         profile_path=profile,
         work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes", "Shoaib", "yes", "yes"]),
+        answers=ScriptedAnswers(["yes", "$2.00", "yes", "yes"]),
         runner=fake,
         env={"VP_NETWORK_POLICY": "deny"},
     )
@@ -604,9 +621,13 @@ def test_english_inside_the_topic_is_not_a_language_override(tmp_path: Path) -> 
         env={"VP_NETWORK_POLICY": "deny"},
     )
     assert result.status == "stopped"
-    log = (tmp_path / "work" / "session.jsonl").read_text(encoding="utf-8")
+    log_path = tmp_path / "work" / "session.jsonl"
+    log = log_path.read_text(encoding="utf-8")
     assert "From your sentence: none" in log
     assert "Language: ur" in log
+    # Windows stores no Unix permission bits, so 0600 cannot show up in st_mode there.
+    if os.name != "nt":
+        assert log_path.stat().st_mode & 0o777 == 0o600
 
 
 def test_overrides_before_the_delimiter_are_kept(tmp_path: Path) -> None:
@@ -644,3 +665,261 @@ def test_example_profile_does_not_grant_a_cap_or_a_name() -> None:
     data = yaml.safe_load((ROOT / "config/owner_profile.example.yaml").read_text(encoding="utf-8"))
     assert "max_budget_minor" not in data
     assert data["approver"] == "Your Name"
+
+
+def test_bundle_decision_compares_the_hash_on_screen() -> None:
+    bundle = {"kind": "approval2", "timeline_hash": "abc"}
+    current = canonical_hash(bundle)
+    assert bundle_decision_error(stored_hash=current, bundle=bundle, seen_hash=current) == ""
+    assert "on screen" in bundle_decision_error(
+        stored_hash=current, bundle=bundle, seen_hash="0" * 64
+    )
+    assert "changed" in bundle_decision_error(
+        stored_hash="0" * 64, bundle=bundle, seen_hash=current
+    )
+
+
+def test_scripted_answers_cannot_start_a_paid_subprocess(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml")
+    with pytest.raises(InjectedAnswersError, match="paid"):
+        run_once(
+            "Green tea harvest",
+            profile_path=profile,
+            work_dir=tmp_path / "work",
+            answers=ScriptedAnswers(["yes", "$2.00", "yes", "yes"]),
+            runner=subprocess_runner,
+            env={"VP_NETWORK_POLICY": "deny"},
+        )
+    assert not (tmp_path / "work" / "jobs.db").exists()
+
+
+def test_an_unrecognized_lead_is_rejected(tmp_path: Path) -> None:
+    profile = _profile(tmp_path / "owner.yaml", offline=True)
+    result = run_once(
+        "Imran | Khan",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes"]),
+        runner=_FakeVp(),
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "failed"
+    assert result.commands == []
+    assert "not a recognized override" in result.message
+    assert "Put the topic after |" in result.message
+    assert "Imran" in result.message
+
+
+def test_the_seen_bundle_hash_is_sent_to_approve(tmp_path: Path) -> None:
+    digest = "ab" * 32
+    fake = _FakeVp()
+
+    def runner(argv: list[str], env: dict[str, str]) -> CommandResult:
+        if argv[0] == "approvals":
+            fake.calls.append(list(argv))
+            return CommandResult(0, f"Bundle hash: {digest}\n", "")
+        return fake(argv, env)
+
+    result = run_once(
+        "Green tea harvest",
+        profile_path=_profile(tmp_path / "owner.yaml"),
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes", "$2.00", "yes", "yes"]),
+        runner=runner,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "delivered"
+    approved = [argv for argv in result.commands if argv[0] == "approve"]
+    assert approved
+    assert approved[0][approved[0].index("--seen-hash") + 1] == digest
+
+
+def test_approval2_summary_names_the_proxy_and_the_warning(tmp_path: Path) -> None:
+    shown = "\n".join(
+        [
+            "Proxy Video Path: /tmp/proxy.mp4",
+            "Proxy duration s: 91.2",
+            "Proxy SHA256: 4be1aaaa",
+            "Timeline hash: abcdef019999",
+            "Distinct Clips Count: 12",
+            "Scenes Matching Own Query Count: 12/34",
+            "Proxy QC: pass (12/12)",
+            "Edit QC: pass (50/50)",
+            "Policy QC: pass (8/8)",
+            "  Licence:          fixture, no Pixabay licence",
+        ]
+    )
+    resolved = _Resolved(
+        topic="tea",
+        language="en",
+        format="long_form",
+        duration_s=90,
+        stack_profile="offline_fake",
+        style="fast_explainer",
+        script_style="",
+        audience_region="",
+        presenter="off",
+        cap_minor=None,
+        approver="Shoaib",
+        offline=True,
+    )
+    text = _gate_summary(
+        "approval2",
+        "job_test",
+        shown,
+        tmp_path / "approval2.md",
+        resolved,
+        None,
+        "Spend authorization has 151 minutes left.",
+    )
+    assert "Watch    /tmp/proxy.mp4" in text
+    assert "sha 4be1aaaa" in text
+    assert "QC       proxy 12/12 · edit 50/50 · policy 8/8 passed" in text
+    assert "12 downloaded for 34 scenes" in text
+    assert "WARNING  only 12 of 34 stock scenes" in text
+    assert "needs 17" in text
+    assert "type the word yes" in text
+    assert "⚠" not in text
+
+
+def test_an_unsupported_fixture_stops_the_driver(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+
+    def runner(argv: list[str], env: dict[str, str]) -> CommandResult:
+        del env
+        if argv[0] == "demo":
+            return CommandResult(0, "Job ID: job_ev\n", "")
+        if argv[0] == "resume":
+            (work / "evidence-claims.json").write_text(
+                json.dumps(
+                    {
+                        "claims": [
+                            {
+                                "statement": "The fixture claim has no source.",
+                                "note": "fixture unsupported",
+                            }
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            return CommandResult(
+                1, "", "error: EVIDENCE_UNVERIFIED: evidence review failed closed\n"
+            )
+        return CommandResult(1, "", "unexpected")
+
+    result = run_once(
+        "Green tea harvest",
+        profile_path=_profile(tmp_path / "owner.yaml", offline=True),
+        work_dir=work,
+        answers=ScriptedAnswers(["yes"]),
+        runner=runner,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "evidence_stopped"
+    assert "The fixture claim has no source." in result.message
+    assert "fixture unsupported" in result.message
+
+
+def test_approval1_summary_names_the_hook_and_flagged_claims(tmp_path: Path) -> None:
+    shown = "\n".join(
+        [
+            "[1] Segment ID: seg_1 | Kind: hook",
+            "    Tea prices rose overnight.",
+            "Single-source factual claims: 1",
+            "  - [c1] One paper reported the rise.",
+            "Sources Used:",
+            "  - Daily: https://example.test",
+            "*** WARNING: UNSUPPORTED CLAIMS DETECTED ***",
+            "  - [c2] Shipping stayed open.",
+            "    Failure Reason: no source",
+            "Claim 1:",
+            "  Statement:        Tea prices rose overnight.",
+            "  Status:           NO SOURCE",
+        ]
+    )
+    text = _gate_summary(
+        "approval1",
+        "job_test",
+        shown,
+        tmp_path / "approval1.md",
+        _resolved(),
+        None,
+        "",
+    )
+    assert "Hook     Tea prices rose overnight." in text
+    assert "[c1] One paper reported the rise." in text
+    assert "[c2] Shipping stayed open." in text
+    assert "Tea prices rose overnight. (NO SOURCE)" in text
+    assert "https://example.test" not in text
+    assert "type the word yes" in text
+
+
+def test_a_warning_rejects_a_bare_y(tmp_path: Path) -> None:
+    shown = "\n".join(
+        [
+            "[1] Segment ID: seg_1 | Kind: hook",
+            "    Tea prices rose overnight.",
+            "NO SOURCE",
+        ]
+    )
+
+    def runner(argv: list[str], env: dict[str, str]) -> CommandResult:
+        del env
+        if argv[0] == "demo":
+            return CommandResult(0, "Job ID: job_warn\n", "")
+        if argv[0] == "approvals":
+            return CommandResult(0, shown, "")
+        if argv[0] == "resume":
+            return _paused("job_warn", "approval1")
+        return CommandResult(1, "", "unexpected")
+
+    result = run_once(
+        "Green tea harvest",
+        profile_path=_profile(tmp_path / "owner.yaml", offline=True),
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes", "y"]),
+        runner=runner,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "stopped"
+    assert "Type the word yes" in result.message
+
+
+def test_spend_under_twenty_minutes_stops_the_next_command(tmp_path: Path) -> None:
+    soon = tmp_path / "job.json"
+    soon.write_text(
+        json.dumps({"expires_at": (datetime.now(UTC) + timedelta(minutes=10)).isoformat()}),
+        encoding="utf-8",
+    )
+    note, error = _authorization_status(soon)
+    assert note == ""
+    assert "20 minutes" in error
+    later = tmp_path / "later.json"
+    later.write_text(
+        json.dumps({"expires_at": (datetime.now(UTC) + timedelta(hours=2)).isoformat()}),
+        encoding="utf-8",
+    )
+    note, error = _authorization_status(later)
+    assert error == ""
+    assert "minutes left" in note
+    offline = tmp_path / "offline.txt"
+    offline.write_text("offline", encoding="utf-8")
+    assert _authorization_status(offline) == ("", "")
+
+
+def _resolved() -> _Resolved:
+    return _Resolved(
+        topic="tea",
+        language="en",
+        format="long_form",
+        duration_s=90,
+        stack_profile="offline_fake",
+        style="fast_explainer",
+        script_style="",
+        audience_region="",
+        presenter="off",
+        cap_minor=None,
+        approver="Shoaib",
+        offline=True,
+    )

@@ -10,11 +10,12 @@ The pipeline and the `vp` commands do not create a run approval record. `vp run`
 
 A file's bytes are always written by software. What matters is a human decision that demonstrably comes first. The one-prompt session (`scripts/vp_once.py`) may write `run_approvals/<job_id>.json` only when all of these are true:
 
-- Standard input and standard output are both terminals. A pipe, including `echo yes |`, is refused with exit code 2.
-- The person has typed an exact `yes` to the brief. `yes, but…`, an empty line, and end of file are not a yes.
-- A later prompt, separate from the brief, states the amount, currency, approver, text provider and model, voice, stock source, and the three-hour expiry. The person authorizes it by typing the approver name or the cap amount. Typing `yes` does not authorize it.
+- Standard input and standard output are both terminals. A pipe, including `echo yes |`, is refused with exit code 2. Scripted answers cannot launch the real `vp` command, including a paid profile.
+- The person has typed an exact `yes` to the brief. `yes, but…`, an empty line, and end of file are not a yes. When the gate screen contains `WARNING`, only the full word `yes` accepts it. `y` remains enough on a clean gate.
+- A later prompt, separate from the brief, states the amount, currency, approver, text provider and model, voice, stock source, and the three-hour expiry. The person authorizes it by typing the cap as `$2.00` (two decimal places, matching the cap). A name, a bare number, `$2`, or `yes` does not authorize it.
 - The file records `tty: true`, `created_at`, `expires_at` (three hours, not the end of the UTC day), `approved_by`, `text_provider`, and `text_model`.
-- Before every resume, the session checks the time left. An expired file stops the session and does not start the next stage.
+- Before every resume, the session checks the time left and prints the minutes remaining. Under 20 minutes left, or an expired file, stops the session and does not start the next stage.
+- `--seen-hash` checks that the checkpoint bundle still matches the hash printed by `vp approvals show`. It detects drift between that screen and `vp approve`. It is not proof that a person read the screen. A manual `vp approve` without the flag still records the decision when the stored bundle matches. The master render separately refuses a stale Approval 2 bundle.
 
 `run_approval(run_id)` still rejects a file inside any directory named `artifacts`. A test may write a file to prove this writer. A test must not use that file to make a provider call.
 

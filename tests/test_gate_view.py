@@ -109,8 +109,11 @@ def test_switching_the_text_model_changes_the_cache_key(monkeypatch) -> None:
     gpt4o = key()
     monkeypatch.setenv("VP_M1_MODEL", "gpt-4o-mini")
     mini = key()
-    monkeypatch.delenv("VP_M1_PROVIDER")
     monkeypatch.delenv("VP_M1_MODEL")
+    default_model = key()
+    assert _text_identity() == {"text_provider": "openai", "text_model": "gpt-4o"}
+    monkeypatch.delenv("VP_M1_PROVIDER")
     unset = key()
     assert gpt4o != mini
+    assert default_model == gpt4o
     assert unset != gpt4o

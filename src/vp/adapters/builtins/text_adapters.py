@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from typing import Any
 
 from vp.adapters.context import AdapterRunContext
@@ -134,7 +135,17 @@ class FakeEvidenceReview:
             }
         ]
         recorded = sources.get("sources") or []
-        if recorded:
+        if os.environ.get("VP_EVIDENCE_FIXTURE") == "unsupported":
+            claim_map = [
+                {
+                    "claim_id": "c-unsupported",
+                    "status": "unsupported",
+                    "statement": "The fixture claim has no source.",
+                    "source_ids": [],
+                    "note": "fixture unsupported",
+                }
+            ]
+        elif recorded:
             first = recorded[0] if isinstance(recorded[0], dict) else {}
             claim_map[0]["status"] = "supported"
             claim_map[0]["statement"] = str(first.get("title") or "Offline fixture claim")

@@ -18,6 +18,18 @@ from vp.hashing import canonical_hash
 from vp.ids import new_id
 
 
+def bundle_decision_error(*, stored_hash: str, bundle: dict[str, Any], seen_hash: str = "") -> str:
+    """Refuse an approval when the stored bundle, or the hash on screen, has changed."""
+    current = canonical_hash(bundle)
+    if current != stored_hash:
+        return "The approval bundle changed. This approval was not recorded."
+    if seen_hash and seen_hash != current:
+        return (
+            "The hash on screen does not match the current bundle. This approval was not recorded."
+        )
+    return ""
+
+
 class ApprovalError(Exception):
     pass
 
@@ -73,7 +85,11 @@ def latest(session: Session, *, job_id: str, kind: str) -> Approval | None:
         session.execute(
             select(Approval)
             .where(Approval.job_id == job_id, Approval.kind == kind)
-            .order_by((Approval.decision == "pending").desc(), Approval.decided_at.desc(), Approval.id.desc())
+            .order_by(
+                (Approval.decision == "pending").desc(),
+                Approval.decided_at.desc(),
+                Approval.id.desc(),
+            )
         )
         .scalars()
         .first()

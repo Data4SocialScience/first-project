@@ -4,10 +4,12 @@ Owner-facing log. Same file every time. Newest dated line first.
 Statuses: **not started** / **in progress** / **in review** / **done**.
 PR is `—` until a pull request exists.
 
-**Updated:** 5 Dec 2026, Asia/Karachi.
+**Updated:** 10 Dec 2026, Asia/Karachi.
 
 ## Changed
 
+- **10 Dec 2026.** One-prompt follow-up on `feat/one-prompt-session`: an unrecognized lead says to put the topic after `|`. A warning on screen needs the word `yes`. `session.jsonl` is mode 0600. A planned visual source outside the allowed list fails the stage. Approval 1 prints the hook and flagged claims. The next `vp` command stops when under 20 minutes of spend authorization remain. `--seen-hash` is documented as a drift check. No paid run. Approval 1 and Approval 2 were not granted.
+- **10 Dec 2026.** One-prompt session on `feat/one-prompt-session`: scripted answers cannot start the real `vp` command. Spend is authorized only by typing the cap as `$2.00`. Approval 2 shows the proxy, QC counts, clip licence, and bundle hash, and `vp approve` records the decision only when that hash still matches the checkpoint. Offline suite passed. No paid run. Approval 1 and Approval 2 were not granted.
 - **5 Dec 2026.** Added this file. Brief/research/script path exists on `lab/m1-brief-research-script` (not pushed). Live `gpt-4o-mini` runs wrote news, explainer and marketing scripts (Urdu and English). None reached Approval 1: length or unsupported claims. Ads must not web-search; live search stored no confirmed dates.
 - **4 Dec 2026.** Gemini wrote the English marketing script (hook + CTA labelled). Gemini search then 429. Ollama script call had already 402.
 - **3 Dec 2026.** Product cut in use locally: three script styles (news, explainer, marketing), not sad / motivational / extra storytelling. Offline fake path reaches Approval 1 for those three.

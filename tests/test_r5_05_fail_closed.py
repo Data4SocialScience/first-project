@@ -99,6 +99,9 @@ def _make_ctx(
 
 def test_missing_keys_fail_closed_before_network(monkeypatch, tmp_path: Path) -> None:
     """Missing or empty keys must fail closed with POLICY_BLOCKED before any network call."""
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(tmp_path / "approvals"))
+    monkeypatch.setenv("VP_M1_PROVIDER", "ollama")
     transport = MockTransport()
     ctx = _make_ctx(tmp_path, transport=transport, with_approval=True)
 
@@ -153,6 +156,7 @@ def test_missing_keys_fail_closed_before_network(monkeypatch, tmp_path: Path) ->
     assert len(transport.calls) == 0
 
     # 4. OpenAI missing key
+    monkeypatch.setenv("VP_M1_PROVIDER", "openai")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     openai_adapter = OpenAILLMResearch(ctx=ctx)
     with pytest.raises(PipelineFailure) as exc_info:
@@ -164,6 +168,9 @@ def test_missing_keys_fail_closed_before_network(monkeypatch, tmp_path: Path) ->
 
 def test_empty_whitespace_keys_fail_closed(monkeypatch, tmp_path: Path) -> None:
     """Keys consisting solely of whitespace must fail closed naming the variable."""
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(tmp_path / "approvals"))
+    monkeypatch.setenv("VP_M1_PROVIDER", "ollama")
     transport = MockTransport()
     ctx = _make_ctx(tmp_path, transport=transport, with_approval=True)
 
