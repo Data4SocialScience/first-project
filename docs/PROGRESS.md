@@ -4,10 +4,15 @@ Owner-facing log. Same file every time. Newest dated line first.
 Statuses: **not started** / **in progress** / **in review** / **done**.
 PR is `—` until a pull request exists.
 
-**Updated:** 10 Dec 2026, Asia/Karachi.
+**Updated:** 11 Dec 2026, Asia/Karachi.
+
+Status **done** means the offline check passes. **Passes live** is a separate column.
+A style is live only after three different topics reach Approval 1. That column is
+still no. No credit run was started for this change. Approval 1 was not granted.
 
 ## Changed
 
+- **11 Dec 2026.** News and explainer now stop before the script when the saved sources are not two independent, dated sources (`not enough sourced material`). The script is written from those claim ids and aimed at 90 percent of the existing character cap, with one shorten if it is still over. A text stage that exceeds its limit fails instead of starting the next paid stage. Marketing evidence review does not search the web. Spend is recorded per stage, including a stage that then failed, and shown when a session stops. Live Approval 1 is still 0/3. The command to run, in your terminal, is `uv run python scripts/vp_once.py --cap 1.00 "english news | <well-sourced topic>"`. Stop at Approval 1. No paid run was executed. Approval 1 and Approval 2 were not granted.
 - **10 Dec 2026.** `job_26b93a039a65` Gemini cost corrected from the local ledger. Eight calls on `gemini-3.5-flash-lite` are settled at 0¢ with evidence "no billed amount; not a settled invoice". That 0 is not Google's bill. The script ran, evidence succeeded after HTTP 503, and the claim-check search did not finish (HTTP 429, four tries). No new paid run was executed.
 - **10 Dec 2026.** Credit recording on `feat/one-prompt-session`: avatar is planned only for presenter `photo` or `footage`, and `presenter: off` stays on the brief. A paid call refuses a spend file with no `expires_at`. OpenAI and Gemini reserves include the output cap and web search, and the ledger evidence records token, search, and ElevenLabs character credits. A job's committed spend includes earlier days. No credit-costing run was executed. Approval 1 and Approval 2 were not granted.
 - **10 Dec 2026.** One-prompt follow-up on `feat/one-prompt-session`: an unrecognized lead says to put the topic after `|`. A warning on screen needs the word `yes`. `session.jsonl` is mode 0600. A planned visual source outside the allowed list fails the stage. Approval 1 prints the hook and flagged claims. The next `vp` command stops when under 20 minutes of spend authorization remain. `--seen-hash` is documented as a drift check. No paid run. Approval 1 and Approval 2 were not granted.
@@ -18,6 +23,7 @@ PR is `—` until a pull request exists.
 
 ## Need from you
 
+- Run one well-sourced English news or explainer topic yourself and stop at Approval 1: `uv run python scripts/vp_once.py --cap 1.00 "english news | <well-sourced topic>"`. A style counts as live only after three different topics. This work did not start that run.
 - Confirm script styles: three (news, explainer, marketing) vs the original six (also sad, motivational, storytelling). Local work used three.
 - Score the live scripts below, or say to fix length + evidence first and re-run. Do not resume the failed jobs unless you want to pay for another rewrite.
 - Approval 1 is yours; it was not granted on any job.
@@ -41,23 +47,23 @@ Offline fake: `tests/test_m1_offline_approval1.py` reaches Approval 1 for the th
 
 Gate: one live brief per **working** style through Approval 1, tone and length matching. **0 / 3** live.
 
-| ID | Task | Status | PR |
-|---|---|---|---|
-| M1-01 | Brief: topic, language, format, length, style, presenter on/off (audience / CTA / mood only if the style needs them) | in progress | — `lab/m1-brief-research-script` |
-| M1-02 | Style presets: news, explainer, marketing (Urdu + English guides, hook in 5s, beats, ending/CTA) | in progress | — |
-| M1-03 | Extra presets: sad, motivational, storytelling | not started | — (cut unless you put them back) |
-| M1-04 | Brief check before any paid call | done | — (offline tests; live jobs use it) |
-| M1-05 | Research: several queries, ur+en, region, recent, confirmed dates | in progress | — (queries exist; live search stored 0 confirmed dates) |
-| M1-06 | Two independent sources per factual claim; trusted/blocked lists | in progress | — (domain cap 2; no trusted-list product) |
-| M1-07 | News fully sourced; marketing uses offer facts only (no web search) | in progress | — (first research is local for ads; a later repair still searched until we stop that) |
-| M1-08 | Research saved with links and excerpts | done | — |
-| M1-09 | Claim-to-source map; single-source and undated flagged | done | — (offline; live maps exist and are what stopped the jobs) |
-| M1-10 | Risk report for sensitive topics | not started | — |
-| M1-11 | Script follows style: hook, beats, ending/CTA | in progress | — (Gemini marketing labelled hook+CTA; OpenAI often left `kind` blank or `narration`) |
-| M1-12 | Character-budget length (Urdu ~16 cps; English separate) | done | — (check works; live repairs still overshot) |
-| M1-13 | English scripts as well as Urdu | done | — |
-| M1-14 | Auto rewrite until review scores pass | not started | — |
-| M1-15 | Approval 1: owner reads script and sources | in progress | — (pause exists; no live job is waiting) |
+| ID | Task | Status | Passes live | PR |
+|---|---|---|---|---|
+| M1-01 | Brief: topic, language, format, length, style, presenter on/off (audience / CTA / mood only if the style needs them) | in progress | no | — `lab/m1-brief-research-script` |
+| M1-02 | Style presets: news, explainer, marketing (Urdu + English guides, hook in 5s, beats, ending/CTA) | in progress | no | — |
+| M1-03 | Extra presets: sad, motivational, storytelling | not started | no | — (cut unless you put them back) |
+| M1-04 | Brief check before any paid call | done | no | — (offline tests; live jobs use it) |
+| M1-05 | Research: several queries, ur+en, region, recent, confirmed dates | in progress | no | — (queries exist; live search stored 0 confirmed dates) |
+| M1-06 | Two independent sources per factual claim; trusted/blocked lists | in progress | no | — (domain cap 2; same wire body counts as one; no trusted-list product) |
+| M1-07 | News fully sourced; marketing uses offer facts only (no web search) | in progress | no | — (script is blocked when sources are thin; marketing evidence does not search) |
+| M1-08 | Research saved with links and excerpts | done | no | — |
+| M1-09 | Claim-to-source map; single-source and undated flagged | done | no | — (offline; the script is now written from claim ids) |
+| M1-10 | Risk report for sensitive topics | not started | no | — |
+| M1-11 | Script follows style: hook, beats, ending/CTA | in progress | no | — (Gemini marketing labelled hook+CTA; OpenAI often left `kind` blank or `narration`) |
+| M1-12 | Character-budget length (Urdu ~16 cps; English separate) | done | no | — (offline check passes; the first draft aims at 90 percent of that cap; not yet live) |
+| M1-13 | English scripts as well as Urdu | done | no | — (offline; not yet live) |
+| M1-14 | Auto rewrite until review scores pass | not started | no | — (one evidence repair and one shorten stay; no score chasing) |
+| M1-15 | Approval 1: owner reads script and sources | in progress | no | — (pause exists; no live job is waiting; 0/3 styles) |
 
 ## M2 — Footage and visuals (was 4 Dec)
 

@@ -123,6 +123,22 @@ def text_client(ctx: Any, provider: str) -> tuple[ProviderHTTPClient, str, str]:
     return client, base_url, key
 
 
+def apply_search_tool(body: dict[str, Any], *, provider: str, allow_search: bool) -> dict[str, Any]:
+    """Attach a provider search tool only when the caller asked for one.
+
+    Evidence review for marketing passes allow_search=False, so the tool is
+    not attached. Chat calls leave it off unless a caller opts in.
+    """
+    if not allow_search:
+        body.pop("tools", None)
+        return body
+    if provider == "gemini":
+        body["tools"] = [{"google_search": {}}]
+    elif provider == "openai":
+        body["tools"] = [{"type": "web_search"}]
+    return body
+
+
 def chat_completion(
     client: ProviderHTTPClient,
     base_url: str,
@@ -134,6 +150,7 @@ def chat_completion(
     *,
     provider: str,
     json_mode: bool,
+    allow_search: bool = False,
 ) -> tuple[str, ProviderCall]:
     """One chat call. The key is a header, never a URL query."""
     model = m1_model(provider, model)
@@ -150,6 +167,7 @@ def chat_completion(
         }
         if system.strip():
             body["systemInstruction"] = {"parts": [{"text": system}]}
+        apply_search_tool(body, provider=provider, allow_search=allow_search)
         url = f"{base_url}/models/{model}:generateContent"
         headers = {"x-goog-api-key": key}
         estimated = _credit_reserve(provider, model, len(system) + len(user), 0)
@@ -164,6 +182,7 @@ def chat_completion(
         }
         if json_mode:
             body["response_format"] = {"type": "json_object"}
+        apply_search_tool(body, provider=provider, allow_search=allow_search)
         url = f"{base_url}/chat/completions"
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
         estimated = _credit_reserve(provider, model, len(system) + len(user), 0)

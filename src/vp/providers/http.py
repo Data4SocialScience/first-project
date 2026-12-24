@@ -824,6 +824,8 @@ class ProviderHTTPClient:
 
             effective_provider = provider_id or (httpx.URL(url).host or "provider")
             currency = approval.get("currency", "USD") if approval else "USD"
+            from vp.stages import current_text_stage
+
             ledger_entry = ledger.estimate(
                 tenant_id=self.tenant_id,
                 job_id=job_id,
@@ -831,6 +833,7 @@ class ProviderHTTPClient:
                 estimated_minor=estimated_minor,
                 currency=currency,
                 idempotency_key=effective_idem,
+                stage=current_text_stage.get(),
             )
             if ledger_entry.state == "ESTIMATED":
                 ledger.reserve(ledger_entry.id)

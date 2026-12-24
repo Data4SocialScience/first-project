@@ -115,6 +115,7 @@ class LedgerEntry(Base):
     reserved_minor: Mapped[int] = mapped_column(Integer, default=0)
     settled_minor: Mapped[int] = mapped_column(Integer, default=0)
     evidence: Mapped[str] = mapped_column(String(512), default="")
+    stage: Mapped[str] = mapped_column(String(32), default="")
     day: Mapped[Any] = mapped_column(Date, default=utcnow, index=True)
     created_at: Mapped[Any] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[Any] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)

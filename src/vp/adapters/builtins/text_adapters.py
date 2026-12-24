@@ -77,6 +77,8 @@ class FakeResearch:
     def execute(self, request: Any) -> dict[str, Any]:
         ctx = _need_ctx(self.ctx)
         topic = getattr(request, "topic", "topic")
+        first_excerpt = f"Offline fixture source for {topic}. This desk reports its own account."
+        second_excerpt = f"A second desk reports a different fact about {topic}."
         payload = {
             "sources": [
                 {
@@ -84,10 +86,23 @@ class FakeResearch:
                     "identifier": "fixture-1",
                     "retrieved_at": "2026-09-21T00:00:00+00:00",
                     "title": f"Offline fixture source for {topic}",
-                    "publisher": "vp-fixture",
-                    "content_sha256": sha256_hex(topic.encode()),
-                    "status": "synthetic_fixture",
-                }
+                    "publisher": "alpha.example",
+                    "content_sha256": sha256_hex(first_excerpt.encode()),
+                    "publication_date": "2026-09-01",
+                    "excerpt": first_excerpt,
+                    "status": "verified",
+                },
+                {
+                    "url": "fixture://desk.example/source-2",
+                    "identifier": "fixture-2",
+                    "retrieved_at": "2026-09-21T00:00:00+00:00",
+                    "title": f"Second offline fixture source for {topic}",
+                    "publisher": "desk.example",
+                    "content_sha256": sha256_hex(second_excerpt.encode()),
+                    "publication_date": "2026-09-02",
+                    "excerpt": second_excerpt,
+                    "status": "verified",
+                },
             ],
             "untrusted_input": True,
         }
@@ -277,6 +292,7 @@ class FakeScript:
         topic = brief.get("topic") or brief.get("title", "topic")
         target_s = float(brief.get("target_duration_s", 10.0))
         target_words = int(target_s * 2.6)
+        segments: list[dict[str, Any]]
 
         if brief.get("language") == "ur":
             ur_topic = topic
@@ -318,7 +334,34 @@ class FakeScript:
                 {"segment_id": "seg_body", "text": body_text, "kind": "narration"},
                 {"segment_id": "seg_outro", "text": outro_text, "kind": "cta"},
             ]
-        payload = {"segments": segments, "language": brief.get("language", "en")}
+        params = getattr(request, "params", None) or {}
+        source_claims = (
+            params.get("source_claims") if isinstance(params.get("source_claims"), list) else []
+        )
+        if source_claims:
+            for index, segment in enumerate(segments):
+                text = str(segment.get("text") or "").strip()
+                if text.endswith("?") or text.endswith("؟"):
+                    segment["is_opinion"] = True
+                    continue
+                claim = source_claims[min(index, len(source_claims) - 1)]
+                segment["claim_id"] = str(claim.get("claim_id") or "")
+                segment["source_ids"] = list(claim.get("source_ids") or [])
+        max_chars = int(params.get("max_spoken_chars") or 0)
+        if params.get("shorten_only") and max_chars > 0:
+            total = sum(len(str(segment.get("text") or "")) for segment in segments)
+            overflow = total - max_chars
+            if overflow > 0:
+                body = max(segments, key=lambda segment: len(str(segment.get("text") or "")))
+                body_text_now = str(body.get("text") or "")
+                keep = max(1, len(body_text_now) - overflow)
+                body["text"] = body_text_now[:keep]
+        payload = {
+            "segments": segments,
+            "language": brief.get("language", "en"),
+            "source_claims": source_claims,
+            "length_shortened": bool(params.get("shorten_only")),
+        }
         art = ctx.write_artifact(
             json.dumps(payload, indent=2).encode("utf-8"),
             media_type="application/json",

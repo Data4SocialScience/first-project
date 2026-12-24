@@ -9,6 +9,7 @@ their anchors. No network, no paid calls, no owner media required.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import re
@@ -472,20 +473,91 @@ class OfflinePipeline:
         if supplied:
             script_params["supplied_narration"] = supplied
         pipeline_relaxed_warnings: list[str] = []
+        script_style_name = str(brief.get("script_style") or "")
+        evidence_allows_search = script_style_name != "marketing"
 
-        script_res = self._run(
-            C("script"),
-            request=ScriptWritingRequest(
-                tenant_id=tenant_id,
-                job_id=job.id,
-                brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
-                research_ref=research_art,
-                strict_checks=strict_checks,
-                params=script_params,
-            ),
-            result_type=ScriptWritingResult,
-            adapter_id="supplied_script" if supplied else None,
+        research_raw = self.store.get_bytes(research_art.artifact_id)
+        research_payload = json.loads(research_raw.decode("utf-8")) if research_raw else {}
+        gate_sources: list[dict[str, Any]] = []
+        for item in research_payload.get("sources") or []:
+            if not isinstance(item, dict):
+                continue
+            row = dict(item)
+            if not row.get("excerpt") and not row.get("content"):
+                ref = row.get("excerpt_ref") or {}
+                art_id = ref.get("artifact_id") if isinstance(ref, dict) else None
+                if art_id:
+                    with contextlib.suppress(Exception):
+                        row["excerpt"] = self.store.get_bytes(art_id).decode(
+                            "utf-8", errors="replace"
+                        )[:2000]
+            gate_sources.append(row)
+        from vp.providers.ollama import spoken_char_budget
+        from vp.source_gate import (
+            extract_source_claims,
+            needs_one_shorten,
+            sourced_material_failure,
+            write_char_budget,
         )
+
+        material_failure = sourced_material_failure(
+            gate_sources,
+            script_style=script_style_name,
+            time_sensitive=is_time_sensitive,
+        )
+        if material_failure:
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                material_failure,
+                {"script_style": script_style_name, "sources": len(gate_sources)},
+            )
+        source_claims = extract_source_claims(gate_sources)
+        if source_claims:
+            script_params["source_claims"] = source_claims
+        target_s = float(brief.get("target_duration_s") or 0.0)
+        if target_s:
+            _needed, _min_chars, max_chars = spoken_char_budget(
+                target_s,
+                float(targets.urdu_chars_per_second or 12.0),
+                float(targets.spoken_duration_tolerance_pct or 0.15),
+            )
+            script_params["spoken_char_cap"] = max_chars
+            script_params["max_spoken_chars"] = write_char_budget(max_chars)
+
+        def _run_script(params: dict[str, Any]) -> Any:
+            return self._run(
+                C("script"),
+                request=ScriptWritingRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
+                    research_ref=research_art,
+                    strict_checks=strict_checks,
+                    params=params,
+                ),
+                result_type=ScriptWritingResult,
+                adapter_id="supplied_script" if supplied else None,
+            )
+
+        script_res = _run_script(script_params)
+        cap = int(script_params.get("spoken_char_cap") or 0)
+        if cap and not supplied:
+            script_bytes = self.store.get_bytes(script_res.artifacts[0].artifact_id)
+            script_payload = json.loads(script_bytes.decode("utf-8")) if script_bytes else {}
+            spoken_chars = sum(
+                len(segment.get("text", ""))
+                for segment in script_payload.get("segments", [])
+                if isinstance(segment, dict)
+            )
+            if needs_one_shorten(spoken_chars, cap, bool(script_payload.get("length_shortened"))):
+                script_params = {
+                    **script_params,
+                    "shorten_only": True,
+                    "max_spoken_chars": cap,
+                    "previous_script": script_bytes.decode("utf-8") if script_bytes else "",
+                }
+                script_res = _run_script(script_params)
+
         for w in getattr(script_res, "warnings", ()) or ():
             if w not in pipeline_relaxed_warnings:
                 pipeline_relaxed_warnings.append(w)
@@ -501,6 +573,7 @@ class OfflinePipeline:
                 sources_ref=research_art,
                 allow_repair=not bool(supplied),
                 repair_attempt=0,
+                allow_search=evidence_allows_search,
             ),
             result_type=EvidenceReviewResult,
         )
@@ -626,6 +699,7 @@ class OfflinePipeline:
                         sources_ref=research_art,
                         allow_repair=True,
                         repair_attempt=0,
+                        allow_search=evidence_allows_search,
                     ),
                     result_type=EvidenceReviewResult,
                 )
@@ -732,6 +806,7 @@ class OfflinePipeline:
                         sources_ref=research_art,
                         allow_repair=True,
                         repair_attempt=1,
+                        allow_search=evidence_allows_search,
                     ),
                     result_type=EvidenceReviewResult,
                 )
@@ -784,6 +859,7 @@ class OfflinePipeline:
                                 sources_ref=research_art,
                                 allow_repair=False,
                                 repair_attempt=2,
+                                allow_search=evidence_allows_search,
                             ),
                             result_type=EvidenceReviewResult,
                         )
