@@ -114,7 +114,8 @@ def _run_script(
             }
         else:
             first, last = kinds.get(script_style or "news", ("narration", "narration"))
-            text = "Clear spoken words for the viewer. " * 3
+            # ~232 chars: mid-band for 20s at 12 chars/s (script band ±10%).
+            text = "Clear spoken words for the viewer. " * 3 + "Look again."
             reply = {
                 "segments": [
                     {
@@ -289,7 +290,8 @@ def test_a_bad_outline_is_repaired_once(tmp_path: Path, monkeypatch: pytest.Monk
         elif system.startswith("Build "):
             reply = {"hook": {"claim_id": "claim_1", "message": "City host Chelsea"}}
         else:
-            text = "Clear spoken words for the viewer. " * 3
+            # ~232 chars: mid-band for 20s at 12 chars/s (script band ±10%).
+            text = "Clear spoken words for the viewer. " * 3 + "Look again."
             reply = {
                 "segments": [
                     {

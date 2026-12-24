@@ -816,12 +816,13 @@ def test_a_bare_host_stays_when_a_saved_link_starts_with_it() -> None:
 
 
 def test_a_shorten_that_lands_under_the_window_trims_the_longer_draft() -> None:
-    body = "Sourced diesel is Rs341 and the cut lasts three days for transporters."
+    body = "Sourced diesel is Rs341. The cut lasts three days for transporters."
     long = [ScriptSegment(segment_id="n", text=body, kind="narration")]
     short = [ScriptSegment(segment_id="n", text="Too short.", kind="narration")]
     trimmed = trim_segments_to_max_chars(long, len(body) - 8)
     trimmed_n = sum(len(segment.text) for segment in trimmed)
     assert trimmed_n < len(body)
+    assert trimmed[0].text == "Sourced diesel is Rs341."
     recovered = recover_shortened_script(long, short, min_chars=trimmed_n, max_chars=len(body) - 8)
     assert recovered is not None
     assert sum(len(segment.text) for segment in recovered) == trimmed_n
@@ -840,10 +841,13 @@ def test_missing_kind_becomes_hook_and_marketing_cta() -> None:
 def test_four_characters_over_max_is_trimmed_without_a_repair_call(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Live marketing miss: 625 chars vs max 621 for a 45s target at 12 chars/s."""
+    """Live marketing miss: a script a few characters over the window (45s at 12
+    chars/s, ±10% script band: max 594) loses whole trailing narration sentences
+    locally instead of a repair call."""
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("OLLAMA_API_KEY", "fake_ollama_key")
-    over = ("چائے باکس " * 80)[:625]
+    stop = "\u06d4"  # Urdu full stop
+    over = ("چائے باکس " * 20)[:200] + (f"چائے کا ڈبہ تازہ ہے{stop} " * 30)[:425].rstrip() + stop
     assert len(over) == 625
     requests_received: list[dict[str, Any]] = []
 
@@ -863,7 +867,7 @@ def test_four_characters_over_max_is_trimmed_without_a_repair_call(
                     "segment_id": "seg_2",
                     "text": over[200:],
                     "target_duration_s": 30.0,
-                    "kind": "cta",
+                    "kind": "narration",
                     "source_ids": ["src_1"],
                     "is_opinion": False,
                 },
@@ -910,7 +914,8 @@ def test_four_characters_over_max_is_trimmed_without_a_repair_call(
     )
     assert len(requests_received) == 1
     total = sum(len(s.text) for s in res["segments"])
-    assert 459 <= total <= 621
+    assert 486 <= total <= 594
+    assert res["segments"][-1].text.endswith(stop)
 
 
 def test_unfinished_english_ending_flags_a_cut_off_clause() -> None:
@@ -1254,3 +1259,67 @@ def test_a_region_line_brought_back_by_the_repair_still_fails(
     assert "Length repair added a claim that is not in the saved sources" in str(exc_info.value)
     assert "Pakistan" in str(exc_info.value)
     assert len(requests_received) == 2
+
+
+def test_a_gerund_opener_is_not_a_name() -> None:
+    """Run job_34045eec5fa7 stopped on 'Grinding your beans fresh ...'."""
+    corpus = "freshly ground beans keep more aroma than pre-ground coffee"
+    before = [ScriptSegment(segment_id="seg_1", text="Fresh beans keep more aroma.")]
+    after = [
+        ScriptSegment(
+            segment_id="seg_1",
+            text="Fresh beans keep more aroma. Grinding your beans fresh keeps that aroma. "
+            "Don't wait, make the change today.",
+        )
+    ]
+    assert lengthen_added_name(before, after, corpus) is None
+    named = [
+        ScriptSegment(
+            segment_id="seg_1",
+            text="Fresh beans keep more aroma. Grinding beans in Vienna keeps that aroma.",
+        )
+    ]
+    assert lengthen_added_name(before, named, corpus) is not None
+
+
+def test_script_band_is_tighter_than_the_narration_check() -> None:
+    """Run job_814b548cf0a6: a 612-char script (38.2s) passed the script band and
+    the 38.08s narration then failed the 38.25s floor. The script band keeps a margin."""
+    from vp.providers.ollama import script_length_tolerance
+
+    assert script_length_tolerance(0.15) == pytest.approx(0.10)
+    assert script_length_tolerance(0.06) == pytest.approx(0.03)
+    _, min_chars, _ = spoken_char_budget(45.0, 16.0, script_length_tolerance(0.15))
+    assert min_chars > 612
+
+
+def test_trim_never_cuts_a_sentence_or_drops_a_segment() -> None:
+    """Run job_fbdf36b791fd: a word-level cut left '... making them even more' in an
+    approved script, which then merged with the next line and lost its shots."""
+    segments = [
+        ScriptSegment(segment_id="seg_1", text="A short hook line here?", kind="hook"),
+        ScriptSegment(
+            segment_id="seg_2",
+            text="The first narration point is stated in one long sentence, with a clause.",
+            kind="narration",
+        ),
+        ScriptSegment(
+            segment_id="seg_3",
+            text="Second point, also one sentence that runs on for a while longer.",
+            kind="narration",
+        ),
+        ScriptSegment(segment_id="seg_4", text="Start today. Try it this week.", kind="cta"),
+    ]
+    total = sum(len(s.text) for s in segments)
+    out = trim_segments_to_max_chars(segments, total - 20)
+    assert [s.text for s in out] == [s.text for s in segments]
+
+    segments[2] = segments[2].model_copy(
+        update={"text": "Second point stays. This extra sentence can go."}
+    )
+    total = sum(len(s.text) for s in segments)
+    out = trim_segments_to_max_chars(segments, total - 10)
+    assert [s.segment_id for s in out] == ["seg_1", "seg_2", "seg_3", "seg_4"]
+    assert out[2].text == "Second point stays."
+    assert out[3].text == "Start today. Try it this week."
+    assert all(s.text.rstrip().endswith((".", "?", "!")) for s in out)
