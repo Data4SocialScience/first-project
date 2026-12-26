@@ -37,6 +37,9 @@ owner scores or grant Approval 1 or 2.
   publisher needs two owner approvals). `--auto-approve` is refused on a real
   or paid job. Rows decided before 24 Dec 2026 are `unknown`, not the owner's.
   There is no login yet: `--as-owner` is the word of the person at the keyboard.
+  A job database made by an earlier version is brought up to date when it is
+  opened (`src/vp/db/upgrade.py`), so an older job still opens; its approvals
+  keep their decision, name and date and read as `unknown`.
 - Job records: one file per job in `.vp_jobs/<job_id>.json` (cwd, work folder
   and repository), written atomically so concurrent jobs never overwrite each
   other; the old shared `.vp_jobs.json` is read only. Tests set
