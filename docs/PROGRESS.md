@@ -4,13 +4,14 @@ Owner-facing log. Same file every time. Newest dated line first.
 Statuses: **not started** / **in progress** / **in review** / **done**.
 PR is `—` until a pull request exists.
 
-**Updated:** 15 Dec 2026, Asia/Karachi.
+**Updated:** 27 Dec 2026, Asia/Karachi.
 
 Status **done** means the offline check passes. **Passes live** is a separate column.
 A style is live only after three different topics reach Approval 1. English news is 3 of 3. English explainer and English marketing each have one topic with Approval 1 granted. Approval 2 has been granted on five English marketing jobs (`job_62e9f2b30037`, `job_da6671ebd847`, `job_1cda155ea853`, `job_17dc9cdef434`, `job_13cd3534832d`), both delivered as dry runs.
 
 ## Changed
 
+- **27 Dec 2026.** Six voice faults repaired, offline only, no paid call. The Urdu speed is 16 characters a second instead of 12 (12 was measured on the offline test tone; four real narrations give 15.5 to 16.1). Words that ElevenLabs sends without time get time inside the audio. The narration length, and the start of each next part, come from the audio and not from the last word. The profile's `voice_id` and `model` now reach the provider. The "already paid" key holds voice and model; older recordings keep their key and are not paid again. The voice price stays $0.30 per 1,000 characters until the owner's plan price is confirmed; the estimate now uses the real speed and never rounds down.
 - **17 Dec 2026.** AGENTS.md, the visual editing guide and the Pixabay profiles describe the stock ladder and optional Pexels key; an offline four-scene replay covers every rung. Recorded `job_17dc9cdef434` (herbs, 0 cards, was 3) and `job_13cd3534832d` (morning walk, 0 cards, both approvals first pass).
 - **17 Dec 2026.** The stock step now tries a shot's alternates after a free tag probe, then one grounded-subject text call, then Openverse, then a card, and searches Pexels with Pixabay when the key is set. Every stock provider's licence is checked; a substitute-subject clip is placed by its scene id (`job_17dc9cdef434` stopped on that before the fix). Approval 2 shows a replaced subject.
 - **17 Dec 2026.** Added a Pexels search client (optional `PEXELS_API_KEY`, redacted like other keys; Pexels has paused new keys, so it stays off until one is issued), a free stock tag probe, and the prompt and parser for one text call that picks a replacement subject only from tags real clips carry. Not wired into the stock step yet.
