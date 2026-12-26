@@ -47,6 +47,23 @@ class CropFit(BaseModel):
     rect: tuple[float, float, float, float] | None = None  # x,y,w,h normalized for reframe
 
 
+class WindowSlot(BaseModel):
+    """One of several clips shown side by side. The renderer owns the layout, so
+    the same timeline stacks windows in 9:16 and sets them side by side in 16:9."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    group: str
+    index: int = Field(ge=0, le=4)
+    count: int = Field(ge=2, le=5)
+
+    @model_validator(mode="after")
+    def _inside(self) -> WindowSlot:
+        if self.index >= self.count:
+            raise ValueError("window index must be below its count")
+        return self
+
+
 class BaseClip(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -60,6 +77,7 @@ class BaseClip(BaseModel):
     transforms: tuple[Transform, ...] = ()
     crop_fit: CropFit = CropFit()
     panel: Literal["full", "top", "bottom"] = "full"
+    window: WindowSlot | None = None
     is_pinned_insert: bool = False  # owner inserts may be video clips or photos (§5.8)
     insert_id: str | None = None  # set when this clip realises a pinned insert
     continuity_group: str = ""

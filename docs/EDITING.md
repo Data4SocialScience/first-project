@@ -22,7 +22,8 @@ frozen timeline version.
 | Dip to colour | as above, kind `dip_to_color` | `xfade=transition=fadeblack` |
 | Slide / zoom | kinds `slide` / `zoom` | `xfade=transition=slideleft` / `zoomin` |
 | Zoom / jump closer in one shot | `transforms` keyframes on ONE clip (two keys at the same time = hard jump); never the same clip used twice | `perspective` with sub-pixel sampling, up to 1.5x overscan so large footage stays sharp |
-| Speed | `speed` on a video clip | `setpts` |
+| Speed | `speed` on a video clip; a clip a little too short for its place plays down to 0.75x instead of leaving a gap | `setpts` |
+| Several clips side by side | `window` (group, index, count) on 2 to 5 clips; the first on V1, the others on W1 to W4 | the renderer owns the layout: side by side in 16:9, stacked in 9:16, windows slide in one after another over a blurred, darker copy of the first clip |
 | Rotation, opacity curves, freeze frames | schema only | refused with `RenderPlanError`, never skipped |
 | Pan-and-zoom on stills | `StillClip(pan_zoom=True)` | `zoompan` slow push |
 | PiP / full-frame cutaway | pinned insert `treatment.placement` | V2 overlays above V1 by cascade order |
@@ -43,6 +44,31 @@ J/L-style offsets with a crossfade, a ducked music bed, and English + Urdu
 karaoke captions. It must render in both 16:9 (960×540 proxy / 1920×1080
 master) and the derived 9:16 version; Urdu must be verifiable in final
 pixels (font: `config/fonts/NotoNastaliqUrdu-VF.ttf`, OFL).
+
+## Free pace and recipes (`vp/recipes.py`)
+
+For videos cut from planned beats the planner chooses length and treatment per
+shot, inside the style's shortest and longest shot. The opening is quick, a
+picture starts with its own sentence, cuts sit on words or pauses, and quick and
+calm stretches follow each other. A shot is `full`, `jump_closer` (one clip that
+steps closer on a word) or part of `windows_2` to `windows_5`. The choice comes
+from the narration itself: the same input always gives the same edit. The style
+limits the jump with `pacing.punch_in_max_zoom`; below 1.2 there is none. (The
+pipeline passes only the shot lengths today; it needs one more line there.)
+
+## Rhythm of the finished file (`vp/media/rhythm.py`, revision `rhythm-v1`)
+
+The technical check measures what the viewer sees change in the rendered file.
+This replaced the fixed "wide, medium, close" order (owner, 27 Dec 2026).
+
+| Check | Passes when |
+|---|---|
+| `opening_change` | the picture changes within 3.5 s |
+| `longest_unchanged` | nothing stays unchanged longer than 8 s |
+| `pace_changes` | the slowest three shots last at least 1.75 times the quickest three (from 9 shots) |
+| `unlike_recent_videos` | fewer than 80% of the changes in the first 20 s match an earlier video; runs only when `recent_changes_s` is given |
+
+All four December 2026 videos fail the first and third check.
 
 ## Rules
 

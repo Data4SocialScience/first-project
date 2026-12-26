@@ -29,6 +29,7 @@ from vp.media.renderer import (
     execute_plan,
     probe_or_raise,
 )
+from vp.media.rhythm import METRIC_REVISION, measure_rhythm, rhythm_checks
 
 
 class FFmpegRenderer:
@@ -251,9 +252,24 @@ def _extract_intentional_static_intervals(
     return merged
 
 
+def _is_visual_story(request: Any, ctx: AdapterRunContext) -> bool:
+    """True for videos cut from planned beats, the ones the old beat rule covered."""
+    params = getattr(request, "params", {}) or {}
+    ref = getattr(request, "timeline_ref", None) or (
+        params.get("timeline_ref") if isinstance(params, dict) else None
+    )
+    aid = getattr(ref, "artifact_id", None) or (
+        ref.get("artifact_id") if isinstance(ref, dict) else None
+    )
+    if not aid:
+        return False
+    clips = json.loads(ctx.read_bytes(aid).decode("utf-8")).get("video_clips", [])
+    return any((c.get("visual_intent") or {}).get("beat_id") for c in clips)
+
+
 class FFMpegTechnicalQC:
     adapter_id = "ffmpeg_technical_qc"
-    version = "1.0.0"
+    version = "1.1.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -397,6 +413,14 @@ class FFMpegTechnicalQC:
                 )
             check("no_long_silence", len(silences) == 0, "; ".join(silences[:3]))
 
+            rhythm = None
+            if _is_visual_story(request, ctx):
+                # What the viewer sees change, from the pixels of this file.
+                rhythm = measure_rhythm(p, probe.duration_s)
+                recent = (request.params or {}).get("recent_changes_s", ())
+                for name, passed, message in rhythm_checks(rhythm, recent):
+                    check(name, passed, message)
+
             loud = run_ffmpeg(
                 ["-loglevel", "info", "-i", str(p), "-af", "ebur128=peak=true", "-f", "null", "-"],
                 timeout_s=300,
@@ -463,6 +487,21 @@ class FFMpegTechnicalQC:
                     "metric_revision": "ffmpeg-ebur128-v1",
                 }
             )
+        if rhythm is not None:
+            for code, value in (
+                ("first_change_s", rhythm.first_change_s),
+                ("changes_per_minute", rhythm.changes_per_minute),
+                ("longest_unchanged_s", rhythm.longest_unchanged_s),
+                ("pace_range", rhythm.pace_range),
+            ):
+                metrics.append(
+                    {
+                        "code": code,
+                        "value": float(value),
+                        "state": "MEASURED",
+                        "metric_revision": METRIC_REVISION,
+                    }
+                )
         return _result(
             request,
             ctx,
@@ -474,7 +513,7 @@ class FFMpegTechnicalQC:
 
 class EditQCChecker:
     adapter_id = "edit_qc_checker"
-    version = "1.0.0"
+    version = "1.1.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -548,14 +587,8 @@ class EditQCChecker:
                 if r.get("shot_size") and r.get("actual_shot_size") != r.get("shot_size")
             ]
             check("visual_shot_sizes", True, "; ".join(off_size), warning=bool(off_size))
-            beats: dict[str, list[Any]] = {}
-            for row in rows:
-                if row.get("beat_id"):
-                    beats.setdefault(row["beat_id"], []).append(row.get("shot_size"))
-            if beats:
-                # A fast voice may drop a beat's medium shot (fit_beats_to_speech).
-                check("visual_beat_order", all(
-                    sizes in (["wide", "medium", "close"], ["wide", "close"]) for sizes in beats.values()))
+            if any(r.get("beat_id") for r in rows):
+                # The rhythm itself is measured on the rendered file (technical QC).
                 planned_jumps = [
                     b for a, b in itertools.pairwise(rows)
                     if (a.get("main_subject"), a.get("shot_size")) == (b.get("main_subject"), b.get("shot_size"))
@@ -592,7 +625,7 @@ class EditQCChecker:
             anchor_kind = getattr(anchor, "kind", None)
             if anchor_kind == "timecode":
                 expected_t = float(getattr(anchor, "t_s", 0.0))
-                anchor_ok = abs(clip.timeline_start_s - expected_t) <= 1.0
+                anchor_ok = abs(clip.timeline_start_s - expected_t) <= 1.0 / timeline.fps + 1e-6
                 check(
                     f"insert_anchor:{p.insert_id}",
                     anchor_ok,

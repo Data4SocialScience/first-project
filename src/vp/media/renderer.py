@@ -157,6 +157,27 @@ def _transformed_fit(
     ]
 
 
+def window_rects(count: int, w: int, h: int) -> list[tuple[int, int, int, int]]:
+    """x, y, width, height of 2 to 5 windows; stacked in 9:16, side by side in 16:9."""
+    tall = h > w
+    rows = {
+        2: [1, 1] if tall else [2],
+        3: [1, 1, 1] if tall else [3],
+        4: [2, 2],
+        5: [1, 2, 2] if tall else [2, 3],
+    }[count]
+    gap = max(4, round(min(w, h) * 0.022) // 2 * 2)
+    row_h = (h - gap * (len(rows) + 1)) // len(rows) // 2 * 2
+    rects = []
+    for r, columns in enumerate(rows):
+        col_w = (w - gap * (columns + 1)) // columns // 2 * 2
+        rects += [
+            (gap + c * (col_w + gap), gap + r * (row_h + gap), col_w, row_h)
+            for c in range(columns)
+        ]
+    return rects
+
+
 def _placement_of(clip: VideoClip | StillClip, timeline: Timeline) -> tuple[str, str]:
     """(placement, fit) honouring the pinned insert's declared treatment."""
     if clip.insert_id:
@@ -260,6 +281,7 @@ def build_render_plan(
 
     clip_by_id = {c.clip_id: c for c in ordered}
     clip_idx = 0
+    backdrops: list[tuple[str, float, float]] = []
 
     def _visual_chain(clip: VideoClip | StillClip, *, shift: bool) -> tuple[str, str, str]:
         """Prepare one clip: returns (label, placement, pos). No setpts shift
@@ -298,8 +320,17 @@ def build_render_plan(
         chain.append(f"setpts={clock}" + (f"+{clip.timeline_start_s:.6f}/TB" if shift else ""))
         chain.append(f"fps={fps:g}")
         chain.append("setsar=1")
+        source = len(chain)  # everything before this is the untouched picture
         pos = "0:0"
-        if clip.panel != "full":
+        if clip.window is not None:
+            if clip.panel != "full" or placement != "full_frame":
+                raise RenderPlanError("A window cannot also be a panel or an insert")
+            x, y, ww, wh = window_rects(clip.window.count, W, H)[clip.window.index]
+            chain += _transformed_fit(clip.clip_id, clip.transforms, fit, ww, wh, fps)
+            # The window slides up into place in a third of a second and slows down.
+            p = f"min(max((t-{clip.timeline_start_s:.6f})/0.35,0),1)"
+            pos = f"x={x}:y='{y}+(H-{y})*pow(1-{p},3)'"
+        elif clip.panel != "full":
             if timeline.aspect_ratio != "9:16" or placement != "full_frame":
                 raise RenderPlanError("Panel layout requires portrait full-frame clips")
             panel_h = (H // 4) * 2
@@ -328,16 +359,33 @@ def build_render_plan(
                     "format=yuv420p",
                 ]
         out = f"v{clip_idx}"
-        video_filters.append(f"{','.join(chain)}[{out}]")
+        if clip.window is not None and clip.window.index == 0:
+            # Behind the windows: the first clip itself, blurred and darker.
+            video_filters.append(f"{','.join(chain[:source])},split[{out}s][{out}b]")
+            video_filters.append(
+                f"[{out}b]scale={max(2, W // 16) * 2}:{max(2, H // 16) * 2}"
+                ":force_original_aspect_ratio=increase,"
+                f"crop={max(2, W // 16) * 2}:{max(2, H // 16) * 2},gblur=sigma=6,"
+                f"eq=brightness=-0.12:saturation=0.8,scale={W}:{H},setsar=1,format=yuv420p[{out}bg]"
+            )
+            video_filters.append(f"[{out}s]{','.join(chain[source:])}[{out}]")
+            backdrops.append((f"{out}bg", clip.timeline_start_s, dur))
+        else:
+            video_filters.append(f"{','.join(chain)}[{out}]")
         return out, placement, pos
 
     # Build elements: one per group (xfade chains) or single clip.
     elements: list[tuple[str, str, str, float, float]] = []  # label, placement, pos, start, end
     for gid, member_ids in enumerate(groups):
         members = [clip_by_id[cid] for cid in member_ids]
+        if len(members) > 1 and any(m.window is not None for m in members):
+            raise RenderPlanError("Transitions cannot cross windows")
         if len(members) == 1:
             clip = members[0]
             label, placement, pos = _visual_chain(clip, shift=True)
+            if backdrops:
+                bg, bg_start, bg_dur = backdrops.pop()
+                elements.append((bg, "full_frame", "0:0", bg_start, bg_start + bg_dur))
             elements.append(
                 (
                     label,
