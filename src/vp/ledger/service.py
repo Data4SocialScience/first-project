@@ -171,7 +171,7 @@ class LedgerService:
             job_id=entry.job_id,
             provider_id=entry.provider_id,
             amount_minor=amount,
-            daily_cap_minor=self.targets.daily_spend_cap_minor,
+            daily_cap_minor=self._owner_daily_limits()[0],
         )
         self._transition(entry, LedgerState.RESERVED)
         entry.reserved_minor = amount
@@ -276,29 +276,48 @@ class LedgerService:
                 f"per-job cap exceeded: committed {self.committed_for_job(entry.tenant_id, entry.job_id)} + {amount} > {job_cap} minor",
                 {"job_id": entry.job_id, "cap_minor": job_cap},
             )
-        if (
-            self.committed_for_provider_day(entry.tenant_id, entry.provider_id) + amount
-            > self.targets.daily_spend_cap_minor
-        ):
+        owner_cap, _ = self._owner_daily_limits()
+        job_daily = self.targets.daily_spend_cap_minor
+        if job_daily < owner_cap:
+            # A brief lowered the daily limit for this job: it limits this job
+            # only, and never turns the shared kill switch on.
+            spent = self.committed_for_job(entry.tenant_id, entry.job_id)
+            if spent + amount > job_daily:
+                raise PipelineFailure(
+                    FailureType.BUDGET_BLOCKED,
+                    f"this job's own daily limit is reached: {spent} + {amount} > "
+                    f"{job_daily} minor (the ${owner_cap / 100:.2f} daily cap is not)",
+                    {"job_id": entry.job_id, "cap_minor": job_daily},
+                )
+        if self.committed_for_provider_day(entry.tenant_id, entry.provider_id) + amount > owner_cap:
             raise PipelineFailure(
                 FailureType.BUDGET_BLOCKED,
                 "daily provider cap exceeded",
                 {"provider_id": entry.provider_id},
             )
-        if self.committed_for_day(entry.tenant_id) + amount > self.targets.daily_spend_cap_minor:
+        if self.committed_for_day(entry.tenant_id) + amount > owner_cap:
             self.set_kill_switch(
                 True, reason="global daily spend cap exceeded — kill switch triggers (§2.4)"
             )
             raise PipelineFailure(
                 FailureType.BUDGET_BLOCKED,
                 "global daily spend cap exceeded — kill switch triggers (§2.4)",
-                {"cap_minor": self.targets.daily_spend_cap_minor},
+                {"cap_minor": owner_cap},
             )
+
+    def _owner_daily_limits(self) -> tuple[int, int]:
+        """The configured daily cap and warning, before any brief lowered them."""
+        cap = getattr(self.targets, "owner_daily_spend_cap_minor", None)
+        warn = getattr(self.targets, "owner_daily_spend_warn_minor", None)
+        if not isinstance(cap, int):
+            cap = self.targets.daily_spend_cap_minor
+        if not isinstance(warn, int):
+            warn = self.targets.daily_spend_warn_minor
+        return cap, warn
 
     def _warn_near_daily_cap(self, day_total_minor: int) -> None:
         """Say clearly, once a day per job, when today's spend passes the warning point."""
-        warn = self.targets.daily_spend_warn_minor
-        cap = self.targets.daily_spend_cap_minor
+        cap, warn = self._owner_daily_limits()
         today = self._today()
         if day_total_minor <= warn or self._warned_day == today:
             return
