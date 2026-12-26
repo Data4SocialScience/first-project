@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, field_validator
 
 from vp.hashing import canonical_hash
 
@@ -79,6 +79,24 @@ class ResolvedTargets(BaseModel):
     daily_spend_warn_minor: int = Field(default=300, ge=0)  # $3.00
     currency: str = "USD"
     avatar_cost_per_accepted_minute_minor: int = Field(default=60, ge=0)  # $0.60
+
+    # The daily cap and warning before any brief lowered them. Set by
+    # resolve_targets, never from a document or brief. The shared record and the
+    # kill switch use these; a job's own lower limit only limits that job.
+    _owner_daily_cap_minor: int | None = PrivateAttr(default=None)
+    _owner_daily_warn_minor: int | None = PrivateAttr(default=None)
+
+    @property
+    def owner_daily_spend_cap_minor(self) -> int:
+        if self._owner_daily_cap_minor is None:
+            return self.daily_spend_cap_minor
+        return self._owner_daily_cap_minor
+
+    @property
+    def owner_daily_spend_warn_minor(self) -> int:
+        if self._owner_daily_warn_minor is None:
+            return self.daily_spend_warn_minor
+        return self._owner_daily_warn_minor
 
     # AI-generated footage budget per video (seconds)
     gen_footage_max_long_s: int = Field(default=45, ge=0)
@@ -186,6 +204,8 @@ def resolve_targets(
     except ValidationError as exc:
         raise ValueError(f"invalid resolved targets: {exc}") from exc
     _check_spend_caps(resolved)
+    resolved._owner_daily_cap_minor = configured.daily_spend_cap_minor
+    resolved._owner_daily_warn_minor = configured.daily_spend_warn_minor
 
     # Cross-field sanity: lengths must stay ordered.
     if not (
