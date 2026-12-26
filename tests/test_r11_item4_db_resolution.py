@@ -121,6 +121,7 @@ def test_stray_demo_db_does_not_divert_job_commands(tmp_path: Path, monkeypatch:
                         "source": "https://example.com/solar",
                         "publication_date": "2026-01-01",
                         "note": f"Verified factual claim {cid}",
+                        "quote": "Solar panels generate clean electricity from sunlight.",
                     }
                     for cid in found_claims
                 ]

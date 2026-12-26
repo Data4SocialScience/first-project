@@ -42,8 +42,9 @@ the prompt is built in [src/vp/providers/ollama.py](../src/vp/providers/ollama.p
 
 Prompt versions are `<style>_<lang>_v3`, so cached scripts for old briefs are not reused. The script
 adapter accepts a segment `kind` (`hook`, `narration`, `cta`, `chapter`) and shows it in Approval 1. Each segment also carries 4-6 `visuals`: short plain-noun camera search hints, best first. Visuals are never spoken and never enter narration text, character counts or TTS.
-Evidence review marks questions as opinion without a model call. After the A4 rewrite, leftover
-unsupported clauses are stripped from the script before fail-closed.
+Evidence review marks a question as opinion without a model call when it names no source and holds no
+number. Every other spoken sentence is compared with the saved sources; see "Fact check" below. After
+the A4 rewrite, leftover unsupported clauses are stripped from the script before fail-closed.
 
 ## Research (when `script_style` is set)
 
@@ -57,9 +58,10 @@ unsupported clauses are stripped from the script before fail-closed.
   date on each of those sources. The failure is `not enough sourced material`.
   Marketing still uses `offer_facts` only and does not need two web sources.
 - Claims are extracted from those sources before the script call. The script may
-  use only those claims, and each spoken sentence carries a claim id. A question
-  stays opinion. Evidence review checks that mapping and does not search again
-  for the fact. Marketing evidence review does not attach a web search tool.
+  use only those claims, and each spoken sentence carries a claim id. A claim id
+  says where the writer got a fact. It is not proof. Evidence review does not
+  search again for the fact, and marketing evidence review does not attach a web
+  search tool.
 - The script stage aims at 90 percent of the existing character cap. If the
   script is still over the cap, one shorten-only rewrite runs. There is no
   second shorten. A short draft gets one length repair that may only expand a
@@ -70,6 +72,25 @@ unsupported clauses are stripped from the script before fail-closed.
 - `research_summary` (in the research artifact and Approval 1) lists queries, distinct domains and how
   many sources have a confirmed date, a URL-only date or no date. Approval 1 also lists
   single-source factual claims (not for marketing).
+
+## Fact check
+
+A sentence passes only when a saved source says the same thing.
+
+1. Free checks first (`src/vp/source_gate.py`). They can only refuse: no claim id or an unknown one, or a
+   marketing figure or link that is not in the cited offer fact.
+2. The text model compares every remaining sentence with the saved pages, or with the client's
+   `offer_facts` for marketing. This includes uncited sentences and sentences the writer marked as opinion.
+   The spoken `text` decides what is checked, not the writer's `sentences` list.
+3. Code checks the reply. A `supported` verdict needs a cited source, a quote that is really in that
+   source, and no number the source lacks. An `opinion` verdict with an unsourced number is refused, except
+   in the call to action, where the phone number or link comes from the brief. Code never improves a verdict.
+
+An unreadable or incomplete reply stops the run. The model call goes through the spend record like every
+other text call. On `gpt-4o` one check of a 90 s news script cost 4 to 7 cents (12 Dec 2026).
+
+Known limits: a question with no source and no number is not checked ("Did you know that ...?"), and the
+model's own judgement is not measured yet.
 
 ## Offline proof
 

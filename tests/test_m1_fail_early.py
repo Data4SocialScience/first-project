@@ -130,7 +130,7 @@ def test_marketing_does_not_need_two_web_sources() -> None:
     )
 
 
-def test_claim_review_maps_ids_and_leaves_questions_as_opinion() -> None:
+def test_claim_review_never_supports_by_id_and_leaves_questions_as_opinion() -> None:
     claims = extract_source_claims(
         [
             _source(url="https://alpha.example/a", identifier="src_a", excerpt="Desk one account."),
@@ -149,7 +149,7 @@ def test_claim_review_maps_ids_and_leaves_questions_as_opinion() -> None:
         [],
     )
     assert reviewed is not None
-    assert [row["status"] for row in reviewed] == ["supported", "opinion", "unsupported"]
+    assert [row["status"] for row in reviewed] == ["unchecked", "opinion", "unsupported"]
     assert review_script_claims({"segments": [{"text": "old script"}]}, []) is None
 
 

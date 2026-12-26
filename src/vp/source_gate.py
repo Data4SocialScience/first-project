@@ -3,11 +3,16 @@
 Two pages from the same publisher, and two outlets that share one wire body,
 count as one source. A confirmed date is the page or search-hit date. A date
 taken only from the URL is not confirmed.
+
+The second half checks the finished script. Code here can only refuse a sentence
+or hand it to the evidence reviewer. A claim id is where the writer says a fact
+came from; it is never proof that the source says it.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit
@@ -156,14 +161,139 @@ def _is_question(text: str) -> bool:
     return stripped.endswith("?") or stripped.endswith("؟")
 
 
+UNCHECKED = "unchecked"
+QUESTION_NOTE = "Question; not checked as a factual claim"
+_MIN_QUOTE_WORDS = 3
+_SENTENCE_END = re.compile(r"(?<=[.!?\u061f\u06d4])\s+|\n+")
+_NUMBER = re.compile(r"\d+(?:\.\d+)?")
+# 1,200,000 and the South Asian 12,00,000, but not the list 10,12,15.
+_GROUPED = re.compile(r"(?<!\d)\d{1,3}(?:[,\u066c]\d{2,3})*[,\u066c]\d{3}(?!\d)")
+
+
+def _plain(text: str) -> str:
+    """Lower-case words only, so spacing, quote marks and vowel signs do not matter."""
+    folded = unicodedata.normalize("NFKC", text or "").casefold()
+    folded = "".join(ch for ch in folded if unicodedata.category(ch) not in ("Mn", "Cf"))
+    return " ".join(re.findall(r"\w+", folded))
+
+
+def numbers_in(text: str) -> set[str]:
+    """Numbers as plain ASCII, so Urdu digits and 1,200 match their source."""
+    ascii_text = "".join(
+        str(unicodedata.decimal(ch)) if ch.isdecimal() else ch for ch in text or ""
+    )
+    ascii_text = ascii_text.replace("\u066b", ".")
+    ascii_text = _GROUPED.sub(lambda m: re.sub(r"[,\u066c]", "", m.group()), ascii_text)
+    found: set[str] = set()
+    for raw in _NUMBER.findall(ascii_text):
+        whole, _, fraction = raw.partition(".")
+        fraction = fraction.rstrip("0")
+        found.add((whole.lstrip("0") or "0") + (f".{fraction}" if fraction else ""))
+    return found
+
+
+def spoken_pieces(segment: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Every sentence the viewer will hear, with the writer's own entry when there is one.
+
+    The spoken text decides. A sentence missing from the writer's ``sentences`` list
+    is added with ``listed`` False, and an entry that is no longer spoken is left out.
+    """
+    text = str(segment.get("text") or "").strip()
+    raw = segment.get("sentences")
+    entries: list[dict[str, Any]] = []
+    for item in raw if isinstance(raw, list | tuple) else ():
+        if not isinstance(item, Mapping):
+            continue
+        entry_text = str(item.get("sentence") or item.get("text") or "").strip()
+        if entry_text:
+            entries.append({**item, "text": entry_text, "listed": True})
+    if not text:
+        return entries
+    spoken = f" {_plain(text)} "
+    kept = [item for item in entries if f" {_plain(item['text'])} " in spoken]
+    known = {_plain(part) for item in kept for part in _SENTENCE_END.split(item["text"])}
+    for sentence in _SENTENCE_END.split(text):
+        sentence = sentence.strip()
+        plain = _plain(sentence)
+        if plain and plain not in known:
+            kept.append({"text": sentence, "listed": False})
+    return kept
+
+
+def question_without_fact(text: str, *, cites: bool) -> bool:
+    """A single question that names no source and holds no number has nothing to compare."""
+    alone = len(_SENTENCE_END.split(text.strip())) == 1
+    return alone and _is_question(text) and not cites and not numbers_in(text)
+
+
+def _saved_texts(source: Mapping[str, Any]) -> list[str]:
+    keys = ("content", "excerpt", "text", "snippet")
+    return [str(source[key]) for key in keys if source.get(key)]
+
+
+def _source_text(source: Mapping[str, Any]) -> str:
+    parts = [source.get("title"), source.get("publication_date"), *_saved_texts(source)]
+    return " ".join(str(part) for part in parts if part)
+
+
+def unsourced_numbers(sentence: str, sources: list[Mapping[str, Any]]) -> set[str]:
+    allowed: set[str] = set()
+    for source in sources:
+        allowed |= numbers_in(_source_text(source))
+    return numbers_in(sentence) - allowed
+
+
+def quote_is_in_source(quote: str, sources: list[Mapping[str, Any]]) -> bool:
+    """The quote is one unbroken passage of a cited source, not a single common word."""
+    plain = _plain(quote)
+    if not plain:
+        return False
+    long_enough = len(plain.split()) >= _MIN_QUOTE_WORDS
+    for source in sources:
+        for saved in _saved_texts(source):
+            body = _plain(saved)
+            if plain == body or (long_enough and f" {plain} " in f" {body} "):
+                return True
+    return False
+
+
+def overrule_verdict(
+    *,
+    sentence: str,
+    status: str,
+    quote: str,
+    cited: list[Mapping[str, Any]],
+    sources: list[Mapping[str, Any]],
+    numbers_exempt: bool = False,
+) -> str | None:
+    """Why code refuses a verdict the model gave, or None. Code never improves a verdict."""
+    if status not in ("supported", "opinion", "conflicting", "unsupported"):
+        return f"The review returned {status!r}, which is not a verdict"
+    if status == "supported":
+        if not cited:
+            return "No saved source is cited for this sentence"
+        if not quote_is_in_source(quote, cited):
+            return "The quote given as proof is not in the cited source"
+        extra = unsourced_numbers(sentence, cited)
+    elif status == "opinion" and not numbers_exempt:
+        extra = unsourced_numbers(sentence, sources)
+    else:
+        extra = set()
+    if extra:
+        return f"Number not in the source: {', '.join(sorted(extra))}"
+    return None
+
+
 def review_script_claims(
     script: Mapping[str, Any], sources: list[Any]
 ) -> list[dict[str, Any]] | None:
-    """Map each spoken sentence to a claim id. None keeps the model path for old scripts.
+    """Sort the spoken sentences before the evidence reviewer reads them.
 
-    Questions stay opinion and do not need a source. A sentence whose claim id
-    is missing or unknown is unsupported. This does not compare script text
-    with source text.
+    ``unsupported``: the writer named no claim id, or one that does not exist.
+    ``opinion``: a question that names no claim id and holds no number.
+    ``unchecked``: everything else. The claim id is known, but nobody has yet compared
+    the sentence with the source. This function never returns ``supported``.
+    None means the script carries no claim ids at all.
     """
     raw_claims = script.get("source_claims")
     if not isinstance(raw_claims, list) or not raw_claims:
@@ -178,76 +308,37 @@ def review_script_claims(
     segments = script.get("segments")
     if not isinstance(segments, list) or not segments:
         return None
-    source_by_id = {}
-    for source in sources:
-        row = _as_dict(source)
-        identifier = row.get("identifier")
-        if identifier:
-            source_by_id[str(identifier)] = row
     rows: list[dict[str, Any]] = []
     saw_claim_id = False
     for segment in segments:
         if not isinstance(segment, Mapping):
             continue
-        segment_id = str(segment.get("segment_id") or "")
-        fallback = str(segment.get("text") or "")
-        sentences = segment.get("sentences")
-        pieces: list[Mapping[str, Any]]
-        if isinstance(sentences, list) and sentences:
-            pieces = [item for item in sentences if isinstance(item, Mapping)]
-        else:
-            pieces = [{"text": fallback, "claim_id": segment.get("claim_id")}]
-        for piece in pieces:
-            text = str(piece.get("sentence") or piece.get("text") or fallback).strip()
-            claim_id = str(piece.get("claim_id") or segment.get("claim_id") or "")
+        segment_claim = str(segment.get("claim_id") or "")
+        for piece in spoken_pieces(segment):
+            text = piece["text"]
+            claim_id = str(piece.get("claim_id") or segment_claim)
             if claim_id:
                 saw_claim_id = True
-            if _is_question(text):
-                rows.append(
-                    {
-                        "claim_id": claim_id or f"q{len(rows) + 1}",
-                        "status": "opinion",
-                        "statement": text,
-                        "source_ids": [],
-                        "note": "Question; not checked as a factual claim",
-                        "quote": None,
-                        "segment_id": segment_id or None,
-                        "sentence": text,
-                    }
-                )
-                continue
             claim = known.get(claim_id)
-            if claim is None:
-                rows.append(
-                    {
-                        "claim_id": claim_id or f"c{len(rows) + 1}",
-                        "status": "unsupported",
-                        "statement": text,
-                        "source_ids": [],
-                        "note": "Sentence has no claim id from the saved sources",
-                        "quote": None,
-                        "segment_id": segment_id or None,
-                        "sentence": text,
-                    }
-                )
-                continue
-            source_ids = [str(item) for item in (claim.get("source_ids") or [])]
-            matched = source_by_id.get(source_ids[0]) if source_ids else None
+            forgotten = bool(segment.get("sentences")) and not piece["listed"] and not claim_id
+            if question_without_fact(text, cites=bool(claim_id)):
+                status, note = "opinion", QUESTION_NOTE
+            elif claim is not None:
+                status, note = UNCHECKED, "Not yet compared with the source"
+            elif forgotten or _is_question(text):
+                status, note = UNCHECKED, "The writer named no source for this sentence"
+            else:
+                status, note = "unsupported", "Sentence has no claim id from the saved sources"
             rows.append(
                 {
-                    "claim_id": claim_id,
-                    "status": "supported",
-                    "statement": str(claim.get("statement") or text),
-                    "source_ids": source_ids,
-                    "note": "Mapped to a claim extracted before the script was written",
-                    "quote": str(claim.get("quote") or "") or None,
-                    "segment_id": segment_id or None,
+                    "claim_id": f"c{len(rows) + 1}",
+                    "status": status,
+                    "statement": text,
+                    "source_ids": [str(item) for item in ((claim or {}).get("source_ids") or [])],
+                    "note": note,
+                    "quote": None,
+                    "segment_id": str(segment.get("segment_id") or "") or None,
                     "sentence": text,
-                    "source": (matched or {}).get("title") if matched else None,
-                    "source_url": (matched or {}).get("url") if matched else None,
-                    "publication_date": (matched or {}).get("publication_date")
-                    if matched
-                    else None,
                 }
             )
     if not saw_claim_id:
