@@ -28,6 +28,9 @@ MIN_SHOTS_FOR_PACE = 9
 _SURE_SCORE = 10.0
 _WEAK_SCORE = 3.0
 _WEAK_OVER_MOTION = 2.5
+_BURST_S = 0.9
+_SOFT_SCORE = 5.0
+_SOFT_STEP_S = 0.5  # long enough to see a cross-fade as one step
 _FRAME = re.compile(r"Parsed_metadata_(\d+) .*?pts_time:([\d.]+)")
 _SCORE = re.compile(r"Parsed_metadata_(\d+) .*?lavfi\.scd\.score=([\d.]+)")
 
@@ -85,14 +88,34 @@ def _peaks(frames: list[tuple[float, float]]) -> list[float]:
     return found
 
 
+def _soft_changes(samples: list[tuple[float, float]], hard: Sequence[float]) -> list[float]:
+    """Cross-fades: a clear step between half seconds in an otherwise calm stretch.
+
+    The first second and the second around a hard cut are left out, so the start
+    of the film and a cut are never counted as a fade as well.
+    """
+    calm = [(t, s) for t, s in samples if t >= 1.5 and all(abs(t - cut) > 1.0 for cut in hard)]
+    found: list[float] = []
+    for t, score in calm:
+        around = [s for other, s in calm if 0.6 < abs(other - t) <= 4.0]
+        middle = t - _SOFT_STEP_S / 2
+        if (
+            score >= _SOFT_SCORE
+            and score >= _WEAK_OVER_MOTION * max([0.1, *around])
+            and all(middle - other > 0.6 for other in found[-1:])
+        ):
+            found.append(middle)
+    return found
+
+
 def measure_rhythm(path: Path, duration_s: float, *, timeout_s: float = 600.0) -> Rhythm:
-    """Find hard changes at full frame rate and soft ones between quarter seconds."""
+    """Find hard changes at full frame rate and soft ones between half seconds."""
     log = run_ffmpeg(
         [
             "-loglevel", "info", "-i", str(path), "-an", "-filter_complex",
             "[0:v]scale=320:-2,split[a][b];"
             "[a]scdet=t=100,metadata=mode=print:key=lavfi.scd.score[full];"
-            "[b]fps=4,scdet=t=100,metadata=mode=print:key=lavfi.scd.score[slow]",
+            f"[b]fps={1 / _SOFT_STEP_S:g},scdet=t=100,metadata=mode=print:key=lavfi.scd.score[slow]",
             "-map", "[full]", "-f", "null", "-", "-map", "[slow]", "-f", "null", "-",
         ],
         timeout_s=timeout_s,
@@ -109,14 +132,14 @@ def measure_rhythm(path: Path, duration_s: float, *, timeout_s: float = 600.0) -
     streams = sorted(frames.values(), key=len, reverse=True)
     hard: list[float] = []
     for t in _peaks(streams[0]) if streams else []:
-        # Marks within a quarter second are one change (a flash or a window opening).
-        if t > 0.1 and (not hard or t - hard[-1] > 0.25):
+        if t > 0.1:
             hard.append(t)
-    soft: list[float] = []
-    for t, value in streams[1] if len(streams) > 1 else []:
-        if value >= _SURE_SCORE and all(abs(t - other) > 0.6 for other in (*hard, *soft)):
-            soft.append(t)
-    changes = sorted(t for t in (*hard, *soft) if t < duration_s - 0.1)
+    soft = _soft_changes(streams[1], hard) if len(streams) > 1 else []
+    changes: list[float] = []
+    for t in sorted((*hard, *soft)):
+        # A burst (a flash, windows opening one by one) is one change, not a fast pace.
+        if t < duration_s - 0.1 and (not changes or t - changes[-1] >= _BURST_S):
+            changes.append(t)
     return Rhythm(round(duration_s, 3), tuple(round(t, 3) for t in changes))
 
 

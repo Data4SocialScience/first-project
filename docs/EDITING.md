@@ -23,7 +23,7 @@ frozen timeline version.
 | Slide / zoom | kinds `slide` / `zoom` | `xfade=transition=slideleft` / `zoomin` |
 | Zoom / jump closer in one shot | `transforms` keyframes on ONE clip (two keys at the same time = hard jump); never the same clip used twice | `perspective` with sub-pixel sampling, up to 1.5x overscan so large footage stays sharp |
 | Speed | `speed` on a video clip; a clip a little too short for its place plays down to 0.75x instead of leaving a gap | `setpts` |
-| Several clips side by side | `window` (group, index, count) on 2 to 5 clips; the first on V1, the others on W1 to W4 | the renderer owns the layout: side by side in 16:9, stacked in 9:16, windows slide in one after another over a blurred, darker copy of the first clip |
+| Several clips side by side | `window` (group, index, count) on 2 to 5 clips; the first on V1, the others on W1 to W4 | the renderer owns the layout: side by side in 16:9, stacked in 9:16, the first clip fills the picture until the others slide in; behind them stands a blurred, darker copy of it |
 | Rotation, opacity curves, freeze frames | schema only | refused with `RenderPlanError`, never skipped |
 | Pan-and-zoom on stills | `StillClip(pan_zoom=True)` | `zoompan` slow push |
 | PiP / full-frame cutaway | pinned insert `treatment.placement` | V2 overlays above V1 by cascade order |
@@ -32,7 +32,9 @@ frozen timeline version.
 | Music ducking + fades | `AudioClip(duck_under_speech, fades)` | `sidechaincompress` keyed by the levelled voice (about 12 dB under speech, back in pauses), `afade`, `amix`, `loudnorm` |
 | Colour look | `ColorMetadata.look` (style profile) | normalization chain (M3+ LUT hook) |
 | Derived 9:16 | separate timeline version (own crops/layout) | same renderer, vertical preset (540×960) |
-| Chapter cards / end screen | `GraphicsClip` | overlay (asset PNG; animated variants M3+) |
+| Text on screen: openings, number, list, chapter | `GraphicsClip(spec=GraphicSpec(...))` | drawn by Chrome or Edge as a transparent film, laid over the video |
+| Captions `box_word`, `pop_word`, `calm_plate` | `CaptionClip(animation=...)` | same way; `word_highlight` stays with libass |
+| Graphics with a ready picture | `GraphicsClip(artifact=...)` | refused with `RenderPlanError`, never skipped |
 
 ## Golden edit
 
@@ -69,6 +71,19 @@ This replaced the fixed "wide, medium, close" order (owner, 27 Dec 2026).
 | `unlike_recent_videos` | fewer than 80% of the changes in the first 20 s match an earlier video; runs only when `recent_changes_s` is given |
 
 All four December 2026 videos fail the first and third check.
+
+## Text on screen (`vp/media/graphics.py`)
+
+- **Openings:** `hook_pop`, `hook_slam`, `hook_band`, `hook_rise`. **Others:**
+  `number` (counts to the figure as written), `list` (2 to 4 items), `chapter`.
+- A scene asks for text with `graphics: [{"template": ..., "text": ..., "at_s": ...,
+  "hold_s": ...}]`. The words come from the script; the editor adds none.
+- Limits per text: 6 words in English, 5 in Urdu; two lines in 16:9, three in
+  9:16. Longer text, or two texts at once, stops for human review.
+- Urdu is always animated as whole words, because its letters join.
+- The placement follows the shape of the video, so 16:9 and 9:16 use the same clip.
+- Only bundled fonts, and the browser gets no network. Without Chrome or Edge the
+  render stops with a clear message (`VP_BROWSER` can name another browser).
 
 ## Rules
 

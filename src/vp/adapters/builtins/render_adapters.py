@@ -23,8 +23,10 @@ from vp.adapters.manifest import AdapterManifest, NetworkPolicy
 from vp.contracts.base import Capability
 from vp.domain.timeline import Timeline
 from vp.media.ffmpeg import ffprobe, run_ffmpeg
+from vp.media.graphics import GraphicsError, draw_text_layers
 from vp.media.renderer import (
     RenderPlanError,
+    RenderPreset,
     build_render_plan,
     execute_plan,
     probe_or_raise,
@@ -34,7 +36,7 @@ from vp.media.rhythm import METRIC_REVISION, measure_rhythm, rhythm_checks
 
 class FFmpegRenderer:
     adapter_id = "ffmpeg_renderer"
-    version = "1.1.0"
+    version = "1.2.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -54,7 +56,7 @@ class FFmpegRenderer:
             licences=LIC_MIT,  # type: ignore[arg-type]
             synthetic_output=False,
             limitations="Cuts, dissolves, pip, blur-fill, zoom keyframes, speed, karaoke "
-            "captions and voice-keyed music; no rotation, opacity curves or freeze frames",
+            "captions, drawn text (needs Chrome or Edge) and voice-keyed music; no rotation, opacity curves or freeze frames",
         )
 
     def __init__(self, ctx: AdapterRunContext | None = None) -> None:
@@ -83,21 +85,29 @@ class FFmpegRenderer:
             if timeline.caption_clips:
                 font_size_px = timeline.caption_clips[0].font_size_px
                 font_asset = timeline.caption_clips[0].font_asset_id
-            plan = build_render_plan(
-                timeline,
-                media_paths,
-                out,
-                preset=request.preset,
-                font_dir=ctx.extra.get("font_dir")
-                or (Path(__file__).resolve().parents[4] / "config" / "fonts"),
-                font_asset=font_asset,
-                font_size_px=font_size_px,
+            font_dir = Path(
+                ctx.extra.get("font_dir")
+                or (Path(__file__).resolve().parents[4] / "config" / "fonts")
             )
+            size = RenderPreset.for_timeline(timeline, request.preset)
             try:
+                text_layers = draw_text_layers(
+                    timeline, width=size.width, height=size.height, fonts=font_dir, work=work
+                )
+                plan = build_render_plan(
+                    timeline,
+                    media_paths,
+                    out,
+                    preset=request.preset,
+                    font_dir=font_dir,
+                    font_asset=font_asset,
+                    font_size_px=font_size_px,
+                    text_layers=text_layers,
+                )
                 timeout_s = min(5400.0, max(600.0, float(timeline.duration_s) * 4.0))
                 execute_plan(plan, timeout_s=timeout_s)
                 probe = probe_or_raise(out)
-            except RenderPlanError as exc:
+            except (RenderPlanError, GraphicsError) as exc:
                 from vp.failures import FailureType, PipelineFailure
 
                 raise PipelineFailure(

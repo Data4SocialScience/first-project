@@ -22,7 +22,9 @@ STYLE_PROFILE_SCHEMA_VERSION = "1"
 ALLOWED_TRANSITIONS = frozenset(
     {"cut", "j_cut", "l_cut", "cross_dissolve", "dip_to_color", "zoom", "slide"}
 )
-ALLOWED_CAPTION_STYLES = frozenset({"word_highlight", "karaoke", "block"})
+ALLOWED_CAPTION_STYLES = frozenset(
+    {"word_highlight", "karaoke", "block", "box_word", "pop_word", "calm_plate"}
+)
 
 
 class Pacing(BaseModel):

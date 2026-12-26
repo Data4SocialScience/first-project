@@ -1,0 +1,541 @@
+"""Animated text on screen: captions, openings, numbers, lists and chapters.
+
+Chrome or Edge draws the text, because only a browser shapes Urdu Nastaliq
+well and also gives free layout. A picture is a pure function of the clip and
+the time, so the same timeline gives the same frames. Many states are drawn on
+one tall sheet, cut apart by FFmpeg and joined to a small transparent film that
+the renderer lays over the video.
+
+Only bundled fonts are used and the browser gets no network. If no browser is
+installed the render stops with a clear message; text is never left out quietly.
+"""
+
+from __future__ import annotations
+
+import html
+import math
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from vp.domain.timeline import CaptionClip, GraphicsClip, Timeline
+from vp.media.ffmpeg import run_ffmpeg
+
+CAPTION_TEMPLATES = ("box_word", "pop_word", "calm_plate")
+BROWSER_TIMEOUT_S = 60.0
+MAX_SHEET_PX = 7800  # browsers stop drawing above 8192 on some graphics cards
+RED, YELLOW = "#E3262E", "#FFD21F"
+_FONTS = {
+    "nastaliq": ("NotoNastaliqUrdu-VF.ttf", "400 700"),
+    "latin": ("NotoSans-Regular.ttf", "400"),
+}
+
+
+class GraphicsError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class TextLayer:
+    """A transparent film and its place on the video."""
+
+    path: Path
+    x: int
+    y: int
+    start_s: float
+    end_s: float
+
+
+@dataclass(frozen=True)
+class _Box:
+    x: int
+    y: int
+    w: int
+    h: int
+
+
+def needs_browser(timeline: Timeline) -> bool:
+    return any(g.spec for g in timeline.graphics_clips) or any(
+        c.animation in CAPTION_TEMPLATES for c in timeline.caption_clips
+    )
+
+
+def find_browser() -> Path:
+    """`VP_BROWSER`, else an installed Chrome or Edge."""
+    named = os.environ.get("VP_BROWSER")
+    if named:
+        if Path(named).is_file():
+            return Path(named)
+        raise GraphicsError(f"VP_BROWSER points at a missing file: {named}")
+    for name in ("chrome", "google-chrome", "chromium", "chromium-browser", "msedge"):
+        if found := shutil.which(name):
+            return Path(found)
+    for root in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+        for tail in (
+            "Google/Chrome/Application/chrome.exe",
+            "Microsoft/Edge/Application/msedge.exe",
+        ):
+            candidate = Path(os.environ.get(root, "")) / tail
+            if os.environ.get(root) and candidate.is_file():
+                return candidate
+    raise GraphicsError(
+        "Text on screen needs Google Chrome or Microsoft Edge. Install one, or set VP_BROWSER."
+    )
+
+
+# --- movement ---------------------------------------------------------------
+
+
+def _clamp(p: float) -> float:
+    return min(1.0, max(0.0, p))
+
+
+def _out(p: float) -> float:
+    return 1 - (1 - _clamp(p)) ** 3
+
+
+def _back(p: float) -> float:
+    """Shoots a little past its place, then settles."""
+    q = _clamp(p) - 1
+    return 1 + 2.4 * q**3 + 1.4 * q**2
+
+
+def _style(**css: object) -> str:
+    return ";".join(f"{k.replace('_', '-')}:{v}" for k, v in css.items())
+
+
+# --- text -------------------------------------------------------------------
+
+
+def _face(language: str) -> str:
+    return "ur" if language.lower().startswith("ur") else "en"
+
+
+def _words(text: str, accent: Sequence[str], style: Callable[[int], str] | None = None) -> str:
+    """Whole words only: Urdu letters join, so a word is never cut apart."""
+    marked = {_bare(word) for phrase in accent for word in phrase.split()}
+    return " ".join(
+        f'<span class="w{" a" if _bare(word) in marked else ""}"'
+        f' style="{style(i) if style else ""}">{html.escape(word)}</span>'
+        for i, word in enumerate(text.split())
+    )
+
+
+def _bare(word: str) -> str:
+    return re.sub(r"^\W+|\W+$", "", word).lower()
+
+
+# --- captions ---------------------------------------------------------------
+
+
+def _caption_states(clip: CaptionClip, tall: bool) -> list[tuple[float, str]]:
+    """(time, html) for one phrase; whole words change, one at a time."""
+    face, lines = _face(clip.language), 3 if tall else 2
+    words = [w.word for w in clip.words] or clip.text.split()
+    if clip.words:
+        starts = [w.start_s for w in clip.words]
+    else:
+        step = (clip.timeline_end_s - clip.timeline_start_s) / max(1, len(words))
+        starts = [clip.timeline_start_s + i * step for i in range(len(words))]
+    kind = clip.animation
+
+    def state(active: int, enter: float = 1.0, push: float = 1.0) -> str:
+        spans = []
+        for i, word in enumerate(words):
+            css = ""
+            name = "w"
+            if i == active:
+                name += " on"
+                if kind == "pop_word":
+                    css = _style(transform=f"scale({push:.3f})")
+            elif i > active and kind == "calm_plate":
+                css = _style(opacity=0.5)
+            spans.append(f'<span class="{name}" style="{css}">{html.escape(word)}</span>')
+        moved = _style(
+            opacity=f"{_clamp(enter * 1.6):.3f}",
+            transform=f"translateY({(1 - _out(enter)) * 26:.1f}px) scale({0.9 + 0.1 * _out(enter):.3f})",
+        )
+        return (
+            f'<div class="cap {kind} {face}{" tall" if tall else ""}" style="{moved}">'
+            f'<div class="fit" data-lines="{lines}">{" ".join(spans)}</div></div>'
+        )
+
+    first = min(clip.timeline_start_s, starts[0])
+    states = [(first + n / 30, state(0, enter=(n + 1) / 4)) for n in range(3)]
+    for i, start in enumerate(starts):
+        at = max(start, first + 0.1) if i == 0 else max(start, states[-1][0] + 1e-3)
+        if kind == "pop_word":
+            states.append((at, state(i, push=1.2)))
+            at += 0.07
+        states.append((at, state(i, push=1.1)))
+    return states
+
+
+# --- openings, numbers, lists, chapters ---------------------------------------
+
+
+def _hook(template: str, clip: GraphicsClip, t: float, face: str, lines: int) -> str:
+    spec = clip.spec
+    assert spec is not None
+    count = len(spec.text.split())
+    if template == "hook_pop":
+
+        def pop(i: int) -> str:
+            p = (t - 0.11 * i) / 0.3
+            return _style(
+                opacity=f"{_clamp(p * 3):.3f}",
+                transform=f"translateY({(1 - _out(p)) * 70:.1f}px) scale({0.55 + 0.45 * _back(p):.3f})",
+            )
+
+        return (
+            f'<div class="fit big" data-lines="{lines}">{_words(spec.text, spec.accent, pop)}</div>'
+        )
+    if template == "hook_slam":
+        p = t / 0.26
+        css = _style(
+            opacity=f"{_clamp(p * 1.6):.3f}", transform=f"scale({1 + 0.9 * (1 - _out(p)):.3f})"
+        )
+        glow = _style(opacity=f"{max(0.0, 0.55 - max(0.0, t - 0.2) * 2.4) if t >= 0.2 else 0:.3f}")
+        return (
+            f'<div class="flash" style="{glow}"></div>'
+            f'<div class="fit big slam" data-lines="{lines}" style="{css}">'
+            f"{_words(spec.text, spec.accent)}</div>"
+        )
+    side = "right" if face == "ur" else "left"
+    if template == "hook_band":
+        p, q = _out(t / 0.32), _out((t - 0.16) / 0.36)
+        hidden = (1 - p) * 100
+        clip_css = (
+            f"inset(0 0 0 {hidden:.1f}%)" if side == "right" else f"inset(0 {hidden:.1f}% 0 0)"
+        )
+        slide = (1 - q) * (60 if side == "right" else -60)
+        text = _style(opacity=f"{q:.3f}", transform=f"translateX({slide:.1f}px)")
+        return (
+            f'<div class="band {side}" style="clip-path:{clip_css}"><div class="fit big" '
+            f'data-lines="{lines}" style="{text}">{_words(spec.text, spec.accent)}</div></div>'
+        )
+
+    def rise(i: int) -> str:
+        p = (t - 0.09 * i) / 0.42
+        cover = (1 - _out(p)) * 100
+        return _style(
+            clip_path=f"inset(-20% -10% {cover * 1.4 - 40:.1f}% -10%)",
+            transform=f"translateY({(1 - _out(p)) * 90:.1f}px)",
+        )
+
+    line = _style(width=f"{_out((t - 0.09 * count) / 0.45) * 34:.1f}%")
+    return (
+        f'<div class="fit big" data-lines="{lines}">{_words(spec.text, spec.accent, rise)}</div>'
+        f'<div class="line" style="{line}"></div>'
+    )
+
+
+def _count_up(value: str, p: float) -> str:
+    """Count to the figure as written: 117, 2,345.60, 38%, $25."""
+    match = re.search(r"\d+(?:,\d{3})*(?:\.\d+)?", value)
+    if match is None or p >= 1:
+        return value
+    raw = match.group()
+    decimals = len(raw.partition(".")[2])
+    now = float(raw.replace(",", "")) * p
+    shown = f"{now:,.{decimals}f}" if "," in raw else f"{now:.{decimals}f}"
+    return value[: match.start()] + shown + value[match.end() :]
+
+
+def _graphic(clip: GraphicsClip, t: float, tall: bool) -> str:
+    spec = clip.spec
+    assert spec is not None
+    face, lines = _face(spec.language), 3 if tall else 2
+    leave = clip.timeline_end_s - clip.timeline_start_s - t
+    out = _clamp(leave / 0.2)
+    if spec.template.startswith("hook_"):
+        body = _hook(spec.template, clip, t, face, lines)
+    elif spec.template == "number":
+        p = _back(t / 0.3)
+        number = _style(transform=f"scale({0.6 + 0.4 * p:.3f})", opacity=f"{_clamp(t / 0.1):.3f}")
+        label = _out((t - 0.35) / 0.35)
+        text = _style(opacity=f"{label:.3f}", transform=f"translateY({(1 - label) * 30:.1f}px)")
+        body = (
+            f'<div class="fit num" data-lines="1" style="{number}"><bdi dir="ltr" class="w">'
+            f"{html.escape(_count_up(spec.value, _out(t / 0.7)))}</bdi></div>"
+            f'<div class="fit label" data-lines="2" style="{text}">'
+            f"{_words(spec.text, spec.accent)}</div>"
+        )
+    elif spec.template == "list":
+        rows = []
+        for i, item in enumerate(spec.items):
+            at = spec.item_times_s[i] if spec.item_times_s else 0.25 + 0.5 * i
+            p = _out((t - at) / 0.35)
+            shift = (1 - p) * (70 if face == "ur" else -70)
+            css = _style(opacity=f"{p:.3f}", transform=f"translateX({shift:.1f}px)")
+            rows.append(
+                f'<div class="row" style="{css}"><b class="dot">{i + 1}</b>'
+                f'<div class="fit item" data-lines="1">{_words(item, spec.accent)}</div></div>'
+            )
+        head = f'<div class="fit head" data-lines="1">{_words(spec.text, spec.accent)}</div>'
+        body = f'<div class="list">{head if spec.text else ""}{"".join(rows)}</div>'
+    else:
+        p = _out(t / 0.35)
+        hidden = (1 - p) * 100
+        side = f"inset(0 0 0 {hidden:.1f}%)" if face == "ur" else f"inset(0 {hidden:.1f}% 0 0)"
+        chip = f"<b>{html.escape(spec.value)}</b>" if spec.value else ""
+        body = (
+            f'<div class="chapter" style="clip-path:{side}">{chip}'
+            f'<div class="fit" data-lines="1">{_words(spec.text, spec.accent)}</div></div>'
+        )
+    kind = spec.template.partition("_")[0]
+    shade = f'<div class="shade" style="opacity:{_clamp(t / 0.2):.3f}"></div>'
+    return (
+        f'<div class="g k-{kind} {face}{" tall" if tall else ""}" style="opacity:{out:.3f}">'
+        f'{shade if kind in ("hook", "number") else ""}<div class="in">{body}</div></div>'
+    )
+
+
+def _graphic_states(clip: GraphicsClip, tall: bool, fps: float) -> list[tuple[float, str]]:
+    """One state per frame while something moves, one for the time in between."""
+    length = clip.timeline_end_s - clip.timeline_start_s
+    frames = max(1, round(length * fps))
+    return [(clip.timeline_start_s + n / fps, _graphic(clip, n / fps, tall)) for n in range(frames)]
+
+
+# --- drawing ------------------------------------------------------------------
+
+_CSS = """
+*{box-sizing:border-box;margin:0}html,body{background:transparent;overflow:hidden}
+.cell{position:absolute;overflow:hidden}
+.ur{font-family:nastaliq;direction:rtl}.en{font-family:latin;direction:ltr}
+.w{display:inline-block}.fit{text-wrap:balance;text-align:center}
+.cap{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+ font-weight:700;color:#fff}
+.cap .fit{max-width:86%;padding:0 20px}
+.cap.en .fit{font-size:66px;line-height:1.32}.cap.ur .fit{font-size:70px;line-height:2.05}
+.cap.en.tall .fit{font-size:84px}.cap.ur.tall .fit{font-size:86px}
+.cap .w{padding:0 .16em;border-radius:.2em;text-shadow:0 0 .16em #000c,0 .05em .1em #000}
+.cap.ur .w{line-height:1.8}.pop_word .w,.calm_plate .w{padding:0 .05em}
+.box_word .on{background:RED;text-shadow:none}
+.pop_word .on{color:YELLOW}
+.calm_plate{font-weight:400}.calm_plate .fit{background:#0b0d12c4;border-radius:.35em;padding:.12em .5em}
+.calm_plate .w{text-shadow:none}
+.g{position:absolute;inset:0;color:#fff;font-weight:700}
+.g .in{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
+ justify-content:center}
+.g.tall .in{padding:0 5%}
+.g .shade{position:absolute;inset:0;
+ background:linear-gradient(#0000,#0009 28%,#0009 72%,#0000)}
+.g .fit{width:88%;text-shadow:0 .03em .12em #000a}
+.big{font-size:150px}.tall .big{font-size:158px;}
+.en .big{line-height:1.12;letter-spacing:-.02em}.ur .big{line-height:1.85}
+.a{color:YELLOW}.slam .a{color:#fff;background:RED;border-radius:.14em;padding:0 .18em;text-shadow:none}
+.flash{position:absolute;inset:0;background:#fff}
+.band{background:RED;padding:.2em 60px;width:100%}.band .fit{width:100%;text-shadow:none}
+.ur .band{padding:0 60px 44px}.band .big{font-size:128px}.tall .band{width:112%}.line{height:12px;border-radius:6px;background:RED;margin-top:26px}
+.num{font-family:latin;font-size:300px;line-height:1;color:YELLOW;letter-spacing:-.03em;
+ text-shadow:0 .03em .1em #000a}.tall .num{font-size:270px}
+.en .label{font-size:72px;line-height:1.25;margin-top:20px}.ur .label{font-size:74px;line-height:2}
+.list{background:#0b0d12c9;border-radius:28px;padding:26px 54px;min-width:44%;max-width:88%}.list .fit{text-align:start;width:auto;flex:1}
+.list .head{font-size:84px;margin-bottom:22px;color:YELLOW}.row{display:flex;align-items:center;gap:34px}
+.en .row{margin:22px 0}.item{font-size:74px}.ur .list{line-height:1.9}
+.dot{font:700 48px/84px latin;width:84px;height:84px;border-radius:50%;background:RED;text-align:center;flex:none}
+.chapter{position:absolute;bottom:0;inset-inline-start:0;display:flex;align-items:stretch;
+ background:#0b0d12e0;max-width:100%}
+.chapter b{background:RED;font:700 62px/1 latin;padding:0 34px;display:flex;align-items:center}
+.chapter .fit{width:auto;font-size:58px;padding:0 38px;white-space:nowrap}
+.en .chapter .fit{line-height:1.9}.ur .chapter .fit{line-height:2.1}
+"""
+
+# Shrink until the text has its allowed number of lines and no word is too wide.
+_FIT_JS = """
+for(const e of document.querySelectorAll('.fit')){const n=+e.dataset.lines;
+ let s=parseFloat(getComputedStyle(e).fontSize);const ok=()=>{
+  const w=[...e.querySelectorAll('.w')];
+  return new Set(w.map(x=>x.offsetTop)).size<=n&&e.scrollWidth<=e.clientWidth+1
+   &&w.every(x=>x.offsetWidth<=e.clientWidth)};
+ while(s>24&&!ok()){s-=2;e.style.fontSize=s+'px'}}
+"""
+
+
+def _run_browser(command: list[str], sheet: Path) -> bool:
+    """True once the picture is complete. The browser sometimes stays open after that."""
+
+    def complete() -> bool:
+        return sheet.is_file() and sheet.read_bytes()[-8:-4] == b"IEND"
+
+    process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.monotonic() + BROWSER_TIMEOUT_S
+    while process.poll() is None and not complete() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    try:
+        process.wait(timeout=0.5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+    return complete()
+
+
+def _draw_sheet(
+    browser: Path, cells: Sequence[str], box: _Box, scale: float, fonts: Path, work: Path, name: str
+) -> list[Path]:
+    """One browser start draws many states; FFmpeg cuts them into pictures."""
+    faces = "".join(
+        f"@font-face{{font-family:{family};src:url('{(fonts / file).resolve().as_uri()}');"
+        f"font-weight:{weight}}}"
+        for family, (file, weight) in _FONTS.items()
+    )
+    columns = min(len(cells), _fits(box.w, scale))
+    rows = math.ceil(len(cells) / columns)
+    body = "".join(
+        f'<div class="cell" style="left:{n % columns * box.w}px;top:{n // columns * box.h}px;'
+        f'width:{box.w}px;height:{box.h}px">{cell}</div>'
+        for n, cell in enumerate(cells)
+    )
+    css = _CSS.replace("RED", RED).replace("YELLOW", YELLOW)
+    page = work / f"{name}.html"
+    page.write_text(
+        f"<!doctype html><meta charset=utf-8><style>{faces}{css}</style>{body}<script>"
+        "Promise.all(['nastaliq','latin'].flatMap(f=>[400,700].map(w=>"
+        f"document.fonts.load(w+' 40px '+f)))).then(()=>{{{_FIT_JS}}})</script>",
+        encoding="utf-8",
+    )
+    sheet = work / f"{name}.png"
+    command = [
+        str(browser), "--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run",
+        "--disable-extensions", "--disable-background-networking", "--disable-sync",
+        "--host-resolver-rules=MAP * ~NOTFOUND", "--allow-file-access-from-files",
+        f"--force-device-scale-factor={scale:g}", "--default-background-color=00000000",
+        "--virtual-time-budget=8000", f"--window-size={box.w * columns},{box.h * rows}",
+        f"--screenshot={sheet}",
+    ]  # fmt: skip
+    for attempt in range(2):
+        profile = work / f"profile_{name}_{attempt}"
+        if _run_browser([*command, f"--user-data-dir={profile}", page.as_uri()], sheet):
+            break
+    else:
+        raise GraphicsError(f"The browser drew no text picture in {BROWSER_TIMEOUT_S:g} s, twice")
+    w, h = _scaled(box.w, scale), _scaled(box.h, scale)
+    outs = [work / f"{name}_{n}.png" for n in range(len(cells))]
+    split = f"[0:v]split={len(cells)}" + "".join(f"[s{n}]" for n in range(len(cells)))
+    crops = ";".join(
+        f"[s{n}]crop={w}:{h}:{n % columns * w}:{n // columns * h}[o{n}]" for n in range(len(cells))
+    )
+    args = ["-i", str(sheet), "-filter_complex", f"{split};{crops}"]
+    for n, out in enumerate(outs):
+        args += [
+            "-map",
+            f"[o{n}]",
+            "-frames:v",
+            "1",
+            "-pix_fmt",
+            "rgba",
+            "-compression_level",
+            "1",
+            str(out),
+        ]
+    run_ffmpeg(args, timeout_s=120)
+    return outs
+
+
+def _fits(side: int, scale: float) -> int:
+    """How many pictures fit next to each other on one sheet."""
+    return max(1, int(MAX_SHEET_PX // (side * max(1.0, scale))))
+
+
+def _scaled(value: int, scale: float) -> int:
+    return math.floor(value * scale + 1e-6)
+
+
+def _film(
+    states: list[tuple[float, str]], end_s: float, box: _Box, scale: float, fps: float,
+    browser: Path, fonts: Path, work: Path, name: str,
+) -> TextLayer:  # fmt: skip
+    """Draw every different state once and hold it until the next one."""
+    first = round(states[0][0] * fps)
+    last = max(first + 1, round(end_s * fps))
+    at_frame: dict[int, str] = {}
+    for time_s, cell in states:
+        at_frame[min(last - 1, max(first, round(time_s * fps)))] = cell
+    different = list(dict.fromkeys(at_frame.values()))
+    per_sheet = _fits(box.w, scale) * _fits(box.h, scale)
+    pictures: dict[str, Path] = {}
+    for n in range(0, len(different), per_sheet):
+        part = different[n : n + per_sheet]
+        drawn = _draw_sheet(browser, part, box, scale, fonts, work, f"{name}_{n}")
+        pictures.update(zip(part, drawn, strict=True))
+    order = sorted(at_frame)
+    lines = ["ffconcat version 1.0"]
+    for frame, following in zip(order, [*order[1:], last], strict=True):
+        lines += [
+            f"file '{pictures[at_frame[frame]].name}'",
+            f"duration {(following - frame) / fps:.6f}",
+        ]
+    lines.append(f"file '{pictures[at_frame[order[-1]]].name}'")
+    listing = work / f"{name}.ffconcat"
+    listing.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    film = work / f"{name}.mov"
+    run_ffmpeg(
+        ["-f", "concat", "-safe", "0", "-i", str(listing), "-fps_mode", "cfr", "-r", f"{fps:g}",
+         "-frames:v", str(last - first), "-c:v", "qtrle", "-pix_fmt", "argb", str(film)],
+        timeout_s=300,
+    )  # fmt: skip
+    return TextLayer(film, _scaled(box.x, scale), _scaled(box.y, scale), first / fps, last / fps)
+
+
+def draw_text_layers(
+    timeline: Timeline, *, width: int, height: int, fonts: Path, work: Path
+) -> list[TextLayer]:
+    """Draw all browser-made text of a timeline for one output size, lowest first."""
+    if not needs_browser(timeline):
+        return []
+    for file, _ in _FONTS.values():
+        if not (fonts / file).is_file():
+            raise GraphicsError(f"Bundled font is missing: {file}")
+    browser = find_browser()
+    tall = height > width
+    scale = width / (1080 if tall else 1920)
+    layers: list[TextLayer] = []
+    # The browser may hold its profile a moment longer than its picture on Windows.
+    with tempfile.TemporaryDirectory(
+        prefix="text_", dir=work, ignore_cleanup_errors=True
+    ) as folder:
+        scratch = Path(folder)
+        for n, graphic in enumerate(timeline.graphics_clips):
+            if graphic.spec is None:
+                continue
+            # The part above the captions; a smaller picture also draws faster.
+            box = _Box(0, 160, 1080, 960) if tall else _Box(0, 0, 1920, 760)
+            if graphic.spec.template == "chapter":
+                box = _Box(0, 304, 1080, 160) if tall else _Box(0, 96, 1200, 160)
+                if _face(graphic.spec.language) == "ur" and not tall:
+                    box = _Box(720, 96, 1200, 160)
+            layers.append(
+                _film(
+                    _graphic_states(graphic, tall, timeline.fps), graphic.timeline_end_s, box,
+                    scale, timeline.fps, browser, fonts, scratch, f"graphic{n}",
+                )
+            )  # fmt: skip
+        captions = [c for c in timeline.caption_clips if c.animation in CAPTION_TEMPLATES]
+        if captions:
+            # Tall videos: above the buttons and title of the phone app.
+            box = _Box(0, 1160, 1080, 520) if tall else _Box(0, 720, 1920, 320)
+            states: list[tuple[float, str]] = []
+            for clip, following in zip(captions, [*captions[1:], None], strict=True):
+                states += _caption_states(clip, tall)
+                if following is None or following.timeline_start_s > clip.timeline_end_s + 0.02:
+                    states.append((clip.timeline_end_s, ""))
+            layers.append(
+                _film(
+                    states, captions[-1].timeline_end_s, box, scale, timeline.fps, browser,
+                    fonts, scratch, "captions",
+                )
+            )  # fmt: skip
+        kept = []
+        for n, layer in enumerate(layers):
+            target = work / f"text_layer_{n}.mov"
+            shutil.move(str(layer.path), target)
+            kept.append(TextLayer(target, layer.x, layer.y, layer.start_s, layer.end_s))
+    return kept

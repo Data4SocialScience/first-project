@@ -11,6 +11,7 @@ A style is live only after three different topics reach Approval 1. English news
 
 ## Changed
 
+- **27 Dec 2026.** Text on screen: four openings, a counting number, a list, a chapter label and three caption looks, in Urdu and English, wide and tall. Chrome or Edge draws them from bundled fonts without network. Text appears only when the script asks for it. Checked offline only; no live run and no approval.
 - **27 Dec 2026.** Free pace and recipes: shots follow the sentences with a quick opening and changing pace, one clip can jump closer, and two to five clips can stand side by side. By the owner's decision the fixed wide, medium, close order is gone; measurements on the finished file replace it, and all four December videos fail them. "No clip twice" and every other check stay. Checked offline only; no live run and no approval.
 - **27 Dec 2026.** Editing repairs: a client clip with a timecode starts at exactly that second (it always landed at 0:00), captions survive words without a length, the renderer obeys clip speed and zoom keyframes, and music marked for ducking is lowered by the voice and comes back in pauses. Checked offline only; no live run and no approval.
 - **17 Dec 2026.** AGENTS.md, the visual editing guide and the Pixabay profiles describe the stock ladder and optional Pexels key; an offline four-scene replay covers every rung. Recorded `job_17dc9cdef434` (herbs, 0 cards, was 3) and `job_13cd3534832d` (morning walk, 0 cards, both approvals first pass).

@@ -167,6 +167,43 @@ class CaptionClip(BaseModel):
         return self
 
 
+MAX_SCREEN_WORDS = {"en": 6, "ur": 5}
+
+
+class GraphicSpec(BaseModel):
+    """Text the renderer draws itself. `accent` names words to colour."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    template: Literal[
+        "hook_pop", "hook_slam", "hook_band", "hook_rise", "number", "list", "chapter"
+    ]
+    language: str = "en"
+    text: str = ""
+    accent: tuple[str, ...] = ()
+    value: str = ""  # the figure of a number, or the number of a chapter
+    items: tuple[str, ...] = Field(default=(), max_length=4)
+    item_times_s: tuple[float, ...] = ()  # seconds after the start of the graphic
+
+    @model_validator(mode="after")
+    def _readable(self) -> GraphicSpec:
+        limit = MAX_SCREEN_WORDS["ur" if self.language.lower().startswith("ur") else "en"]
+        for line in (self.text, *self.items):
+            if len(line.split()) > limit:
+                raise ValueError(f"on-screen text has more than {limit} words: {line!r}")
+        if self.template == "number":
+            if not any(ch.isdigit() for ch in self.value):
+                raise ValueError("a number graphic needs its figure in `value`")
+        elif self.template == "list":
+            if len(self.items) < 2:
+                raise ValueError("a list graphic needs 2 to 4 items")
+            if self.item_times_s and len(self.item_times_s) != len(self.items):
+                raise ValueError("a list graphic needs one time per item")
+        elif not self.text.strip():
+            raise ValueError(f"{self.template} needs text")
+        return self
+
+
 class GraphicsClip(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -174,10 +211,19 @@ class GraphicsClip(BaseModel):
     clip_id: str
     track_id: str
     graphic_kind: str  # title|lower_third|callout|chapter_card|end_screen
-    artifact: ArtifactRef
+    artifact: ArtifactRef | None = None  # a ready picture, or `spec` for drawn text
+    spec: GraphicSpec | None = None
     timeline_start_s: float = Field(ge=0)
     timeline_end_s: float = Field(gt=0)
     transforms: tuple[Transform, ...] = ()
+
+    @model_validator(mode="after")
+    def _one_source(self) -> GraphicsClip:
+        if (self.artifact is None) == (self.spec is None):
+            raise ValueError(f"graphic {self.clip_id}: give either an artifact or a spec")
+        if self.timeline_end_s <= self.timeline_start_s:
+            raise ValueError(f"graphic {self.clip_id}: end must exceed start")
+        return self
 
 
 class Transition(BaseModel):

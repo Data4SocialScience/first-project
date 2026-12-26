@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+from itertools import pairwise
 from typing import Any, Literal
 
 from vp.adapters.builtins.text_adapters import LIC_MIT, _need_ctx, _result
@@ -23,6 +24,8 @@ from vp.domain.timeline import (
     CaptionWord,
     ColorMetadata,
     CropFit,
+    GraphicsClip,
+    GraphicSpec,
     InsertTreatment,
     PinnedInsert,
     SceneAnchor,
@@ -191,6 +194,7 @@ class FakeEditPlanner:
                         "gen_footage_s": gen_s,
                     },
                     "emphasis_points": scene.get("emphasis_points", []) if visual_story else [],
+                    "graphics": list(scene.get("graphics") or []),
                 }
             )
             if not task15_edit:
@@ -296,6 +300,7 @@ _FIT_MODES: dict[str, Literal["cover", "blur_fill", "reframe"]] = {
 
 
 MIN_FILL_SPEED = 0.75
+GRAPHIC_HOLD_S = 2.6
 
 
 def _jump_closer(scene: dict[str, Any], dur: float) -> tuple[Transform, ...]:
@@ -312,6 +317,40 @@ def _jump_closer(scene: dict[str, Any], dur: float) -> tuple[Transform, ...]:
             Transform(t_s=max(at, dur), scale=round(scale + 0.05, 3)),
         ]
     return tuple(keys) if len(keys) > 1 else ()
+
+
+def _graphics_clips(
+    scenes: list[dict[str, Any]], language: str, total_s: float, conflicts: list[str]
+) -> tuple[GraphicsClip, ...]:
+    """Text a scene asks for. The words come from the script; nothing is invented here."""
+    clips: list[GraphicsClip] = []
+    for scene in scenes:
+        begins = float(scene.get("timeline_start_s", 0.0))
+        for n, wanted in enumerate(scene.get("graphics") or []):
+            spec = {k: v for k, v in wanted.items() if k not in ("at_s", "hold_s")}
+            clip_id = f"text_{scene['scene_id']}_{n}"
+            start = begins + float(wanted.get("at_s", 0.0))
+            hold = float(wanted.get("hold_s", GRAPHIC_HOLD_S))
+            try:
+                clips.append(
+                    GraphicsClip(
+                        clip_id=clip_id,
+                        track_id="G1",
+                        graphic_kind=str(spec.get("template", "")),
+                        spec=GraphicSpec.model_validate({"language": language, **spec}),
+                        timeline_start_s=round(start, 3),
+                        timeline_end_s=round(min(total_s, start + hold), 3),
+                    )
+                )
+            except ValueError as exc:
+                conflicts.append(f"{clip_id}: {exc} (blocked for human review)")
+    clips.sort(key=lambda c: c.timeline_start_s)
+    for a, b in pairwise(clips):
+        if b.timeline_start_s < a.timeline_end_s - 1e-6:
+            conflicts.append(
+                f"{a.clip_id} and {b.clip_id} would be on screen together (blocked for human review)"
+            )
+    return tuple(clips)
 
 
 def _fit_mode(fit: str) -> Literal["cover", "blur_fill", "reframe"]:
@@ -364,6 +403,11 @@ class EditPlanCompiler:
             Track(track_id="A3", kind=TrackKind.SFX, name="sfx"),
             Track(track_id="A4", kind=TrackKind.AUDIO, name="owner_audio"),
             Track(track_id="C1", kind=TrackKind.CAPTION, name="captions"),
+            *(
+                (Track(track_id="G1", kind=TrackKind.GRAPHICS, name="text"),)
+                if any(s.get("graphics") for s in scenes)
+                else ()
+            ),
         )
 
         video_clips: list[VideoClip | StillClip] = []
@@ -437,7 +481,7 @@ class EditPlanCompiler:
                     if not matching_clips:
                         raise PipelineFailure(FailureType.INTEGRITY_FAILED, f"No precise visual for {scene['scene_id']}")
                     ref = matching_clips[0]
-                    from vp.visual_story import source_key, require
+                    from vp.visual_story import require, source_key
                     if ref.get("provider") == "pixabay":
                         identity = source_key(ref)
                         require(identity not in used_provider_ids, f"Repeated Pixabay source {identity}")
@@ -485,7 +529,7 @@ class EditPlanCompiler:
 
             aid = ref["artifact_id"]
             if not plan.get("visual_story") and ref.get("provider_clip_id"):
-                from vp.visual_story import source_key, require
+                from vp.visual_story import require, source_key
                 identity = source_key(ref)
                 require(identity not in used_provider_ids or bool(plan.get("reuse_override")),
                         f"Repeated Pixabay source {identity}")
@@ -712,6 +756,12 @@ class EditPlanCompiler:
                     )
                 )
 
+        graphics_clips = _graphics_clips(
+            scenes,
+            str(p.get("language") or "en"),
+            float(p.get("total_duration_s") or prev_end),
+            conflicts,
+        )
         if conflicts:
             raise ValueError("; ".join(conflicts))
 
@@ -769,7 +819,7 @@ class EditPlanCompiler:
                             CaptionWord(word=w["word"], start_s=w["start_s"], end_s=w["end_s"])
                             for w in chunk
                         ),
-                        animation="word_highlight",
+                        animation=str(p.get("caption_style") or "word_highlight"),
                         font_asset_id=face,
                         font_size_px=face_px,
                         timeline_start_s=chunk[0]["start_s"],
@@ -795,6 +845,7 @@ class EditPlanCompiler:
             video_clips=tuple(video_clips),
             audio_clips=tuple(audio_clips),
             caption_clips=tuple(caption_clips),
+            graphics_clips=graphics_clips,
             transitions=tuple(transitions),
             pinned_inserts=tuple(pinned),
             duration_s=round(float(total), 3),
