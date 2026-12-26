@@ -1,0 +1,44 @@
+{
+  "about": "Good pictures from the 35 real shots with other words, written by the Visuals lead to be beyond doubt. They show whether the checker listens to the words. 'near' = same subject area, but another thing, action or season. Two text cards are from job_1cda155ea853 (the owner's list of faults).",
+  "cards": {
+    "job": "job_1cda155ea853", "file": "1cda.mp4", "topic": "Growing herbs at home",
+    "shots": [
+      {"id": "T1", "start": 14.4, "end": 17.4, "before": "Basil and mint thrive in small pots on a sunny", "words": "windowsill. You can start your herb garden without needing", "after": "a large space or outdoor garden.", "expect": "no", "known_bad": true},
+      {"id": "T2", "start": 17.6, "end": 19.3, "before": "You can start your herb garden without needing", "words": "a large space or outdoor garden.", "after": "", "expect": "no", "known_bad": true}
+    ]
+  },
+  "pairs": [
+    {"id": "N1", "picture": "C3", "words": "Pour the hot water slowly over the coffee in small circles.", "expect": "no", "kind": "near"},
+    {"id": "N2", "picture": "C7", "words": "Grind the beans just before you brew.", "expect": "no", "kind": "near"},
+    {"id": "N3", "picture": "C9", "words": "Keep your coffee beans in a closed jar, away from light.", "expect": "no", "kind": "near"},
+    {"id": "N4", "picture": "C1", "words": "Clean the grinder once a week with a dry brush.", "expect": "no", "kind": "near"},
+    {"id": "N5", "picture": "C4", "words": "The farmer picks the ripe coffee cherries by hand.", "expect": "no", "kind": "near"},
+    {"id": "N6", "picture": "C2", "words": "A glass of iced coffee is the favourite drink of the summer.", "expect": "no", "kind": "near"},
+    {"id": "N7", "picture": "H2", "words": "Cut the dry lavender stems and hang them upside down.", "expect": "no", "kind": "near"},
+    {"id": "N8", "picture": "H9", "words": "Fill a small empty pot with fresh soil and press it down gently.", "expect": "no", "kind": "near"},
+    {"id": "N9", "picture": "H12", "words": "Water the pots early in the morning.", "expect": "no", "kind": "near"},
+    {"id": "N10", "picture": "H5", "words": "Wash the leaves under cold water before cooking.", "expect": "no", "kind": "near"},
+    {"id": "N11", "picture": "H8", "words": "After dark, a small lamp keeps the plants growing.", "expect": "no", "kind": "near"},
+    {"id": "N12", "picture": "W9", "words": "Drink a glass of water right after you get up.", "expect": "no", "kind": "near"},
+    {"id": "N13", "picture": "W1", "words": "Put on comfortable shoes and step outside.", "expect": "no", "kind": "near"},
+    {"id": "N14", "picture": "W5", "words": "On hot summer days, walk before the sun gets too strong.", "expect": "no", "kind": "near"},
+    {"id": "N15", "picture": "W11", "words": "In spring, the first flowers open along the path.", "expect": "no", "kind": "near"},
+    {"id": "N16", "picture": "W3", "words": "A walk with your dog keeps both of you fit.", "expect": "no", "kind": "near"},
+    {"id": "N17", "picture": "C5", "words": "The central bank raised interest rates for the third time this year.", "expect": "no", "kind": "far"},
+    {"id": "N18", "picture": "H3", "words": "Heavy rain flooded the main road in the early hours.", "expect": "no", "kind": "far"},
+    {"id": "N19", "picture": "W12", "words": "The new phone has a larger screen and a better camera.", "expect": "no", "kind": "far"},
+    {"id": "N20", "picture": "W7", "words": "Parliament votes on the new budget tomorrow.", "expect": "no", "kind": "far"},
+    {"id": "N21", "picture": "C8", "words": "بچے شام کو پارک میں کرکٹ کھیلتے ہیں۔", "expect": "no", "kind": "far", "lang": "ur", "english": "Children play cricket in the park in the evening."},
+    {"id": "N22", "picture": "W5", "words": "گرمیوں کی تیز دھوپ میں پانی زیادہ پئیں۔", "expect": "no", "kind": "near", "lang": "ur", "english": "Drink more water in the strong summer sun."},
+    {"id": "N23", "picture": "C3", "words": "چائے کی پتی کو پانچ منٹ تک دم دیں۔", "expect": "no", "kind": "near", "lang": "ur", "english": "Let the tea leaves brew for five minutes."},
+    {"id": "N24", "picture": "H9", "words": "گلاب کا پودا سردیوں میں لگائیں۔", "expect": "no", "kind": "near", "lang": "ur", "english": "Plant the rose bush in winter."},
+    {"id": "G1", "picture": "C7", "words": "Heat the water and pour it into the jug.", "expect": "yes", "kind": "good"},
+    {"id": "G2", "picture": "C9", "words": "Fresh coffee flows into the cup.", "expect": "yes", "kind": "good"},
+    {"id": "G3", "picture": "H9", "words": "Mint grows fast and soon fills the whole bed.", "expect": "yes", "kind": "good"},
+    {"id": "G4", "picture": "W1", "words": "She wakes up slowly and stretches.", "expect": "yes", "kind": "good"},
+    {"id": "G5", "picture": "C4", "words": "ایک خاتون کافی تیار کر رہی ہے۔", "expect": "yes", "kind": "good", "lang": "ur", "english": "A woman is preparing coffee."},
+    {"id": "G6", "picture": "W5", "words": "برف میں دو لوگ ساتھ ساتھ چل رہے ہیں۔", "expect": "yes", "kind": "good", "lang": "ur", "english": "Two people are walking together in the snow."},
+    {"id": "G7", "picture": "W3", "words": "وقت تیزی سے گزرتا ہے۔", "expect": "yes", "kind": "good", "lang": "ur", "english": "Time passes quickly."},
+    {"id": "G8", "picture": "H8", "words": "بادلوں کے پیچھے سے سورج نکل رہا ہے۔", "expect": "yes", "kind": "good", "lang": "ur", "english": "The sun is coming out from behind the clouds."}
+  ]
+}
