@@ -8,7 +8,7 @@ import re
 import subprocess
 from fractions import Fraction
 from pathlib import Path
-from typing import Any, TypeGuard
+from typing import TYPE_CHECKING, Any, TypeGuard
 
 from vp.adapters.context import AdapterRunContext
 from vp.adapters.manifest import AdapterManifest, LicenceInfo, NetworkPolicy, ProviderIdentity
@@ -19,6 +19,9 @@ from vp.hashing import sha256_hex
 from vp.ledger.service import LedgerService
 from vp.providers.http import consume_run_approval, network_policy, run_approval
 from vp.providers.secrets import redact_text
+
+if TYPE_CHECKING:
+    from vp.db.models import LedgerEntry
 
 
 def verify_delivery_evidence(
@@ -204,6 +207,8 @@ class LipsyncAvatarAdapter:
                 FailureType.INTEGRITY_FAILED, "Execution attempt differs from backend"
             )
         engine_revision = None
+        submitted_now = False
+        paid: tuple[LedgerService, LedgerEntry] | None = None
         if config["kind"] == "hf-jobs":
             approval_id = opts.get("approval_id", req.job_id)
             if not isinstance(approval_id, str) or not re.fullmatch(
@@ -261,10 +266,19 @@ class LipsyncAvatarAdapter:
                 currency="USD",
                 idempotency_key="lipsync:" + opts["identity"] + ":" + attempt,
             )
+            # Same rule as every paid call (#47): a job starts only from the
+            # attempt that has just passed the caps and the kill switch and
+            # recorded SUBMITTED. A RESERVED entry was never sent; it goes
+            # through submit, and so the kill switch, now.
             if entry.state == "ESTIMATED":
                 ledger.reserve(entry.id)
+            if entry.state == "RESERVED":
                 ledger.submit(entry.id)
-            ctx.store.session.commit()  # durable reservation/stage/input refs before external work
+                submitted_now = True
+            paid = (ledger, entry)
+            # Durable SUBMITTED/stage/input refs before external work; if this
+            # cannot be saved, nothing is sent.
+            ctx.store.session.commit()
         elif config["kind"] != "fake":
             raise PipelineFailure(
                 FailureType.NOT_SUPPORTED,
@@ -280,6 +294,25 @@ class LipsyncAvatarAdapter:
             "backend_sha256": sha256_hex(backend_path.read_bytes()),
         }
         operation = opts.get("operation", "render")
+        if paid is not None and not submitted_now and not dispatch.is_file():
+            # This attempt did not record SUBMITTED, and there is no dispatch
+            # record to recover from. The job may already have been paid for,
+            # so nothing is sent from here; the operator settles it.
+            paid_ledger, paid_entry = paid
+            if paid_entry.state == "SUBMITTED":
+                paid_ledger.mark_unknown(
+                    paid_entry.id, "Recorded SUBMITTED without a dispatch record; outcome unknown"
+                )
+                ctx.store.session.commit()
+            raise PipelineFailure(
+                FailureType.UNKNOWN_OUTCOME,
+                f"Paid presenter job {paid_entry.idempotency_key} is {paid_entry.state} with no "
+                "dispatch record, so this attempt did not start it and it is not sent again. "
+                f"Check the Hugging Face jobs page, then run `vp ledger unknown {req.job_id}` and "
+                f"`vp ledger settle {req.job_id} {paid_entry.id} --charged-cents N | "
+                "--not-charged --by <name> --evidence <what you saw>`.",
+                {"entry_id": paid_entry.id, "state": paid_entry.state},
+            )
         try:
             with dispatch.open("x", encoding="utf-8") as handle:
                 json.dump(dispatch_binding, handle, sort_keys=True)

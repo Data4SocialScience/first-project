@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from vp.db.models import KillSwitch, LedgerEntry
 from vp.failures import FailureType, PipelineFailure
 from vp.ids import new_id
+from vp.ledger import shared
 from vp.profiles.targets import ResolvedTargets
 
 ACTIVE_STATES = ("RESERVED", "SUBMITTED", "RECONCILING")
@@ -97,10 +98,15 @@ class LedgerService:
     # --- kill switch ---------------------------------------------------------
 
     def kill_switch_enabled(self) -> bool:
+        """On when this job database's switch or the shared one (all sessions) is on.
+
+        An unreadable shared record counts as on: no paid call without it.
+        """
         row = self.session.get(KillSwitch, 1)
-        return bool(row and row.enabled)
+        return bool(row and row.enabled) or shared.kill_switch_enabled()
 
     def set_kill_switch(self, enabled: bool, reason: str = "") -> None:
+        """Set this job database's switch and the shared one for every session."""
         row = self.session.get(KillSwitch, 1)
         if row is None:
             row = KillSwitch(id=1, enabled=enabled, reason=reason)
@@ -108,6 +114,7 @@ class LedgerService:
         else:
             row.enabled = enabled
             row.reason = reason
+        shared.set_kill_switch(enabled, reason=reason, by="ledger")
 
     # --- core operations -----------------------------------------------------
 
@@ -157,8 +164,19 @@ class LedgerService:
         # Caps first: a refused reservation stays ESTIMATED, so it can never be
         # sent later as if it had been reserved.
         self._enforce_caps(entry, amount)
+        # Then today's total across every session on this computer, checked and
+        # reserved in one locked step (vp.ledger.shared).
+        day_total = shared.reserve(
+            entry_key=entry.id,
+            job_id=entry.job_id,
+            provider_id=entry.provider_id,
+            amount_minor=amount,
+            daily_cap_minor=self._owner_daily_limits()[0],
+        )
         self._transition(entry, LedgerState.RESERVED)
         entry.reserved_minor = amount
+        if amount > 0:
+            self._warn_near_daily_cap(day_total)
         return entry
 
     def submit(self, entry_id: str) -> LedgerEntry:
@@ -170,6 +188,7 @@ class LedgerService:
                 {"entry_id": entry_id},
             )
         self._transition(entry, LedgerState.SUBMITTED)
+        self._shared_update(entry, LedgerState.SUBMITTED.value)
         return entry
 
     def settle(self, entry_id: str, *, actual_minor: int, evidence: str) -> LedgerEntry:
@@ -178,12 +197,14 @@ class LedgerService:
         entry.reserved_minor = 0
         entry.settled_minor = actual_minor
         entry.evidence = evidence
+        self._shared_update(entry, LedgerState.SETTLED.value, actual_minor)
         return entry
 
     def mark_unknown(self, entry_id: str, detail: str = "") -> LedgerEntry:
         entry = self._get(entry_id)
         self._transition(entry, LedgerState.RECONCILING)
         entry.evidence = detail or entry.evidence
+        self._shared_update(entry, LedgerState.RECONCILING.value)
         return entry
 
     def reconcile(
@@ -203,11 +224,17 @@ class LedgerService:
         entry.reserved_minor = 0
         if evidence:
             entry.evidence = evidence
+        self._shared_update(
+            entry,
+            outcome.value,
+            entry.settled_minor if outcome is LedgerState.SETTLED else None,
+        )
         return entry
 
     def release(self, entry_id: str) -> LedgerEntry:
         entry = self._get(entry_id)
         self._transition(entry, LedgerState.RELEASED)
+        self._shared_update(entry, LedgerState.RELEASED.value)
         return entry
 
     def fail(self, entry_id: str, reason: str = "") -> LedgerEntry:
@@ -215,7 +242,14 @@ class LedgerService:
         self._transition(entry, LedgerState.FAILED)
         if reason:
             entry.evidence = reason
+        self._shared_update(entry, LedgerState.FAILED.value)
         return entry
+
+    @staticmethod
+    def _shared_update(entry: LedgerEntry, state: str, amount: int | None = None) -> None:
+        # Only paid entries are in the shared record (a zero reservation is not).
+        if int(entry.estimated_minor or 0) > 0:
+            shared.update(entry.id, state, amount)
 
     # --- introspection -------------------------------------------------------
 
@@ -242,30 +276,48 @@ class LedgerService:
                 f"per-job cap exceeded: committed {self.committed_for_job(entry.tenant_id, entry.job_id)} + {amount} > {job_cap} minor",
                 {"job_id": entry.job_id, "cap_minor": job_cap},
             )
-        if (
-            self.committed_for_provider_day(entry.tenant_id, entry.provider_id) + amount
-            > self.targets.daily_spend_cap_minor
-        ):
+        owner_cap, _ = self._owner_daily_limits()
+        job_daily = self.targets.daily_spend_cap_minor
+        if job_daily < owner_cap:
+            # A brief lowered the daily limit for this job: it limits this job
+            # only, and never turns the shared kill switch on.
+            spent = self.committed_for_job(entry.tenant_id, entry.job_id)
+            if spent + amount > job_daily:
+                raise PipelineFailure(
+                    FailureType.BUDGET_BLOCKED,
+                    f"this job's own daily limit is reached: {spent} + {amount} > "
+                    f"{job_daily} minor (the ${owner_cap / 100:.2f} daily cap is not)",
+                    {"job_id": entry.job_id, "cap_minor": job_daily},
+                )
+        if self.committed_for_provider_day(entry.tenant_id, entry.provider_id) + amount > owner_cap:
             raise PipelineFailure(
                 FailureType.BUDGET_BLOCKED,
                 "daily provider cap exceeded",
                 {"provider_id": entry.provider_id},
             )
-        if self.committed_for_day(entry.tenant_id) + amount > self.targets.daily_spend_cap_minor:
+        if self.committed_for_day(entry.tenant_id) + amount > owner_cap:
             self.set_kill_switch(
                 True, reason="global daily spend cap exceeded — kill switch triggers (§2.4)"
             )
             raise PipelineFailure(
                 FailureType.BUDGET_BLOCKED,
                 "global daily spend cap exceeded — kill switch triggers (§2.4)",
-                {"cap_minor": self.targets.daily_spend_cap_minor},
+                {"cap_minor": owner_cap},
             )
-        self._warn_near_daily_cap(self.committed_for_day(entry.tenant_id) + amount)
+
+    def _owner_daily_limits(self) -> tuple[int, int]:
+        """The configured daily cap and warning, before any brief lowered them."""
+        cap = getattr(self.targets, "owner_daily_spend_cap_minor", None)
+        warn = getattr(self.targets, "owner_daily_spend_warn_minor", None)
+        if not isinstance(cap, int):
+            cap = self.targets.daily_spend_cap_minor
+        if not isinstance(warn, int):
+            warn = self.targets.daily_spend_warn_minor
+        return cap, warn
 
     def _warn_near_daily_cap(self, day_total_minor: int) -> None:
         """Say clearly, once a day per job, when today's spend passes the warning point."""
-        warn = self.targets.daily_spend_warn_minor
-        cap = self.targets.daily_spend_cap_minor
+        cap, warn = self._owner_daily_limits()
         today = self._today()
         if day_total_minor <= warn or self._warned_day == today:
             return
@@ -273,7 +325,7 @@ class LedgerService:
         message = (
             f"WARNING: today's spend reaches ${day_total_minor / 100:.2f} of the "
             f"${cap / 100:.2f} daily cap (warning at ${warn / 100:.2f}); "
-            f"${max(cap - day_total_minor, 0) / 100:.2f} left today (UTC day)."
+            f"${max(cap - day_total_minor, 0) / 100:.2f} left today (UTC day, all sessions)."
         )
         # A broken log or console must never stop a spend check.
         with contextlib.suppress(Exception):

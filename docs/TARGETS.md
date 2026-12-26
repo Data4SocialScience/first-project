@@ -72,6 +72,14 @@ The resolved target configuration is frozen, hashed, and stored alongside the jo
 `cost_cap_long_minor`, `cost_cap_short_minor`, `daily_spend_cap_minor` and
 `daily_spend_warn_minor` are set in `config/targets.yaml`. A brief's
 `target_overrides` may lower them and is refused if it tries to raise one.
+A lowered `daily_spend_cap_minor` limits only the job it was given to (the
+presenter scene lowers its own to $1.80); the shared record, the kill switch
+and the $3.00 warning always use the configured value, so one job's smaller
+limit can never stop another session.
 No per-video cap may be above the daily cap, at any layer. A typed or profile
 spend cap in the one-prompt session above the per-video cap stops the session
 before any job starts. The day is the UTC calendar day.
+
+The daily cap and the kill switch are counted across every session on the
+computer in `~/.vp/spend.db` (`src/vp/ledger/shared.py`). Its place is fixed in
+code, not read from the environment. See `vp spend --help`.

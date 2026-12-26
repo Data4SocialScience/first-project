@@ -176,6 +176,33 @@ def clean_ledger_registry():
     LedgerService.clear_registry()
 
 
+_REAL_SPEND_DB: Path | None = None
+
+
+@pytest.fixture(autouse=True, scope="session")
+def real_spend_record_untouched():
+    """The owner's shared spend record (~/.vp/spend.db) is never read or changed by tests."""
+    global _REAL_SPEND_DB
+    from vp.ledger import shared
+
+    _REAL_SPEND_DB = shared.SPEND_DB_PATH
+    before = _REAL_SPEND_DB.stat().st_mtime if _REAL_SPEND_DB.exists() else None
+    yield
+    after = _REAL_SPEND_DB.stat().st_mtime if _REAL_SPEND_DB.exists() else None
+    assert after == before, f"the test session changed the real spend record {_REAL_SPEND_DB}"
+
+
+@pytest.fixture(autouse=True)
+def shared_spend_record(tmp_path_factory: pytest.TempPathFactory, monkeypatch):
+    """Each test gets its own empty shared spend record, so totals never leak between tests."""
+    from vp.ledger import shared
+
+    record = tmp_path_factory.mktemp("spend") / "spend.db"
+    monkeypatch.setattr(shared, "SPEND_DB_PATH", record)
+    shared.init(by="pytest")
+    return record
+
+
 @pytest.fixture(autouse=True, scope="session")
 def isolated_jobs_registry(tmp_path_factory: pytest.TempPathFactory):
     """Tests keep job records in their own folder and never touch real ones.

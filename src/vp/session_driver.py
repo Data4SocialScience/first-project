@@ -274,6 +274,38 @@ def _cap_limit_problem(cap_minor: int, fmt: str) -> str | None:
     return None
 
 
+def _spend_today_problem(cap_minor: int, fmt: str) -> str | None:
+    """Show today's spend across all sessions; stop when this run cannot fit in it."""
+    from vp.failures import PipelineFailure
+    from vp.ledger import shared
+    from vp.profiles.targets import load_targets_document, resolve_targets
+
+    targets = resolve_targets(
+        load_targets_document(Path(__file__).resolve().parents[2] / "config" / "targets.yaml"),
+        fmt=fmt,
+    )
+    print(
+        shared.status_line(targets.daily_spend_cap_minor, targets.daily_spend_warn_minor),
+        flush=True,
+    )
+    try:
+        s = shared.status(targets.daily_spend_cap_minor, targets.daily_spend_warn_minor)
+    except PipelineFailure as exc:
+        return f"The run was not started: {exc}"
+    if s["kill_switch"]:
+        return (
+            f"The run was not started: the kill switch is on ({s['kill_reason']}). "
+            "See `vp spend status`."
+        )
+    if cap_minor > s["left_minor"]:
+        return (
+            f"The run was not started: the cap ${cap_minor / 100:.2f} is more than the "
+            f"${s['left_minor'] / 100:.2f} left today (UTC day, all sessions). "
+            "Type a smaller cap or wait for the next UTC day."
+        )
+    return None
+
+
 def spend_authorized(reply: str, approver: str, cap_minor: int) -> bool:
     """The person must type the cap as $2.00. A name or yes does not authorize spend."""
     del approver
@@ -373,6 +405,9 @@ def run_once(
         limit_problem = _cap_limit_problem(resolved.cap_minor, resolved.format)
         if limit_problem:
             return SessionResult("stopped", limit_problem)
+        spend_problem = _spend_today_problem(resolved.cap_minor, resolved.format)
+        if spend_problem:
+            return SessionResult("stopped", spend_problem)
 
     if not valid_approver(resolved.approver):
         name = answers.ask("Your name for the approval record?").strip()
