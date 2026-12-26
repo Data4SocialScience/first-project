@@ -11,6 +11,7 @@ A style is live only after three different topics reach Approval 1. English news
 
 ## Changed
 
+- **27 Dec 2026.** Coverr is built as a free stock source beside Pixabay (`src/vp/providers/coverr.py`), and is switched off. It takes only free, real clips: no AI-made, premium or partner clips, at most 45 requests an hour. It can be switched on when the policy check accepts "Coverr License" and the post text carries the credit "Videos by Coverr". Tested with fake replies only; no key exists yet.
 - **17 Dec 2026.** AGENTS.md, the visual editing guide and the Pixabay profiles describe the stock ladder and optional Pexels key; an offline four-scene replay covers every rung. Recorded `job_17dc9cdef434` (herbs, 0 cards, was 3) and `job_13cd3534832d` (morning walk, 0 cards, both approvals first pass).
 - **17 Dec 2026.** The stock step now tries a shot's alternates after a free tag probe, then one grounded-subject text call, then Openverse, then a card, and searches Pexels with Pixabay when the key is set. Every stock provider's licence is checked; a substitute-subject clip is placed by its scene id (`job_17dc9cdef434` stopped on that before the fix). Approval 2 shows a replaced subject.
 - **17 Dec 2026.** Added a Pexels search client (optional `PEXELS_API_KEY`, redacted like other keys; Pexels has paused new keys, so it stays off until one is issued), a free stock tag probe, and the prompt and parser for one text call that picks a replacement subject only from tags real clips carry. Not wired into the stock step yet.
