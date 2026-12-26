@@ -1,0 +1,112 @@
+"""Every sentence is compared with the quotes. The writer has no say in the verdict."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from vp.failures import FailureType, PipelineFailure
+from vp.scripting import prompts
+from vp.scripting.models import FactCard, Refusal, TextModel
+from vp.source_gate import numbers_in
+
+_PASSING = ("supported", "no_fact")
+
+
+def ask_json(model: TextModel, step: str, system: str, user: str) -> dict[str, Any]:
+    """One JSON object, or a clear failure. A paid call is never repeated from here."""
+    text = model.ask(step, system, user).strip()
+    if text.startswith("```"):
+        text = text.strip("`").removeprefix("json").strip()
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise PipelineFailure(
+            FailureType.INTEGRITY_FAILED, f"The {step} reply is not JSON", {"step": step}
+        ) from exc
+    if not isinstance(data, dict):
+        raise PipelineFailure(
+            FailureType.INTEGRITY_FAILED, f"The {step} reply is not a JSON object", {"step": step}
+        )
+    return data
+
+
+def rows(data: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
+    value = data.get(key)
+    return [row for row in value if isinstance(row, Mapping)] if isinstance(value, list) else []
+
+
+def names(value: Any) -> tuple[str, ...]:
+    return tuple(str(item) for item in value if item) if isinstance(value, list) else ()
+
+
+def show_cards(cards: Sequence[FactCard]) -> str:
+    return "\n".join(
+        f"[{c.card_id}] ({c.kind}, {c.date or 'no date'}) {c.fact} | quote: {c.quote}"
+        for c in cards
+    )
+
+
+def _refusal(row: Mapping[str, Any], text: str, by_id: Mapping[str, FactCard]) -> str | None:
+    verdict = str(row.get("verdict") or "").lower()
+    if verdict not in _PASSING:
+        return str(row.get("reason") or "The cards do not support this")
+    cited = [by_id[name] for name in names(row.get("cards")) if name in by_id]
+    if verdict == "supported" and not cited:
+        return "No existing card is named as proof"
+    if row.get("about_client") and verdict == "supported":
+        cited = [card for card in cited if card.kind == "client"]
+        if not cited:
+            return "Says something about the client that the client did not say"
+    allowed = cited if verdict == "supported" else list(by_id.values())
+    known: set[str] = set()
+    for card in allowed:
+        known |= numbers_in(card.quote) | numbers_in(card.date or "")
+    extra = numbers_in(text) - known
+    if extra:
+        return f"Number not in the quote: {', '.join(sorted(extra))}"
+    return None
+
+
+def check_items(
+    items: Mapping[str, str],
+    cards: Sequence[FactCard],
+    checker: TextModel,
+    *,
+    call_to_action: str = "",
+) -> list[Refusal]:
+    """Return what failed. An item the checker forgot has failed, too."""
+    if not items:
+        return []
+    listing = "\n".join(f"[{item_id}] {text}" for item_id, text in items.items())
+    user = f"Cards:\n{show_cards(cards)}\n\n"
+    if call_to_action:
+        user += f"The client's call to action (allowed as it stands): {call_to_action}\n\n"
+    user += f"Script items:\n{listing}"
+    verdicts: dict[str, Mapping[str, Any]] = {}
+    doubled: set[str] = set()
+    for found in rows(ask_json(checker, "check", prompts.CHECK.format(), user), "items"):
+        item_id = str(found.get("id") or "")
+        if item_id in verdicts:
+            doubled.add(item_id)
+        verdicts[item_id] = found
+    by_id = {card.card_id: card for card in cards}
+    allowed_numbers = numbers_in(call_to_action)
+    refused = []
+    for item_id, text in items.items():
+        row = verdicts.get(item_id)
+        if row is None or item_id in doubled:
+            reason: str | None = "The checker gave no single verdict for this item"
+        else:
+            reason = _refusal(row, text, by_id)
+            if (
+                reason
+                and reason.startswith("Number not in the quote")
+                and str(row.get("verdict")).lower() == "no_fact"
+                and numbers_in(text) <= allowed_numbers
+            ):
+                reason = None
+        if reason:
+            refused.append(Refusal(item_id=item_id, text=text, reason=reason))
+    return refused
