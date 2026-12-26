@@ -21,12 +21,14 @@ frozen timeline version.
 | Cross-dissolve | overlap pair by `duration` on alternating video tracks + `Transition(kind="cross_dissolve")` | grouped `xfade=transition=fade` chain |
 | Dip to colour | as above, kind `dip_to_color` | `xfade=transition=fadeblack` |
 | Slide / zoom | kinds `slide` / `zoom` | `xfade=transition=slideleft` / `zoomin` |
-| Punch-in on emphasis | emphasis points (M3+: compiler emits per-scene zoom windows) | `zoompan` segment |
+| Zoom / jump closer in one shot | `transforms` keyframes on ONE clip (two keys at the same time = hard jump); never the same clip used twice | `perspective` with sub-pixel sampling, up to 1.5x overscan so large footage stays sharp |
+| Speed | `speed` on a video clip | `setpts` |
+| Rotation, opacity curves, freeze frames | schema only | refused with `RenderPlanError`, never skipped |
 | Pan-and-zoom on stills | `StillClip(pan_zoom=True)` | `zoompan` slow push |
 | PiP / full-frame cutaway | pinned insert `treatment.placement` | V2 overlays above V1 by cascade order |
 | Blur-fill (aspect mismatch) | `treatment.fit="blur_fill"` / `CropFit` | `gblur` background + centred foreground |
 | Karaoke captions | `CaptionClip(words=…)` from narration timings | libass `\k` tags, explicit `fontsdir`, RTL via HarfBuzz/FriBidi |
-| Music ducking + fades | `AudioClip(duck_under_speech, fades)` | per-clip volume automation + `afade`, `amix`, `loudnorm` |
+| Music ducking + fades | `AudioClip(duck_under_speech, fades)` | `sidechaincompress` keyed by the levelled voice (about 12 dB under speech, back in pauses), `afade`, `amix`, `loudnorm` |
 | Colour look | `ColorMetadata.look` (style profile) | normalization chain (M3+ LUT hook) |
 | Derived 9:16 | separate timeline version (own crops/layout) | same renderer, vertical preset (540×960) |
 | Chapter cards / end screen | `GraphicsClip` | overlay (asset PNG; animated variants M3+) |
@@ -46,6 +48,10 @@ pixels (font: `config/fonts/NotoNastaliqUrdu-VF.ttf`, OFL).
 
 - Same-track video overlap is invalid; dissolve pairs overlap across
   different tracks and are joined by the renderer into one xfade chain.
+- A client clip with a timecode starts at exactly that second. If it does not
+  fit before the end of the video, the run stops for human review.
+- Words without a length (a voice service sometimes returns these) get a short
+  place of their own in captions and subtitles; other word times never change.
 - Pinned inserts are never dropped, moved or covered; review edits that
   would touch them are refused (HTTP 409).
 - Every human edit or OTIO import creates a NEW immutable timeline version

@@ -265,7 +265,9 @@ def _find_insert_anchor_scene(
     if kind == "timecode":
         if not (anchor.get("narration_frozen") or narration_frozen):
             return None
-        return scenes[0] if scenes else None
+        t_s = float(anchor.get("t_s", 0.0))
+        started = [s for s in scenes if float(s.get("timeline_start_s", 0.0)) <= t_s + 1e-6]
+        return started[-1] if started else (scenes[0] if scenes else None)
     return None
 
 
@@ -299,7 +301,7 @@ class EditPlanCompiler:
     """edit plan + assets → canonical timeline v1 (`timeline_building`)."""
 
     adapter_id = "edit_plan_compiler"
-    version = "1.1.0"
+    version = "1.2.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -579,9 +581,13 @@ class EditPlanCompiler:
 
         for scene_id, inserts in by_scene.items():
             scene = next(s for s in scenes if s["scene_id"] == scene_id)
-            start = float(scene.get("timeline_start_s", 0.0))
-            for n, insert in enumerate(inserts):
+            next_free = float(scene.get("timeline_start_s", 0.0))
+            for insert in inserts:
                 insert_id = insert["insert_id"]
+                anchor = insert.get("anchor", {})
+                exact = anchor.get("kind") == "timecode"
+                # A client's second is exact; other anchors follow one another.
+                start = float(anchor.get("t_s", 0.0)) if exact else next_free
                 media = insert.get("media") or {}
                 aid = media.get("artifact_id")
                 if not aid:
@@ -597,7 +603,7 @@ class EditPlanCompiler:
                         artifact=_as_ref(media),
                         source_in_s=0.0,
                         source_out_s=dur,
-                        timeline_start_s=start + n * dur,
+                        timeline_start_s=start,
                         pan_zoom=treatment.photo_animation != "none",
                         crop_fit=CropFit(mode=_fit_mode(treatment.fit)),
                         is_pinned_insert=True,
@@ -615,7 +621,7 @@ class EditPlanCompiler:
                         artifact=_as_ref(media),
                         source_in_s=trim_in,
                         source_out_s=trim_out,
-                        timeline_start_s=start + n * dur,
+                        timeline_start_s=start,
                         crop_fit=CropFit(mode=_fit_mode(treatment.fit)),
                         is_pinned_insert=True,
                         insert_id=insert_id,
@@ -629,11 +635,21 @@ class EditPlanCompiler:
                                 artifact=_as_ref(media),
                                 source_in_s=trim_in,
                                 source_out_s=trim_out,
-                                timeline_start_s=start + n * dur,
+                                timeline_start_s=start,
                                 kind="audio",
                                 gain_db=gain,
                             )
                         )
+                end = start + dur
+                timeline_end = float(p.get("total_duration_s") or prev_end)
+                if exact and end > timeline_end + 0.05:
+                    conflicts.append(
+                        f"insert {insert_id}: {start:g}-{end:g}s does not fit in a video of "
+                        f"{timeline_end:g}s (blocked for human review)"
+                    )
+                    continue
+                if not exact:
+                    next_free = end
                 video_clips.append(insert_clip)
                 pinned.append(
                     PinnedInsert(
@@ -689,7 +705,8 @@ class EditPlanCompiler:
             face, face_px = caption_typeface(
                 language, p.get("font_asset"), int(p.get("font_size_px", 54))
             )
-            for i, chunk in enumerate(group_caption_words(word_timings)):
+            caption_limit = float(p.get("total_duration_s") or prev_end)
+            for i, chunk in enumerate(group_caption_words(word_timings, limit_s=caption_limit)):
                 caption_clips.append(
                     CaptionClip(
                         clip_id=f"cap_{i}",

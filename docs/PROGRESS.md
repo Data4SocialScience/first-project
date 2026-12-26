@@ -11,6 +11,7 @@ A style is live only after three different topics reach Approval 1. English news
 
 ## Changed
 
+- **27 Dec 2026.** Editing repairs: a client clip with a timecode starts at exactly that second (it always landed at 0:00), captions survive words without a length, the renderer obeys clip speed and zoom keyframes, and music marked for ducking is lowered by the voice and comes back in pauses. Checked offline only; no live run and no approval.
 - **17 Dec 2026.** AGENTS.md, the visual editing guide and the Pixabay profiles describe the stock ladder and optional Pexels key; an offline four-scene replay covers every rung. Recorded `job_17dc9cdef434` (herbs, 0 cards, was 3) and `job_13cd3534832d` (morning walk, 0 cards, both approvals first pass).
 - **17 Dec 2026.** The stock step now tries a shot's alternates after a free tag probe, then one grounded-subject text call, then Openverse, then a card, and searches Pexels with Pixabay when the key is set. Every stock provider's licence is checked; a substitute-subject clip is placed by its scene id (`job_17dc9cdef434` stopped on that before the fix). Approval 2 shows a replaced subject.
 - **17 Dec 2026.** Added a Pexels search client (optional `PEXELS_API_KEY`, redacted like other keys; Pexels has paused new keys, so it stays off until one is issued), a free stock tag probe, and the prompt and parser for one text call that picks a replacement subject only from tags real clips carry. Not wired into the stock step yet.

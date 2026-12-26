@@ -33,7 +33,7 @@ from vp.media.renderer import (
 
 class FFmpegRenderer:
     adapter_id = "ffmpeg_renderer"
-    version = "1.0.1"
+    version = "1.1.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -52,8 +52,8 @@ class FFmpegRenderer:
             heartbeat_s=10.0,
             licences=LIC_MIT,  # type: ignore[arg-type]
             synthetic_output=False,
-            limitations="M2 baseline: cuts/pip/blur-fill/pan-zoom/karaoke captions; "
-            "J/L cuts, transitions and keyframed curves are M3",
+            limitations="Cuts, dissolves, pip, blur-fill, zoom keyframes, speed, karaoke "
+            "captions and voice-keyed music; no rotation, opacity curves or freeze frames",
         )
 
     def __init__(self, ctx: AdapterRunContext | None = None) -> None:
