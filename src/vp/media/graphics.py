@@ -364,7 +364,10 @@ def _run_browser(command: list[str], sheet: Path) -> bool:
     """True once the picture is complete. The browser sometimes stays open after that."""
 
     def complete() -> bool:
-        return sheet.is_file() and sheet.read_bytes()[-8:-4] == b"IEND"
+        try:
+            return sheet.read_bytes()[-8:-4] == b"IEND"
+        except OSError:  # not there yet, or Windows locks it while the browser writes
+            return False
 
     process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     deadline = time.monotonic() + BROWSER_TIMEOUT_S

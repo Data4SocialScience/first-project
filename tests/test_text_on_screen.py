@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -137,6 +138,25 @@ def test_numbers_count_up_to_exactly_what_was_written() -> None:
     assert graphics._count_up("$2,345.60", 1.0) == "$2,345.60"
     assert graphics._count_up("$2,000.00", 0.5) == "$1,000.00"
     assert graphics._count_up("38%", 0.5) == "19%"
+
+
+def test_a_picture_the_browser_still_writes_is_waited_for(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sheet = tmp_path / "sheet.png"
+    sheet.write_bytes(b"picture....IEND\xaeB`\x82")
+    real, calls = Path.read_bytes, []
+
+    def locked_twice(self: Path) -> bytes:
+        calls.append(self)
+        if len(calls) < 3:
+            raise PermissionError(13, "Permission denied")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", locked_twice)
+    wait = [sys.executable, "-c", "import time; time.sleep(20)"]
+    assert graphics._run_browser(wait, sheet)
+    assert len(calls) >= 3
 
 
 # --- from the script to the timeline ------------------------------------------
