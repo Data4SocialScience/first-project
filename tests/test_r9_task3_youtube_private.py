@@ -553,6 +553,33 @@ def test_youtube_private_quota_error_surfaces_as_rate_limited(monkeypatch, tmp_p
 
 def test_youtube_private_pipeline_e2e_both_videos_and_captions(monkeypatch, tmp_path: Path):
     """E2E test: Pipeline run with youtube_private publishes 16:9 master and 9:16 Short plus captions."""
+    _youtube_pipeline_e2e(monkeypatch, tmp_path, approver_role="owner")
+
+
+def test_youtube_private_pipeline_refuses_to_publish_with_test_approvals(
+    monkeypatch, tmp_path: Path
+):
+    """A developer's test approvals can never publish: nothing is uploaded (Batch A item 6)."""
+    _youtube_pipeline_e2e(monkeypatch, tmp_path, approver_role="developer_test")
+
+
+def _approve_gate(session, job_id: str, kind: str, role: str) -> None:
+    from vp.approvals import decide, latest
+
+    apr = latest(session, job_id=job_id, kind=kind)
+    assert apr is not None and apr.decision == "pending"
+    decide(
+        session,
+        approval_id=apr.id,
+        decision="approved",
+        decided_by="Raza" if role == "owner" else "Dev Tester",
+        approver_role=role,
+        bundle_hash=apr.required_config_hash,
+    )
+    session.commit()
+
+
+def _youtube_pipeline_e2e(monkeypatch, tmp_path: Path, *, approver_role: str) -> None:
     from alembic import command as alembic_command
     from alembic.config import Config as AlembicConfig
 
@@ -715,16 +742,33 @@ def test_youtube_private_pipeline_e2e_both_videos_and_captions(monkeypatch, tmp_
             "synthetic_disclosure": True,
         }
 
+        # Automatic approval is refused on a live job, so a named person approves both gates.
         report = pipeline.run(
             brief=brief,
             owner_inserts=[],
             style=style,
             stack_profile=profile,
-            auto_approve=True,
-            approver="owner",
+            auto_approve=False,
             existing_job_id=job_id,
         )
+        assert report.status == "waiting_approval"
+        _approve_gate(session, job_id, "approval1", approver_role)
+        report = pipeline.resume(job_id, auto_approve=False)
+        assert report.status == "waiting_approval"
+        _approve_gate(session, job_id, "approval2", approver_role)
 
+        if approver_role != "owner":
+            from vp.failures import FailureType, PipelineFailure
+
+            with pytest.raises(PipelineFailure) as exc_info:
+                pipeline.resume(job_id, auto_approve=False)
+            assert exc_info.value.failure_type == FailureType.POLICY_BLOCKED
+            assert "both approvals must be the owner's" in str(exc_info.value)
+            assert "DEVELOPER TEST" in str(exc_info.value)
+            assert uploaded == []
+            return
+
+        report = pipeline.resume(job_id, auto_approve=False)
         assert report.status == "completed"
         assert report.outputs.get("remote_video_id") == "yt_master_id_999"
         assert report.outputs.get("remote_short_id") == "yt_short_id_999"

@@ -245,7 +245,8 @@ def test_pipeline_caps_stock_downloads_at_12(tmp_path: Path) -> None:
             session,
             approval_id=apr1.id,
             decision="approved",
-            decided_by="owner",
+            decided_by="Test Owner",
+            approver_role="owner",
             bundle_hash=apr1.required_config_hash,
         )
 

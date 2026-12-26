@@ -195,20 +195,42 @@ def _resolve_job_db_url(
     4. Default database_url() (vp_dev.db).
 
     Never falls back to stray demo.db for job commands.
+
+    A database made by an earlier version is brought up to date first, so an
+    older job opens without the operator knowing about migrations.
     """
     if db_url:
-        return db_url, work_dir
+        return _opened(db_url), work_dir
 
     if job_id:
         rec = get_recorded_job_info(job_id, work_dir)
         if rec and "db_url" in rec:
             rec_work = Path(rec["work_dir"]) if rec.get("work_dir") else work_dir
-            return rec["db_url"], rec_work
+            return _opened(rec["db_url"]), rec_work
 
     if "VP_DATABASE_URL" in os.environ:
-        return os.environ["VP_DATABASE_URL"], work_dir
+        return _opened(os.environ["VP_DATABASE_URL"]), work_dir
 
-    return database_url(), work_dir
+    return _opened(database_url()), work_dir
+
+
+def _opened(url: str) -> str:
+    """Bring an existing job database up to date, then hand back its URL."""
+    from vp.db.upgrade import DatabaseUpgradeError, bring_up_to_date
+
+    try:
+        was = bring_up_to_date(url)
+    except DatabaseUpgradeError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    if was:
+        typer.echo(
+            f"Note: this job database was made by an earlier version (revision {was}); "
+            "it has been brought up to date. Approvals decided before 24 Dec 2026 show "
+            "as UNKNOWN ROLE, which is not the owner's.",
+            err=True,
+        )
+    return url
 
 
 def _run_db_url(db_url: str | None = None) -> str:
@@ -220,7 +242,14 @@ def _run_db_url(db_url: str | None = None) -> str:
     return database_url()
 
 
-def _cli_db_url(db_url: str | None = None) -> str:
+def _cli_db_url(db_url: str | None = None, *, open_it: bool = True) -> str:
+    """`open_it` is False only for `vp db upgrade`/`downgrade`, which move the
+    revision themselves."""
+    resolved = _plain_cli_db_url(db_url)
+    return _opened(resolved) if open_it else resolved
+
+
+def _plain_cli_db_url(db_url: str | None = None) -> str:
     if db_url:
         return db_url
     if "VP_DATABASE_URL" in os.environ:
@@ -304,7 +333,7 @@ def db_upgrade(db_url: str | None = typer.Option(None, "--db-url", help="Databas
     from alembic import command
     from alembic.config import Config
 
-    target_url = _cli_db_url(db_url)
+    target_url = _cli_db_url(db_url, open_it=False)
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(ROOT / "src" / "vp" / "db" / "migrations"))
     cfg.set_main_option("prepend_sys_path", str(ROOT / "src"))
@@ -321,7 +350,7 @@ def db_downgrade(
     from alembic import command
     from alembic.config import Config
 
-    target_url = _cli_db_url(db_url)
+    target_url = _cli_db_url(db_url, open_it=False)
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(ROOT / "src" / "vp" / "db" / "migrations"))
     cfg.set_main_option("prepend_sys_path", str(ROOT / "src"))
@@ -485,14 +514,17 @@ def approvals_list(
                 typer.echo("No approvals found.")
                 return
 
+            from vp.approvals import role_label
+
             typer.echo(
-                f"{'Approval ID':<24} {'Job ID':<24} {'Kind':<12} {'Decision':<10} {'Decided By':<16} {'Bundle Hash'}"
+                f"{'Approval ID':<24} {'Job ID':<24} {'Kind':<12} {'Decision':<10} {'Decided By':<16} {'Bundle Hash':<20} Whose"
             )
-            typer.echo("-" * 110)
+            typer.echo("-" * 140)
             for a in approvals:
                 by = a.decided_by or "-"
+                whose = role_label(a.approver_role) if a.decision != "pending" else "-"
                 typer.echo(
-                    f"{a.id:<24} {a.job_id:<24} {a.kind:<12} {a.decision:<10} {by:<16} {a.required_config_hash[:16]}..."
+                    f"{a.id:<24} {a.job_id:<24} {a.kind:<12} {a.decision:<10} {by:<16} {a.required_config_hash[:16]}...    {whose}"
                 )
     finally:
         engine.dispose()
@@ -1025,7 +1057,13 @@ def approve_cmd(
     job_id: str = typer.Argument(..., help="Job ID to approve"),
     kind: str = typer.Argument("approval1", help="approval1 | approval2"),
     db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
-    by: str = typer.Option("owner", "--by", help="Name/identity of the approver"),
+    by: str = typer.Option("", "--by", help="Your own name (required; there is no default)"),
+    as_owner: bool = typer.Option(
+        False,
+        "--as-owner",
+        help="Record this as the owner's approval. Without it, it is a developer test "
+        "approval and the job can never be published.",
+    ),
     notes: str = typer.Option("", "--notes", help="Approval notes"),
     seen_hash: str = typer.Option(
         "",
@@ -1037,10 +1075,20 @@ def approve_cmd(
     ),
 ) -> None:
     """Approve a pending gate (approval1 or approval2) for a job."""
-    from vp.approvals import bundle_decision_error, decide, latest
+    from vp.approvals import (
+        DEVELOPER_TEST,
+        OWNER,
+        approver_name_problem,
+        bundle_decision_error,
+        decide,
+        describe,
+        latest,
+        role_label,
+    )
     from vp.db.models import Job
     from vp.db.session import make_engine, session_scope
 
+    role = OWNER if as_owner else DEVELOPER_TEST
     url, recorded_work = _resolve_job_db_url(job_id, db_url, work_dir)
     engine = make_engine(url)
     try:
@@ -1051,14 +1099,17 @@ def approve_cmd(
                 typer.echo(f"job not found in {db_display}", err=True)
                 raise typer.Exit(1)
 
+            name_problem = approver_name_problem(by)
+            if name_problem:
+                typer.echo(f"Not recorded: {name_problem}", err=True)
+                raise typer.Exit(1)
+
             apr = latest(session, job_id=job_id, kind=kind)
             if apr is None:
                 typer.echo(f"Error: No {kind} found for job {job_id}")
                 raise typer.Exit(1)
             if apr.decision == "approved":
-                typer.echo(
-                    f"Notice: {kind} for job {job_id} is already approved by {apr.decided_by}."
-                )
+                typer.echo(f"Notice: {kind} for job {job_id} is already {describe(apr)}.")
                 return
 
             work = work_dir or recorded_work
@@ -1084,12 +1135,16 @@ def approve_cmd(
                 session,
                 approval_id=apr.id,
                 decision="approved",
-                decided_by=by,
+                decided_by=by.strip(),
+                approver_role=role,
                 notes=notes or f"approved via CLI by {by}",
                 bundle_hash=_bundle_hash(bundle),
             )
             session.commit()
-            typer.echo(f"Approved {kind} for job {job_id} by {by} (approval_id: {apr.id}).")
+            typer.echo(
+                f"Approved {kind} for job {job_id} by {by.strip()} [{role_label(role)}] "
+                f"(approval_id: {apr.id})."
+            )
     finally:
         engine.dispose()
 
@@ -1099,11 +1154,12 @@ def reject_cmd(
     job_id: str = typer.Argument(..., help="Job ID to reject"),
     kind: str = typer.Argument("approval1", help="approval1 | approval2"),
     db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
-    by: str = typer.Option("owner", "--by", help="Name/identity of the rejecter"),
+    by: str = typer.Option("", "--by", help="Your own name (required; there is no default)"),
+    as_owner: bool = typer.Option(False, "--as-owner", help="Record this as the owner's decision"),
     notes: str = typer.Option("", "--notes", help="Rejection notes"),
 ) -> None:
     """Reject a pending gate (approval1 or approval2) for a job."""
-    from vp.approvals import decide, latest
+    from vp.approvals import DEVELOPER_TEST, OWNER, approver_name_problem, decide, latest
     from vp.db.models import Job
     from vp.db.session import make_engine, session_scope
 
@@ -1117,6 +1173,11 @@ def reject_cmd(
                 typer.echo(f"job not found in {db_display}", err=True)
                 raise typer.Exit(1)
 
+            name_problem = approver_name_problem(by)
+            if name_problem:
+                typer.echo(f"Not recorded: {name_problem}", err=True)
+                raise typer.Exit(1)
+
             apr = latest(session, job_id=job_id, kind=kind)
             if apr is None:
                 typer.echo(f"Error: No {kind} found for job {job_id}")
@@ -1126,7 +1187,8 @@ def reject_cmd(
                 session,
                 approval_id=apr.id,
                 decision="rejected",
-                decided_by=by,
+                decided_by=by.strip(),
+                approver_role=OWNER if as_owner else DEVELOPER_TEST,
                 notes=notes or f"rejected via CLI by {by}",
                 bundle_hash=apr.required_config_hash,
             )
@@ -1173,9 +1235,14 @@ def resume_job(
     job_id: str = typer.Argument(..., help="Job ID to resume"),
     db_url: str | None = typer.Option(None, "--db-url", help="Database URL"),
     auto_approve: bool = typer.Option(
-        False, "--auto-approve/--wait-approvals", help="Auto approve downstream gates"
+        False,
+        "--auto-approve/--wait-approvals",
+        help="Approve downstream gates automatically. Offline jobs only; refused on a real or "
+        "paid job. Recorded as an automatic test approval, never the owner's.",
     ),
-    by: str = typer.Option("owner", "--by", help="Approver identity for downstream auto-approvals"),
+    by: str = typer.Option(
+        "", "--by", help="Not used: automatic approvals are recorded as 'automatic (offline test)'"
+    ),
     retry_edit: bool = typer.Option(
         False,
         "--retry-edit",
@@ -1264,6 +1331,19 @@ def resume_job(
         engine.dispose()
 
 
+def _approval_status(row: Any) -> dict[str, str] | None:
+    from vp.approvals import role_label
+
+    if row is None:
+        return None
+    return {
+        "status": row.decision,
+        "by": row.decided_by,
+        "role": row.approver_role,
+        "whose": role_label(row.approver_role) if row.decision != "pending" else "-",
+    }
+
+
 @app.command("status")
 def job_status_cmd(
     job_id: str = typer.Argument(..., help="Job ID to inspect"),
@@ -1321,8 +1401,8 @@ def job_status_cmd(
                 "format": job.format,
                 "language": job.language,
                 "stages_completed": len([r for r in runs if r.status == "succeeded"]),
-                "approval1": {"status": apr1.decision, "by": apr1.decided_by} if apr1 else None,
-                "approval2": {"status": apr2.decision, "by": apr2.decided_by} if apr2 else None,
+                "approval1": _approval_status(apr1),
+                "approval2": _approval_status(apr2),
             }
             if is_test_mode:
                 info["test_mode"] = True
@@ -1352,9 +1432,13 @@ def run_job(
         None, "--work-dir", help="Directory where artifacts and objects live"
     ),
     auto_approve: bool = typer.Option(
-        False, "--auto-approve/--wait-approvals", help="Auto approve downstream gates (test only)"
+        False,
+        "--auto-approve/--wait-approvals",
+        help="Approve gates automatically. Offline jobs only; refused on a real or paid job.",
     ),
-    by: str = typer.Option("owner", "--by", help="Approver identity for auto-approvals"),
+    by: str = typer.Option(
+        "", "--by", help="Not used: automatic approvals are recorded as 'automatic (offline test)'"
+    ),
 ) -> None:
     """Create and run a real production job from a UTF-8 YAML brief file (§4, NF05, Task 5)."""
     import yaml
@@ -1639,7 +1723,7 @@ def run_job(
                 typer.echo("  1. Review and create the run approval file above.")
             typer.echo(f"  2. vp resume {job_id} (runs planning, then stops at approval 1)")
             typer.echo(f"  3. vp approvals show {job_id} approval1")
-            typer.echo(f"  4. vp approve {job_id} approval1 --by {by}")
+            typer.echo(f"  4. vp approve {job_id} approval1 --by <your name>")
             typer.echo(f"  5. vp resume {job_id}")
             typer.echo("=" * 60)
 

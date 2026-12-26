@@ -22,7 +22,17 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from vp.adapters.registry import AdapterRegistry
-from vp.approvals import create_approval, decide, latest, require_approved
+from vp.approvals import (
+    AUTOMATIC_TEST,
+    POLICY_CHECK,
+    ApprovalError,
+    create_approval,
+    decide,
+    latest,
+    owner_approved,
+    require_approved,
+    require_owner_approvals_for_publish,
+)
 from vp.contracts.base import ArtifactRef, Capability
 from vp.contracts.capabilities import (
     AvatarRequest,
@@ -372,8 +382,6 @@ class OfflinePipeline:
             self.session.add(job)
         self.session.flush()
         report.job_id = job.id
-
-        from vp.observability import bind_correlation_id, get_logger
 
         bind_correlation_id(job.id)
         logger = get_logger("vp.pipeline")
@@ -1324,12 +1332,14 @@ class OfflinePipeline:
             bundle=approval1_bundle,
         )
         if auto_approve:
+            _refuse_auto_approve_on_real_job(self.session, job)
             decide(
                 self.session,
                 approval_id=apr1.id,
                 decision="approved",
                 decided_by=approver,
-                notes=f"approval1 approved by {approver}",
+                approver_role=AUTOMATIC_TEST,
+                notes="approval1 approved automatically (offline test)",
                 bundle_hash=apr1.required_config_hash,
             )
             require_approved(
@@ -2056,7 +2066,7 @@ class OfflinePipeline:
         job_id: str,
         *,
         auto_approve: bool = False,
-        approver: str = "owner",
+        approver: str = "cli:auto",
         retry_edit: bool = False,
     ) -> PipelineReport:
         """Resume execution of a job paused at an approval gate."""
@@ -2684,6 +2694,7 @@ class OfflinePipeline:
                 approval_id=apr2.id,
                 decision="rejected",
                 decided_by=approver,
+                approver_role=POLICY_CHECK,
                 notes="Publishing blocked: policy QC commercial clearance or disclosure failed",
                 bundle_hash=apr2.required_config_hash,
             )
@@ -2705,12 +2716,14 @@ class OfflinePipeline:
                 {"qc": report.qc},
             )
         elif auto_approve:
+            _refuse_auto_approve_on_real_job(self.session, job)
             decide(
                 self.session,
                 approval_id=apr2.id,
                 decision="approved",
                 decided_by=approver,
-                notes=f"approval2 approved by {approver}",
+                approver_role=AUTOMATIC_TEST,
+                notes="approval2 approved automatically (offline test)",
                 bundle_hash=apr2.required_config_hash,
             )
             require_approved(
@@ -2909,6 +2922,17 @@ class OfflinePipeline:
             pub_binding = getattr(self, "resolved_bindings", {}).get("publishing", {})
             pub_adapter = pub_binding.get("adapter", "dry_run_publisher")
             is_dry = pub_adapter == "dry_run_publisher"
+            if not is_dry:
+                # A real upload needs both approvals from the owner; a developer's
+                # test approval or an automatic one can never publish.
+                try:
+                    require_owner_approvals_for_publish(self.session, job.id)
+                except ApprovalError as exc:
+                    raise PipelineFailure(FailureType.POLICY_BLOCKED, str(exc)) from exc
+            elif not owner_approved(self.session, job.id):
+                note = "TEST approvals: dry run only; this job can never be published"
+                if note not in report.warnings:
+                    report.warnings.append(note)
             pub_res = self._run(
                 c_ctx("publish_dry_run" if is_dry else "publish"),
                 request=PublishRequest(
@@ -3382,6 +3406,39 @@ class OfflinePipeline:
             .all()
         )
         return len(rows)
+
+
+# Stack profiles that make provider calls. A job on one of them is real.
+_REAL_STACK_PREFIXES = ("ollama_cloud", "openai", "self_hosted", "baseline_external")
+
+
+def _refuse_auto_approve_on_real_job(session: Session, job: Job) -> None:
+    """Automatic approval exists for offline tests only (ACCEPTANCE A3)."""
+    from vp.db.models import LedgerEntry
+    from vp.providers.http import network_policy
+
+    reasons = []
+    if network_policy() != "deny":
+        reasons.append(f"network policy is {network_policy()!r}")
+    profile = job.stack_profile or ""
+    if profile.startswith(_REAL_STACK_PREFIXES):
+        reasons.append(f"stack profile {profile!r} calls real providers")
+    paid = session.execute(
+        select(LedgerEntry.id).where(
+            LedgerEntry.job_id == job.id,
+            (LedgerEntry.estimated_minor > 0) | (LedgerEntry.settled_minor > 0),
+        )
+    ).first()
+    if paid is not None:
+        reasons.append("the job has paid provider calls")
+    if reasons:
+        raise PipelineFailure(
+            FailureType.POLICY_BLOCKED,
+            "automatic approval is not allowed on a real or paid job ("
+            + "; ".join(reasons)
+            + "). A named person approves with `vp approve`.",
+            {"job_id": job.id},
+        )
 
 
 def _config_dir() -> Path:

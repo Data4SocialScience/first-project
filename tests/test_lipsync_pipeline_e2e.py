@@ -282,6 +282,7 @@ def test_real_local_bridge_through_both_pipeline_approvals(
             approval_id=approval.id,
             decision="approved",
             decided_by="offline-test",
+            approver_role="developer_test",
             notes="Synthetic fixture only",
             bundle_hash=approval.required_config_hash,
         )

@@ -219,6 +219,6 @@ def test_r11_e2e_repaired_script_and_resumed_failed_stage(tmp_path: Path, monkey
     assert "Declared Script Duration:  150.0s" in res_show.stdout
 
     # 5. vp approve succeeds
-    res_appr = runner.invoke(app, ["approve", job_id, "approval1", "--by", "owner"])
+    res_appr = runner.invoke(app, ["approve", job_id, "approval1", "--by", "Dev Tester"])
     assert res_appr.exit_code == 0, f"vp approve failed:\n{res_appr.stdout}\n{res_appr.stderr}"
     assert f"Approved approval1 for job {job_id}" in res_appr.stdout

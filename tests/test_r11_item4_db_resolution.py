@@ -207,7 +207,7 @@ def test_stray_demo_db_does_not_divert_job_commands(tmp_path: Path, monkeypatch:
     assert "APPROVAL 1 REVIEW" in res_show.stdout
 
     # 6. vp approve finds the job WITHOUT --db-url
-    res_appr = runner.invoke(app, ["approve", job_id, "approval1", "--by", "owner"])
+    res_appr = runner.invoke(app, ["approve", job_id, "approval1", "--by", "Dev Tester"])
     assert res_appr.exit_code == 0, f"vp approve failed: {res_appr.stdout}\n{res_appr.stderr}"
     assert f"Approved approval1 for job {job_id}" in res_appr.stdout
 

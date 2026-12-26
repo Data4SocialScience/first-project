@@ -569,18 +569,29 @@ def test_news_middle_east_oil_urdu_e2e_verification(tmp_path: Path, monkeypatch)
             session,
             approval_id=apr1_id,
             decision="approved",
-            decided_by="owner",
+            decided_by="Test Owner",
+            approver_role="owner",
             notes="approval 1 reviewed and confirmed",
             bundle_hash=apr1_row.required_config_hash,
         )
         session.commit()
 
         # 9. Resume Pipeline through Gate 2 (Approval 2) to Master Completion
-        report2 = pipeline.resume(
-            job_id=job_row.id,
-            auto_approve=True,
-            approver="owner",
+        # Automatic approval is refused on a live job: approve Approval 2 by name.
+        pending2 = pipeline.resume(job_id=job_row.id, auto_approve=False)
+        assert pending2.status == "waiting_approval"
+        apr2_row = session.get(Approval, pending2.approvals["approval2"])
+        decide(
+            session,
+            approval_id=apr2_row.id,
+            decision="approved",
+            decided_by="Test Owner",
+            approver_role="owner",
+            notes="approval 2 reviewed and confirmed",
+            bundle_hash=apr2_row.required_config_hash,
         )
+        session.commit()
+        report2 = pipeline.resume(job_id=job_row.id, auto_approve=False)
 
         assert report2.status == "completed"
 
@@ -953,14 +964,15 @@ def test_negative_zero_pixabay_hits_fails_closed_before_paid_call(tmp_path: Path
             session,
             approval_id=apr1_id,
             decision="approved",
-            decided_by="owner",
+            decided_by="Test Owner",
+            approver_role="owner",
             bundle_hash=apr1_row.required_config_hash,
         )
         session.commit()
 
         # Resume: Stock search runs and returns zero hits -> Must raise PipelineFailure before ElevenLabs
         with pytest.raises(PipelineFailure) as exc_info:
-            pipeline.resume(job_id=job_row.id, auto_approve=True, approver="owner")
+            pipeline.resume(job_id=job_row.id, auto_approve=False)
 
         assert exc_info.value.failure_type == FailureType.INTEGRITY_FAILED
         assert "Zero usable stock clips returned" in str(exc_info.value)
