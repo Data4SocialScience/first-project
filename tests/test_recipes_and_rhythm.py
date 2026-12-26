@@ -69,6 +69,40 @@ def test_a_fixed_cycle_has_no_pace_even_with_different_shots() -> None:
     assert pace_range([1.5, 1.8, 1.4, 4.0, 5.5, 3.0, 2.0]) > 2.0
 
 
+def _film(path: Path, *shots: str) -> Path:
+    """Shots of 3 s in plain colours; `|` between two colours is a 0.3 s cross-fade."""
+    inputs = [f"color={c}:s=320x180:r=30:d=3.3" for c in shots]
+    args = [part for source in inputs for part in ("-f", "lavfi", "-i", source)]
+    chain, last = [], "0:v"
+    for i in range(1, len(shots)):
+        chain.append(f"[{last}][{i}:v]xfade=duration=0.3:offset={3 * i}[x{i}]")
+        last = f"x{i}"
+    run_ffmpeg(
+        [*args, "-filter_complex", ";".join(chain), "-map", f"[{last}]", "-pix_fmt", "yuv420p",
+         str(path)],
+        timeout_s=60,
+    )  # fmt: skip
+    return path
+
+
+def test_a_cross_fade_counts_as_a_change(tmp_path: Path) -> None:
+    film = _film(tmp_path / "fade.mp4", "0x204060", "0x8a8a80", "0x303030")
+    changes = measure_rhythm(film, 9.3).changes_s
+    assert len(changes) == 2
+    assert abs(changes[0] - 3.15) < 0.5 and abs(changes[1] - 6.15) < 0.5
+
+
+def test_a_burst_is_one_change_not_a_fast_pace(tmp_path: Path) -> None:
+    film = tmp_path / "burst.mp4"
+    colours = [("0x204060", 3.0), ("0xd0d0d0", 0.3), ("0x207020", 0.3), ("0xa03030", 3.0)]
+    args = [p for c, d in colours for p in ("-f", "lavfi", "-i", f"color={c}:s=320x180:r=30:d={d}")]
+    run_ffmpeg(
+        [*args, "-filter_complex", "concat=n=4", "-pix_fmt", "yuv420p", str(film)], timeout_s=60
+    )
+    changes = measure_rhythm(film, 6.6).changes_s
+    assert len(changes) == 1 and abs(changes[0] - 3.0) < 0.1
+
+
 # --- the plan ------------------------------------------------------------------
 
 
@@ -278,6 +312,13 @@ def test_windows_and_rhythm_in_real_pixels(tmp_path: Path) -> None:
         timeout_s=60,
     )  # fmt: skip
     pixels = raw.read_bytes()
+    run_ffmpeg(
+        ["-ss", "3", "-i", str(out), "-frames:v", "1", "-vf", "scale=8:1:flags=area",
+         "-pix_fmt", "rgb24", "-f", "rawvideo", str(raw)],
+        timeout_s=60,
+    )  # fmt: skip
+    alone = raw.read_bytes()
+    assert min(alone[1::3]) > 180  # the first clip fills the picture until the second joins
     left, right = pixels[2 * 3 : 2 * 3 + 3], pixels[5 * 3 : 5 * 3 + 3]
     assert left[1] > 180 and right[1] < 90
 

@@ -17,6 +17,7 @@ so tests assert on plans without executing media work. What it cannot draw
 from __future__ import annotations
 
 import itertools
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -178,6 +179,17 @@ def window_rects(count: int, w: int, h: int) -> list[tuple[int, int, int, int]]:
     return rects
 
 
+def _windows_join_at(first: VideoClip | StillClip, clips: Sequence[VideoClip | StillClip]) -> float:
+    """When the second window of a group appears."""
+    group = first.window.group if first.window else ""
+    others = [
+        c.timeline_start_s for c in clips if c.window and c.window.group == group and c.window.index
+    ]
+    if not others:
+        raise RenderPlanError(f"window group {group} has only one clip")
+    return max(first.timeline_start_s, min(others))
+
+
 def _placement_of(clip: VideoClip | StillClip, timeline: Timeline) -> tuple[str, str]:
     """(placement, fit) honouring the pinned insert's declared treatment."""
     if clip.insert_id:
@@ -281,7 +293,7 @@ def build_render_plan(
 
     clip_by_id = {c.clip_id: c for c in ordered}
     clip_idx = 0
-    backdrops: list[tuple[str, float, float]] = []
+    backdrops: list[tuple[str, str]] = []  # full picture, blurred picture
 
     def _visual_chain(clip: VideoClip | StillClip, *, shift: bool) -> tuple[str, str, str]:
         """Prepare one clip: returns (label, placement, pos). No setpts shift
@@ -327,9 +339,10 @@ def build_render_plan(
                 raise RenderPlanError("A window cannot also be a panel or an insert")
             x, y, ww, wh = window_rects(clip.window.count, W, H)[clip.window.index]
             chain += _transformed_fit(clip.clip_id, clip.transforms, fit, ww, wh, fps)
-            # The window slides up into place in a third of a second and slows down.
-            p = f"min(max((t-{clip.timeline_start_s:.6f})/0.35,0),1)"
-            pos = f"x={x}:y='{y}+(H-{y})*pow(1-{p},3)'"
+            # The windows slide up into place one just after another, and slow down.
+            begins = clip.timeline_start_s + 0.15 * max(0, clip.window.index - 1)
+            p = f"min(max((t-{begins:.6f})/0.35,0),1)"
+            pos = f"x={x}:y='{y}+(H-{y})*pow(1-{p},3)'" if clip.window.index else f"{x}:{y}"
         elif clip.panel != "full":
             if timeline.aspect_ratio != "9:16" or placement != "full_frame":
                 raise RenderPlanError("Panel layout requires portrait full-frame clips")
@@ -360,8 +373,11 @@ def build_render_plan(
                 ]
         out = f"v{clip_idx}"
         if clip.window is not None and clip.window.index == 0:
-            # Behind the windows: the first clip itself, blurred and darker.
-            video_filters.append(f"{','.join(chain[:source])},split[{out}s][{out}b]")
+            # Alone it fills the picture. Once the others join it takes its own place,
+            # and behind all of them stands the same clip, blurred and darker.
+            video_filters.append(f"{','.join(chain[:source])},split=3[{out}s][{out}b][{out}f]")
+            alone = _transformed_fit(clip.clip_id, clip.transforms, fit, W, H, fps)
+            video_filters.append(f"[{out}f]{','.join(alone)}[{out}full]")
             video_filters.append(
                 f"[{out}b]scale={max(2, W // 16) * 2}:{max(2, H // 16) * 2}"
                 ":force_original_aspect_ratio=increase,"
@@ -369,7 +385,7 @@ def build_render_plan(
                 f"eq=brightness=-0.12:saturation=0.8,scale={W}:{H},setsar=1,format=yuv420p[{out}bg]"
             )
             video_filters.append(f"[{out}s]{','.join(chain[source:])}[{out}]")
-            backdrops.append((f"{out}bg", clip.timeline_start_s, dur))
+            backdrops.append((f"{out}full", f"{out}bg"))
         else:
             video_filters.append(f"{','.join(chain)}[{out}]")
         return out, placement, pos
@@ -383,18 +399,15 @@ def build_render_plan(
         if len(members) == 1:
             clip = members[0]
             label, placement, pos = _visual_chain(clip, shift=True)
+            start = clip.timeline_start_s
+            end = start + clip.timeline_duration_s
             if backdrops:
-                bg, bg_start, bg_dur = backdrops.pop()
-                elements.append((bg, "full_frame", "0:0", bg_start, bg_start + bg_dur))
-            elements.append(
-                (
-                    label,
-                    placement,
-                    pos,
-                    clip.timeline_start_s,
-                    clip.timeline_start_s + clip.timeline_duration_s,
-                )
-            )
+                full, behind = backdrops.pop()
+                joined = _windows_join_at(clip, ordered)
+                elements.append((full, "full_frame", "0:0", start, joined))
+                elements.append((behind, "full_frame", "0:0", joined, end))
+                start = joined
+            elements.append((label, placement, pos, start, end))
             continue
         # xfade chain: members are 0-based; offsets accumulate.
         acc = 0.0

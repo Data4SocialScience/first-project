@@ -23,7 +23,8 @@ SECTION_FADE_S = 0.3
 OPENING_SHOTS = 3
 OPENING_TARGET_S = 2.8  # the finished-file check stops at 3.5 s
 WANTED_PACE_RANGE = 2.1  # the finished-file check stops at 1.75
-MIN_WINDOW_S = 1.0  # each window of a group is alone in the news this long
+MIN_WINDOW_S = 1.0  # seconds a group needs per window, so each can be seen
+WINDOWS_OPEN_AT = 0.42  # share of the slot in which the first clip is alone
 JUMP_SCALES = (1.28, 1.35, 1.42)
 MIN_JUMP = 1.2  # a smaller step looks like a mistake, not like a closer picture
 _TRIES = 24
@@ -157,7 +158,7 @@ def _cut(
                 continue
             extra = quality.get(end, 0.0)
             if sentence is not None:
-                extra += min(2.0, 1.5 * abs(end - sentence))
+                extra += min(8.0, 2.0 * abs(end - sentence))
             for start, (cost, path) in best.items():
                 length = end - start
                 if not lo - 1e-6 <= length <= hi + 1e-6:
@@ -183,8 +184,9 @@ def pace_range(lengths: list[float]) -> float:
 def _changes(units: list[Unit], jumps: dict[int, float]) -> list[float]:
     edges = {0.0, units[-1].end_s, *jumps.values()}
     for unit in units:
-        step = (unit.end_s - unit.start_s) / (unit.count + 0.5)
-        edges.update(unit.start_s + k * step for k in range(unit.count))
+        edges.add(unit.start_s)
+        if unit.count > 1:
+            edges.add(unit.start_s + WINDOWS_OPEN_AT * (unit.end_s - unit.start_s))
     ordered = sorted(edges)
     return [b - a for a, b in pairwise(ordered)]
 
@@ -328,11 +330,12 @@ def _write(
         fade = _fades_after(scenes, unit.first + unit.count - 1)
         for k in range(unit.count):
             index = unit.first + k
-            # Windows open one after another, on a word, and stay until the group ends.
-            opens = length / (unit.count + 0.5) * k
-            near = [t - unit.start_s for t in times if abs(t - unit.start_s - opens) <= 0.4]
-            if k and near:
-                opens = min(near, key=lambda t: abs(t - opens))
+            # The first clip fills the picture; on a word the others join it.
+            opens = 0.0
+            if k:
+                middle = length * WINDOWS_OPEN_AT
+                near = [t - unit.start_s for t in times if abs(t - unit.start_s - middle) <= 0.5]
+                opens = min(near, key=lambda t: abs(t - middle)) if near else middle
             scene = {
                 **scenes[index],
                 "timeline_start_s": round(unit.start_s + opens, 3),
