@@ -195,20 +195,42 @@ def _resolve_job_db_url(
     4. Default database_url() (vp_dev.db).
 
     Never falls back to stray demo.db for job commands.
+
+    A database made by an earlier version is brought up to date first, so an
+    older job opens without the operator knowing about migrations.
     """
     if db_url:
-        return db_url, work_dir
+        return _opened(db_url), work_dir
 
     if job_id:
         rec = get_recorded_job_info(job_id, work_dir)
         if rec and "db_url" in rec:
             rec_work = Path(rec["work_dir"]) if rec.get("work_dir") else work_dir
-            return rec["db_url"], rec_work
+            return _opened(rec["db_url"]), rec_work
 
     if "VP_DATABASE_URL" in os.environ:
-        return os.environ["VP_DATABASE_URL"], work_dir
+        return _opened(os.environ["VP_DATABASE_URL"]), work_dir
 
-    return database_url(), work_dir
+    return _opened(database_url()), work_dir
+
+
+def _opened(url: str) -> str:
+    """Bring an existing job database up to date, then hand back its URL."""
+    from vp.db.upgrade import DatabaseUpgradeError, bring_up_to_date
+
+    try:
+        was = bring_up_to_date(url)
+    except DatabaseUpgradeError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    if was:
+        typer.echo(
+            f"Note: this job database was made by an earlier version (revision {was}); "
+            "it has been brought up to date. Approvals decided before 24 Dec 2026 show "
+            "as UNKNOWN ROLE, which is not the owner's.",
+            err=True,
+        )
+    return url
 
 
 def _run_db_url(db_url: str | None = None) -> str:
@@ -220,7 +242,14 @@ def _run_db_url(db_url: str | None = None) -> str:
     return database_url()
 
 
-def _cli_db_url(db_url: str | None = None) -> str:
+def _cli_db_url(db_url: str | None = None, *, open_it: bool = True) -> str:
+    """`open_it` is False only for `vp db upgrade`/`downgrade`, which move the
+    revision themselves."""
+    resolved = _plain_cli_db_url(db_url)
+    return _opened(resolved) if open_it else resolved
+
+
+def _plain_cli_db_url(db_url: str | None = None) -> str:
     if db_url:
         return db_url
     if "VP_DATABASE_URL" in os.environ:
@@ -304,7 +333,7 @@ def db_upgrade(db_url: str | None = typer.Option(None, "--db-url", help="Databas
     from alembic import command
     from alembic.config import Config
 
-    target_url = _cli_db_url(db_url)
+    target_url = _cli_db_url(db_url, open_it=False)
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(ROOT / "src" / "vp" / "db" / "migrations"))
     cfg.set_main_option("prepend_sys_path", str(ROOT / "src"))
@@ -321,7 +350,7 @@ def db_downgrade(
     from alembic import command
     from alembic.config import Config
 
-    target_url = _cli_db_url(db_url)
+    target_url = _cli_db_url(db_url, open_it=False)
     cfg = Config(str(ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(ROOT / "src" / "vp" / "db" / "migrations"))
     cfg.set_main_option("prepend_sys_path", str(ROOT / "src"))
