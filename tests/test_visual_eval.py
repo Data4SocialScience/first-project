@@ -221,6 +221,11 @@ def test_the_owners_saved_answers_are_complete_and_a_dispute_stays_strict() -> N
     found = ev.cases()
     right = ev.truth(found, ev.owner_answers())
     assert "open" not in right.values()
+    perfect = ev.score(found, right, _verdicts(right))
+    assert perfect["passes"] and perfect["known_bad_disputed"] == []
+    assert (perfect["bad"], perfect["good"]) == (40, 28)
+    # If a person accepts a shot that is on the list of faults, it must still be rejected.
+    right["W4"] = "yes"
     result = ev.score(found, right, _verdicts(right))
     assert result["known_bad_disputed"] == ["W4"]
     assert result["known_bad_passed"] == ["W4"] and not result["passes"]

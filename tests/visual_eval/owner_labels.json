@@ -1,5 +1,5 @@
 {
- "about": "The owner's own answers from the label page.",
+ "about": "The owner's own answers from the label page. 'first_answer' is there when the owner changed an answer later.",
  "labels": {
   "C1": {
    "answer": "yes"
@@ -88,8 +88,10 @@
    "answer": "yes"
   },
   "W4": {
-   "answer": "yes",
-   "note": "Although ,she is skating instead of walking, but the image is powerful depiction of refreshing, morning routine. Because, the sun in background has soft cool light and the person skating is really enjoying soft skating\\"
+   "answer": "no",
+   "first_answer": "yes",
+   "note": "Although ,she is skating instead of walking, but the image is powerful depiction of refreshing, morning routine. Because, the sun in background has soft cool light and the person skating is really enjoying soft skating\\",
+   "decision": "27 December 2026, asked whether the skateboard clip should count as a fit for 'a refreshing walk': No, reject it"
   },
   "W5": {
    "answer": "no",
