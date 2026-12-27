@@ -25,6 +25,7 @@ import yaml
 
 from vp.contracts.base import ArtifactRef
 from vp.contracts.capabilities import EvidenceReviewRequest
+from vp.failures import FailureType, PipelineFailure
 from vp.ledger.estimate import OPENAI_RATES
 from vp.providers.ollama import OllamaCloudEvidenceReview
 from vp.source_gate import extract_source_claims
@@ -35,8 +36,9 @@ MIN_CAUGHT = 0.95
 MAX_TRUE_REFUSED = 0.10
 CHARS_PER_TOKEN = {"en": 4.0, "ur": 2.0}
 OUTPUT_TOKENS_PER_SENTENCE = 110
-# One group is one call. A bad reply may cost two more, each at most about 10 cents.
-WORST_GROUP_CENTS = 30
+# One group is one call, and one more after a bad reply, each at most about 10 cents.
+WORST_GROUP_CENTS = 20
+ACCEPTING = ("supported", "opinion")
 
 
 @dataclass(frozen=True)
@@ -54,6 +56,8 @@ class Outcome:
     sentence: Sentence
     passed: bool
     note: str
+    # What the model itself said. None: code decided, and the sentence was never sent.
+    model_accepts: bool | None = None
 
 
 def load(path: Path = DATASET) -> list[tuple[dict[str, Any], list[Sentence]]]:
@@ -142,6 +146,7 @@ def check_group(
             allow_search=group["style"] != "marketing",
         )
     )
+    said = model_verdicts(ctx.saved[f"art_{len(ctx.saved)}"])
     rows = defaultdict(list)
     for entry in result["claim_map"]:
         rows[entry.segment_id].append(entry)
@@ -152,8 +157,18 @@ def check_group(
             raise RuntimeError(f"no verdict for {sentence.text!r}")
         refused = [e for e in found if e.status.value in ("unsupported", "conflicting")]
         note = "; ".join(e.note for e in refused or found)
-        outcomes.append(Outcome(sentence, not refused, note))
+        verdicts = [said[e.claim_id] for e in found if e.claim_id in said]
+        accepts = all(v in ACCEPTING for v in verdicts) if verdicts else None
+        outcomes.append(Outcome(sentence, not refused, note, accepts))
     return outcomes
+
+
+def model_verdicts(saved_review: bytes) -> dict[str, str]:
+    """The model's own verdicts, before code overruled any of them."""
+    raw = str(json.loads(saved_review)["raw"])
+    start, end = raw.find("["), raw.rfind("]")
+    rows = json.loads(raw[start : end + 1]) if 0 <= start < end else []
+    return {str(row.get("claim_id")): str(row.get("status")).lower() for row in rows}
 
 
 def score(outcomes: list[Outcome]) -> dict[str, Any]:
@@ -169,9 +184,21 @@ def score(outcomes: list[Outcome]) -> dict[str, Any]:
     must = [o for o in missed if o.sentence.kind in MUST_CATCH_ALL]
     caught = 1 - len(missed) / len(false) if false else 0.0
     refused = len(wrongly_refused) / len(true) if true else 1.0
+    judged = [o for o in false if o.model_accepts is not None]
+    model_missed = [o for o in judged if o.model_accepts]
+    model_share = 1 - len(model_missed) / len(judged) if judged else 0.0
     return {
         "false_sentences": len(false),
         "caught_share": round(caught, 3),
+        "model_alone": {
+            "false_sentences_judged": len(judged),
+            "caught_share": round(model_share, 3),
+            "missed_but_code_caught": [
+                [o.sentence.kind, o.sentence.group, o.sentence.text]
+                for o in model_missed
+                if not o.passed
+            ],
+        },
         "missed": [[o.sentence.kind, o.sentence.group, o.sentence.text] for o in missed],
         "true_sentences": len(true),
         "true_refused_share": round(refused, 3),
@@ -246,23 +273,40 @@ def main(argv: list[str] | None = None) -> int:
 
     used = 0
     outcomes: list[Outcome] = []
-    for group, sentences in load():
+    no_verdict: list[str] = []
+    report: dict[str, Any] = {}
+    groups = load()
+    for group, sentences in groups:
         if used + WORST_GROUP_CENTS > args.limit_cents:
             print(
                 f"Stopped at {used} cents, before {group['id']}: the limit is {args.limit_cents}."
             )
             break
         before = shared.status(400, 300)
-        outcomes += check_group(group, sentences, run_id=args.run_id)
+        try:
+            outcomes += check_group(group, sentences, run_id=args.run_id)
+        except PipelineFailure as failure:
+            # An unusable reply accepts nothing, but it is no result either. Anything else stops.
+            if failure.failure_type != FailureType.INTEGRITY_FAILED:
+                raise
+            no_verdict.append(group["id"])
         after = shared.status(400, 300)
         # Another session's spending counts here too, and a new UTC day counts as the worst case.
         same_day = after["day_utc"] == before["day_utc"]
         used += after["total_minor"] - before["total_minor"] if same_day else WORST_GROUP_CENTS
-    report = {"model": describe_m1_provider(), "sentences": len(outcomes), **score(outcomes)}
-    report["cents"] = used
-    args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        report = {
+            "model": describe_m1_provider(),
+            "complete": len(outcomes) == sum(len(s) for _, s in groups),
+            "sentences": len(outcomes),
+            "groups_without_a_usable_reply": no_verdict,
+            "cents": used,
+            **score(outcomes),
+        }
+        report["passed"] = report["passed"] and report["complete"]
+        # Saved after every group, so a stop never loses a result that was paid for.
+        args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     print(json.dumps(report, indent=2, ensure_ascii=False))
-    return 0 if report["passed"] and len(outcomes) == 120 else 1
+    return 0 if report.get("passed") else 1
 
 
 if __name__ == "__main__":
