@@ -1531,9 +1531,6 @@ class OfflinePipeline:
         def C(stage: str) -> StageContext:
             return self._ctx(tenant_id, job.id, stage, profile_hashes)
 
-        asked_duration_s = brief.get("target_duration_s")
-        if promised := brief.get("promised_duration_s"):
-            brief = {**brief, "target_duration_s": promised}
         # A job paused before the pace check existed can carry a style that never passes it.
         # Said here, before footage and voice are paid.
         if problem := pacing_problem(style.pacing.min_shot_s, style.pacing.max_shot_s):
@@ -1546,6 +1543,10 @@ class OfflinePipeline:
 
         ledger = LedgerService(self.session, targets, job_id=job.id)
         topic = str(brief.get("topic", "topic"))
+        # A shorter script: from here on the job uses the length the script promised.
+        asked_duration_s = brief.get("target_duration_s")
+        if promised := brief.get("promised_duration_s"):
+            brief = {**brief, "target_duration_s": promised}
 
         import json
 
