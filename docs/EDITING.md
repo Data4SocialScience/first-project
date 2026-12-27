@@ -90,6 +90,11 @@ All four December 2026 videos fail the first and third check.
 - A video with a lip-synced presenter runs at 25 pictures per second, whatever the
   target says, so each presenter picture is shown exactly once. All other videos,
   and the offline template presenter, keep the target's rate.
+- The voice is heard to its end. The compiler refuses to work without the length of
+  the recording. The technical check always compares sound and picture length, and
+  looks up the last half second of the recording in the finished sound, so music
+  that plays on cannot hide a voice that stopped (`vp/media/voice_check.py`). At
+  most 1 s may follow the voice, unless a client clip with its own sound does.
 - Same-track video overlap is invalid; dissolve pairs overlap across
   different tracks and are joined by the renderer into one xfade chain.
 - A client clip with a timecode starts at exactly that second. If it does not

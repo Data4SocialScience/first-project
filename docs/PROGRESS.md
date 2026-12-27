@@ -11,6 +11,7 @@ A style is live only after three different topics reach Approval 1. English news
 
 ## Changed
 
+- **27 Dec 2026.** A video whose voice ends too early is always stopped, also when music plays on. The compiler no longer guesses one second when the length of the voice is missing; that guess had cut the voice of all six before/after test videos, which were made without the technical check. Checked offline only; no live run and no approval.
 - **27 Dec 2026.** Videos with a lip-synced presenter run at 25 pictures per second, like the presenter clips; all others keep 30. Checked offline with a made-up presenter clip only; no live run and no approval.
 - **27 Dec 2026.** Text on screen: four openings, a counting number, a list, a chapter label and three caption looks, in Urdu and English, wide and tall. Chrome or Edge draws them from bundled fonts without network. Text appears only when the script asks for it. Checked offline only; no live run and no approval.
 - **27 Dec 2026.** Free pace and recipes: shots follow the sentences with a quick opening and changing pace, one clip can jump closer, and two to five clips can stand side by side. By the owner's decision the fixed wide, medium, close order is gone; measurements on the finished file replace it, and all four December videos fail them. "No clip twice" and every other check stay. Checked offline only; no live run and no approval.

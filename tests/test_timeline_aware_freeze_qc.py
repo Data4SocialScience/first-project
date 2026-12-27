@@ -84,6 +84,10 @@ def test_intentional_held_still_passes_qc(tmp_path: Path):
         # Create timeline specifying still clip from 2.0s to 5.0s
         dummy_art = store.put(tenant_id=TENANT_ID, job_id="freeze_test_job", data=b"dummy", media_type="video/mp4")
         dummy_ref = ArtifactRef.model_validate(store.ref_dict(dummy_art.artifact_id))
+        voice_path = tmp_path / "voice.wav"
+        run_ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:duration=7:sample_rate=48000", str(voice_path)])
+        voice_art = store.put(tenant_id=TENANT_ID, job_id="freeze_test_job", data=voice_path.read_bytes(), media_type="audio/wav")
+        voice_ref = ArtifactRef.model_validate(store.ref_dict(voice_art.artifact_id))
 
         tl = Timeline(
             timeline_id="tl_intentional",
@@ -113,7 +117,7 @@ def test_intentional_held_still_passes_qc(tmp_path: Path):
             ),
             audio_clips=(
                 AudioClip(
-                    clip_id="a1", track_id="A1", artifact=dummy_ref,
+                    clip_id="a1", track_id="A1", artifact=voice_ref,
                     source_in_s=0.0, source_out_s=7.0, timeline_start_s=0.0,
                 ),
             ),
@@ -301,6 +305,10 @@ def test_owner_photo_held_for_several_seconds_passes_qc(tmp_path: Path):
     try:
         dummy_art = store.put(tenant_id=TENANT_ID, job_id="photo_job", data=b"dummy", media_type="video/mp4")
         dummy_ref = ArtifactRef.model_validate(store.ref_dict(dummy_art.artifact_id))
+        voice_path = tmp_path / "voice.wav"
+        run_ffmpeg(["-f", "lavfi", "-i", "sine=frequency=300:duration=8:sample_rate=48000", str(voice_path)])
+        voice_art = store.put(tenant_id=TENANT_ID, job_id="photo_job", data=voice_path.read_bytes(), media_type="audio/wav")
+        voice_ref = ArtifactRef.model_validate(store.ref_dict(voice_art.artifact_id))
 
         tl = Timeline(
             timeline_id="tl_held_photo",
@@ -331,7 +339,7 @@ def test_owner_photo_held_for_several_seconds_passes_qc(tmp_path: Path):
             ),
             audio_clips=(
                 AudioClip(
-                    clip_id="a_bed", track_id="A1", artifact=dummy_ref,
+                    clip_id="a_bed", track_id="A1", artifact=voice_ref,
                     source_in_s=0.0, source_out_s=8.0, timeline_start_s=0.0,
                 ),
             ),

@@ -777,13 +777,20 @@ class EditPlanCompiler:
 
         narration = assets.get("narration")
         if narration:
+            voice_s = float(p.get("narration_duration_s") or 0.0)
+            if voice_s <= 0:
+                # Never guess: a guessed second once cut the voice of six test videos.
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    "The length of the narration is missing, so the voice would be cut off",
+                )
             audio_clips.append(
                 AudioClip(
                     clip_id="aud_narration",
                     track_id="A1",
                     artifact=_as_ref(narration),
                     source_in_s=0.0,
-                    source_out_s=float(p.get("narration_duration_s", 1.0)),
+                    source_out_s=voice_s,
                     timeline_start_s=0.0,
                     kind="audio",
                 )
@@ -796,7 +803,7 @@ class EditPlanCompiler:
                     track_id="A2",
                     artifact=_as_ref(music),
                     source_in_s=0.0,
-                    source_out_s=float(p.get("total_duration_s", 1.0)),
+                    source_out_s=float(p.get("total_duration_s") or prev_end),
                     timeline_start_s=0.0,
                     kind="music",
                     gain_db=-8.0,

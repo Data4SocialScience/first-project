@@ -32,6 +32,7 @@ from vp.media.renderer import (
     probe_or_raise,
 )
 from vp.media.rhythm import METRIC_REVISION, measure_rhythm, rhythm_checks
+from vp.media.voice_check import voice_to_the_end
 
 
 class FFmpegRenderer:
@@ -262,8 +263,7 @@ def _extract_intentional_static_intervals(
     return merged
 
 
-def _is_visual_story(request: Any, ctx: AdapterRunContext) -> bool:
-    """True for videos cut from planned beats, the ones the old beat rule covered."""
+def _timeline_of(request: Any, ctx: AdapterRunContext) -> Timeline | None:
     params = getattr(request, "params", {}) or {}
     ref = getattr(request, "timeline_ref", None) or (
         params.get("timeline_ref") if isinstance(params, dict) else None
@@ -271,15 +271,32 @@ def _is_visual_story(request: Any, ctx: AdapterRunContext) -> bool:
     aid = getattr(ref, "artifact_id", None) or (
         ref.get("artifact_id") if isinstance(ref, dict) else None
     )
-    if not aid:
-        return False
-    clips = json.loads(ctx.read_bytes(aid).decode("utf-8")).get("video_clips", [])
-    return any((c.get("visual_intent") or {}).get("beat_id") for c in clips)
+    return Timeline.model_validate_json(ctx.read_bytes(aid)) if aid else None
+
+
+def _is_visual_story(timeline: Timeline | None) -> bool:
+    """True for videos cut from planned beats, the ones the old beat rule covered."""
+    clips = timeline.video_clips if timeline else ()
+    return any(c.visual_intent.get("beat_id") for c in clips)
+
+
+def _voice_check(
+    ctx: AdapterRunContext, finished: Path, duration_s: float, has_sound: bool, timeline: Timeline
+) -> tuple[bool, str] | None:
+    if timeline.audio_clips and not has_sound:
+        return False, "the finished video has no sound at all"
+    recordings: dict[str, Path] = {}
+    for clip in timeline.audio_clips:
+        aid = clip.artifact.artifact_id
+        if clip.track_id == "A1" and aid not in recordings:
+            recordings[aid] = finished.with_name(f"voice_{len(recordings)}")
+            recordings[aid].write_bytes(ctx.read_bytes(aid))
+    return voice_to_the_end(finished, duration_s, timeline, recordings)
 
 
 class FFMpegTechnicalQC:
     adapter_id = "ffmpeg_technical_qc"
-    version = "1.1.0"
+    version = "1.2.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -344,7 +361,8 @@ class FFMpegTechnicalQC:
                 )
             if "has_audio" in expect:
                 check("has_audio", probe.has_audio == (expect["has_audio"] == "true"))
-            if "stream_duration_match" in request.checks or "stream_duration_match" in expect:
+            # Not only on request: a caller that forgets to ask must not get a pass.
+            if probe.has_video and probe.has_audio:
                 tol = float(expect.get("stream_duration_tolerance", expect.get("duration_tolerance", 0.5)))
                 if probe.video_duration_s is not None and probe.audio_duration_s is not None:
                     diff = abs(probe.video_duration_s - probe.audio_duration_s)
@@ -354,7 +372,12 @@ class FFMpegTechnicalQC:
                         f"video {probe.video_duration_s:.2f}s vs audio {probe.audio_duration_s:.2f}s (diff {diff:.2f}s, tol {tol:.2f}s)",
                     )
                 else:
-                    check("stream_duration_match", True, "stream duration metadata missing")
+                    check("stream_duration_match", False, "stream duration NOT_EVALUATED")
+            timeline = _timeline_of(request, ctx)
+            if timeline is not None:
+                voice = _voice_check(ctx, p, probe.duration_s, probe.has_audio, timeline)
+                if voice is not None:
+                    check("voice_to_the_end", *voice)
 
             # stream-level scans: black, frozen, silence, loudness (real metrics)
             scan = run_ffmpeg(
@@ -424,7 +447,7 @@ class FFMpegTechnicalQC:
             check("no_long_silence", len(silences) == 0, "; ".join(silences[:3]))
 
             rhythm = None
-            if _is_visual_story(request, ctx):
+            if _is_visual_story(timeline):
                 # What the viewer sees change, from the pixels of this file.
                 rhythm = measure_rhythm(p, probe.duration_s)
                 recent = (request.params or {}).get("recent_changes_s", ())
