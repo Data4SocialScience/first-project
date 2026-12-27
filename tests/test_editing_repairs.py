@@ -124,6 +124,25 @@ def test_client_clip_asked_for_at_1_34_is_placed_at_1_34() -> None:
     assert sound.timeline_start_s == 94.0
 
 
+@pytest.mark.parametrize(
+    ("trim_in", "source"), [(None, (0.0, 3.0)), (4.0, (4.0, 7.0)), (11.0, (11.0, 12.0))]
+)
+def test_a_client_clip_without_an_end_plays_three_seconds_or_to_its_end(
+    trim_in: float | None, source: tuple[float, float]
+) -> None:
+    insert = _insert("logo", "client", 40.0)
+    insert["treatment"] = {"trim_in_s": trim_in}
+    clip = next(c for c in _compile(inserts=[insert]).video_clips if c.insert_id == "logo")
+    assert (clip.source_in_s, clip.source_out_s) == source
+
+
+def test_a_client_clip_cannot_start_after_its_own_end() -> None:
+    insert = _insert("logo", "client", 40.0)
+    insert["treatment"] = {"trim_in_s": 13.0}
+    with pytest.raises(ValueError, match="after the end of its clip"):
+        _compile(inserts=[insert])
+
+
 def test_two_client_clips_in_one_scene_keep_their_own_seconds() -> None:
     timeline = _compile(
         inserts=[_insert("one", "client", 40.5, 1.0), _insert("two", "client2", 42.0, 1.0)]

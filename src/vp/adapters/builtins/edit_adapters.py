@@ -716,9 +716,11 @@ class EditPlanCompiler:
                     )
                 else:
                     trim_in = float(treatment.trim_in_s or 0.0)
-                    trim_out = float(treatment.trim_out_s or 0.0) or min(
-                        float(meta.get("duration_s", 3.0)), 3.0
-                    )
+                    clip_end = float(meta.get("duration_s") or trim_in + 3.0)
+                    trim_out = float(treatment.trim_out_s or 0.0) or min(clip_end, trim_in + 3.0)
+                    if trim_out <= trim_in:
+                        conflicts.append(f"insert {insert_id}: starts after the end of its clip")
+                        continue
                     dur = trim_out - trim_in
                     insert_clip = VideoClip(
                         clip_id=f"ins_{insert_id}",

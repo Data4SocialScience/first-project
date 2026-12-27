@@ -12,6 +12,7 @@ import yaml
 
 from vp.media.rhythm import Rhythm, rhythm_checks
 from vp.profiles import load_style_profile
+from vp.profiles.style_profile import Pacing
 from vp.visual_story import _contiguous_groups, fitted_beat_count, story_plan
 
 STYLES = sorted((Path(__file__).parents[1] / "config" / "style_profiles").glob("*.yaml"))
@@ -68,10 +69,10 @@ def _seen(plan: list[dict[str, Any]], total_s: float) -> Rhythm:
 @pytest.mark.parametrize("target_s", [30, 45, 60, 90, 120, 180])
 @pytest.mark.parametrize("path", STYLES, ids=lambda p: p.stem)
 def test_a_normal_narration_passes_the_check_in_every_style(path: Path, target_s: int) -> None:
-    # Read as plain data, so a style the loader refuses is still measured here.
-    style = yaml.safe_load(path.read_text(encoding="utf-8"))["pacing"]
+    # Read without the loader, so a style the loader refuses is still measured here.
+    style = Pacing(**yaml.safe_load(path.read_text(encoding="utf-8"))["pacing"]).model_dump()
     limits = {key: style[key] for key in ("min_shot_s", "max_shot_s")}
-    # The pipeline does not pass the zoom limit yet, so both cases must work.
+    # Also without the zoom limit, as in edits planned before the pipeline passed it.
     for pacing in (style, limits):
         for seed in range(4 if target_s <= 60 else 2):
             rng = random.Random(f"{path.stem}{target_s}{seed}")

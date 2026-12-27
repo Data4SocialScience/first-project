@@ -55,8 +55,11 @@ picture starts with its own sentence, cuts sit on words or pauses, and quick and
 calm stretches follow each other. A shot is `full`, `jump_closer` (one clip that
 steps closer on a word) or part of `windows_2` to `windows_5`. The choice comes
 from the narration itself: the same input always gives the same edit. The style
-limits the jump with `pacing.punch_in_max_zoom`; below 1.2 there is none. (The
-pipeline passes only the shot lengths today; it needs one more line there.)
+limits the jump with `pacing.punch_in_max_zoom`; below 1.2 there is none.
+
+The planner also gets the changes of the client's last three approved videos and
+cuts differently, also when the text is the same. The finished file is compared
+with the same videos: what was approved after the timeline was built does not count.
 
 ## Rhythm of the finished file (`vp/media/rhythm.py`, revision `rhythm-v1`)
 
@@ -68,7 +71,7 @@ This replaced the fixed "wide, medium, close" order (owner, 27 Dec 2026).
 | `opening_change` | the picture changes within 3.5 s |
 | `longest_unchanged` | nothing stays unchanged longer than 8 s |
 | `pace_changes` | the slowest three shots last at least 1.75 times the quickest three (from 9 shots) |
-| `unlike_recent_videos` | fewer than 80% of the changes in the first 20 s match an earlier video; runs only when `recent_changes_s` is given |
+| `unlike_recent_videos` | fewer than 80% of the changes in the first 20 s match an earlier video; compared with the client's last three approved videos |
 
 All four December 2026 videos fail the first and third check.
 
@@ -106,6 +109,12 @@ paid. `tests/test_every_style_passes_its_own_check.py` plans narrations of 30 to
   different tracks and are joined by the renderer into one xfade chain.
 - A client clip with a timecode starts at exactly that second. If it does not
   fit before the end of the video, the run stops for human review.
+- A client clip without an end time plays 3 s, or to its own end if that comes first.
+  Its length and sound are read from the file; a file that cannot be read stops the run.
+- `captions.style` chooses the caption look. `box_word`, `pop_word` and `calm_plate` are
+  drawn by the browser; `word_highlight` is burned in by FFmpeg.
+- Before footage and voice are paid, the pipeline refuses a saved job whose style can
+  never pass the rhythm check. A voice that comes back without a length stops the run.
 - Words without a length (a voice service sometimes returns these) get a short
   place of their own in captions and subtitles; other word times never change.
 - Pinned inserts are never dropped, moved or covered; review edits that

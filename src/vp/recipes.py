@@ -13,16 +13,20 @@ import math
 import random
 import re
 from bisect import bisect_left, bisect_right
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
 from vp.media.rhythm import (
+    MAX_OPENING_LIKENESS,
     MAX_OPENING_S,
     MAX_UNCHANGED_S,
     MIN_PACE_RANGE,
     Rhythm,
+    opening_likeness,
+    rhythm_checks,
     rhythm_of,
 )
 
@@ -35,11 +39,14 @@ LATEST_OPENING_S = MAX_OPENING_S - 0.1
 SHORTEST_AT_MOST_S = LATEST_OPENING_S - 0.6  # leaves room to find a word to cut on
 LONGEST_SHOT_S = MAX_UNCHANGED_S - 0.5
 WANTED_PACE_RANGE = 1.2 * MIN_PACE_RANGE
+WANTED_LIKENESS = 0.85 * MAX_OPENING_LIKENESS  # to the client's last videos
 MIN_WINDOW_S = 1.0  # seconds a group needs per window, so each can be seen
 WINDOWS_OPEN_AT = 0.42  # share of the slot in which the first clip is alone
 JUMP_SCALES = (1.28, 1.35, 1.42)
 MIN_JUMP = 1.2  # a smaller step looks like a mistake, not like a closer picture
 _TRIES = 40
+_MOST_TRIES = 5 * _TRIES
+FAILS = 100.0  # added to the score of a plan that would not pass the finished-file check
 _SENTENCE_END = ("۔", ".", "?", "!", "؟")  # noqa: RUF001
 
 
@@ -224,12 +231,23 @@ def planned_rhythm(plan: list[dict[str, Any]], total_s: float) -> Rhythm:
     return rhythm_of(moments, total_s)
 
 
-def _miss(rhythm: Rhythm, shortest_s: float) -> float:
+def _miss(
+    rhythm: Rhythm, shortest_s: float, recent_changes_s: Sequence[Sequence[float]] = ()
+) -> float:
     """How far a cut is from what the planner wants, in shares of each limit; 0 is good."""
     # A style with long shots may open a little later.
     opening = max(OPENING_TARGET_S, min(LATEST_OPENING_S, shortest_s + 0.5))
     late = max(0.0, rhythm.first_change_s / opening - 1)
-    return late + max(0.0, 1 - rhythm.pace_range / WANTED_PACE_RANGE)
+    even = max(0.0, 1 - rhythm.pace_range / WANTED_PACE_RANGE)
+    alike = max((opening_likeness(rhythm.changes_s, r) for r in recent_changes_s), default=0.0)
+    return late + even + max(0.0, alike / WANTED_LIKENESS - 1)
+
+
+def _passes(
+    plan: list[dict[str, Any]], total_s: float, recent_changes_s: Sequence[Sequence[float]]
+) -> bool:
+    checks = rhythm_checks(planned_rhythm(plan, total_s), recent_changes_s)
+    return all(passed for _, passed, _ in checks)
 
 
 def _jumps(
@@ -287,6 +305,7 @@ def plan_edit(
     closest = float(pacing.get("punch_in_max_zoom") or max(JUMP_SCALES))
     may_jump = closest >= MIN_JUMP
 
+    recent = params.get("recent_changes_s") or ()
     forced = _card_starts(scenes, words)
     sentences = beat_starts(scenes, words)
     seed = sha256_hex(
@@ -296,8 +315,12 @@ def plan_edit(
     )
     scales = tuple(min(scale, closest) for scale in JUMP_SCALES)
     best: tuple[float, list[dict[str, Any]]] | None = None
-    for attempt in range(_TRIES):
-        rng = random.Random(f"{seed}:{attempt}")
+    for number in range(_MOST_TRIES):
+        # Go on past the usual tries only while the best plan would fail its own check.
+        if number >= _TRIES and best is not None and best[0] < FAILS:
+            break
+        attempt = number % _TRIES
+        rng = random.Random(f"{seed}:{number}")
         strong = attempt >= 14
         grouped = allow_recipes and attempt < _TRIES - 6
         units = _group(scenes, rng, total, hi) if grouped else [Unit(i) for i in range(len(scenes))]
@@ -326,7 +349,10 @@ def plan_edit(
         fewer = {k: at for k, at in jumps.items() if k == 0}
         for chosen in (jumps, fewer) if strong and fewer != jumps else (jumps,):
             plan = _write(scenes, cut, chosen, sorted(quality), scales, random.Random(seed))
-            miss = _miss(planned_rhythm(plan, total), lo)
+            # A plan that passes the finished-file check always beats one that only nearly does.
+            miss = _miss(planned_rhythm(plan, total), lo, recent)
+            if miss and not _passes(plan, total, recent):
+                miss += FAILS
             if best is None or miss < best[0] - 1e-9:
                 best = (miss, plan)
         if best is not None and best[0] == 0.0:
