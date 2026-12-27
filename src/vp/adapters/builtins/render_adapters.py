@@ -36,9 +36,9 @@ from vp.media.voice_check import voice_to_the_end
 
 
 def _time_limit_s(duration_s: float, drawn_text: bool) -> float:
-    """When a render counts as hung. Laying drawn text over the picture takes longer."""
-    # Measured on the shared PC at full load: 165 s of video took up to 559 s with
-    # captions alone, so four times the length would be too close.
+    """When a render counts as hung. News videos (drawn text) get more."""
+    # Measured on the shared PC at full load: 165 s of video took up to 559 s,
+    # so four times the length is close. The text itself adds next to nothing here.
     limit = max(600.0, float(duration_s) * 4.0) * (2.0 if drawn_text else 1.0)
     return min(5400.0, limit)
 

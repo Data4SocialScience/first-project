@@ -11,6 +11,9 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
+import threading
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -123,6 +126,40 @@ def run_ffmpeg(
     if proc.returncode != 0:
         raise FFmpegError(f"ffmpeg failed ({proc.returncode}): {tail}")
     return raw_stderr if full_stderr else tail
+
+
+def encode_raw_frames(frames: Iterable[bytes], args: list[str], *, timeout_s: float) -> None:
+    """Run ffmpeg (args exclude the binary) and feed it raw pictures on its input."""
+    with tempfile.TemporaryFile() as errors:
+        process = subprocess.Popen(
+            [ffmpeg_bin(), "-hide_banner", "-loglevel", "error", *args, "-y"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=errors,
+        )
+        # A stuck ffmpeg would block the write for ever.
+        watchdog = threading.Timer(timeout_s, process.kill)
+        watchdog.start()
+        assert process.stdin is not None
+        try:
+            for frame in frames:
+                process.stdin.write(frame)
+            process.stdin.close()
+            code = process.wait()
+        except OSError:  # ffmpeg stopped reading; its own message says why
+            code = process.wait() or -1
+        except BaseException:
+            process.kill()
+            process.wait()
+            raise
+        finally:
+            timed_out = not watchdog.is_alive()
+            watchdog.cancel()
+        if code != 0:
+            errors.seek(0)
+            tail = errors.read().decode("utf-8", "replace")[-4000:]
+            reason = f"timed out after {timeout_s}s" if timed_out else f"failed ({code}): {tail}"
+            raise FFmpegError(f"ffmpeg {reason}")
 
 
 @dataclass(frozen=True)
