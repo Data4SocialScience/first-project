@@ -296,9 +296,20 @@ def update(entry_key: str, state: str, amount_minor: int | None = None) -> None:
     is to leave the amount counted. SUBMITTED is refused here for exactly that
     reason -- it is the one state that must be written *before* a call goes out,
     and it must fail loudly. Use `mark_submitted`.
+
+    RESERVED is refused as well, and for the opposite reason: this function
+    cannot tell a call that never left from one that was charged, so letting it
+    write RESERVED would let any code turn a SETTLED or RECONCILING row back
+    into a live reservation, which `vp spend release` would then give away. Only
+    the caller knows nothing was sent, and `not_sent` is where it says so.
     """
     if state == "SUBMITTED":
         raise ValueError("use mark_submitted: SUBMITTED must be written before the call")
+    if state == "RESERVED":
+        raise ValueError(
+            "use not_sent: a row only goes back to RESERVED when the caller knows "
+            "nothing left this computer for it"
+        )
     try:
         with closing(_connect()) as conn:
             if amount_minor is None:
@@ -324,7 +335,7 @@ def update(entry_key: str, state: str, amount_minor: int | None = None) -> None:
 _SENT_STATES = ("SUBMITTED", "RECONCILING", "SETTLED")
 
 
-def mark_submitted(entry_key: str, *, daily_cap_minor: int) -> int:
+def mark_submitted(entry_key: str, *, daily_cap_minor: int, sending_now: bool = False) -> int:
     """Write down, before the call goes out, that it is being sent. Returns the day's total.
 
     A call is sent only when this succeeds. It is the one place that writes
@@ -335,7 +346,20 @@ def mark_submitted(entry_key: str, *, daily_cap_minor: int) -> int:
     Money counts on the day it is sent. A reservation made on an earlier UTC day
     (a job that waited overnight for the kill switch or an approval) is moved
     onto today and has to fit today's limit; passing it turns the kill switch on,
-    exactly as a reservation does. Calling this twice changes nothing.
+    exactly as a reservation does.
+
+    `sending_now` is the caller saying it knows nothing has left this computer
+    for this entry yet. Only then is a row already written down as SUBMITTED
+    treated as a live reservation again, because that is the one case where
+    SUBMITTED means "an earlier attempt wrote this down and then stopped before
+    sending", not "a call went out". This record cannot tell those apart on its
+    own; the caller can, from its own saved state or from the engine's mark.
+    RECONCILING and SETTLED are never moved whatever the caller says: an outcome
+    was recorded for them, so a call did go out and its money belongs to the day
+    it went out on.
+
+    Without `sending_now`, a row already written down as sent is left alone, and
+    calling this twice changes nothing.
     """
     day = today()
     try:
@@ -357,11 +381,15 @@ def mark_submitted(entry_key: str, *, daily_cap_minor: int) -> int:
                         {"entry_key": entry_key, "today_minor": total},
                     )
                 row_day, state, amount = str(row[0]), str(row[1]), int(row[2])
-                if state in _SENT_STATES:
+                # A crash between writing SUBMITTED here and saving it in the job
+                # database leaves a row that says sent for a call that never left.
+                # Only the caller knows that, and only SUBMITTED can be undone.
+                from_a_stopped_attempt = sending_now and state == "SUBMITTED"
+                if state in _SENT_STATES and not from_a_stopped_attempt:
                     total = _total(conn, day)
                     conn.execute("COMMIT")
                     return total  # already written down as sent
-                if state != "RESERVED":
+                if state != "RESERVED" and not from_a_stopped_attempt:
                     total = _total(conn, day)
                     conn.execute("COMMIT")
                     raise PipelineFailure(
@@ -373,13 +401,13 @@ def mark_submitted(entry_key: str, *, daily_cap_minor: int) -> int:
                 if row_day == day:
                     conn.execute(
                         "UPDATE spend SET state = 'SUBMITTED', updated_at = ? "
-                        "WHERE entry_key = ? AND state = 'RESERVED'",
-                        (_now(), entry_key),
+                        "WHERE entry_key = ? AND state = ?",
+                        (_now(), entry_key, state),
                     )
                     total = _total(conn, day)
                     conn.execute("COMMIT")
                     return total
-                # Reserved on an earlier day: the money leaves today, so it is
+                # Counted on an earlier day: the money leaves today, so it is
                 # counted today and has to fit today's limit.
                 total = _total(conn, day)
                 if total + amount > daily_cap_minor:
@@ -389,19 +417,28 @@ def mark_submitted(entry_key: str, *, daily_cap_minor: int) -> int:
                         f"daily cap ${daily_cap_minor / 100:.2f} reached on {day} (UTC)",
                         "ledger",
                     )
+                    if from_a_stopped_attempt:
+                        # Nothing was sent for it, and it is not being sent now
+                        # either. Put it back to a plain reservation on its own
+                        # day, so the owner can see it and give it back.
+                        conn.execute(
+                            "UPDATE spend SET state = 'RESERVED', updated_at = ? "
+                            "WHERE entry_key = ? AND state = 'SUBMITTED'",
+                            (_now(), entry_key),
+                        )
                     conn.execute("COMMIT")
                     raise PipelineFailure(
                         FailureType.BUDGET_BLOCKED,
                         f"global daily spend cap exceeded — kill switch triggers (§2.4): "
-                        f"this reservation was made on {row_day} and is sent on {day}, so it "
-                        f"counts today: {total} + {amount} > {daily_cap_minor} minor, all "
+                        f"this reservation was counted on {row_day} and is sent on {day}, so "
+                        f"it counts today: {total} + {amount} > {daily_cap_minor} minor, all "
                         "sessions (UTC day)",
-                        {"cap_minor": daily_cap_minor, "today_minor": total, "made_on": row_day},
+                        {"cap_minor": daily_cap_minor, "today_minor": total, "counted_on": row_day},
                     )
                 conn.execute(
                     "UPDATE spend SET state = 'SUBMITTED', day = ?, updated_at = ? "
-                    "WHERE entry_key = ? AND state = 'RESERVED'",
-                    (day, _now(), entry_key),
+                    "WHERE entry_key = ? AND state = ?",
+                    (day, _now(), entry_key, state),
                 )
                 conn.execute("COMMIT")
                 return total + amount
@@ -410,6 +447,95 @@ def mark_submitted(entry_key: str, *, daily_cap_minor: int) -> int:
                 raise
     except sqlite3.OperationalError as exc:
         raise _unavailable(f"locked or unwritable: {exc}") from exc
+
+
+def not_sent(entry_key: str, *, reason: str) -> None:
+    """Write down that a call this record says is being sent never left after all.
+
+    `mark_submitted` writes SUBMITTED *before* a call goes out, so a provider
+    that then refuses the call leaves a row saying "sent" for something that was
+    never sent. When the caller knows nothing left this computer -- from its own
+    saved state or from the engine's mark -- this puts the row back to a plain
+    reservation, so it reads as never sent and can be given back
+    (`vp spend release`). It is the only way back from SUBMITTED, which is why
+    `update` refuses to write RESERVED.
+
+    Refused loudly in every other case: RECONCILING and SETTLED had an outcome
+    recorded, so a call did go out and may have been charged; RELEASED was
+    already given back, and counting it again without a cap check would oversell
+    the day; and an entry the record does not hold has nothing to put back.
+    Those are exactly the moves that would free a charged call's money.
+
+    The day stays as it is. `mark_submitted` may have moved the row onto today,
+    and the amount goes on counting today until somebody gives it back. That is
+    the safe direction: an amount that is still counted can only make the day
+    look dearer than it was, never cheaper.
+
+    Nothing is written to `release_log`. No money is given back here -- the
+    reservation is still live -- and every line in that table names who released
+    an amount and why, so a line from here would read as money given back. The
+    trail is the note printed below and the caller's own failure.
+    """
+    if not reason.strip():
+        raise ValueError("reason needs what the provider or the engine said")
+    try:
+        with closing(_connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute(
+                    "SELECT state, amount_minor FROM spend WHERE entry_key = ?",
+                    (entry_key,),
+                ).fetchone()
+                if row is None:
+                    conn.execute("COMMIT")
+                    raise PipelineFailure(
+                        FailureType.BUDGET_BLOCKED,
+                        f"{entry_key} is not in the shared spend record, so there is no "
+                        f"reservation to put back. Nothing was sent: {reason.strip()}",
+                        {"entry_key": entry_key},
+                    )
+                state, amount = str(row[0]), int(row[1])
+                if state == "RESERVED":
+                    conn.execute("COMMIT")
+                    return  # already reads as never sent; saying it twice changes nothing
+                if state != "SUBMITTED":
+                    conn.execute("COMMIT")
+                    raise PipelineFailure(
+                        FailureType.BUDGET_BLOCKED,
+                        f"{entry_key} is {state} in the shared spend record, so it is not put "
+                        f"back to a reservation: an outcome was recorded for it, or it was "
+                        f"already given back. What happened this time: {reason.strip()}",
+                        {"entry_key": entry_key, "state": state},
+                    )
+                conn.execute(
+                    "UPDATE spend SET state = 'RESERVED', updated_at = ? "
+                    "WHERE entry_key = ? AND state = 'SUBMITTED'",
+                    (_now(), entry_key),
+                )
+                conn.execute("COMMIT")
+            except sqlite3.Error:
+                conn.execute("ROLLBACK")
+                raise
+    except sqlite3.OperationalError as exc:
+        # Loudly, not a warning: the row still says the call was sent, so its
+        # amount keeps counting today and `release` refuses it. The caller has to
+        # hear that, and the operator has to see it.
+        raise PipelineFailure(
+            FailureType.BUDGET_BLOCKED,
+            f"nothing was sent ({reason.strip()}), but the shared spend record could not be "
+            f"corrected ({exc}): it still says this call was sent, so its amount goes on "
+            f"counting today and `vp spend release` refuses it. Start the job again -- an "
+            f"attempt that knows nothing left writes the record itself before it sends, so "
+            f"the call still goes out only once.",
+            {"entry_key": entry_key, "spend_db": str(path())},
+        ) from exc
+    print(
+        f"NOTE: {entry_key} was not sent ({reason.strip()}). Its {amount} cents are still "
+        f"counted today; give them back with `vp spend release {entry_key}`, or start the "
+        "job again.",
+        file=sys.stderr,
+        flush=True,
+    )
 
 
 def release(entry_key: str, *, by: str, reason: str) -> dict[str, Any]:

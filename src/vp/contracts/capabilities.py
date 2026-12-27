@@ -8,9 +8,9 @@ results hash deterministically for cache keys and benchmarks.
 from __future__ import annotations
 
 from enum import StrEnum as _StrEnum
-from typing import Any
+from typing import Any, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from vp.contracts.base import (
     ArtifactRef,
@@ -149,6 +149,30 @@ class ScriptWritingRequest(BaseRequest):
     strict_checks: bool = True
 
 
+class ScriptSentence(BaseModel):
+    """One spoken sentence, saved in ``ScriptSegment.sentences``.
+
+    The id does not change after approval 1, so voice, presenter and edit can point at the
+    same line. Every field after ``text`` is a wish; a stage may ignore what it cannot do.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    sentence_id: str = Field(min_length=1)
+    text: str = Field(min_length=1)
+    source_ids: tuple[str, ...] = ()
+    tone: str = ""  # a word or two for the voice, such as "calm" or "surprised"
+    stress: tuple[str, ...] = ()  # words of this sentence that the voice should stress
+    on_camera: bool = False  # the presenter is on screen while this is spoken
+
+    @model_validator(mode="after")
+    def _stress_is_spoken(self) -> Self:
+        unspoken = [word for word in self.stress if word not in self.text]
+        if unspoken:
+            raise ValueError(f"words to stress are not in the sentence: {unspoken}")
+        return self
+
+
 class ScriptSegment(BaseModel):
     """Durable-ID script segment; IDs survive edits and re-timing (§5.8)."""
 
@@ -161,11 +185,21 @@ class ScriptSegment(BaseModel):
     source_ids: tuple[str, ...] = ()
     is_opinion: bool = False
     claim_id: str = ""
+    # Older scripts hold loose entries here. The new script stage saves ``ScriptSentence``.
     sentences: tuple[dict[str, Any], ...] = ()
     # What the viewer could see during this line: 4-6 short stock-searchable
     # descriptions (1-3 plain nouns each), best first. Later entries are
     # substitutes when the first ones have no usable footage.
     visuals: tuple[str, ...] = ()
+
+    def spoken_sentences(self) -> tuple[ScriptSentence, ...]:
+        """The sentences with a fixed id. Empty for a script saved before they existed."""
+        fields = ScriptSentence.model_fields
+        return tuple(
+            ScriptSentence.model_validate({k: v for k, v in entry.items() if k in fields})
+            for entry in self.sentences
+            if entry.get("sentence_id")
+        )
 
 
 class ScriptWritingResult(BaseResult):
@@ -260,6 +294,9 @@ class VoiceRequest(BaseRequest):
     text_ref: ArtifactRef
     language: Lang
     voice_profile: str = "default"
+    # The voice and model bound in the stack profile; None leaves the choice to the adapter.
+    voice_id: str | None = None
+    model_id: str | None = None
     speaking_rate: float = Field(default=1.0, ge=0.5, le=2.0)
 
 
