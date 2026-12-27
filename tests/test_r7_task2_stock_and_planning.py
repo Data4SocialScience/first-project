@@ -268,6 +268,7 @@ def test_timeline_compilation_uses_distinct_clips_with_different_inpoints(tmp_pa
                 "tenant_id": "tenant_t1",
                 "assets": assets,
                 "media_meta": media_meta,
+                "narration_duration_s": 1.0,
             },
         )
     )

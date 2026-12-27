@@ -38,7 +38,7 @@ def presenter_top(timeline: Timeline, presenter: ArtifactRef) -> Timeline:
         Track(track_id="V_presenter", kind=TrackKind.VIDEO).model_dump(mode="json")
     )
     data["video_clips"] = [
-        c.model_copy(update={"panel": "bottom"}).model_dump(mode="json")
+        c.model_copy(update={"panel": "bottom", "window": None}).model_dump(mode="json")
         for c in timeline.video_clips
     ] + [top.model_dump(mode="json")]
     for caption in data["caption_clips"]:
