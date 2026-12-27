@@ -23,6 +23,7 @@ import hashlib
 import ipaddress
 import json
 import logging
+import math
 import socket
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -44,6 +45,7 @@ from vp.ids import new_id
 from vp.ledger.estimate import (  # noqa: E402
     OPENAI_WEB_SEARCH_CALL_MINOR,
     UnknownPrice,
+    elevenlabs_minor,
     gemini_settled_minor,
     openai_token_minor,
 )
@@ -427,11 +429,15 @@ def _gemini_model_name(url: str, payload: dict[str, Any] | None) -> str:
 
 
 def _character_credit(chars: int, source: str) -> tuple[int, str]:
-    actual_minor = round(chars * 0.03)
-    if chars > 0 and actual_minor == 0:
-        actual_minor = 1
+    """Cents for characters the provider says it billed.
+
+    The price comes from the rate card (`vp.ledger.estimate`), not from a copy
+    here. The copy this replaced also rounded to the nearest cent, so a minute of
+    Urdu — about 950 characters, worth 28.5 cents — was booked at 28. A booked
+    price must never be below what is really paid.
+    """
     return (
-        actual_minor,
+        elevenlabs_minor(chars),
         f"elevenlabs characters billed: characters={chars} credits={chars} ({source})",
     )
 
@@ -595,7 +601,13 @@ def extract_actual_usage_cost(
             with contextlib.suppress(ValueError, TypeError):
                 gpu_seconds = float(json_data["metrics"]["predict_time"])
         if gpu_seconds is not None:
-            actual_minor = max(1, round(gpu_seconds * 0.0555))
+            # Cents a GPU second. This price belongs in the rate card beside the
+            # others (`src/vp/ledger/estimate.py`); it is still here because that
+            # file is not this role's turn today. Rounded up, never down: it had
+            # the same fault as the characters above, so 80 seconds of GPU (4.44
+            # cents) was booked at 4.
+            cents_a_gpu_second = 0.0555
+            actual_minor = max(1, math.ceil(gpu_seconds * cents_a_gpu_second - 1e-9))
             return actual_minor, f"gpu compute: gpu_seconds={gpu_seconds}"
 
     # 5. Fallback to estimate if provider does not report usage
