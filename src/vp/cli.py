@@ -2281,6 +2281,24 @@ def spend_init_cmd(
         typer.echo(f"Not created: {exc}", err=True)
         raise typer.Exit(1) from None
     typer.echo(f"{'Created' if created else 'Already present'}: {where}")
+    typer.echo(
+        "This is the one record for the whole computer. Its place is written in "
+        "src/vp/ledger/shared.py and no environment variable, brief, prompt or profile "
+        "can move it."
+    )
+    problem = shared.write_access_problem()
+    if problem:
+        typer.echo(f"Warning: {problem}", err=True)
+    elif sys.platform == "win32":
+        typer.echo(
+            "So that every Windows account on this computer counts against the same "
+            "$4.00 and the same kill switch, run this once as an administrator:"
+        )
+        typer.echo(f'  icacls "{where.parent}" /grant "*S-1-5-32-545:(OI)(CI)(M)" /T')
+        typer.echo(
+            "Until then another account can read the record but not write it, so its "
+            "paid calls are refused."
+        )
     typer.echo(spend_line())
 
 
@@ -2309,7 +2327,33 @@ def spend_status_cmd() -> None:
         )
     else:
         typer.echo("Kill switch:      off")
-    typer.echo(f"Record:           {s['path']}")
+    typer.echo(f"Record:           {s['path']}  (one record for the whole computer)")
+    if s.get("write_problem"):
+        typer.echo(f"Cannot write:     {s['write_problem']}")
+    unsent = s.get("reserved_unsent") or []
+    if unsent:
+        typer.echo(
+            f"Reserved, never sent: {len(unsent)} "
+            f"(${sum(u['amount_minor'] for u in unsent) / 100:.2f} of today's total). "
+            "Give one back with `vp spend release <entry> --by <name> --reason <why>`."
+        )
+        for u in unsent:
+            typer.echo(
+                f"  {u['entry_key']}  ${u['amount_minor'] / 100:.2f}  "
+                f"{u['provider_id']}  job {u['job_id']}  reserved {u['updated_at']}"
+            )
+    earlier = s.get("reserved_unsent_earlier") or []
+    if earlier:
+        typer.echo(
+            f"From an earlier day, never sent: {len(earlier)} "
+            f"(${sum(u['amount_minor'] for u in earlier) / 100:.2f}). These do not count "
+            "today, but each will count today's limit if it is ever sent."
+        )
+        for u in earlier:
+            typer.echo(
+                f"  {u['entry_key']}  ${u['amount_minor'] / 100:.2f}  "
+                f"{u['provider_id']}  job {u['job_id']}  reserved on {u['day']} (UTC)"
+            )
 
 
 @spend_app.command("kill-switch")
@@ -2335,6 +2379,52 @@ def spend_kill_switch_cmd(
         raise typer.Exit(1) from None
     typer.echo(f"Kill switch {state}, by {by.strip()}: {reason.strip()}")
     typer.echo(spend_line())
+
+
+@spend_app.command("release")
+def spend_release_cmd(
+    entry: str = typer.Argument(..., help="Entry key, as `vp spend status` lists it"),
+    by: str = typer.Option("", "--by", help="Name of the person deciding (required)"),
+    reason: str = typer.Option("", "--reason", help="Why nothing was sent (required)"),
+) -> None:
+    """Give back a reservation that was never sent, so it stops using up the day."""
+    from vp.failures import PipelineFailure
+    from vp.ledger import shared
+
+    if not by.strip() or not reason.strip():
+        typer.echo("Not released: --by and --reason are both required.", err=True)
+        raise typer.Exit(1)
+    try:
+        result = shared.release(entry, by=by.strip(), reason=reason.strip())
+    except ValueError as exc:
+        typer.echo(f"Not released: {exc}", err=True)
+        raise typer.Exit(1) from None
+    except PipelineFailure as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    if result["released"]:
+        typer.echo(
+            f"Released {entry}: ${result['amount_minor'] / 100:.2f} goes back to "
+            f"{result['day']} (UTC). Today's total is now "
+            f"${result['total_minor'] / 100:.2f}."
+        )
+        typer.echo(spend_line())
+        return
+    if result["state"] is None:
+        typer.echo(
+            f"Not released: the shared record has no entry {entry}. "
+            "`vp spend status` lists the ones that can be given back.",
+            err=True,
+        )
+        raise typer.Exit(1)
+    typer.echo(
+        f"Not released: {entry} is {result['state']}, so the call may already have been "
+        "charged for. It stays counted. Check the provider's dashboard, then use "
+        "`vp ledger unknown <job>` and `vp ledger settle <job> <entry> "
+        "--charged-cents N | --not-charged --by <name> --evidence <what you saw>`.",
+        err=True,
+    )
+    raise typer.Exit(1)
 
 
 @providers_app.command("check")

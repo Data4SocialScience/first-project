@@ -73,7 +73,9 @@ def test_two_sessions_share_one_daily_cap_and_one_kill_switch(tmp_path: Path) ->
     finally:
         a.dispose()
         b.dispose()
-    assert shared.status(400, 300)["total_minor"] == 251
+    # 250, not 251: the attempt the kill switch refused was never sent, so its
+    # cent goes straight back to the day (tests/test_spend_release.py).
+    assert shared.status(400, 300)["total_minor"] == 250
 
 
 _RESERVE_ONE = r"""
@@ -235,16 +237,89 @@ def test_the_status_line_says_what_is_left_and_which_day() -> None:
     assert "$0.62 of $4.00, $3.38 left" in line
 
 
-def test_the_record_location_is_not_taken_from_the_environment(monkeypatch) -> None:
-    import importlib
+_EXPECTED_PLACE = {
+    "win32": Path("C:/ProgramData/content-engine/spend.db"),
+    "darwin": Path("/Library/Application Support/content-engine/spend.db"),
+}
 
-    monkeypatch.setenv("VP_SPEND_DB", "C:/elsewhere/empty.db")
-    fresh = importlib.reload(shared)
+
+def _place_for_this_system() -> Path:
+    return _EXPECTED_PLACE.get(sys.platform, Path("/var/lib/content-engine/spend.db"))
+
+
+def test_the_record_is_one_place_for_the_whole_computer() -> None:
+    """One record per computer, not one per account (evaluator finding 4)."""
+    place = shared.fixed_record_path()
+    assert place == _place_for_this_system()
+    # Nothing in it names an account, so two Windows users cannot get $4.00 each.
+    assert Path.home().name.lower() not in str(place).lower()
+
+
+_PRINT_PLACE = "import vp.ledger.shared as s; print(s.SPEND_DB_PATH)"
+
+
+def test_the_record_location_is_not_taken_from_the_environment(tmp_path: Path) -> None:
+    """The place does not move when every variable it could follow is moved.
+
+    Before 27 Dec 2026 this was `Path.home() / ".vp" / "spend.db"`, and
+    `Path.home()` reads `USERPROFILE` on Windows, so the record followed it: a
+    second `vp spend init` elsewhere gave a fresh $4.00 and a fresh kill switch
+    on the same day. The old test set `VP_SPEND_DB`, which the code never read,
+    and compared the implementation with itself, so it could not fail.
+
+    A child process is used because the place is worked out when the module is
+    first imported.
+    """
+    import os
+
+    elsewhere = tmp_path / "fakehome"
+    elsewhere.mkdir()
+    env = dict(os.environ)
+    for name in (
+        "USERPROFILE",
+        "HOME",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "PROGRAMDATA",
+        "ALLUSERSPROFILE",
+        "VP_SPEND_DB",
+    ):
+        env[name] = str(elsewhere)
+    done = subprocess.run(
+        [sys.executable, "-c", _PRINT_PLACE],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+        check=True,
+    )
+    printed = Path(done.stdout.strip())
+    assert printed == _place_for_this_system(), done.stdout
+    assert str(elsewhere) not in str(printed)
+
+
+def test_nothing_is_spent_when_the_record_cannot_be_written(shared_spend_record: Path) -> None:
+    """A record this account cannot write refuses spending and says what to do."""
+    import stat
+
+    shared_spend_record.chmod(stat.S_IREAD)
     try:
-        fixed_place = Path.home() / ".vp" / "spend.db"
-        assert fixed_place == fresh.SPEND_DB_PATH
+        assert shared.write_access_problem()
+        with pytest.raises(PipelineFailure, match="locked or unwritable") as exc:
+            shared.reserve(
+                entry_key="k",
+                job_id="j",
+                provider_id="openai",
+                amount_minor=60,
+                daily_cap_minor=400,
+            )
+        assert exc.value.failure_type is FailureType.BUDGET_BLOCKED
+        if sys.platform == "win32":
+            assert "icacls" in str(exc.value)
     finally:
-        importlib.reload(shared)
+        shared_spend_record.chmod(stat.S_IWRITE | stat.S_IREAD)
 
 
 def test_a_session_stops_when_its_cap_does_not_fit_what_is_left(capsys) -> None:
