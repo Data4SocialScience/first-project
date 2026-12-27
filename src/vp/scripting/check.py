@@ -9,7 +9,7 @@ from typing import Any
 from vp.failures import FailureType, PipelineFailure
 from vp.scripting import prompts
 from vp.scripting.models import FactCard, Refusal, TextModel
-from vp.source_gate import numbers_in
+from vp.source_gate import numbers_in, promises_in, unknown_links
 
 _PASSING = ("supported", "no_fact")
 
@@ -48,7 +48,9 @@ def show_cards(cards: Sequence[FactCard]) -> str:
     )
 
 
-def _refusal(row: Mapping[str, Any], text: str, by_id: Mapping[str, FactCard]) -> str | None:
+def _refusal(
+    row: Mapping[str, Any], text: str, by_id: Mapping[str, FactCard], call_to_action: str
+) -> str | None:
     verdict = str(row.get("verdict") or "").lower()
     if verdict not in _PASSING:
         return str(row.get("reason") or "The cards do not support this")
@@ -60,12 +62,21 @@ def _refusal(row: Mapping[str, Any], text: str, by_id: Mapping[str, FactCard]) -
         if not cited:
             return "Says something about the client that the client did not say"
     allowed = cited if verdict == "supported" else list(by_id.values())
-    known: set[str] = set()
+    known = numbers_in(call_to_action) if verdict == "no_fact" else set()
     for card in allowed:
         known |= numbers_in(card.quote) | numbers_in(card.date or "")
     extra = numbers_in(text) - known
     if extra:
         return f"Number not in the quote: {', '.join(sorted(extra))}"
+    quotes = [card.quote for card in by_id.values()]
+    unknown = unknown_links(text, [*quotes, call_to_action])
+    if unknown:
+        return f"Address not in the sources: {', '.join(sorted(unknown))}"
+    client = [card.quote for card in by_id.values() if card.kind == "client"]
+    if client or call_to_action:
+        invented = promises_in(text) - promises_in(" \n ".join([*client, call_to_action]))
+        if invented:
+            return f"Offer or promise the client did not give: {', '.join(sorted(invented))}"
     return None
 
 
@@ -92,21 +103,13 @@ def check_items(
             doubled.add(item_id)
         verdicts[item_id] = found
     by_id = {card.card_id: card for card in cards}
-    allowed_numbers = numbers_in(call_to_action)
     refused = []
     for item_id, text in items.items():
         row = verdicts.get(item_id)
         if row is None or item_id in doubled:
             reason: str | None = "The checker gave no single verdict for this item"
         else:
-            reason = _refusal(row, text, by_id)
-            if (
-                reason
-                and reason.startswith("Number not in the quote")
-                and str(row.get("verdict")).lower() == "no_fact"
-                and numbers_in(text) <= allowed_numbers
-            ):
-                reason = None
+            reason = _refusal(row, text, by_id, call_to_action)
         if reason:
             refused.append(Refusal(item_id=item_id, text=text, reason=reason))
     return refused

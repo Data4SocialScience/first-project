@@ -321,6 +321,22 @@ def test_the_phone_number_in_the_call_to_action_passes_only_as_given() -> None:
     assert [r.item_id for r in refused] == ["s02"]
 
 
+def test_an_invented_offer_or_address_is_refused_when_the_checker_sees_no_fact() -> None:
+    card = FactCard(
+        card_id="k1", kind="client", source_id="client", fact="It is free.", quote="It is free."
+    )
+    items = {
+        "a": "Results guaranteed, order today.",
+        "b": "Visit fake-shop.com today.",
+        "c": "Try it free at example.com today.",
+        "d": "Start planning today.",
+    }
+    rows = [{"id": i, "verdict": "no_fact", "cards": []} for i in items]
+    checker = Recorded("beta", check={"items": rows})
+    refused = check_items(items, [card], checker, call_to_action="Order at example.com/noor")
+    assert [r.item_id for r in refused] == ["a", "b"]
+
+
 def test_marketing_without_a_client_fact_asks_for_one() -> None:
     brief = BRIEF.model_copy(update={"style": "marketing"})
     with pytest.raises(PipelineFailure, match="at least one fact about your product"):
