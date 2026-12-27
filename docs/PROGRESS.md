@@ -4,13 +4,14 @@ Owner-facing log. Same file every time. Newest dated line first.
 Statuses: **not started** / **in progress** / **in review** / **done**.
 PR is `—` until a pull request exists.
 
-**Updated:** 15 Dec 2026, Asia/Karachi.
+**Updated:** 27 Dec 2026, Asia/Karachi.
 
 Status **done** means the offline check passes. **Passes live** is a separate column.
 A style is live only after three different topics reach Approval 1. English news is 3 of 3. English explainer and English marketing each have one topic with Approval 1 granted. Approval 2 has been granted on five English marketing jobs (`job_62e9f2b30037`, `job_da6671ebd847`, `job_1cda155ea853`, `job_17dc9cdef434`, `job_13cd3534832d`), both delivered as dry runs.
 
 ## Changed
 
+- **27 Dec 2026.** Six voice faults repaired, offline only, no paid call. The Urdu speed is 16 characters a second instead of 12 (12 was measured on the offline test tone; four real narrations give 15.5 to 16.1). Words that ElevenLabs sends without time get time inside the audio. The narration length, and the start of each next part, come from the audio and not from the last word. The profile's `voice_id` and `model` now reach the provider. The "already paid" key holds voice and model; older recordings keep their key and are not paid again. The voice price stays $0.30 per 1,000 characters until the owner's plan price is confirmed; the estimate now uses the real speed and never rounds down.
 - **27 Dec 2026.** Every shipped style now passes the rhythm check it is measured with. The news style `task15_news` allowed only 3 to 4 s per shot, so its pace could not change and almost every video would have been stopped after the voice was paid; it now uses 2 to 6 s, and `calm_documentary` 2.5 to 10 s. A style that can never pass is refused when it is loaded. The check itself is unchanged. Checked offline only.
 - **27 Dec 2026.** A video whose voice ends too early is always stopped, also when music plays on. The compiler no longer guesses one second when the length of the voice is missing; that guess had cut the voice of all six before/after test videos, which were made without the technical check. Checked offline only; no live run and no approval.
 - **27 Dec 2026.** Videos with a lip-synced presenter run at 25 pictures per second, like the presenter clips; all others keep 30. Checked offline with a made-up presenter clip only; no live run and no approval.
