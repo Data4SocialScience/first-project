@@ -3,7 +3,7 @@ schema_version: "1"
 name: calm_documentary
 description: Long holds, gentle dissolves, sidecar captions.
 pacing:
-  min_shot_s: 3.0
+  min_shot_s: 2.5
   max_shot_s: 10.0
   broll_cadence_s: 12.0
   punch_in_max_zoom: 1.05

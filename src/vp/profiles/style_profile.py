@@ -16,13 +16,16 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from vp.hashing import canonical_hash
+from vp.recipes import pacing_problem
 
 STYLE_PROFILE_SCHEMA_VERSION = "1"
 
 ALLOWED_TRANSITIONS = frozenset(
     {"cut", "j_cut", "l_cut", "cross_dissolve", "dip_to_color", "zoom", "slide"}
 )
-ALLOWED_CAPTION_STYLES = frozenset({"word_highlight", "karaoke", "block"})
+ALLOWED_CAPTION_STYLES = frozenset(
+    {"word_highlight", "karaoke", "block", "box_word", "pop_word", "calm_plate"}
+)
 
 
 class Pacing(BaseModel):
@@ -77,6 +80,9 @@ class StyleProfile(BaseModel):
             raise ValueError(f"caption style {self.captions.style!r} not allowed")
         if self.pacing.min_shot_s >= self.pacing.max_shot_s:
             raise ValueError("pacing.min_shot_s must be < pacing.max_shot_s")
+        # Said here, when the style is loaded, not after script and voice are paid.
+        if problem := pacing_problem(self.pacing.min_shot_s, self.pacing.max_shot_s):
+            raise ValueError(f"style {self.name!r} can never pass the rhythm check: {problem}")
         return self
 
 

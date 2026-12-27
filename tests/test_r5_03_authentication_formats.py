@@ -26,6 +26,7 @@ from vp.contracts.capabilities import (
 from vp.failures import FailureType, PipelineFailure
 from vp.providers.elevenlabs import DEFAULT_OWNER_VOICE_ID, ElevenLabsVoice
 from vp.providers.ollama import OllamaCloudResearch, OllamaCloudScript
+from vp.ledger.estimate import openai_token_minor
 from vp.providers.openai import OpenAILLMResearch
 from vp.providers.pixabay import PixabayStock
 
@@ -176,7 +177,8 @@ def test_elevenlabs_auth_uses_xi_api_key_header(tmp_path, monkeypatch):
         return httpx.Response(
             200,
             json={
-                "audio_base64": base64.b64encode(b"fake_wav_audio_content_bytes_333").decode("ascii"),
+                # 0.9 seconds of 24 kHz PCM, as long as the times below.
+                "audio_base64": base64.b64encode(b"\x00\x00" * 21600).decode("ascii"),
                 "alignment": {
                     "characters": ["h", "e", "l", "l", "o", " ", "o", "i", "l"],
                     "character_start_times_seconds": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8],
@@ -300,3 +302,62 @@ def test_openai_auth_uses_bearer_header(tmp_path, monkeypatch):
     assert len(seen_requests) == 1
     assert res["cost"].billing_unit == "token"
     assert "prompt_tokens=100" in res["cost"].evidence
+    # The figure shown is the rate card's, not this file's own price.
+    assert res["cost"].amount_minor == openai_token_minor("gpt-4o", 100, 50)
+
+
+def test_openai_cost_shown_is_the_rate_card_price_not_a_flat_rate(tmp_path, monkeypatch):
+    """A real-sized call: 4.5 cents at gpt-4o's prices, where the flat figure said 24."""
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(tmp_path / "approvals"))
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-fake-openai-secret-666")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"role": "assistant", "content": "Findings"}}],
+                "usage": {
+                    "prompt_tokens": 10_000,
+                    "completion_tokens": 2_000,
+                    "total_tokens": 12_000,
+                },
+            },
+        )
+
+    ctx = _make_ctx(tmp_path, "run_openai_priced", httpx.MockTransport(handler))
+    res = OpenAILLMResearch(ctx).execute(
+        ResearchRequest(tenant_id="tenant_test", job_id="job_test", topic="Middle East")
+    )
+
+    assert res["cost"].amount_minor == openai_token_minor("gpt-4o", 10_000, 2_000) == 5
+    assert res["cost"].amount_minor != max(round(12_000 * 0.002), 1)
+
+
+def test_openai_model_with_no_price_is_refused_before_anything_is_sent(tmp_path, monkeypatch):
+    """A model the rate card does not price never reaches the cost figure.
+
+    This is why `_reported_token_cost` does not have to invent a price for an
+    unknown model: the reserve reads the same table, so the call is refused
+    before the request leaves.
+    """
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(tmp_path / "approvals"))
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-fake-openai-secret-555")
+
+    seen_requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(request)
+        return httpx.Response(200, json={"choices": [], "usage": {}})
+
+    monkeypatch.setattr(OpenAILLMResearch, "default_model", "gpt-nonexistent")
+    ctx = _make_ctx(tmp_path, "run_openai_unpriced", httpx.MockTransport(handler))
+    adapter = OpenAILLMResearch(ctx)
+    req = ResearchRequest(tenant_id="tenant_test", job_id="job_test", topic="Middle East")
+    with pytest.raises(PipelineFailure) as raised:
+        adapter.execute(req)
+
+    assert raised.value.failure_type == FailureType.POLICY_BLOCKED
+    assert "gpt-nonexistent" in str(raised.value)
+    assert seen_requests == [], "nothing may be sent when the price is not known"

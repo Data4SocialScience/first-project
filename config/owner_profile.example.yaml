@@ -13,6 +13,7 @@ script_style: news
 style: task15_news
 # Presenter on screen: "off" (stock only), "footage" (talking video), or "photo" (still).
 # Quote it. Unquoted off is a YAML boolean and the run rejects it.
+# For now only "off" starts a paid run here: footage and photo are not connected yet.
 presenter: "off"
 approver: "Your Name"
 # Approvals from this profile are DEVELOPER TEST approvals: marked as tests and

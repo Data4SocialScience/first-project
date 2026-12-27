@@ -258,7 +258,6 @@ def test_face_profile_stops_without_presenter_yes(tmp_path: Path) -> None:
     profile = _profile(
         tmp_path / "owner.yaml",
         stack_profile="ollama_cloud_elevenlabs_pixabay_lipsync",
-        presenter="photo",
     )
     fake = _FakeVp()
     result = run_once(
@@ -276,7 +275,11 @@ def test_face_profile_stops_without_presenter_yes(tmp_path: Path) -> None:
 
 
 def test_capacity_failure_does_not_submit_another_job(tmp_path: Path) -> None:
-    profile = _profile(tmp_path / "owner.yaml", presenter="photo")
+    # The lip-sync profile still has the presenter gate; asking for a presenter by
+    # name is refused earlier (see the test below).
+    profile = _profile(
+        tmp_path / "owner.yaml", stack_profile="ollama_cloud_elevenlabs_pixabay_lipsync"
+    )
     fake = _FakeVp()
     fake.fail_capacity = True
     result = run_once(
@@ -290,6 +293,93 @@ def test_capacity_failure_does_not_submit_another_job(tmp_path: Path) -> None:
     assert result.status == "capacity_unavailable"
     assert [argv[0] for argv in result.commands].count("run") == 1
     _no_auto(result.commands)
+
+
+@pytest.mark.parametrize(
+    ("prompt", "changes"),
+    [
+        ("presenter footage | Green tea harvest", {}),
+        ("Presenter Photo, 60 seconds | Green tea harvest", {}),
+        ("Green tea harvest", {"presenter": "footage"}),
+        ("Green tea harvest", {"presenter": "photo"}),
+        (
+            "presenter photo | Green tea harvest",
+            {"stack_profile": "ollama_cloud_elevenlabs_pixabay_lipsync"},
+        ),
+        # Without the bar the words are part of the topic, and were silently ignored.
+        ("Green tea harvest, presenter photo", {}),
+    ],
+)
+def test_a_presenter_is_refused_before_anything_is_paid(
+    tmp_path: Path, prompt: str, changes: dict[str, object]
+) -> None:
+    """The session cannot hand over the person's video or photo, so it must not start."""
+    fake = _FakeVp()
+    result = run_once(
+        prompt,
+        profile_path=_profile(tmp_path / "owner.yaml", **changes),
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes", "$2.00", "yes", "yes", "yes"]),
+        runner=fake,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "stopped"
+    assert "not connected" in result.message
+    assert "without the person" in result.message
+    assert fake.calls == [] and result.commands == []
+
+
+def test_a_presenter_typed_as_a_correction_stops_too(tmp_path: Path) -> None:
+    fake = _FakeVp()
+    result = run_once(
+        "Green tea harvest",
+        profile_path=_profile(tmp_path / "owner.yaml"),
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(
+            ["yes", "$2.00", "c", "use a presenter photo", "yes", "$2.00", "yes", "yes"]
+        ),
+        runner=fake,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert result.status == "stopped"
+    assert "not connected" in result.message
+    assert [argv[0] for argv in fake.calls].count("run") == 1  # no second paid job
+
+
+@pytest.mark.parametrize(
+    ("prompt", "changes", "command"),
+    [
+        ("presenter off | Old TV presenter footage found", {}, "run"),
+        ("presenter off | Green tea harvest", {"presenter": "photo"}, "run"),
+        ("presenter photo | Green tea harvest", {"offline": True}, "demo"),
+        (
+            "presenter photo | Green tea harvest",
+            {"stack_profile": "offline_lipsync_rehearsal"},
+            "rehearse",
+        ),
+    ],
+)
+def test_presenter_off_and_offline_runs_still_start(
+    tmp_path: Path, prompt: str, changes: dict[str, object], command: str
+) -> None:
+    seen: list[str] = []
+
+    def runner(argv: list[str], env: dict[str, str]) -> CommandResult:
+        del env
+        seen.append(argv[0])
+        return CommandResult(2, "", "stop after the start")
+
+    run_once(
+        prompt,
+        profile_path=_profile(tmp_path / "owner.yaml", **changes),
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes", "$2.00"]),
+        runner=runner,
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    assert seen[0] == command
+    brief = yaml.safe_load((tmp_path / "work" / "brief.yaml").read_text(encoding="utf-8"))
+    assert brief["presenter"] == ("off" if command == "run" else "photo")
 
 
 def test_rehearsal_requires_deny_and_uses_rehearse(tmp_path: Path) -> None:
@@ -418,21 +508,6 @@ def test_unquoted_presenter_off_is_written_as_the_word_off(tmp_path: Path) -> No
             return CommandResult(2, "", "stop after the brief")
         return CommandResult(1, "", "unexpected")
 
-    result = run_once(
-        "presenter photo | Green tea harvest in Hunza",
-        profile_path=profile,
-        work_dir=tmp_path / "work",
-        answers=ScriptedAnswers(["yes", "$1.80"]),
-        runner=runner,
-        env={"VP_NETWORK_POLICY": "deny"},
-    )
-    assert result.status == "failed"
-    brief = seen["brief"]
-    assert isinstance(brief, dict)
-    assert brief["presenter"] == "photo"
-    assert isinstance(brief["presenter"], str)
-
-    seen.clear()
     result = run_once(
         "Green tea harvest in Hunza",
         profile_path=profile,
