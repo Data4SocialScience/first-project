@@ -10,6 +10,8 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
 
 from test_every_style_passes_its_own_check import _narration, _scenes, _seen
 from test_r13_b2_narration_duration import _make_pipeline_with_mocks
@@ -207,6 +209,18 @@ def test_only_the_last_approved_videos_of_the_same_client_count(bench: Bench) ->
         session.flush()
         assert pipeline._recent_changes(job, planned=True) == expected
         assert pipeline._recent_changes(job)[0] == [7.3]
+
+
+def test_a_failing_database_stops_the_run_instead_of_skipping_the_comparison(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise OperationalError("select", {}, Exception("disk I/O error"))
+
+    monkeypatch.setattr(Session, "scalars", broken)
+    with pytest.raises(OperationalError):
+        bench.build(StyleProfile(name="s"))
+    assert "edit_planning" not in bench.requests
 
 
 def test_planner_and_finished_file_check_get_the_same_videos(bench: Bench) -> None:

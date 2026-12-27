@@ -14,7 +14,7 @@ from tests.m1_helpers import make_ctx
 
 import vp.pipeline as pipeline_module
 from vp.adapters.builtins import BUILTIN_ADAPTERS
-from vp.adapters.builtins.text_adapters import FakeResearch
+from vp.adapters.builtins.text_adapters import FakeResearch, FakeShotPlanner
 from vp.adapters.registry import AdapterRegistry
 from vp.contracts.base import ArtifactRef
 from vp.contracts.capabilities import (
@@ -295,6 +295,37 @@ def test_a_long_script_never_raises_the_length_that_was_asked(
     _, bundle, _, _ = _run(tmp_path, monkeypatch, seconds=16)
     assert bundle["promised_duration_s"] <= 16
     assert bundle["_brief"]["target_duration_s"] == 16
+
+
+@pytest.mark.parametrize("shows_the_person", [True, False])
+def test_the_presenter_check_after_the_shot_plan_holds_for_the_new_stage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shows_the_person: bool
+) -> None:
+    monkeypatch.setenv("VP_SCRIPT_STAGE", "new")
+    plan = FakeShotPlanner.execute
+
+    def planned(self: FakeShotPlanner, request: Any) -> dict[str, Any]:
+        # Without the person: the planner is told that stock footage is all there is.
+        if not shows_the_person:
+            params = {**request.params, "allowed_visual_sources": ["stock"]}
+            request = request.model_copy(update={"params": params})
+        return plan(self, request)
+
+    monkeypatch.setattr(FakeShotPlanner, "execute", planned)
+    calls_before_the_plan: list[int] = []
+
+    def counted(system: str, user: str) -> dict[str, Any]:
+        calls_before_the_plan.append(1)
+        return _reply(system, user)
+
+    if shows_the_person:
+        report, bundle, _, _ = _run(tmp_path, monkeypatch, reply=counted, presenter="photo")
+        assert report.status == "waiting_approval"
+        assert bundle["title"] == "The pot without ice"
+    else:
+        with pytest.raises(PipelineFailure, match="no scene of the shot plan shows the person"):
+            _run(tmp_path, monkeypatch, reply=counted, presenter="photo")
+    assert calls_before_the_plan, "the script came from the new stage"
 
 
 @pytest.mark.parametrize(("asked", "stops"), [(60, False), (20, False), (16, True)])

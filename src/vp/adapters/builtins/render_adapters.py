@@ -35,6 +35,14 @@ from vp.media.rhythm import METRIC_REVISION, measure_rhythm, rhythm_checks
 from vp.media.voice_check import voice_to_the_end
 
 
+def _time_limit_s(duration_s: float, drawn_text: bool) -> float:
+    """When a render counts as hung. Laying drawn text over the picture takes longer."""
+    # Measured on the shared PC at full load: 165 s of video took up to 559 s with
+    # captions alone, so four times the length would be too close.
+    limit = max(600.0, float(duration_s) * 4.0) * (2.0 if drawn_text else 1.0)
+    return min(5400.0, limit)
+
+
 class FFmpegRenderer:
     adapter_id = "ffmpeg_renderer"
     version = "1.2.0"
@@ -105,8 +113,7 @@ class FFmpegRenderer:
                     font_size_px=font_size_px,
                     text_layers=text_layers,
                 )
-                timeout_s = min(5400.0, max(600.0, float(timeline.duration_s) * 4.0))
-                execute_plan(plan, timeout_s=timeout_s)
+                execute_plan(plan, timeout_s=_time_limit_s(timeline.duration_s, bool(text_layers)))
                 probe = probe_or_raise(out)
             except (RenderPlanError, GraphicsError) as exc:
                 from vp.failures import FailureType, PipelineFailure
