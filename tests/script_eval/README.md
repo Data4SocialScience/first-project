@@ -15,6 +15,13 @@ shared spend record.
 **Pass line:** every wrong number and name is caught, at least 95% of all false sentences are caught, and at most
 10% of the true ones are refused.
 
+**The model and the code are reported apart.** `caught_share` is what the whole check catches. `model_alone` is
+what the model said before code overruled it, so a miss by the model stays visible even when code repairs it.
+The free tests use replies written by hand. They cannot show whether `gpt-4o` catches false sentences; only
+the paid run can.
+
+An unusable reply accepts nothing, is listed, and means the run has not passed. The result is saved after every group.
+
 ## The test for at most $1.00
 1. The whole set once on `gpt-4o`, today's model. Estimate 16 to 30 cents; the run stops itself at 70.
 2. If money is left: the same set on a model from another company, or a second run to see whether the result is stable.

@@ -13,6 +13,8 @@ import pytest
 from tests.m1_helpers import make_ctx
 from tests.script_eval import fact_check_eval as ev
 
+from vp.failures import FailureType, PipelineFailure
+from vp.ledger import shared
 from vp.source_gate import numbers_in, unsourced_numbers
 
 GROUPS = ev.load()
@@ -103,6 +105,10 @@ def test_a_model_that_says_yes_to_everything_fails(
     result = _run(tmp_path, monkeypatch, lambda _s: True)
     assert result["passed"] is False
     # Code alone catches only wrong numbers in digits. This is why a model is needed.
+    alone = result["model_alone"]
+    assert isinstance(alone, dict)
+    assert alone["caught_share"] == 0.0, "code must not hide what the model itself let through"
+    assert alone["missed_but_code_caught"]
     missed = result["missed"]
     assert isinstance(missed, list)
     missed_kinds = {kind for kind, _, _ in missed}
@@ -163,3 +169,55 @@ def test_the_default_command_sends_nothing(
 def test_a_paid_run_needs_a_name_and_a_place_for_the_result() -> None:
     with pytest.raises(SystemExit):
         ev.main(["--paid"])
+
+
+def _paid_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str | None, limit: int = 1000
+) -> tuple[int, dict[str, object]]:
+    """The paid command with a pretend checker that is always right. One group may break."""
+
+    def check(
+        group: dict[str, object], sentences: list[ev.Sentence], *, run_id: str
+    ) -> list[ev.Outcome]:
+        shared.reserve(
+            entry_key=f"{run_id}:{group['id']}",
+            job_id=run_id,
+            provider_id="openai",
+            amount_minor=3,
+            daily_cap_minor=400,
+        )
+        if group["id"] == broken:
+            raise PipelineFailure(FailureType.INTEGRITY_FAILED, "unusable reply")
+        return [ev.Outcome(s, s.should_pass, "", s.should_pass) for s in sentences]
+
+    monkeypatch.setattr(ev, "check_group", check)
+    out = tmp_path / "result.json"
+    code = ev.main(["--paid", "--run-id", "r", "--out", str(out), "--limit-cents", str(limit)])
+    return code, json.loads(out.read_text(encoding="utf-8"))
+
+
+def test_a_perfect_complete_run_passes_and_counts_its_cost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code, report = _paid_run(tmp_path, monkeypatch, broken=None)
+    assert (code, report["passed"], report["cents"]) == (0, True, 36)
+
+
+def test_an_unusable_reply_keeps_the_other_results_but_never_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = str(GROUPS[3][0]["id"])
+    code, report = _paid_run(tmp_path, monkeypatch, broken=broken)
+    assert code == 1
+    assert report["passed"] is False
+    assert report["groups_without_a_usable_reply"] == [broken]
+    assert report["sentences"] == 110
+
+
+def test_a_run_that_reaches_its_limit_stops_and_never_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code, report = _paid_run(tmp_path, monkeypatch, broken=None, limit=25)
+    assert code == 1
+    assert report["passed"] is False
+    assert report["cents"] == 6
