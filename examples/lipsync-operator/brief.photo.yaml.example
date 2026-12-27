@@ -9,6 +9,7 @@ target_duration_s: 46
 style: portrait_presenter_top
 profile: offline_lipsync_rehearsal
 synthetic_disclosure: true
+presenter: photo
 supplied_narration:
   audio_path: /absolute/private/lipsync-operator-run/inputs/narration.wav
   audio_sha256: REPLACE_WITH_SHA256
