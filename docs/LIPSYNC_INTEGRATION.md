@@ -113,7 +113,9 @@ keep the completed record and linked evidence in the access-controlled run area.
 The normal pipeline can now bind a supplied presenter to `lipsync_avatar` when
 that adapter is selected by the stack profile. Pass the existing scene spec's
 `lipsync` object as `brief["lipsync"]` to `OfflinePipeline.run`, alongside
-`brief["supplied_narration"]`. The object requires `package_root`,
+`brief["supplied_narration"]`. **Also set `brief["presenter"]` to `footage` or
+`photo`.** Without it the shot plan holds no presenter scene, and a full-frame
+video is finished without the person. The object requires `package_root`,
 `package_python`, `request_path`, `backend_config`, `store_root`, `bridge_record`
 and `identity`; optional bridge operations retain their existing meaning.
 
