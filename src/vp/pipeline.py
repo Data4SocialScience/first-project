@@ -1677,6 +1677,7 @@ class OfflinePipeline:
 
         # 5b. narration and word timings: supplied artifacts or selected provider.
         supplied = brief.get("_supplied_narration")
+        voice_binding = self.resolved_bindings.get("voice", {})
         voice_res = self._run(
             C("voice"),
             request=VoiceRequest(
@@ -1684,6 +1685,8 @@ class OfflinePipeline:
                 job_id=job.id,
                 text_ref=script_ref,
                 language=Lang(language),
+                voice_id=voice_binding.get("voice_id"),
+                model_id=voice_binding.get("model"),
                 params={"supplied_narration": supplied} if supplied else {},
             ),
             result_type=VoiceResult,
