@@ -25,6 +25,8 @@ from vp.media.ffmpeg import run_ffmpeg
 from vp.media.graphics import (
     CAPTION_TEMPLATES,
     GraphicsError,
+    _Box,
+    _film,
     _grown,
     draw_text_layers,
     find_browser,
@@ -272,3 +274,31 @@ def test_text_is_in_the_finished_picture_at_its_time(
 def test_only_a_long_english_word_grows_less(word: str, face: str, grown: float) -> None:
     # At 1.1 "telecommunications" covered the space to the word before it.
     assert _grown(word, face, 1.1) == pytest.approx(grown)
+
+
+@needs_chrome
+def test_every_frame_shows_the_planned_picture_also_when_one_returns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Three pictures fit on a sheet, so red returns long after its sheet was used.
+    monkeypatch.setattr("vp.media.graphics._fits", lambda side, scale: 3 if side == 64 else 1)
+    colours = ["ff0000", "00ff00", "0000ff", "ffff00", "ff00ff", "00ffff", "ffffff"]
+    shown = [0, 1, 2, 3, 4, 0, 5, 1, 6, 0]
+    starts = [0.5, 0.533, 0.61, 0.7, 0.95, 1.017, 1.2, 1.283, 1.6, 1.71]
+    cells = [f'<div style="position:absolute;inset:0;background:#{c}"></div>' for c in colours]
+    layer = _film(
+        [(at, cells[n]) for at, n in zip(starts, shown, strict=True)],
+        2.0, _Box(0, 0, 64, 32), 1.0, 30.0, find_browser(), FONTS, tmp_path, "film",
+    )  # fmt: skip
+    raw = tmp_path / "film.raw"
+    run_ffmpeg(
+        ["-i", str(layer.path), "-vf", "crop=2:2:30:14,scale=1:1", "-pix_fmt", "rgb24",
+         "-f", "rawvideo", str(raw)]
+    )  # fmt: skip
+    pixels = raw.read_bytes()
+    seen = [pixels[n : n + 3].hex() for n in range(0, len(pixels), 3)]
+    frames = [round(at * 30) for at in starts]
+    planned = [
+        colours[shown[max(k for k, f in enumerate(frames) if f <= n)]] for n in range(15, 60)
+    ]
+    assert seen == planned
