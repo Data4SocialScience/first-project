@@ -70,6 +70,7 @@ def test_grounded_clip_matches_its_scene_by_id(tmp_path: Path) -> None:
                 "tenant_id": "t1",
                 "assets": {"stock": clips[0], "stock_clips": clips, "narration": narration},
                 "media_meta": media_meta,
+                "narration_duration_s": 1.0,
             },
         )
     )

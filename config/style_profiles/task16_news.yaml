@@ -1,11 +1,11 @@
 schema_version: "1"
 name: task16_news
-description: Sentence-matched news beats with wide, medium and close shots.
+description: Sentence-matched news beats with a free pace, jump closers and windows.
 pacing:
   min_shot_s: 2.0
   max_shot_s: 6.0
   broll_cadence_s: 4.0
-  punch_in_max_zoom: 1.0
+  punch_in_max_zoom: 1.42
 captions:
   style: word_highlight
   font: bundled/NotoNastaliqUrdu-VF.ttf
@@ -21,7 +21,7 @@ shorts_captions:
   max_chars_per_line: 24
   safe_area_margin_pct: 0.08
 transitions: [cut, cross_dissolve]
-zoom_policy: none
+zoom_policy: punch_in
 music:
   bed: neutral
   ducking_db: -12.0

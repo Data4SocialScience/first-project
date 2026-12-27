@@ -31,6 +31,7 @@ from vp.contracts.capabilities import (
 )
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
+from vp.ledger.estimate import elevenlabs_minor
 from vp.providers.http import ProviderHTTPClient
 
 def _allowed_hosts() -> tuple[str, ...]:
@@ -803,9 +804,10 @@ class ExampleElevenLabsVoice(_ExternalBase):
                 "model_id": concrete_model,
             },
         )
-        cost_minor = round(total_chars * 0.03)
-        if total_chars > 0 and cost_minor == 0:
-            cost_minor = 1
+        # The rate card's price, the same one the spend record books, so the cost
+        # shown for a video agrees with the day's total. The copy this replaced
+        # also rounded to the nearest cent and so showed less than was paid.
+        cost_minor = elevenlabs_minor(total_chars)
 
         return _result(
             request,

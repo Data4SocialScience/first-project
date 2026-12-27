@@ -8,7 +8,12 @@ from typing import Any
 
 from vp.failures import FailureType, PipelineFailure
 
-SIZES = {"wide": (4.0, 6.0), "medium": (3.0, 4.0), "close": (2.0, 3.0)}
+# How near the camera is. A size no longer fixes how long the shot lasts.
+SIZES = ("wide", "medium", "close")
+SHOTS_PER_BEAT = 3
+# How many pictures to look for: about one beat of three per this many seconds.
+PICTURE_BEAT_S = 9.0
+VOICE_MAY_RUN_LONGER = 1.15  # the pipeline stops a voice that runs over by more
 
 
 def require(condition: bool, message: str) -> None:
@@ -19,7 +24,6 @@ def require(condition: bool, message: str) -> None:
 def validate_intents(scenes: list[dict[str, Any]], script: dict[str, Any]) -> None:
     text = " ".join(str(s.get("text", "")) for s in script.get("segments", []))
     require(bool(scenes), "Visual story contains no shots")
-    beats: dict[str, list[str]] = {}
     seen_beats: list[str] = []
     for scene in scenes:
         require(
@@ -37,14 +41,9 @@ def validate_intents(scenes: list[dict[str, Any]], script: dict[str, Any]) -> No
                 scene["card_text"] in scene["sentence"],
                 "Card text is not from the sourced sentence",
             )
-        beats.setdefault(scene["beat_id"], []).append(scene["shot_size"])
         if not seen_beats or seen_beats[-1] != scene["beat_id"]:
             require(scene["beat_id"] not in seen_beats, "Visual beat is interleaved")
             seen_beats.append(scene["beat_id"])
-    require(
-        all(sizes == ["wide", "medium", "close"] for sizes in beats.values()),
-        "Each visual beat must have wide, medium, close shots in order",
-    )
     for sentence in re.split(r"(?<=[\u06d4.!؟?])\s+", text):
         sentence = sentence.strip()
         require(
@@ -111,66 +110,62 @@ def narration_sentences(script: dict[str, Any]) -> list[str]:
     ]
 
 
-def shot_bounds(pacing: dict[str, Any] | None) -> dict[str, tuple[float, float]]:
-    """Shot-size windows after the style's minimum and maximum shot length."""
+def shot_bounds(pacing: dict[str, Any] | None) -> tuple[float, float] | None:
+    """The style's shortest and longest usable shot; None when it has no legal length."""
+    from vp.recipes import longest_shot_s
+
     pacing = pacing or {}
     try:
-        min_shot = float(pacing.get("min_shot_s") or 0)
-        max_shot = float(pacing.get("max_shot_s") or 1_000_000)
+        low = float(pacing.get("min_shot_s") or 2.0)
+        high = longest_shot_s(float(pacing.get("max_shot_s") or 6.0))
     except (TypeError, ValueError):
-        return {}
-    bounds: dict[str, tuple[float, float]] = {}
-    for size, (low, high) in SIZES.items():
-        lo = max(low, min_shot)
-        hi = min(high, max_shot)
-        if lo > hi:
-            return {}
-        bounds[size] = (lo, hi)
-    return bounds
+        return None
+    return (low, high) if 0 < low <= high else None
 
 
 def fitted_beat_count(
     duration_s: float, pacing: dict[str, Any] | None, sentence_count: int
 ) -> int | None:
-    """How many wide-medium-close beats can cover this narration."""
+    """How many beats of three pictures can cover this narration."""
     bounds = shot_bounds(pacing)
     if not bounds or duration_s <= 0 or sentence_count <= 0:
         return None
-    lo = sum(item[0] for item in bounds.values())
-    hi = sum(item[1] for item in bounds.values())
-    if lo <= 0 or hi < lo:
-        return None
+    lo, hi = SHOTS_PER_BEAT * bounds[0], SHOTS_PER_BEAT * bounds[1]
     least = max(1, math.ceil(duration_s / hi - 1e-9))
     most = math.floor((duration_s + 1e-9) / lo)
     if most < least:
         return None
-    if sentence_count < least:
-        return least
-    return min(most, sentence_count)
+    # Shots can only differ in length when their average stays away from both limits,
+    # also when the voice runs a little longer than planned.
+    roomy_least = math.ceil(VOICE_MAY_RUN_LONGER * duration_s / (0.9 * hi) - 1e-9)
+    roomy_most = math.floor((duration_s + 1e-9) / (1.35 * lo))
+    if least <= roomy_least <= roomy_most <= most:
+        least, most = roomy_least, roomy_most
+    # More pictures cost more searching, not a better edit.
+    enough = math.floor((duration_s + 1e-9) / max(lo + 1.0, PICTURE_BEAT_S))
+    return min(most, max(least, min(enough, sentence_count)))
 
 
 def pacing_gap_message(duration_s: float, pacing: dict[str, Any] | None) -> str:
     """Why this style cannot cut a narration of about `duration_s`, or "".
 
-    Each beat is one wide, one medium and one close shot, so the narration must
-    fit n beats of [lo, hi] seconds for some whole n. Tight pacing leaves gaps.
+    Three shots of [min, max] seconds make a beat, so a very narrow style leaves
+    lengths that no whole number of beats can fill.
     """
     bounds = shot_bounds(pacing)
     if not bounds or duration_s <= 0:
         return ""
-    lo = sum(item[0] for item in bounds.values())
-    hi = sum(item[1] for item in bounds.values())
     if fitted_beat_count(duration_s, pacing, 1) is not None:
         return ""
+    lo, hi = SHOTS_PER_BEAT * bounds[0], SHOTS_PER_BEAT * bounds[1]
     fits = [
         f"{n * lo:g}-{n * hi:g}s"
         for n in range(max(1, math.floor(duration_s / hi)), math.ceil(duration_s / lo) + 1)
-        if n * lo <= n * hi
     ]
     return (
-        f"The style's pacing cannot cut about {duration_s:g}s of narration: each "
-        f"wide-medium-close beat must last {lo:g}-{hi:g}s, so only "
-        f"{' or '.join(fits)} fits. Choose another visual style or length."
+        f"The style's pacing cannot cut about {duration_s:g}s of narration: each beat of "
+        f"three shots must last {lo:g}-{hi:g}s, so only {' or '.join(fits)} fits. "
+        "Choose another visual style or length."
     )
 
 
@@ -555,7 +550,7 @@ def source_key(ref: dict[str, Any]) -> str:
 
 
 def _shot_minimum(scene: dict[str, Any], pacing: dict[str, Any]) -> float:
-    return max(SIZES[scene["shot_size"]][0], float(pacing["min_shot_s"]))
+    return float(pacing["min_shot_s"])
 
 
 def fit_beats_to_speech(
@@ -577,146 +572,24 @@ def fit_beats_to_speech(
 
 
 def story_plan(scenes: list[dict[str, Any]], params: dict[str, Any]) -> list[dict[str, Any]]:
-    """Choose legal pause boundaries while preserving requested visual order.
+    """Place the pictures on the clock (`vp.recipes`), keeping their order.
 
-    When fewer seconds of speech leave no legal cut for a shot, one more
-    medium shot is dropped (latest beat first) and the cuts are chosen again.
+    When too little speech leaves no legal cut, one more medium shot is dropped
+    (latest beat first) and the cuts are chosen again.
     """
+    from vp.recipes import plan_edit
+
     words_in = params.get("word_timings", [])
     speech_end = max((float(w["end_s"]) for w in words_in), default=0.0)
     scenes = fit_beats_to_speech(scenes, params["pacing"], speech_end)
     while True:
         try:
-            return _choose_cuts(scenes, params, speech_end)
+            return plan_edit(scenes, params)
         except PipelineFailure as failure:
             mediums = [i for i, s in enumerate(scenes) if s.get("shot_size") == "medium"]
             if not speech_end or not mediums or "No legal narration cut" not in str(failure):
                 raise
             scenes = scenes[: mediums[-1]] + scenes[mediums[-1] + 1 :]
-
-
-def _choose_cuts(
-    scenes: list[dict[str, Any]], params: dict[str, Any], speech_end: float
-) -> list[dict[str, Any]]:
-    total = float(params["total_duration_s"])
-    pacing = params["pacing"]
-    overlaps = [
-        0.3 if i + 1 < len(scenes) and s.get("section_id") != scenes[i + 1].get("section_id") else 0
-        for i, s in enumerate(scenes)
-    ]
-    bounds = [
-        (
-            max(SIZES[s["shot_size"]][0], float(pacing["min_shot_s"])) - overlaps[i],
-            min(SIZES[s["shot_size"]][1], float(pacing["max_shot_s"])) - overlaps[i],
-        )
-        for i, s in enumerate(scenes)
-    ]
-    require(all(lo <= hi for lo, hi in bounds), "Style pacing conflicts with shot-size durations")
-    require(
-        sum(lo for lo, _ in bounds) <= total <= sum(hi for _, hi in bounds),
-        "Visual beat count cannot cover narration within shot-size/style limits",
-    )
-    words = params.get("word_timings", [])
-    pauses = [
-        float(w["end_s"])
-        for i, w in enumerate(words[:-1])
-        if float(words[i + 1]["start_s"]) - float(w["end_s"]) >= 0.12
-        or str(w["word"]).endswith(("\u06d4", ".", "?", "!", "؟"))
-    ]
-    # Word starts are usable stressed-word cuts when no legal pause exists.
-    starts = [float(w["start_s"]) for w in words]
-    card_starts = {}
-    for index, scene in enumerate(scenes):
-        if scene.get("card_kind") == "number" and scene.get("card_text"):
-            number = re.search(r"\d+(?:[.,]\d+)*", scene["card_text"])
-            require(number is not None, "Number card lacks spoken figure")
-            assert number is not None
-            matches = [float(w["start_s"]) for w in words if number.group() in str(w["word"])]
-            require(
-                len(matches) == 1, "Number card timing ambiguous or figure not in word alignment"
-            )
-            card_starts[index] = matches[0]
-    require(
-        0 not in card_starts or card_starts[0] == 0,
-        "Opening number card must start with its spoken figure",
-    )
-    ends = _search_cuts(scenes, bounds, total, pauses, starts, card_starts, speech_end)
-    result = []
-    cursor = 0.0
-    for i, scene in enumerate(scenes):
-        end = ends[i]
-        result.append(
-            {
-                **scene,
-                "timeline_start_s": cursor,
-                "target_duration_s": end - cursor + overlaps[i],
-                "section_start": i > 0
-                and scene.get("section_id") != scenes[i - 1].get("section_id"),
-                "source_policy": {"primary": "stock"},
-            }
-        )
-        cursor = end
-    return result
-
-
-def _search_cuts(
-    scenes: list[dict[str, Any]],
-    bounds: list[tuple[float, float]],
-    total: float,
-    pauses: list[float],
-    starts: list[float],
-    card_starts: dict[int, float],
-    speech_end: float,
-) -> list[float]:
-    """Pick one cut per shot, backtracking when an earlier cut strands a later shot.
-
-    Each shot still prefers a pause, then a word start, nearest the middle of its
-    window. A greedy pass could leave a later window inside a gap between words
-    (job_1cda155ea853: scene_12 between "Experience" and "the") even though
-    another earlier cut makes every window legal.
-    """
-    count = len(scenes)
-    dead: set[tuple[int, float]] = set()
-    stuck = [0]  # furthest shot reached that had no legal cut
-
-    def options_for(i: int, cursor: float) -> list[float]:
-        lo, hi = bounds[i]
-        low = max(cursor + lo, total - sum(b[1] for b in bounds[i + 1 :]))
-        high = min(cursor + hi, total - sum(b[0] for b in bounds[i + 1 :]))
-        if i == count - 1:
-            return [total] if low - 1e-9 <= total <= high + 1e-9 else []
-        ideal = (low + high) / 2
-        if i + 1 in card_starts:
-            forced = card_starts[i + 1]
-            return [forced] if low <= forced <= high else []
-        near_pauses = sorted((t for t in pauses if low <= t <= high), key=lambda t: abs(t - ideal))
-        near_starts = sorted((t for t in starts if low <= t <= high), key=lambda t: abs(t - ideal))
-        ordered = list(dict.fromkeys([*near_pauses, *near_starts]))
-        if not ordered and speech_end and high >= speech_end:
-            # After the last word nothing can be cut mid-speech.
-            ordered = [min(max(ideal, low, speech_end), high)]
-        return ordered
-
-    def walk(i: int, cursor: float) -> list[float] | None:
-        key = (i, round(cursor, 6))
-        if key in dead:
-            return None
-        options = options_for(i, cursor)
-        if not options:
-            stuck[0] = max(stuck[0], i)
-        for end in options:
-            if i == count - 1:
-                return [end]
-            rest = walk(i + 1, end)
-            if rest is not None:
-                return [end, *rest]
-        dead.add(key)
-        return None
-
-    ends = walk(0, 0.0)
-    require(ends is not None, f"No legal narration cut for {scenes[stuck[0]]['scene_id']}")
-    assert ends is not None
-    return ends
 
 
 def visual_story_rows(timeline: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
