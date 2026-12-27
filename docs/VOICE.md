@@ -10,11 +10,14 @@ A speech engine guesses how to read "$1.2 billion" or "12 December". Fixed rules
 |---|---|---|
 | `$1.2 billion` / `$1.2 ارب` | one point two billion dollars | ایک اعشاریہ دو ارب ڈالر |
 | `Rs. 313` | three hundred and thirteen rupees | تین سو تیرہ روپے |
-| `25%` | twenty-five percent | پچیس فیصد |
+| `Rs. 300-500 crore` / `Rs. 300-500 کروڑ` | three hundred to five hundred crore rupees | تین سو سے پانچ سو کروڑ روپے |
+| `25%`, `25٪`, `25 %` | twenty-five percent | پچیس فیصد |
 | `14 August 1947` / `14 اگست 1947` | the fourteenth of August nineteen forty-seven | چودہ اگست انیس سو سینتالیس |
 | `5:30pm` / `5:30 بجے` | five thirty PM | ساڑھے پانچ بجے |
 
 - Urdu number words follow the Unicode CLDR list for `ur`. English uses the British form ("one hundred and five").
+- **An amount is one unit:** currency, number or range, scale word, unit or percent sign. All of it is spoken, or all of it stays as written ("$2 trillion-plus", "$30 to 40 billion"), never one half.
+- "2024 rupees" and "around 1950 people" are counts, "in 1950 people left" is a year. "2022 floods" could be either and stays as written; "the 2022 floods" is a year.
 - **What has two readings is left as written and reported**, never guessed: a score `3-1`, `24/7`, a phone number, `F-16`. The list is in the word-time file under `numbers_read_as_written`.
 - **Captions keep the script's own words.** The word times also keep "$1.2", because a number card looks for that figure.
 - Not covered: names, and Urdu words with two readings.
@@ -30,6 +33,8 @@ A part is made **once more, never more than once**, when it is silent, cut off, 
 It cannot hear a wrong word. That needs a speech recogniser, which is not built yet.
 
 A retake is a new paid call with its own key and its own budget check.
+
+The price booked for a call counts the spoken text, which is what the provider bills. The forecast before a run (`ledger/estimate.py`) counts neither text: it is the target length times 16 characters. On three real scripts the spoken text is at most 1.1% longer than the script. A text full of figures can be about twice as long.
 
 ## 4. Joining
 

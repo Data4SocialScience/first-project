@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 import unicodedata
 
@@ -74,6 +75,172 @@ def test_english(written: str, said: str) -> None:
 )
 def test_urdu(written: str, said: str) -> None:
     assert _said(written, "ur") == said
+
+
+@pytest.mark.parametrize(
+    ("written", "said"),
+    [
+        ("costs $30-40 billion a year", "costs thirty to forty billion dollars a year"),
+        ("a $30-40 billion plan", "a thirty to forty billion dollar plan"),
+        ("Rs. 300-500 crore were lost", "three hundred to five hundred crore rupees were lost"),
+        ("$1.2-1.5bn", "one point two to one point five billion dollars"),
+        ("$500m-$2bn", "five hundred million to two billion dollars"),
+        ("$30 to $40 billion", "thirty to forty billion dollars"),
+        ("between $30 and $40 billion", "between thirty and forty billion dollars"),
+        ("$500 to $2 million", "five hundred dollars to two million dollars"),
+        ("5-10 million people", "five to ten million people"),
+        ("5-10 percent", "five to ten percent"),
+        ("0.5-1%", "zero point five to one percent"),
+        ("5-10 km away", "five to ten kilometres away"),
+        ("30-35°C", "thirty to thirty-five degrees Celsius"),
+        ("5 million km", "five million kilometres"),
+        ("a 5 km run", "a five kilometre run"),
+        ("$5 bn", "five billion dollars"),
+        ("$5 m", "five million dollars"),
+        ("$ 5 billion", "five billion dollars"),
+        ("US$ 5", "five dollars"),
+        ("5 billion USD", "five billion dollars"),
+        ("500 PKR", "five hundred rupees"),
+        ("$5bn dollars", "five billion dollars"),
+        ("$5 million US dollars", "five million US dollars"),
+        ("Rs. 5,000/- only", "five thousand rupees only"),
+        ("Rs 2 lakh crore", "two lakh crore rupees"),
+        ("50 % more", "fifty percent more"),
+        ("2024 rupees", "two thousand and twenty-four rupees"),
+        ("1999 dollars", "one thousand nine hundred and ninety-nine dollars"),
+        ("$2024", "two thousand and twenty-four dollars"),
+        ("2024 per cent", "two thousand and twenty-four per cent"),
+        ("5-10 per cent", "five to ten per cent"),
+        ("1950 km", "one thousand nine hundred and fifty kilometres"),
+        ("around 1950 people", "around one thousand nine hundred and fifty people"),
+        ("In 1950 people left", "In nineteen fifty people left"),
+        ("the 2026 budget", "the twenty twenty-six budget"),
+        ("the 2022 floods", "the twenty twenty-two floods"),
+        ("In May 5 million people", "In May five million people"),
+        ("lost $5. Billion is a word", "lost five dollars. Billion is a word"),
+    ],
+)
+def test_amounts_in_english(written: str, said: str) -> None:
+    assert _said(written, "en") == said
+
+
+@pytest.mark.parametrize(
+    ("written", "said"),
+    [
+        ("$30-40 ارب", "تیس سے چالیس ارب ڈالر"),
+        ("Rs. 300-500 کروڑ کا", "تین سو سے پانچ سو کروڑ روپے کا"),
+        ("$30 سے $40 ارب", "تیس سے چالیس ارب ڈالر"),
+        ("50٪ اضافہ", "پچاس فیصد اضافہ"),
+        ("۵۰٪ اضافہ", "پچاس فیصد اضافہ"),
+        ("٪50 اضافہ", "پچاس فیصد اضافہ"),
+        ("50 ٪ اضافہ", "پچاس فیصد اضافہ"),
+        ("۱۰-۱۵٪", "دس سے پندرہ فیصد"),
+        ("1999 ڈالر", "ایک ہزار نو سو ننانوے ڈالر"),
+        ("1999 میں", "انیس سو ننانوے میں"),
+        ("5 ارب USD", "پانچ ارب ڈالر"),
+        ("10-15 لاکھ لوگ", "دس سے پندرہ لاکھ لوگ"),
+        ("₹5 کروڑ روپے", "پانچ کروڑ روپے"),
+    ],
+)
+def test_amounts_in_urdu(written: str, said: str) -> None:
+    assert _said(written, "ur") == said
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "$2 trillion-plus package",
+        "$2 trillion+",
+        "$5 million/year",
+        "$5 millions",
+        "$40-30 billion",
+        "$5-€10 billion",
+        "$30bn-40",
+        "$5%",
+        "$5 km",
+        "$5 rupees",
+        "SAR 5 billion",
+        "5 billion SAR",
+        "$30 to 40 billion",
+        "30 - 40 billion",
+        "$30 – $40 billion",
+        "3-1 million",
+        "5 m",
+        "5 sq km",
+        "30° C",
+        "in 1999 dollars",
+        "2022 floods",
+        "1971-style",
+        "5-10m",
+        "7 bn-plus",
+        "7 billion%",
+    ],
+)
+def test_an_unclear_amount_stays_whole(written: str) -> None:
+    tokens = prepare(written, "en")
+    assert " ".join(t.spoken for t in tokens) == written
+    assert any(t.unsure for t in tokens)
+
+
+def test_every_combination_is_right_or_untouched() -> None:
+    """Currency, number, scale and ending, all combined: never one half of an amount."""
+    marks = {"": "", "$": "$", "US$": "$", "$ ": "$", "Rs. ": "Rs", "Rs": "Rs", "PKR ": "Rs", "£": "£"}
+    names = {"$": ("dollars", "ڈالر"), "Rs": ("rupees", "روپے"), "£": ("pounds", "پاؤنڈ")}
+    scales = {
+        "en": {" billion": "billion", " crore": "crore", " bn": "billion", "bn": "billion"},
+        "ur": {" ارب": "ارب", " کروڑ": "کروڑ", " bn": "ارب", "bn": "ارب"},
+    }
+    percent = {"en": "percent", "ur": "فیصد"}
+    unit = {"en": "kilometres", "ur": "کلومیٹر"}
+    spoken = untouched = 0
+    for language, column in (("en", 0), ("ur", 1)):
+        words = say.english if language == "en" else say.urdu
+        to = "to" if language == "en" else "سے"
+        numbers = {
+            "7": words(7),
+            "1,500": words(1500),
+            "2024": words(2024),
+            "1999": words(1999),
+            "30-40": f"{words(30)} {to} {words(40)}",
+            "3-1": None,
+        }
+        tails = {"": "", "%": "%", " %": "%", "٪": "%", " km": "km", "-plus": None, "/x": None}
+        tails |= {f" {pair[column]}": mark for mark, pair in names.items()}
+        for mark, number, scale, tail in itertools.product(
+            marks, numbers, ("", *scales[language], " trillion-plus"), tails
+        ):
+            amount = f"{mark}{number}{scale}{tail}"
+            said = _said(f"xx {amount} yy", language)
+            money, ending = marks[mark], tails[tail]
+            expected = None
+            scale_word = scales[language].get(scale, "")
+            clean = scale != " trillion-plus" and ending is not None and numbers[number]
+            if clean and (not money or ending in ("", money)):
+                parts = [numbers[number], scale_word]
+                currency = money or (ending if ending in names else "")
+                if currency:
+                    parts.append(names[currency][column])
+                elif ending == "%":
+                    parts.append(percent[language])
+                elif ending == "km":
+                    parts.append(unit[language])
+                expected = " ".join(part for part in parts if part)
+            if said == f"xx {amount} yy":
+                untouched += 1
+                continue
+            spoken += 1
+            if expected is not None:
+                year = say.english_year if language == "en" else say.urdu_hundreds
+                # In Urdu the year 2024 and the number 2024 are the same words.
+                years = ("1999", "2024") if language == "en" else ("1999",)
+                alone = number in years and amount == number
+                assert said == f"xx {year(int(number)) if alone else expected} yy", amount
+            else:
+                # Without a currency "seven trillion-plus" and "seven-plus" are fine.
+                assert not money, (amount, said)
+                assert not re.search(r"[\d%٪$£]|Rs|PKR|bn", said), (amount, said)
+    assert spoken > 700, "too much is left as written"
+    assert untouched > 700
 
 
 @pytest.mark.parametrize("language", ["en", "ur"])
