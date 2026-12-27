@@ -238,6 +238,7 @@ def test_real_local_bridge_through_both_pipeline_approvals(
             "format": "long_form",
             "target_duration_s": duration,
             "supplied_narration": supplied,
+            "presenter": "photo" if photo_mode else "footage",
             "lipsync": opts,
             "synthetic_disclosure": True,
         },

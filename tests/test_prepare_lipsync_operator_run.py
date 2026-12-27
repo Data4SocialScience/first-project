@@ -10,6 +10,9 @@ from array import array
 from pathlib import Path
 
 import pytest
+import yaml
+
+from vp.pipeline import planned_visual_sources
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -91,3 +94,12 @@ def test_commands_quote_paths_with_spaces(tmp_path, monkeypatch):
     assert shlex.quote(str(destination / "brief.yaml")) in commands
     assert shlex.quote(str(destination / "pipeline")) in commands
     assert shlex.quote(str(destination / "run_approvals")) in commands
+
+    brief = yaml.safe_load((destination / "brief.yaml").read_text(encoding="utf-8"))
+    assert "avatar" in planned_visual_sources(brief["presenter"], avatar_enabled=True)
+    # Without the work directory the approval package is not found.
+    starts = ("uv run vp approvals show ", "uv run vp approve ")
+    gates = [line for line in commands.splitlines() if line.startswith(starts)]
+    assert len(gates) == 4
+    for line in gates:
+        assert f"--work-dir {shlex.quote(str(destination / 'pipeline'))}" in line
