@@ -28,12 +28,14 @@ RATE = 24000
 
 
 def _wav(seconds: float) -> bytes:
+    """A steady tone: silence would rightly be refused as a faulty recording."""
     out = io.BytesIO()
     with wave.open(out, "wb") as handle:
         handle.setnchannels(1)
         handle.setsampwidth(2)
         handle.setframerate(RATE)
-        handle.writeframes(b"\x00\x00" * round(seconds * RATE))
+        wave_form = (b"\x40\x1f" * 60 + b"\xc0\xe0" * 60) * (round(seconds * RATE) // 120 + 1)
+        handle.writeframes(wave_form[: 2 * round(seconds * RATE)])
     return out.getvalue()
 
 
@@ -206,7 +208,8 @@ def test_good_word_times_are_not_touched() -> None:
 
 def test_audio_that_stops_long_before_its_words_is_refused(monkeypatch) -> None:
     """Cut-off audio must not be hidden by squeezing the words into it."""
-    voice = _Voice(monkeypatch, "x", [_reply(3.0, [("a", 0.0, 2.0), ("b", 2.0, 9.0)])])
+    cut_off = _reply(3.0, [("a", 0.0, 2.0), ("b", 2.0, 9.0)])
+    voice = _Voice(monkeypatch, "x", [cut_off, cut_off])
     with pytest.raises(PipelineFailure, match=r"audio is 3\.00s"):
         voice.speak()
 
@@ -215,25 +218,25 @@ def test_audio_that_stops_long_before_its_words_is_refused(monkeypatch) -> None:
 
 
 def test_the_next_part_starts_where_the_audio_of_the_last_part_ends(monkeypatch) -> None:
-    monkeypatch.setattr(el, "MAX_REQUEST_CHARACTERS", 6)
-    monkeypatch.setattr(el, "split_text_into_chunks", lambda text, max_chars: ["ab.", "cd."])
+    """Neither recording has silence at the join, so a pause of 0.45 s is added there."""
+    monkeypatch.setattr(el, "part_limit", lambda chars_per_second: 3)
     voice = _Voice(
         monkeypatch,
         "ab. cd.",
         [_reply(2.5, [("ab.", 0.1, 1.9)]), _reply(1.75, [("cd.", 0.2, 1.5)])],
     )
     result = voice.speak()
-    assert result["word_timings"][1].start_s == pytest.approx(2.7)
-    assert result["measured_duration_s"] == pytest.approx(4.25)
+    assert result["word_timings"][1].start_s == pytest.approx(3.15)
+    assert result["measured_duration_s"] == pytest.approx(4.7)
     with wave.open(io.BytesIO(voice.files[0]), "rb") as handle:
         assert handle.getnframes() / RATE == result["measured_duration_s"]
     saved = json.loads(voice.files[1])
-    assert saved["alignment"]["character_start_times_seconds"][3] == pytest.approx(2.7)
+    assert saved["alignment"]["character_start_times_seconds"][3] == pytest.approx(3.15)
 
 
 def test_parts_that_cannot_be_joined_stop_the_run(monkeypatch) -> None:
     """Two sample rates cannot share one WAV; the length would be that of the first part."""
-    monkeypatch.setattr(el, "split_text_into_chunks", lambda text, max_chars: ["ab.", "cd."])
+    monkeypatch.setattr(el, "part_limit", lambda chars_per_second: 3)
     slower = io.BytesIO()
     with wave.open(slower, "wb") as handle:
         handle.setnchannels(2)
@@ -416,7 +419,7 @@ def test_the_voice_estimate_uses_the_real_speed_and_never_rounds_down() -> None:
 
 
 def test_the_reserve_of_a_voice_call_covers_its_cost(monkeypatch) -> None:
-    voice = _Voice(monkeypatch, "x" * 350, [_reply(1.0, [("a", 0.0, 0.9)])])
+    voice = _Voice(monkeypatch, "x" * 350, [_reply(20.0, [("a", 0.0, 19.9)])])
     result = voice.speak()
     # 350 characters cost 10.5 cents.
     assert voice.sent[0]["estimated_minor"] == 11

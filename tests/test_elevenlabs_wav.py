@@ -95,7 +95,7 @@ def test_the_voice_call_asks_for_wav_and_stores_wav(tmp_path: Path, monkeypatch)
         encoding="utf-8",
     )
     seen: list[httpx.Request] = []
-    pcm = b"\x00\x00" * 8
+    pcm = b"\x40\x1f\xc0\xe0" * 4  # a sound; silence is refused as a faulty recording
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
