@@ -324,7 +324,7 @@ def update(entry_key: str, state: str, amount_minor: int | None = None) -> None:
 _SENT_STATES = ("SUBMITTED", "RECONCILING", "SETTLED")
 
 
-def mark_submitted(entry_key: str, *, daily_cap_minor: int) -> int:
+def mark_submitted(entry_key: str, *, daily_cap_minor: int, sending_now: bool = False) -> int:
     """Write down, before the call goes out, that it is being sent. Returns the day's total.
 
     A call is sent only when this succeeds. It is the one place that writes
@@ -335,7 +335,20 @@ def mark_submitted(entry_key: str, *, daily_cap_minor: int) -> int:
     Money counts on the day it is sent. A reservation made on an earlier UTC day
     (a job that waited overnight for the kill switch or an approval) is moved
     onto today and has to fit today's limit; passing it turns the kill switch on,
-    exactly as a reservation does. Calling this twice changes nothing.
+    exactly as a reservation does.
+
+    `sending_now` is the caller saying it knows nothing has left this computer
+    for this entry yet. Only then is a row already written down as SUBMITTED
+    treated as a live reservation again, because that is the one case where
+    SUBMITTED means "an earlier attempt wrote this down and then stopped before
+    sending", not "a call went out". This record cannot tell those apart on its
+    own; the caller can, from its own saved state or from the engine's mark.
+    RECONCILING and SETTLED are never moved whatever the caller says: an outcome
+    was recorded for them, so a call did go out and its money belongs to the day
+    it went out on.
+
+    Without `sending_now`, a row already written down as sent is left alone, and
+    calling this twice changes nothing.
     """
     day = today()
     try:
@@ -357,11 +370,15 @@ def mark_submitted(entry_key: str, *, daily_cap_minor: int) -> int:
                         {"entry_key": entry_key, "today_minor": total},
                     )
                 row_day, state, amount = str(row[0]), str(row[1]), int(row[2])
-                if state in _SENT_STATES:
+                # A crash between writing SUBMITTED here and saving it in the job
+                # database leaves a row that says sent for a call that never left.
+                # Only the caller knows that, and only SUBMITTED can be undone.
+                from_a_stopped_attempt = sending_now and state == "SUBMITTED"
+                if state in _SENT_STATES and not from_a_stopped_attempt:
                     total = _total(conn, day)
                     conn.execute("COMMIT")
                     return total  # already written down as sent
-                if state != "RESERVED":
+                if state != "RESERVED" and not from_a_stopped_attempt:
                     total = _total(conn, day)
                     conn.execute("COMMIT")
                     raise PipelineFailure(
@@ -373,13 +390,13 @@ def mark_submitted(entry_key: str, *, daily_cap_minor: int) -> int:
                 if row_day == day:
                     conn.execute(
                         "UPDATE spend SET state = 'SUBMITTED', updated_at = ? "
-                        "WHERE entry_key = ? AND state = 'RESERVED'",
-                        (_now(), entry_key),
+                        "WHERE entry_key = ? AND state = ?",
+                        (_now(), entry_key, state),
                     )
                     total = _total(conn, day)
                     conn.execute("COMMIT")
                     return total
-                # Reserved on an earlier day: the money leaves today, so it is
+                # Counted on an earlier day: the money leaves today, so it is
                 # counted today and has to fit today's limit.
                 total = _total(conn, day)
                 if total + amount > daily_cap_minor:
@@ -389,19 +406,28 @@ def mark_submitted(entry_key: str, *, daily_cap_minor: int) -> int:
                         f"daily cap ${daily_cap_minor / 100:.2f} reached on {day} (UTC)",
                         "ledger",
                     )
+                    if from_a_stopped_attempt:
+                        # Nothing was sent for it, and it is not being sent now
+                        # either. Put it back to a plain reservation on its own
+                        # day, so the owner can see it and give it back.
+                        conn.execute(
+                            "UPDATE spend SET state = 'RESERVED', updated_at = ? "
+                            "WHERE entry_key = ? AND state = 'SUBMITTED'",
+                            (_now(), entry_key),
+                        )
                     conn.execute("COMMIT")
                     raise PipelineFailure(
                         FailureType.BUDGET_BLOCKED,
                         f"global daily spend cap exceeded — kill switch triggers (§2.4): "
-                        f"this reservation was made on {row_day} and is sent on {day}, so it "
-                        f"counts today: {total} + {amount} > {daily_cap_minor} minor, all "
+                        f"this reservation was counted on {row_day} and is sent on {day}, so "
+                        f"it counts today: {total} + {amount} > {daily_cap_minor} minor, all "
                         "sessions (UTC day)",
-                        {"cap_minor": daily_cap_minor, "today_minor": total, "made_on": row_day},
+                        {"cap_minor": daily_cap_minor, "today_minor": total, "counted_on": row_day},
                     )
                 conn.execute(
                     "UPDATE spend SET state = 'SUBMITTED', day = ?, updated_at = ? "
-                    "WHERE entry_key = ? AND state = 'RESERVED'",
-                    (day, _now(), entry_key),
+                    "WHERE entry_key = ? AND state = ?",
+                    (day, _now(), entry_key, state),
                 )
                 conn.execute("COMMIT")
                 return total + amount

@@ -206,8 +206,16 @@ class LedgerService:
         # UTC day onto today, where the money really leaves, and checks today's
         # limit before it does.
         if int(entry.estimated_minor or 0) > 0:
+            # `sending_now` is true here by construction: this method is only
+            # called to send a call, it has just checked that the entry is a live
+            # reservation in this database, and the caller sends only after it
+            # returns. So if the shared record already says SUBMITTED, an earlier
+            # attempt wrote that down and stopped before anything left — and the
+            # money has to count on today, the day it really goes out.
             day_total = shared.mark_submitted(
-                entry.id, daily_cap_minor=self._owner_daily_limits()[0]
+                entry.id,
+                daily_cap_minor=self._owner_daily_limits()[0],
+                sending_now=True,
             )
             self._warn_near_daily_cap(day_total)
         self._transition(entry, LedgerState.SUBMITTED)

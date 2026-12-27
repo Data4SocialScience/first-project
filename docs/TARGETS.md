@@ -92,6 +92,14 @@ switch. Making the record writable by a second Windows account is one
 administrator command, which `vp spend init` prints. While the record is
 missing, damaged, locked or unwritable, no paid call is made.
 
+Money counts on the UTC day a call is **sent**, not the day it was reserved. A
+reservation that waited overnight — for the kill switch, for an approval, or
+because the computer stopped between writing the record and saving the job
+database — is moved onto today when it is sent, and has to fit today's limit;
+passing it turns the kill switch on, exactly as a reservation does. A row whose
+outcome was already recorded (`RECONCILING`, `SETTLED`) is never moved: a call
+did go out for it, and its money belongs to the day it went out on.
+
 A reservation that was refused before anything was sent is given back to the day
 by itself, and `vp spend release <entry> --by <name> --reason <why>` gives back
 one that a stopped session left behind. Only a reservation still `RESERVED` is
