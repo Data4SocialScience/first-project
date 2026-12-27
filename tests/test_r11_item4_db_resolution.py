@@ -51,6 +51,8 @@ def test_stray_demo_db_does_not_divert_job_commands(tmp_path: Path, monkeypatch:
         "language": "ur",
         "format": "long_form",
         "target_duration_s": 150.0,
+        # The sample scripts have the length that fits 12 characters a second.
+        "target_overrides": {"urdu_chars_per_second": 12.0},
         "style": "fast_explainer",
         "profile": "ollama_cloud_elevenlabs_pixabay",
     }
