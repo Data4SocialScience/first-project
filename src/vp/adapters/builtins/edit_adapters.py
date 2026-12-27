@@ -353,6 +353,9 @@ def _graphics_clips(
     return tuple(clips)
 
 
+PRESENTER_FPS = 25.0  # what every lip-sync clip has
+
+
 def _fit_mode(fit: str) -> Literal["cover", "blur_fill", "reframe"]:
     return _FIT_MODES[fit]
 
@@ -386,6 +389,13 @@ class EditPlanCompiler:
         media_meta: dict[str, dict[str, Any]] = p.get("media_meta", {})
         width, height = int(p.get("width", 1920)), int(p.get("height", 1080))
         fps = float(p.get("fps", 30.0))
+        presenter = assets.get("avatar")
+        if (
+            presenter
+            and media_meta.get(presenter["artifact_id"], {}).get("narration_aligned") is True
+        ):
+            # Lips are made at 25. At 30 every fifth picture would be shown twice.
+            fps = PRESENTER_FPS
         language = p.get("language", "en")
 
         scenes: list[dict[str, Any]] = plan["scenes"]

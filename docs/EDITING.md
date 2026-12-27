@@ -87,6 +87,9 @@ All four December 2026 videos fail the first and third check.
 
 ## Rules
 
+- A video with a lip-synced presenter runs at 25 pictures per second, whatever the
+  target says, so each presenter picture is shown exactly once. All other videos,
+  and the offline template presenter, keep the target's rate.
 - Same-track video overlap is invalid; dissolve pairs overlap across
   different tracks and are joined by the renderer into one xfade chain.
 - A client clip with a timecode starts at exactly that second. If it does not
