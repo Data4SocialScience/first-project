@@ -284,6 +284,9 @@ def test_news_middle_east_oil_urdu_e2e_verification(tmp_path: Path, monkeypatch)
                 src_ids = re.findall(r"\[(src_[a-f0-9]+)\]", user_msg)
                 if not src_ids:
                     src_ids = ["src_default"]
+                saved_text = dict(
+                    re.findall(r'- \[(src_[a-f0-9]+)\].*?"""\n\s*(.*?)\n\s*"""', user_msg, re.DOTALL)
+                )
                 claim_matches = re.findall(r"\[(c\d+)\]\s*([^\n]+)", user_msg)
                 if not claim_matches:
                     claim_matches = [("c1", "مشرق وسطی میں تیل کی فراہمی")]
@@ -297,6 +300,7 @@ def test_news_middle_east_oil_urdu_e2e_verification(tmp_path: Path, monkeypatch)
                             "statement": stmt.strip(),
                             "status": "supported",
                             "source_ids": [chosen_src],
+                            "quote": saved_text[chosen_src],
                             "note": f"Verified against source {chosen_src}",
                         }
                     )

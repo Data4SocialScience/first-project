@@ -595,7 +595,7 @@ def test_offer_fact_paraphrase_is_supported_without_new_numbers() -> None:
     )
 
 
-def test_marketing_offer_facts_are_classified_without_a_model_call(
+def test_marketing_sentences_are_compared_with_the_offer_facts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
@@ -604,7 +604,16 @@ def test_marketing_offer_facts_are_classified_without_a_model_call(
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests_received.append(json.loads(request.content.decode("utf-8")))
-        return httpx.Response(500, json={"error": "no model call expected"})
+        reply = [
+            {
+                "claim_id": "c1",
+                "status": "supported",
+                "source_ids": ["src_offer_1"],
+                "quote": "The first box is sent free.",
+            },
+            {"claim_id": "c2", "status": "opinion", "source_ids": [], "quote": ""},
+        ]
+        return httpx.Response(200, json={"message": {"content": json.dumps(reply)}})
 
     ctx = _make_ctx(tmp_path, "run_ev_offer", httpx.MockTransport(handler), monkeypatch=monkeypatch)
     research_art = ctx.write_artifact(
@@ -652,13 +661,17 @@ def test_marketing_offer_facts_are_classified_without_a_model_call(
             allow_repair=False,
         )
     )
-    assert requests_received == []
+    assert len(requests_received) == 1
+    prompt = requests_received[0]["messages"][-1]["content"]
+    assert "The first box is sent free." in prompt
+    assert "without paying for the first box" in prompt
+    assert "Special flavours just for you" in prompt
     by_status = {str(c.status): c.statement for c in res["claim_map"]}
     assert "without paying" in by_status["supported"]
     assert "Special flavours" in by_status["opinion"]
 
 
-def test_evidence_review_marks_questions_as_opinion_without_sending_them_to_the_model(
+def test_evidence_review_sends_questions_to_the_model_and_keeps_a_plain_one_as_opinion(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
@@ -674,6 +687,7 @@ def test_evidence_review_marks_questions_as_opinion_without_sending_them_to_the_
                 "message": {
                     "content": json.dumps(
                         [
+                            {"claim_id": "c1", "status": "opinion", "source_ids": [], "quote": ""},
                             {
                                 "claim_id": "c2",
                                 "statement": "Wind blowing over the sea surface creates waves.",
@@ -734,7 +748,7 @@ def test_evidence_review_marks_questions_as_opinion_without_sending_them_to_the_
             allow_repair=False,
         )
     )
-    assert sent_prompts and "How do ocean waves form?" not in sent_prompts[0]
+    assert len(sent_prompts) == 1 and "How do ocean waves form?" in sent_prompts[0]
     by_id = {c.claim_id: c for c in res["claim_map"]}
     assert str(by_id["c1"].status) == "opinion"
     assert str(by_id["c2"].status) == "supported"

@@ -126,6 +126,8 @@ does not start a second paid job.
   News and explainer do not start the script unless two independent sources remain
   (same publisher domain or the same wire body counts as one; a time-sensitive brief
   also needs a confirmed date). The failure message is `not enough sourced material`.
+  A claim id is never proof: evidence review compares every spoken sentence with the
+  saved sources, and code checks the quote and the numbers in its reply.
   The script is written from those claim ids and the saved excerpts, aimed at 90
   percent of the existing character cap, with one shorten if it is still over. A
   spoken number or link that is not in those excerpts is removed before that repair,
@@ -154,7 +156,7 @@ does not start a second paid job.
   exceed `VP_TEXT_STAGE_TIMEOUT_S` (default 180). Marketing evidence review does not
   search the web. Per-stage spend, including a stage that then failed, is in
   `spend-stages.json` and on the session screen when a run stops.
-  Evidence review marks questions as opinion without a model call; A4 then strips leftover
+  Evidence review checks every sentence, questions included; A4 then strips leftover
   unsupported clauses before fail-closed. The
   owner writes the run approval for live runs; never mint it. Text stages follow `VP_M1_PROVIDER`
   (`ollama`, `gemini`, or `openai`; `openapi` means OpenAI). Unset keeps Ollama when `OLLAMA_API_KEY`
