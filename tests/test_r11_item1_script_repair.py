@@ -32,6 +32,11 @@ from vp.providers.ollama import OllamaCloudScript
 from vp.storage import ArtifactStore, FilesystemObjectStore
 
 
+# The sample scripts below have the length that fits 12 characters a second, so these
+# tests set that speed themselves. The real speed is in config/targets.yaml.
+SAMPLE_SPEED = {"urdu_chars_per_second": 12.0}
+
+
 def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport, monkeypatch: pytest.MonkeyPatch | None = None):
     appr_dir = tmp_path / "approvals"
     appr_dir.mkdir(parents=True, exist_ok=True)
@@ -141,6 +146,7 @@ def test_script_repair_succeeds_when_first_reply_misses_and_second_passes(tmp_pa
 
     adapter = OllamaCloudScript(ctx)
     req = ScriptWritingRequest(
+        params=SAMPLE_SPEED,
         tenant_id="tenant_test",
         job_id="job_test",
         brief_ref=brief_art,
@@ -189,6 +195,7 @@ def test_script_repair_fails_when_both_replies_miss_and_saves_both_artifacts(tmp
 
     adapter = OllamaCloudScript(ctx)
     req = ScriptWritingRequest(
+        params=SAMPLE_SPEED,
         tenant_id="tenant_test",
         job_id="job_test",
         brief_ref=brief_art,

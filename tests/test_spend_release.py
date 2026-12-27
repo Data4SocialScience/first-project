@@ -12,6 +12,7 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -361,3 +362,98 @@ def test_the_owner_sees_a_reservation_left_from_an_earlier_day(ledger: LedgerSer
     assert "From an earlier day, never sent: 1" in shown.output
     assert entry.id in shown.output and yesterday in shown.output
     assert "$1.63" in shown.output
+
+
+# --- a call sent now always counts today ------------------------------------
+# TASKS 1d, found by the coordinator on bcdccdc: if the computer stops after the
+# shared record says SUBMITTED but before the job database is saved, and the job
+# is resumed on the next UTC day, the money stayed on the earlier day — today
+# showed $3.90 while $1.63 more went out. These fail on main 6a35346.
+
+
+def _row(entry_key: str) -> tuple[str, str]:
+    with sqlite3.connect(shared.path()) as conn:
+        day, state = conn.execute(
+            "SELECT day, state FROM spend WHERE entry_key = ?", (entry_key,)
+        ).fetchone()
+    return str(day), str(state)
+
+
+def _stopped_after_writing_sent(ledger: LedgerService) -> Any:
+    """A reservation the record calls sent, which the job database never saved."""
+    entry = _reserved(ledger)
+    shared.mark_submitted(entry.id, daily_cap_minor=400)  # the computer stops here
+    assert entry.state == "RESERVED"  # the job database never heard about it
+    _reserved_yesterday(entry.id, PRESENTER_HOLD)
+    return entry
+
+
+def test_a_call_resumed_after_a_crash_counts_on_the_day_it_is_sent(
+    ledger: LedgerService,
+) -> None:
+    entry = _stopped_after_writing_sent(ledger)
+    assert shared.status(400, 300)["total_minor"] == 0  # yesterday's, not today's
+    shared.reserve(
+        entry_key="today_other",
+        job_id="job_two",
+        provider_id="openai",
+        amount_minor=100,
+        daily_cap_minor=400,
+    )
+
+    ledger.submit(entry.id)
+
+    assert entry.state == "SUBMITTED"
+    assert shared.status(400, 300)["total_minor"] == 100 + PRESENTER_HOLD
+    assert _row(entry.id) == (shared.today(), "SUBMITTED")
+
+
+def test_a_call_resumed_after_a_crash_cannot_pass_todays_limit(ledger: LedgerService) -> None:
+    entry = _stopped_after_writing_sent(ledger)
+    shared.reserve(
+        entry_key="today_other",
+        job_id="job_two",
+        provider_id="openai",
+        amount_minor=390,
+        daily_cap_minor=400,
+    )
+
+    with pytest.raises(PipelineFailure, match="global daily spend cap"):
+        ledger.submit(entry.id)
+
+    # $5.53 must not go out on a day the record shows as $3.90.
+    assert shared.status(400, 300)["total_minor"] == 390
+    assert entry.state == "RESERVED"
+    assert shared.kill_switch_enabled()
+    # Nothing was ever sent for it, so the owner can see it and give it back.
+    yesterday = (datetime.now(UTC) - timedelta(days=1)).date().isoformat()
+    assert _row(entry.id) == (yesterday, "RESERVED")
+    shown = _cli("spend", "status")
+    assert "From an earlier day, never sent: 1" in shown.output and entry.id in shown.output
+    assert shared.release(entry.id, by="Raza", reason="the computer stopped")["released"]
+
+
+def test_a_recorded_outcome_is_never_moved_to_another_day(ledger: LedgerService) -> None:
+    """RECONCILING and SETTLED mean a call went out: its money stays on its own day."""
+    yesterday = (datetime.now(UTC) - timedelta(days=1)).date().isoformat()
+    for state in ("RECONCILING", "SETTLED"):
+        entry = _reserved(ledger, amount=80)  # small: two of them share one job's $3.00
+        shared.update(entry.id, state)
+        with sqlite3.connect(shared.path()) as conn:
+            conn.execute("UPDATE spend SET day = ? WHERE entry_key = ?", (yesterday, entry.id))
+        before = shared.status(400, 300)["total_minor"]
+
+        moved = shared.mark_submitted(entry.id, daily_cap_minor=400, sending_now=True)
+
+        assert _row(entry.id) == (yesterday, state), state
+        assert moved == before == shared.status(400, 300)["total_minor"], state
+
+
+def test_without_sending_now_a_row_already_sent_is_left_alone(ledger: LedgerService) -> None:
+    entry = _stopped_after_writing_sent(ledger)
+    yesterday = (datetime.now(UTC) - timedelta(days=1)).date().isoformat()
+
+    shared.mark_submitted(entry.id, daily_cap_minor=400)
+
+    assert _row(entry.id) == (yesterday, "SUBMITTED")
+    assert shared.status(400, 300)["total_minor"] == 0

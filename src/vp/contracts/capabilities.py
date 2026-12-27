@@ -260,6 +260,9 @@ class VoiceRequest(BaseRequest):
     text_ref: ArtifactRef
     language: Lang
     voice_profile: str = "default"
+    # The voice and model bound in the stack profile; None leaves the choice to the adapter.
+    voice_id: str | None = None
+    model_id: str | None = None
     speaking_rate: float = Field(default=1.0, ge=0.5, le=2.0)
 
 
