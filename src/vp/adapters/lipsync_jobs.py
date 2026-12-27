@@ -241,11 +241,9 @@ class PaidPresenterJob:
                 FailureType.POLICY_BLOCKED, "the approval could not be marked used"
             )
         self._no_kill_switch()
-        if not self._sent():
-            # Left by a crash just before sending. Nothing left this PC, so the money
-            # must count (and fit) on the day it is really sent.
-            shared.update(self.key, "RESERVED")
-        shared.mark_submitted(self.key, daily_cap_minor=cap)  # fails loudly: then nothing is sent
+        # Fails loudly: then nothing is sent. Without the engine's mark nothing has left
+        # this PC, so the money counts (and must fit) on the day it is really sent.
+        shared.mark_submitted(self.key, daily_cap_minor=cap, sending_now=not self._sent())
         answer = self.engine.run("submit", self.plan, *self.where)
         if answer["ok"]:
             return {"job_id": answer["job_id"], "highest_cost_cents": amount}

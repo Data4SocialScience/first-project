@@ -47,6 +47,8 @@ def test_r13_verification_e2e_approval1(tmp_path: Path, monkeypatch: pytest.Monk
         "language": "ur",
         "format": "long_form",
         "target_duration_s": 150.0,
+        # The sample scripts have the length that fits 12 characters a second.
+        "target_overrides": {"urdu_chars_per_second": 12.0},
         "style": "fast_explainer",
         "profile": "ollama_cloud_elevenlabs_pixabay",
         "time_sensitive": True,
