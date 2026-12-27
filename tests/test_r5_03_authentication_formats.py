@@ -177,7 +177,7 @@ def test_elevenlabs_auth_uses_xi_api_key_header(tmp_path, monkeypatch):
             200,
             json={
                 # 0.9 seconds of 24 kHz PCM, as long as the times below.
-                "audio_base64": base64.b64encode(b"\x00\x00" * 21600).decode("ascii"),
+                "audio_base64": base64.b64encode(b"\x40\x1f\xc0\xe0" * 10800).decode("ascii"),
                 "alignment": {
                     "characters": ["h", "e", "l", "l", "o", " ", "o", "i", "l"],
                     "character_start_times_seconds": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8],
