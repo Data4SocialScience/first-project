@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -222,6 +223,32 @@ def test_power_cut_just_before_sending_counts_on_the_real_day(
         job().start()
     engine.trouble = ""
     monkeypatch.setattr(shared, "today", lambda: "2099-01-01")
+    job().start()
+    assert (engine.sent, _total()) == (1, 100)
+
+
+def test_a_locked_record_never_lets_a_job_out_uncounted(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`shared.update` only warns when the record is locked, so sending must not lean on it."""
+    engine, job, approve = world
+    approve()
+    engine.trouble = "power cut before"  # leaves a row that says sent, on the old day
+    with pytest.raises(KeyboardInterrupt):
+        job().start()
+    engine.trouble = ""
+    monkeypatch.setattr(shared, "today", lambda: "2099-01-01")
+    real_update = shared.update
+
+    def locked() -> Any:
+        raise sqlite3.OperationalError("database is locked")
+
+    def update_while_locked(*args: Any, **kwargs: Any) -> None:
+        with monkeypatch.context() as patch:
+            patch.setattr(shared, "_connect", locked)
+            real_update(*args, **kwargs)
+
+    monkeypatch.setattr(shared, "update", update_while_locked)
     job().start()
     assert (engine.sent, _total()) == (1, 100)
 
