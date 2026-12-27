@@ -10,10 +10,13 @@ from vp.source_gate import numbers_in, quote_is_in_source
 
 
 def client_cards(facts: Iterable[str]) -> list[FactCard]:
-    """Only the client's own words can say something about the client's product."""
+    """Only the client's own words can say something about the client's product.
+
+    The source ids are the ones the research stage gives the same facts.
+    """
     cleaned = [fact.strip() for fact in facts if fact.strip()]
     return [
-        FactCard(card_id=f"c{n}", kind="client", fact=fact, quote=fact, source_id=f"client_{n}")
+        FactCard(card_id=f"c{n}", kind="client", fact=fact, quote=fact, source_id=f"src_offer_{n}")
         for n, fact in enumerate(cleaned, start=1)
     ]
 

@@ -1,7 +1,7 @@
 """From a client's request and saved pages to a checked script.
 
 Order: facts, opening, writing, check, repair, reading aloud, check. The stage calls no
-search and holds no key; it gets saved pages and two models. It is not connected yet.
+search and holds no key; it gets saved pages and two models.
 """
 
 from __future__ import annotations
@@ -10,10 +10,11 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from vp.domain.timeline import MAX_SCREEN_WORDS
 from vp.failures import FailureType, PipelineFailure
 from vp.scripting import prompts
 from vp.scripting.cards import client_cards, world_cards
-from vp.scripting.check import ask_json, check_items, names, rows, show_cards
+from vp.scripting.check import ask_json, check_all, check_items, names, rows, show_cards
 from vp.scripting.length import cut_to_length, settle_presenter, spoken_seconds
 from vp.scripting.models import (
     FactCard,
@@ -25,6 +26,7 @@ from vp.scripting.models import (
     ScriptBrief,
     Sentence,
     TextModel,
+    Verdict,
 )
 from vp.source_gate import sourced_material_failure
 
@@ -189,6 +191,7 @@ class _Draft:
     def __init__(self, opening: Opening, sentences: list[Sentence]) -> None:
         self.extra = {"title": opening.title, "screen": opening.screen_text}
         self.sentences = sentences
+        self.verdicts: tuple[Verdict, ...] = ()
 
     def items(self) -> dict[str, str]:
         extra = {key: text for key, text in self.extra.items() if text}
@@ -240,6 +243,10 @@ def write_script(
         f"Tone: {plan.tone}\nOpening: {opening.model_dump_json()}\n"
         f"Call to action: {brief.call_to_action or 'none'}\n{material}",
     )
+    left_out = ""
+    if len(opening.screen_text.split()) > MAX_SCREEN_WORDS[brief.language]:
+        left_out = opening.screen_text
+        opening = opening.model_copy(update={"screen_text": ""})
     draft = _Draft(opening, _sentences(written))
 
     def refused() -> list[Refusal]:
@@ -249,7 +256,10 @@ def write_script(
             target_seconds=brief.target_seconds,
             chars_per_second=brief.chars_per_second,
         )
-        return check_items(draft.items(), cards, checker, call_to_action=brief.call_to_action)
+        found, draft.verdicts = check_all(
+            draft.items(), cards, checker, call_to_action=brief.call_to_action
+        )
+        return found
 
     removed: list[Refusal] = []
     failing = refused()
@@ -292,6 +302,8 @@ def write_script(
     )
     seconds = spoken_seconds(sentences, brief.chars_per_second)
     messages = [f"We assumed: {text}" for text in plan.assumptions]
+    if left_out:
+        messages.append(f"The bold opening text was too long to read and is left out: {left_out}")
     if seconds < brief.target_seconds * SHORT_NOTICE:
         messages.append(
             f"There is good material for about {seconds:.0f} seconds, "
@@ -306,6 +318,7 @@ def write_script(
         seconds=round(seconds, 1),
         messages=tuple(messages),
         removed=tuple(removed),
+        verdicts=draft.verdicts,
     )
 
 
@@ -331,9 +344,16 @@ def _read_aloud(
         if item_id in before and text.strip() and text.strip() != before[item_id].text:
             draft.replace(item_id, text)
             changed.add(item_id)
-    if changed and check_items(draft.items(), cards, checker, call_to_action=brief.call_to_action):
+    if not changed:
+        return
+    failing, verdicts = check_all(
+        draft.items(), cards, checker, call_to_action=brief.call_to_action
+    )
+    if failing:
         # The version before this edit was checked as a whole, so that is what we keep.
         draft.sentences = list(before.values())
+    else:
+        draft.verdicts = verdicts
 
 
 def check_supplied_text(text: str, cards: Sequence[FactCard], checker: TextModel) -> list[Refusal]:

@@ -403,7 +403,7 @@ def test_the_clients_own_text_is_reported_on_and_not_changed() -> None:
 # --- Switched off -----------------------------------------------------------------------
 
 
-def test_nothing_outside_the_package_uses_the_new_stage_yet() -> None:
+def test_only_the_pipeline_and_the_registration_know_the_new_stage() -> None:
     source = Path(__file__).parents[1] / "src" / "vp"
     users = []
     for path in source.rglob("*.py"):
@@ -414,4 +414,5 @@ def test_nothing_outside_the_package_uses_the_new_stage_yet() -> None:
             imported = [a.name for a in node.names] if isinstance(node, ast.Import) else [module]
             if any(name.startswith("vp.scripting") for name in imported):
                 users.append(path.name)
-    assert users == []
+    # The switch in the pipeline is tested in test_script_stage_connected.py.
+    assert sorted(set(users)) == ["__init__.py", "pipeline.py"]

@@ -84,6 +84,16 @@ class Refusal(_Frozen):
     reason: str
 
 
+class Verdict(_Frozen):
+    """The checker's word on one exact text. A changed text needs a new verdict."""
+
+    item_id: str
+    text: str
+    status: Literal["supported", "no_fact"]
+    cards: tuple[str, ...] = ()
+    about_client: bool = False
+
+
 class FinishedScript(_Frozen):
     title: str
     screen_text: str
@@ -94,3 +104,5 @@ class FinishedScript(_Frozen):
     # Plain words for the client, for example why the video is shorter than asked.
     messages: tuple[str, ...] = ()
     removed: tuple[Refusal, ...] = ()
+    # One per sentence, plus "title" and "screen" when they are not empty.
+    verdicts: tuple[Verdict, ...] = ()
