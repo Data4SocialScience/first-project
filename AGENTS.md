@@ -148,7 +148,9 @@ does not start a second paid job.
   includes the queries, so a supplemental search is a new call. A settled paid
   response is kept beside the job database and reused on resume. A news shot
   plan that omits shot size is completed from the spoken sentences, wide then
-  medium then close, for the narration length. A topic still wrapped in angle brackets starts no job. Text stages fail when they
+  medium then close, for the narration length. The sizes are only a mix of pictures:
+  length and order are free inside the style range, and the rhythm is measured on the
+  finished file. A topic still wrapped in angle brackets starts no job. Text stages fail when they
   exceed `VP_TEXT_STAGE_TIMEOUT_S` (default 180). Marketing evidence review does not
   search the web. Per-stage spend, including a stage that then failed, is in
   `spend-stages.json` and on the session screen when a run stops.
