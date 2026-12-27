@@ -25,6 +25,7 @@ from vp.media.ffmpeg import run_ffmpeg
 from vp.media.graphics import (
     CAPTION_TEMPLATES,
     GraphicsError,
+    _grown,
     draw_text_layers,
     find_browser,
     needs_browser,
@@ -256,3 +257,18 @@ def test_text_is_in_the_finished_picture_at_its_time(
     assert white(1.2, *caption) > 60
     assert white(2.6, *title) == 0  # the opening left at 2.0 s
     assert white(2.6, *caption) == 0  # the last word ended at 1.95 s
+
+
+@pytest.mark.parametrize(
+    ("word", "face", "grown"),
+    [
+        ("save", "en", 1.1),
+        ("Pakistan", "en", 1.1),
+        ("telecommunications", "en", 1.025),
+        ("انٹرنیشنل", "ur", 1.1),
+        ("ہیڈکوارٹرز", "ur", 1.1),
+    ],
+)
+def test_only_a_long_english_word_grows_less(word: str, face: str, grown: float) -> None:
+    # At 1.1 "telecommunications" covered the space to the word before it.
+    assert _grown(word, face, 1.1) == pytest.approx(grown)
