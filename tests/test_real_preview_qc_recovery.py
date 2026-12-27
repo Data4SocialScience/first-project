@@ -325,6 +325,7 @@ def test_edit_plan_covers_long_narration_with_short_stock_shots(
                     "narration": narration,
                 },
                 "media_meta": media_meta,
+                "narration_duration_s": 80.56,
                 "total_duration_s": 80.56,
                 "style_transitions": ["cut", "zoom"],
             },

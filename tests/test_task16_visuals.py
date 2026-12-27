@@ -730,7 +730,7 @@ def test_item3_duplicate_provider_id_despite_different_artifacts():
     ]
 
 
-def test_item4_news_grammar_pause_cuts_and_size_durations():
+def test_item4_cuts_sit_on_words_inside_the_style_range():
     words = [dict(word="word", start_s=t, end_s=t + 0.2) for t in (0, 3.8, 4.8, 7.8, 8.8)]
     rows = story_plan(
         intents(),
@@ -741,7 +741,10 @@ def test_item4_news_grammar_pause_cuts_and_size_durations():
         },
     )
     assert [r["shot_size"] for r in rows] == ["wide", "medium", "close"]
-    assert [r["target_duration_s"] for r in rows] == [4, 4, 2]
+    lengths = [r["target_duration_s"] for r in rows]
+    assert abs(sum(lengths) - 10) < 0.01 and all(2 <= x <= 6 for x in lengths)
+    edges = [w["start_s"] for w in words] + [w["end_s"] for w in words]
+    assert all(min(abs(r["timeline_start_s"] - t) for t in edges) < 1e-6 for r in rows[1:])
 
 
 def test_item5_approval_rows_keep_sentence_source_and_actual_size():
@@ -891,7 +894,7 @@ def test_off_size_stock_is_a_qc_warning_not_a_failure():
     sizes = checks["visual_shot_sizes"]
     assert sizes["passed"] and sizes["warning"]
     assert "scene_1 planned wide, got close" in sizes["message"]
-    assert checks["visual_beat_order"]["passed"]
+    assert "visual_beat_order" not in checks  # measured on the rendered file now
     jumps = checks["no_visual_jump_cuts"]
     assert jumps["passed"] and jumps["warning"]
 
@@ -929,13 +932,16 @@ def test_approval2_lists_shot_size_mismatches_as_a_warning():
     assert "type the word yes" in text
 
 
-def test_a_beat_without_its_medium_shot_keeps_a_legal_order():
+def test_a_beat_may_use_any_order_of_shot_sizes():
     ctx = MemoryContext()
     rows = [
-        {"scene_id": "scene_1", "beat_id": "b1", "main_subject": "kettle", "shot_size": "wide", "actual_shot_size": "wide"},
-        {"scene_id": "scene_3", "beat_id": "b1", "main_subject": "kettle", "shot_size": "close", "actual_shot_size": "close"},
+        {"scene_id": "scene_1", "beat_id": "b1", "main_subject": "kettle", "shot_size": "close", "actual_shot_size": "close"},
+        {"scene_id": "scene_3", "beat_id": "b1", "main_subject": "kettle", "shot_size": "wide", "actual_shot_size": "wide"},
     ]
-    assert _edit_qc(ctx, _story_timeline(ctx, rows))["visual_beat_order"]["passed"]
+    checks = _edit_qc(ctx, _story_timeline(ctx, rows))
+    assert all(c["passed"] for c in checks.values())
+    scenes = [{**intents()[i], "shot_size": size} for i, size in enumerate(("close", "wide"))]
+    validate_intents(scenes, {"segments": [{"text": "The tanker crosses the strait."}]})
 
 
 def test_multiword_exclude_blocks_only_the_whole_phrase() -> None:
