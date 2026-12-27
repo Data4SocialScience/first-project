@@ -4,13 +4,14 @@ Owner-facing log. Same file every time. Newest dated line first.
 Statuses: **not started** / **in progress** / **in review** / **done**.
 PR is `—` until a pull request exists.
 
-**Updated:** 15 Dec 2026, Asia/Karachi.
+**Updated:** 27 Dec 2026, Asia/Karachi.
 
 Status **done** means the offline check passes. **Passes live** is a separate column.
 A style is live only after three different topics reach Approval 1. English news is 3 of 3. English explainer and English marketing each have one topic with Approval 1 granted. Approval 2 has been granted on five English marketing jobs (`job_62e9f2b30037`, `job_da6671ebd847`, `job_1cda155ea853`, `job_17dc9cdef434`, `job_13cd3534832d`), both delivered as dry runs.
 
 ## Changed
 
+- **27 Dec 2026.** Presenter: a second, separate route is built offline beside the proven one. A presenter (own video or photo) is set up once with one look; each video then gets one paid job for all appearances. The paid step runs outside `vp run` but counts its highest cost in the shared spend record first, needs the owner's approval for exactly that job, and is never sent twice. Not connected to `pipeline.py`; no GPU run, no paid call, no upload. See `docs/PRESENTER_JOBS.md`.
 - **17 Dec 2026.** AGENTS.md, the visual editing guide and the Pixabay profiles describe the stock ladder and optional Pexels key; an offline four-scene replay covers every rung. Recorded `job_17dc9cdef434` (herbs, 0 cards, was 3) and `job_13cd3534832d` (morning walk, 0 cards, both approvals first pass).
 - **17 Dec 2026.** The stock step now tries a shot's alternates after a free tag probe, then one grounded-subject text call, then Openverse, then a card, and searches Pexels with Pixabay when the key is set. Every stock provider's licence is checked; a substitute-subject clip is placed by its scene id (`job_17dc9cdef434` stopped on that before the fix). Approval 2 shows a replaced subject.
 - **17 Dec 2026.** Added a Pexels search client (optional `PEXELS_API_KEY`, redacted like other keys; Pexels has paused new keys, so it stays off until one is issued), a free stock tag probe, and the prompt and parser for one text call that picks a replacement subject only from tags real clips carry. Not wired into the stock step yet.
@@ -176,9 +177,9 @@ Gate: one live brief per **working** style through Approval 1, tone and length m
 |---|---|---|---|
 | M3-01 | Urdu and English voices actually used | not started | — |
 | M3-02 | Word timings, loudness, supplied narration | done | — |
-| M3-03 | Footage presenter native 16:9 and 9:16; split ≤45s; resume without double pay | in progress | — |
+| M3-03 | Footage presenter native 16:9 and 9:16; split ≤45s; resume without double pay (new route: one job for all appearances, built offline 27 Dec) | in progress | — |
 | M3-04 | Long narration batch join | in progress | — |
-| M3-05 | Photo presenter (LivePortrait) on the main path | not started | — (blocked on quality) |
+| M3-05 | Photo presenter (LivePortrait) on the main path (own private job built offline 27 Dec; not connected) | in progress | — (needs the photo test) |
 | M3-06 | Pronunciation list; face-detector replacement; auto lip-sync QC; $1 / $0.60 checkbox | not started | — |
 
 ## M4 — Edit, QC, approval 2 (was 10 Dec)
