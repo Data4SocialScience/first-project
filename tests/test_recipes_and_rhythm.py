@@ -24,14 +24,14 @@ from vp.visual_story import story_plan
 HERBS = Path(__file__).parent / "fixtures" / "herbs_run" / "edit_inputs.json"
 # Changes measured on the four December videos (rhythm-v1).
 DECEMBER = {
-    "coffee": (40.733, (5.167, 8.8, 11.333, 16.167, 18.567, 23.5, 26.0, 31.267, 33.6, 38.3)),
+    "coffee": (40.733, (5.167, 8.8, 11.333, 16.167, 18.567, 23.5, 25.75, 31.267, 33.6, 38.3)),
     "herbs_1": (
         42.733,
         (4.233, 7.533, 9.967, 14.233, 19.433, 24.0, 27.067, 28.75, 33.033, 35.467, 40.367),
     ),
     "herbs_2": (
         41.68,
-        (5.133, 8.667, 11.3, 15.6, 19.133, 21.533, 25.6, 27.833, 32.0, 34.467, 39.233),
+        (5.133, 8.667, 11.3, 15.6, 19.133, 21.533, 25.6, 27.833, 32.0, 34.467, 39.233, 40.5),
     ),
     "walk": (
         40.08,
@@ -90,6 +90,24 @@ def test_a_cross_fade_counts_as_a_change(tmp_path: Path) -> None:
     changes = measure_rhythm(film, 9.3).changes_s
     assert len(changes) == 2
     assert abs(changes[0] - 3.15) < 0.5 and abs(changes[1] - 6.15) < 0.5
+
+
+def test_moving_things_are_not_a_new_picture(tmp_path: Path) -> None:
+    film = tmp_path / "moving.mp4"
+    source = "testsrc2=s=320x180:r=30:d=8"
+    run_ffmpeg(["-f", "lavfi", "-i", source, "-pix_fmt", "yuv420p", str(film)], timeout_s=60)
+    assert measure_rhythm(film, 8.0).changes_s == ()
+
+
+def test_text_slamming_in_at_the_start_is_not_a_change(tmp_path: Path) -> None:
+    film = tmp_path / "flash.mp4"
+    box = "drawbox=y=40:h=80:c=white:t=fill:enable='gte(t,0.2)'"
+    run_ffmpeg(
+        ["-f", "lavfi", "-i", "color=c=0x204060:s=320x180:r=30:d=5", "-vf", box,
+         "-pix_fmt", "yuv420p", str(film)],
+        timeout_s=60,
+    )  # fmt: skip
+    assert measure_rhythm(film, 5.0).first_change_s == 5.0
 
 
 def test_a_burst_is_one_change_not_a_fast_pace(tmp_path: Path) -> None:

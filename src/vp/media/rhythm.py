@@ -8,6 +8,7 @@ look at the rendered picture, so a plan cannot pass them on paper only.
 from __future__ import annotations
 
 import re
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import pairwise
@@ -27,12 +28,15 @@ MIN_SHOTS_FOR_PACE = 9
 
 _SURE_SCORE = 10.0
 _WEAK_SCORE = 3.0
-_WEAK_OVER_MOTION = 2.5
+_WEAK_OVER_MOTION = 2.2
 _BURST_S = 0.9
-_SOFT_SCORE = 5.0
-_SOFT_STEP_S = 0.5  # long enough to see a cross-fade as one step
-_FRAME = re.compile(r"Parsed_metadata_(\d+) .*?pts_time:([\d.]+)")
-_SCORE = re.compile(r"Parsed_metadata_(\d+) .*?lavfi\.scd\.score=([\d.]+)")
+_OPENING_FLASH_S = 0.5  # text that slams in is not a new picture
+_SURE_COLOURS = 0.5
+_WEAK_COLOURS = 0.25
+_SOFT_STEP_S = 0.5
+_SOFT_SIDE_PX = 48
+_FRAME = re.compile(r"Parsed_metadata_\d+ .*?pts_time:([\d.]+)")
+_SCORE = re.compile(r"Parsed_metadata_\d+ .*?lavfi\.scd\.score=([\d.]+)")
 
 
 @dataclass(frozen=True)
@@ -88,53 +92,71 @@ def _peaks(frames: list[tuple[float, float]]) -> list[float]:
     return found
 
 
-def _soft_changes(samples: list[tuple[float, float]], hard: Sequence[float]) -> list[float]:
-    """Cross-fades: a clear step between half seconds in an otherwise calm stretch.
+def _colours(pixels: bytes) -> list[float]:
+    """Share of the picture in each of 64 colours."""
+    counts = [0] * 64
+    for red, green, blue in zip(pixels[::3], pixels[1::3], pixels[2::3], strict=True):
+        counts[(red >> 6) * 16 + (green >> 6) * 4 + (blue >> 6)] += 1
+    return [3 * count / len(pixels) for count in counts]
 
-    The first second and the second around a hard cut are left out, so the start
-    of the film and a cut are never counted as a fade as well.
+
+def _soft_changes(pictures: list[list[float]], hard: Sequence[float]) -> list[float]:
+    """Cross-fades: other colours than a second ago, with no cut close by.
+
+    Colours are compared, not pixels, because things that move inside a shot
+    keep their colours.
     """
-    calm = [(t, s) for t, s in samples if t >= 1.5 and all(abs(t - cut) > 1.0 for cut in hard)]
+    steps = [
+        (
+            i * _SOFT_STEP_S,
+            sum(abs(a - b) for a, b in zip(pictures[i - 1], pictures[i + 1], strict=True)) / 2,
+        )
+        for i in range(1, len(pictures) - 1)
+    ]
+    calm = [(t, d) for t, d in steps if t >= 1.5 and all(abs(t - cut) > 1.0 for cut in hard)]
     found: list[float] = []
-    for t, score in calm:
-        around = [s for other, s in calm if 0.6 < abs(other - t) <= 4.0]
-        middle = t - _SOFT_STEP_S / 2
+    for t, moved in sorted(calm, key=lambda step: -step[1]):
+        around = [d for other, d in calm if 0.6 < abs(other - t) <= 2.5]
         if (
-            score >= _SOFT_SCORE
-            and score >= _WEAK_OVER_MOTION * max([0.1, *around])
-            and all(middle - other > 0.6 for other in found[-1:])
+            moved >= _WEAK_COLOURS
+            and (moved >= _SURE_COLOURS or moved >= _WEAK_OVER_MOTION * max([0.0, *around]))
+            and all(abs(t - other) >= 2.0 for other in found)
         ):
-            found.append(middle)
-    return found
+            # A change shows in two or three steps in a row; its middle is the moment.
+            seen = [o for o, d in calm if abs(o - t) <= 2 * _SOFT_STEP_S and d >= 0.8 * moved]
+            found.append((min(seen) + max(seen)) / 2)
+    return sorted(found)
 
 
 def measure_rhythm(path: Path, duration_s: float, *, timeout_s: float = 600.0) -> Rhythm:
     """Find hard changes at full frame rate and soft ones between half seconds."""
-    log = run_ffmpeg(
-        [
-            "-loglevel", "info", "-i", str(path), "-an", "-filter_complex",
-            "[0:v]scale=320:-2,split[a][b];"
-            "[a]scdet=t=100,metadata=mode=print:key=lavfi.scd.score[full];"
-            f"[b]fps={1 / _SOFT_STEP_S:g},scdet=t=100,metadata=mode=print:key=lavfi.scd.score[slow]",
-            "-map", "[full]", "-f", "null", "-", "-map", "[slow]", "-f", "null", "-",
-        ],
-        timeout_s=timeout_s,
-        full_stderr=True,
-    )  # fmt: skip
-    frames: dict[str, list[tuple[float, float]]] = {}
-    at: dict[str, float] = {}
+    size = _SOFT_SIDE_PX
+    with tempfile.TemporaryDirectory(prefix="vp_rhythm_") as folder:
+        small = Path(folder) / "small.rgb"
+        log = run_ffmpeg(
+            [
+                "-loglevel", "info", "-i", str(path), "-an", "-filter_complex",
+                "[0:v]split[a][b];"
+                "[a]scale=320:-2,scdet=t=100,metadata=mode=print:key=lavfi.scd.score[full];"
+                f"[b]fps={1 / _SOFT_STEP_S:g},scale={size}:{size}:flags=area[slow]",
+                "-map", "[full]", "-f", "null", "-",
+                "-map", "[slow]", "-pix_fmt", "rgb24", "-f", "rawvideo", str(small),
+            ],
+            timeout_s=timeout_s,
+            full_stderr=True,
+        )  # fmt: skip
+        raw = small.read_bytes()
+    frames: list[tuple[float, float]] = []
+    at = 0.0
     for line in log.splitlines():
         if frame := _FRAME.search(line):
-            at[frame.group(1)] = float(frame.group(2))
+            at = float(frame.group(1))
         elif score := _SCORE.search(line):
-            name = score.group(1)
-            frames.setdefault(name, []).append((at.get(name, 0.0), float(score.group(2))))
-    streams = sorted(frames.values(), key=len, reverse=True)
-    hard: list[float] = []
-    for t in _peaks(streams[0]) if streams else []:
-        if t > 0.1:
-            hard.append(t)
-    soft = _soft_changes(streams[1], hard) if len(streams) > 1 else []
+            frames.append((at, float(score.group(1))))
+    hard = [t for t in _peaks(frames) if t >= _OPENING_FLASH_S]
+    step = size * size * 3
+    pictures = [_colours(raw[i : i + step]) for i in range(0, len(raw) - step + 1, step)]
+    soft = _soft_changes(pictures, hard)
     changes: list[float] = []
     for t in sorted((*hard, *soft)):
         # A burst (a flash, windows opening one by one) is one change, not a fast pace.
