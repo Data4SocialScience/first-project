@@ -333,8 +333,8 @@ _CSS = """
 .en .big{line-height:1.12;letter-spacing:-.02em}.ur .big{line-height:1.85}
 .a{color:YELLOW}.slam .a{color:#fff;background:RED;border-radius:.14em;padding:0 .18em;text-shadow:none}
 .flash{position:absolute;inset:0;background:#fff}
-.band{background:RED;padding:.2em 60px;width:100%}.band .fit{width:100%;text-shadow:none}
-.ur .band{padding:0 60px 44px}.band .big{font-size:128px}.tall .band{width:112%}.line{height:12px;border-radius:6px;background:RED;margin-top:26px}
+.band{background:RED;padding:24px 60px 36px;width:100%}.band .fit{width:100%;text-shadow:none}
+.ur .band{padding:18px 60px 44px}.band .big{font-size:128px}.tall .band{width:112%}.line{height:12px;border-radius:6px;background:RED;margin-top:26px}
 .num{font-family:latin;font-size:300px;line-height:1;color:YELLOW;letter-spacing:-.03em;
  text-shadow:0 .03em .1em #000a}.tall .num{font-size:270px}
 .en .label{font-size:72px;line-height:1.25;margin-top:20px}.ur .label{font-size:74px;line-height:2}
