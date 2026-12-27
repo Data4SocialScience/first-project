@@ -7,14 +7,14 @@ pacing:
   broll_cadence_s: 4.0
   punch_in_max_zoom: 1.42
 captions:
-  style: word_highlight
+  style: box_word
   font: bundled/NotoNastaliqUrdu-VF.ttf
   font_size_px: 160
   position: lower_third
   max_chars_per_line: 32
   safe_area_margin_pct: 0.08
 shorts_captions:
-  style: word_highlight
+  style: pop_word
   font: bundled/NotoNastaliqUrdu-VF.ttf
   font_size_px: 220
   position: center

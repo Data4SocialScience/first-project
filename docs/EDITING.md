@@ -112,7 +112,10 @@ paid. `tests/test_every_style_passes_its_own_check.py` plans narrations of 30 to
 - A client clip without an end time plays 3 s, or to its own end if that comes first.
   Its length and sound are read from the file; a file that cannot be read stops the run.
 - `captions.style` chooses the caption look. `box_word`, `pop_word` and `calm_plate` are
-  drawn by the browser; `word_highlight` is burned in by FFmpeg.
+  drawn by the browser; `word_highlight` is burned in by FFmpeg. Size and place of the
+  drawn looks belong to the look, not to the style. The news styles use the looks from
+  the owner's blind test: `task15_news` has `calm_plate` and `task16_news` has `box_word`
+  in 16:9, both have `pop_word` in 9:16.
 - Before footage and voice are paid, the pipeline refuses a saved job whose style can
   never pass the rhythm check. A voice that comes back without a length stops the run.
 - Words without a length (a voice service sometimes returns these) get a short

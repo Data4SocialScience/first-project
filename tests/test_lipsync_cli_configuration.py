@@ -50,7 +50,12 @@ def test_registered_profile_and_lipsync_configuration_are_frozen_in_checkpoint(
     brief = tmp_path / "brief.yaml"
     brief.write_text(
         yaml.safe_dump(
-            {"topic": "justice", "profile": "private_avatar_profile", "lipsync": options}
+            {
+                "topic": "justice",
+                "profile": "private_avatar_profile",
+                "presenter": "photo" if presenter_kind == "photo" else "footage",
+                "lipsync": options,
+            }
         )
     )
     work = tmp_path / "work"

@@ -23,9 +23,14 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from vp.domain.timeline import CaptionClip, GraphicsClip, Timeline
+from vp.failures import FailureType, PipelineFailure
 from vp.media.ffmpeg import run_ffmpeg
+
+if TYPE_CHECKING:
+    from vp.profiles.style_profile import StyleProfile
 
 CAPTION_TEMPLATES = ("box_word", "pop_word", "calm_plate")
 BROWSER_TIMEOUT_S = 60.0
@@ -87,6 +92,22 @@ def find_browser() -> Path:
     raise GraphicsError(
         "Text on screen needs Google Chrome or Microsoft Edge. Install one, or set VP_BROWSER."
     )
+
+
+def require_caption_browser(style: StyleProfile) -> None:
+    """Stop before anything is paid when this computer cannot draw the style's captions."""
+    looks = [c.style for c in (style.captions, style.shorts_captions) if c]
+    if not any(look in CAPTION_TEMPLATES for look in looks):
+        return
+    try:
+        find_browser()
+    except GraphicsError as exc:
+        raise PipelineFailure(
+            FailureType.USER_INPUT,
+            f"The style {style.name!r} needs Google Chrome or Microsoft Edge to draw its captions, "
+            "and neither was found on this computer. Install one of them, then start again. "
+            f"Nothing was paid for this step. ({exc})",
+        ) from exc
 
 
 # --- movement ---------------------------------------------------------------

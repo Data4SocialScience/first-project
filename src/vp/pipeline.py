@@ -87,7 +87,7 @@ from vp.hashing import canonical_hash, sha256_hex
 from vp.ids import TENANT_ID, new_id
 from vp.ledger.service import LedgerService
 from vp.media.ffmpeg import FFmpegError, ffprobe
-from vp.media.graphics import CAPTION_TEMPLATES
+from vp.media.graphics import CAPTION_TEMPLATES, require_caption_browser
 from vp.media.rhythm import timeline_rhythm
 from vp.observability import bind_correlation_id, get_logger
 from vp.profiles.stack_profile import (
@@ -330,6 +330,7 @@ class OfflinePipeline:
         stock_curation: dict[str, Any] | None = None,
     ) -> PipelineReport:
         t_all = time.monotonic()
+        require_caption_browser(style)
         fmt = brief.get("format", "long_form")
         report = PipelineReport(
             job_id="",
@@ -1529,6 +1530,7 @@ class OfflinePipeline:
                 f"This job was saved with an old version of the style {style.name!r} that can "
                 f"never pass the rhythm check: {problem}. Start a new job; nothing more was paid.",
             )
+        require_caption_browser(style)
         insert_meta = {i["media"]["artifact_id"]: self._insert_media_meta(i) for i in owner_inserts}
 
         ledger = LedgerService(self.session, targets, job_id=job.id)
