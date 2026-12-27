@@ -137,7 +137,7 @@ def fitted_beat_count(
         return None
     # Shots can only differ in length when their average stays away from both limits,
     # also when the voice runs a little longer than planned.
-    roomy_least = math.ceil(VOICE_MAY_RUN_LONGER * duration_s / (0.9 * hi) - 1e-9)
+    roomy_least = math.ceil(VOICE_MAY_RUN_LONGER * duration_s / (0.8 * hi) - 1e-9)
     roomy_most = math.floor((duration_s + 1e-9) / (1.35 * lo))
     if least <= roomy_least <= roomy_most <= most:
         least, most = roomy_least, roomy_most

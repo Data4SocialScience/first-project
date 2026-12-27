@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import re
 import tempfile
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
+from typing import Any
 
 from vp.media.ffmpeg import run_ffmpeg
 
@@ -138,6 +139,24 @@ def rhythm_of(moments_s: Iterable[float], duration_s: float) -> Rhythm:
         ):
             changes.append(t)
     return Rhythm(round(duration_s, 3), tuple(round(t, 3) for t in changes))
+
+
+def timeline_rhythm(timeline: Mapping[str, Any]) -> Rhythm:
+    """The changes a finished edit was built with, read from its stored timeline."""
+    moments: list[float] = []
+    for clip in timeline.get("video_clips", ()):
+        if clip.get("is_pinned_insert"):
+            continue
+        start = float(clip["timeline_start_s"])
+        moments.append(start)
+        # A jump closer is written as two sizes at the same moment.
+        keys = clip.get("transforms") or ()
+        moments += [
+            start + float(b["t_s"])
+            for a, b in pairwise(keys)
+            if a["t_s"] == b["t_s"] and a.get("scale", 1.0) != b.get("scale", 1.0)
+        ]
+    return rhythm_of(moments, float(timeline.get("duration_s") or 0.0))
 
 
 def measure_rhythm(path: Path, duration_s: float, *, timeout_s: float = 600.0) -> Rhythm:
