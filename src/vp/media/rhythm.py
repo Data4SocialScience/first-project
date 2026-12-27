@@ -27,7 +27,7 @@ MIN_SHOTS_FOR_PACE = 9
 
 _SURE_SCORE = 10.0
 _WEAK_SCORE = 3.0
-_WEAK_OVER_MOTION = 2.5
+_WEAK_OVER_MOTION = 2.2
 _BURST_S = 0.9
 _SOFT_SCORE = 5.0
 _SOFT_STEP_S = 0.5  # long enough to see a cross-fade as one step
