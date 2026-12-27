@@ -83,5 +83,26 @@ spend cap in the one-prompt session above the per-video cap stops the session
 before any job starts. The day is the UTC calendar day.
 
 The daily cap and the kill switch are counted across every session on the
-computer in `~/.vp/spend.db` (`src/vp/ledger/shared.py`). Its place is fixed in
-code, not read from the environment. See `vp spend --help`.
+computer in one record, at `C:\ProgramData\content-engine\spend.db` on Windows
+(`fixed_record_path` in `src/vp/ledger/shared.py` holds the place for each
+operating system). The place is written in that file and nothing reads it from
+the environment, so no variable, brief, prompt or profile can move it and every
+Windows account on the computer counts against the same $4.00 and the same kill
+switch. Making the record writable by a second Windows account is one
+administrator command, which `vp spend init` prints. While the record is
+missing, damaged, locked or unwritable, no paid call is made.
+
+Money counts on the UTC day a call is **sent**, not the day it was reserved. A
+reservation that waited overnight — for the kill switch, for an approval, or
+because the computer stopped between writing the record and saving the job
+database — is moved onto today when it is sent, and has to fit today's limit;
+passing it turns the kill switch on, exactly as a reservation does. A row whose
+outcome was already recorded (`RECONCILING`, `SETTLED`) is never moved: a call
+did go out for it, and its money belongs to the day it went out on.
+
+A reservation that was refused before anything was sent is given back to the day
+by itself, and `vp spend release <entry> --by <name> --reason <why>` gives back
+one that a stopped session left behind. Only a reservation still `RESERVED` is
+given back: that state is reached before any request leaves, so nothing can have
+been charged. `SUBMITTED` and `RECONCILING` stay counted and are settled by hand.
+`vp spend status` lists what is still reserved and unsent. See `vp spend --help`.

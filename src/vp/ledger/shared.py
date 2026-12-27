@@ -9,8 +9,20 @@ so two jobs cannot both pass the cap.
 - The day is the UTC calendar day (05:00 in Pakistan).
 - The record is created once by the owner: `vp spend init --by <name>`.
 - If it is missing, damaged or locked, no paid call is made.
-- Its place is fixed in code, not taken from the environment or a brief, so it
-  cannot be pointed at an empty file to start the day again.
+- Its place is one folder for the whole computer, written in this file for each
+  operating system (see `fixed_record_path`). No environment variable, brief,
+  prompt or profile decides it, so it cannot be pointed at an empty folder to
+  start the day again, and every Windows account on this computer counts
+  against the same $4.00 and the same kill switch.
+- A reservation that was refused before anything was sent is given back to the
+  day (`release`). One that may already have been charged is not: it stays
+  counted and the operator settles it.
+- This record decides whether a call was sent. A call goes out only after
+  `mark_submitted` has written SUBMITTED here; nothing else may write that
+  state, because a row left at RESERVED reads as "never sent" and could be
+  given back after the call had gone out.
+- Money counts on the day it is sent. A reservation made on an earlier UTC day
+  is moved onto today by `mark_submitted` and has to fit today's limit.
 """
 
 from __future__ import annotations
@@ -24,7 +36,28 @@ from typing import Any
 
 from vp.failures import FailureType, PipelineFailure
 
-SPEND_DB_PATH = Path.home() / ".vp" / "spend.db"
+# One place per operating system, written here and nowhere else. The drive and
+# the folder are literal on purpose: %PROGRAMDATA% is an environment variable
+# and would bring back exactly the problem this replaced.
+_RECORD_PLACES = {
+    "win32": "C:/ProgramData/content-engine/spend.db",
+    "darwin": "/Library/Application Support/content-engine/spend.db",
+}
+_RECORD_PLACE_OTHERWISE = "/var/lib/content-engine/spend.db"
+
+
+def fixed_record_path() -> Path:
+    """The one place the record lives on this computer, for each system.
+
+    Nothing here is read from the environment. `Path.home()`, which this used to
+    be, follows `USERPROFILE` on Windows: that gave every Windows account its own
+    $4.00 and its own kill switch, and let anyone point the record at an empty
+    folder and start the day again.
+    """
+    return Path(_RECORD_PLACES.get(sys.platform, _RECORD_PLACE_OTHERWISE))
+
+
+SPEND_DB_PATH = fixed_record_path()
 COUNTED_STATES = ("RESERVED", "SUBMITTED", "RECONCILING", "SETTLED")
 _LOCK_WAIT_S = 10.0
 _SCHEMA = """
@@ -51,6 +84,20 @@ CREATE TABLE IF NOT EXISTS kill_switch (
     changed_at TEXT NOT NULL
 );
 """
+# Who gave a reservation back, and why. Made on demand as well, so a record
+# written before this existed also keeps the trail (see `release`).
+_RELEASE_LOG_SCHEMA = (
+    # One statement, so it can also run inside an open transaction: executescript
+    # commits first, which would leave the release with nothing to roll back.
+    "CREATE TABLE IF NOT EXISTS release_log ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+    "entry_key TEXT NOT NULL, "
+    "day TEXT NOT NULL, "
+    "amount_minor INTEGER NOT NULL, "
+    "released_by TEXT NOT NULL, "
+    "reason TEXT NOT NULL, "
+    "released_at TEXT NOT NULL)"
+)
 
 
 def path() -> Path:
@@ -65,11 +112,41 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+def write_access_problem() -> str:
+    """Empty when this account can write the record; otherwise what to do about it.
+
+    Opening the file for update is the only honest check on Windows: `os.access`
+    there only reports the read-only flag and ignores the folder's rights.
+    Nothing is written by this check.
+    """
+    target = path()
+    if not target.is_file():
+        return ""
+    try:
+        with target.open("r+b"):
+            return ""
+    except OSError as exc:
+        hint = ""
+        if sys.platform == "win32":
+            hint = (
+                f" Let every account on this computer use it by running, as an "
+                f'administrator: icacls "{target.parent}" '
+                f'/grant "*S-1-5-32-545:(OI)(CI)(M)" /T'
+            )
+        return f"this Windows account cannot write {target} ({exc})." + hint
+
+
 def _unavailable(detail: str) -> PipelineFailure:
+    message = (
+        f"shared spend record unavailable ({detail}); no paid call is made. "
+        f"It lives at {path()} and the owner creates it once with `vp spend init --by <name>`."
+    )
+    problem = write_access_problem()
+    if problem:
+        message = f"{message} Also: {problem}"
     return PipelineFailure(
         FailureType.BUDGET_BLOCKED,
-        f"shared spend record unavailable ({detail}); no paid call is made. "
-        f"It lives at {path()} and the owner creates it once with `vp spend init --by <name>`.",
+        message,
         {"spend_db": str(path())},
     )
 
@@ -80,9 +157,16 @@ def init(by: str) -> tuple[Path, bool]:
         raise ValueError("--by needs the owner's name")
     target = path()
     created = not target.exists()
-    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise ValueError(
+            f"the folder {target.parent} cannot be made ({exc}). "
+            "Make it as an administrator, then run this again."
+        ) from exc
     with closing(sqlite3.connect(target, timeout=_LOCK_WAIT_S)) as conn:
         conn.executescript(_SCHEMA)
+        conn.execute(_RELEASE_LOG_SCHEMA)
         conn.execute(
             "INSERT OR IGNORE INTO meta (id, created_at, created_by) VALUES (1, ?, ?)",
             (_now(), by.strip()),
@@ -147,6 +231,10 @@ def reserve(
     reservation would pass the daily cap; passing the cap also turns the kill
     switch on for every session. The kill switch itself is checked when a call
     is submitted (the ledger's rule: reconciling and cancelling stay possible).
+
+    A reservation that was given back (`release`) and is reserved again goes
+    through the cap check once more, so the day is never oversold by counting
+    it a second time, and a call that really is sent is always counted.
     """
     if amount_minor <= 0:
         return 0
@@ -155,10 +243,16 @@ def reserve(
         with closing(_connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
-                if conn.execute("SELECT 1 FROM spend WHERE entry_key = ?", (entry_key,)).fetchone():
+                existing = conn.execute(
+                    "SELECT state FROM spend WHERE entry_key = ?", (entry_key,)
+                ).fetchone()
+                if existing is not None and str(existing[0]) != "RELEASED":
                     total = _total(conn, day)
                     conn.execute("COMMIT")
                     return total
+                # A row still here but RELEASED was given back because nothing had
+                # been sent for it. Counting it again goes through the same cap
+                # check as a new one, so the day can never be oversold.
                 total = _total(conn, day)
                 if total + amount_minor > daily_cap_minor:
                     _set_kill(
@@ -174,10 +268,18 @@ def reserve(
                         f"today {total} + {amount_minor} > {daily_cap_minor} minor, all sessions (UTC day)",
                         {"cap_minor": daily_cap_minor, "today_minor": total},
                     )
-                conn.execute(
-                    "INSERT INTO spend VALUES (?, ?, ?, ?, 'RESERVED', ?, ?)",
-                    (entry_key, day, job_id, provider_id, amount_minor, _now()),
-                )
+                if existing is None:
+                    conn.execute(
+                        "INSERT INTO spend VALUES (?, ?, ?, ?, 'RESERVED', ?, ?)",
+                        (entry_key, day, job_id, provider_id, amount_minor, _now()),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE spend SET state = 'RESERVED', day = ?, job_id = ?, "
+                        "provider_id = ?, amount_minor = ?, updated_at = ? "
+                        "WHERE entry_key = ? AND state = 'RELEASED'",
+                        (day, job_id, provider_id, amount_minor, _now(), entry_key),
+                    )
                 conn.execute("COMMIT")
                 return total + amount_minor
             except sqlite3.Error:
@@ -188,7 +290,15 @@ def reserve(
 
 
 def update(entry_key: str, state: str, amount_minor: int | None = None) -> None:
-    """Move a counted reservation on. A failure leaves the reserved amount counted."""
+    """Move a counted reservation on, after the call has gone out.
+
+    A failure only warns: the call has already been sent, so the safe direction
+    is to leave the amount counted. SUBMITTED is refused here for exactly that
+    reason -- it is the one state that must be written *before* a call goes out,
+    and it must fail loudly. Use `mark_submitted`.
+    """
+    if state == "SUBMITTED":
+        raise ValueError("use mark_submitted: SUBMITTED must be written before the call")
     try:
         with closing(_connect()) as conn:
             if amount_minor is None:
@@ -209,6 +319,202 @@ def update(entry_key: str, state: str, amount_minor: int | None = None) -> None:
             file=sys.stderr,
             flush=True,
         )
+
+
+_SENT_STATES = ("SUBMITTED", "RECONCILING", "SETTLED")
+
+
+def mark_submitted(entry_key: str, *, daily_cap_minor: int, sending_now: bool = False) -> int:
+    """Write down, before the call goes out, that it is being sent. Returns the day's total.
+
+    A call is sent only when this succeeds. It is the one place that writes
+    SUBMITTED: if the record cannot be written, nothing is sent, because a row
+    left at RESERVED reads as "never sent" and `release` would give its money
+    back after the call had gone out.
+
+    Money counts on the day it is sent. A reservation made on an earlier UTC day
+    (a job that waited overnight for the kill switch or an approval) is moved
+    onto today and has to fit today's limit; passing it turns the kill switch on,
+    exactly as a reservation does.
+
+    `sending_now` is the caller saying it knows nothing has left this computer
+    for this entry yet. Only then is a row already written down as SUBMITTED
+    treated as a live reservation again, because that is the one case where
+    SUBMITTED means "an earlier attempt wrote this down and then stopped before
+    sending", not "a call went out". This record cannot tell those apart on its
+    own; the caller can, from its own saved state or from the engine's mark.
+    RECONCILING and SETTLED are never moved whatever the caller says: an outcome
+    was recorded for them, so a call did go out and its money belongs to the day
+    it went out on.
+
+    Without `sending_now`, a row already written down as sent is left alone, and
+    calling this twice changes nothing.
+    """
+    day = today()
+    try:
+        with closing(_connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute(
+                    "SELECT day, state, amount_minor FROM spend WHERE entry_key = ?",
+                    (entry_key,),
+                ).fetchone()
+                if row is None:
+                    total = _total(conn, day)
+                    conn.execute("COMMIT")
+                    raise PipelineFailure(
+                        FailureType.BUDGET_BLOCKED,
+                        f"{entry_key} is not counted in the shared spend record, so it is "
+                        "not sent. A paid call is only sent from a reservation this record "
+                        "holds.",
+                        {"entry_key": entry_key, "today_minor": total},
+                    )
+                row_day, state, amount = str(row[0]), str(row[1]), int(row[2])
+                # A crash between writing SUBMITTED here and saving it in the job
+                # database leaves a row that says sent for a call that never left.
+                # Only the caller knows that, and only SUBMITTED can be undone.
+                from_a_stopped_attempt = sending_now and state == "SUBMITTED"
+                if state in _SENT_STATES and not from_a_stopped_attempt:
+                    total = _total(conn, day)
+                    conn.execute("COMMIT")
+                    return total  # already written down as sent
+                if state != "RESERVED" and not from_a_stopped_attempt:
+                    total = _total(conn, day)
+                    conn.execute("COMMIT")
+                    raise PipelineFailure(
+                        FailureType.BUDGET_BLOCKED,
+                        f"{entry_key} is {state} in the shared spend record, not a live "
+                        "reservation, so it is not sent. Reserve it again first.",
+                        {"entry_key": entry_key, "state": state},
+                    )
+                if row_day == day:
+                    conn.execute(
+                        "UPDATE spend SET state = 'SUBMITTED', updated_at = ? "
+                        "WHERE entry_key = ? AND state = ?",
+                        (_now(), entry_key, state),
+                    )
+                    total = _total(conn, day)
+                    conn.execute("COMMIT")
+                    return total
+                # Counted on an earlier day: the money leaves today, so it is
+                # counted today and has to fit today's limit.
+                total = _total(conn, day)
+                if total + amount > daily_cap_minor:
+                    _set_kill(
+                        conn,
+                        True,
+                        f"daily cap ${daily_cap_minor / 100:.2f} reached on {day} (UTC)",
+                        "ledger",
+                    )
+                    if from_a_stopped_attempt:
+                        # Nothing was sent for it, and it is not being sent now
+                        # either. Put it back to a plain reservation on its own
+                        # day, so the owner can see it and give it back.
+                        conn.execute(
+                            "UPDATE spend SET state = 'RESERVED', updated_at = ? "
+                            "WHERE entry_key = ? AND state = 'SUBMITTED'",
+                            (_now(), entry_key),
+                        )
+                    conn.execute("COMMIT")
+                    raise PipelineFailure(
+                        FailureType.BUDGET_BLOCKED,
+                        f"global daily spend cap exceeded — kill switch triggers (§2.4): "
+                        f"this reservation was counted on {row_day} and is sent on {day}, so "
+                        f"it counts today: {total} + {amount} > {daily_cap_minor} minor, all "
+                        "sessions (UTC day)",
+                        {"cap_minor": daily_cap_minor, "today_minor": total, "counted_on": row_day},
+                    )
+                conn.execute(
+                    "UPDATE spend SET state = 'SUBMITTED', day = ?, updated_at = ? "
+                    "WHERE entry_key = ? AND state = ?",
+                    (day, _now(), entry_key, state),
+                )
+                conn.execute("COMMIT")
+                return total + amount
+            except sqlite3.Error:
+                conn.execute("ROLLBACK")
+                raise
+    except sqlite3.OperationalError as exc:
+        raise _unavailable(f"locked or unwritable: {exc}") from exc
+
+
+def release(entry_key: str, *, by: str, reason: str) -> dict[str, Any]:
+    """Give a reservation that was never sent back to the day.
+
+    Only a row still in RESERVED is given back. That state means no request has
+    left this computer for it, so nothing can have been charged. SUBMITTED and
+    RECONCILING may already have been charged, so they stay counted and the
+    operator settles them instead (`vp ledger unknown`, `vp ledger settle`).
+
+    Releasing twice changes nothing and no release can make the day look cheaper
+    than it was: the day's total is a sum over states, not a running balance, and
+    the update only matches a row that is still RESERVED. A crash halfway leaves
+    the row as it was, because the whole change is one locked transaction.
+    """
+    if not by.strip():
+        raise ValueError("--by needs the name of the person deciding")
+    if not reason.strip():
+        raise ValueError("--reason needs what was seen")
+    try:
+        with closing(_connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(_RELEASE_LOG_SCHEMA)
+                row = conn.execute(
+                    "SELECT day, state, amount_minor FROM spend WHERE entry_key = ?",
+                    (entry_key,),
+                ).fetchone()
+                if row is None:
+                    total = _total(conn, today())
+                    conn.execute("COMMIT")
+                    return {
+                        "entry_key": entry_key,
+                        "released": False,
+                        "state": None,
+                        "amount_minor": 0,
+                        "day": "",
+                        "total_minor": total,
+                    }
+                day, state, amount = str(row[0]), str(row[1]), int(row[2])
+                if state != "RESERVED":
+                    total = _total(conn, today())
+                    conn.execute("COMMIT")
+                    return {
+                        "entry_key": entry_key,
+                        "released": False,
+                        "state": state,
+                        "amount_minor": amount,
+                        "day": day,
+                        "total_minor": total,
+                    }
+                conn.execute(
+                    "UPDATE spend SET state = 'RELEASED', updated_at = ? "
+                    "WHERE entry_key = ? AND state = 'RESERVED'",
+                    (_now(), entry_key),
+                )
+                conn.execute(
+                    "INSERT INTO release_log "
+                    "(entry_key, day, amount_minor, released_by, reason, released_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (entry_key, day, amount, by.strip(), reason.strip(), _now()),
+                )
+                # Always today's total: an older reservation given back does not
+                # change today, and the operator is told today's number.
+                total = _total(conn, today())
+                conn.execute("COMMIT")
+                return {
+                    "entry_key": entry_key,
+                    "released": True,
+                    "state": "RELEASED",
+                    "amount_minor": amount,
+                    "day": day,
+                    "total_minor": total,
+                }
+            except sqlite3.Error:
+                conn.execute("ROLLBACK")
+                raise
+    except sqlite3.OperationalError as exc:
+        raise _unavailable(f"locked or unwritable: {exc}") from exc
 
 
 def kill_switch_enabled() -> bool:
@@ -238,6 +544,18 @@ def status(daily_cap_minor: int, warn_minor: int) -> dict[str, Any]:
             "SELECT enabled, reason, changed_by, changed_at FROM kill_switch WHERE id = 1"
         ).fetchone()
         calls = conn.execute("SELECT COUNT(*) FROM spend WHERE day = ?", (day,)).fetchone()[0]
+        unsent = conn.execute(
+            "SELECT entry_key, job_id, provider_id, amount_minor, updated_at FROM spend "
+            "WHERE day = ? AND state = 'RESERVED' ORDER BY updated_at, entry_key",
+            (day,),
+        ).fetchall()
+        # Reservations left from an earlier UTC day. They do not count today, but
+        # they will if they are ever sent, so the owner must be able to see them.
+        earlier = conn.execute(
+            "SELECT entry_key, job_id, provider_id, amount_minor, day FROM spend "
+            "WHERE day < ? AND state = 'RESERVED' ORDER BY day, entry_key",
+            (day,),
+        ).fetchall()
     return {
         "day_utc": day,
         "total_minor": total,
@@ -250,6 +568,27 @@ def status(daily_cap_minor: int, warn_minor: int) -> dict[str, Any]:
         "kill_changed_by": str(row[2]) if row else "",
         "kill_changed_at": str(row[3]) if row else "",
         "path": str(path()),
+        "write_problem": write_access_problem(),
+        "reserved_unsent": [
+            {
+                "entry_key": str(r[0]),
+                "job_id": str(r[1]),
+                "provider_id": str(r[2]),
+                "amount_minor": int(r[3]),
+                "updated_at": str(r[4]),
+            }
+            for r in unsent
+        ],
+        "reserved_unsent_earlier": [
+            {
+                "entry_key": str(r[0]),
+                "job_id": str(r[1]),
+                "provider_id": str(r[2]),
+                "amount_minor": int(r[3]),
+                "day": str(r[4]),
+            }
+            for r in earlier
+        ],
     }
 
 
