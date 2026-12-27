@@ -223,6 +223,34 @@ class PipelineReport:
 # A new video must not open like one of the client's last approved videos.
 RECENT_VIDEOS = 3
 _AVATAR_PRESENTERS = frozenset({"photo", "footage"})
+# These never read `allowed_visual_sources`: every scene they plan is stock footage.
+# Take a planner off this list in the change that teaches it to plan the person.
+STOCK_ONLY_PLANNERS = frozenset({"ollama_cloud_shot_planner", "example_llm_shot_planner"})
+
+
+def presenter_asked_for(brief: dict[str, Any]) -> bool:
+    """A photo or footage presenter, or lip-sync settings, which only serve one."""
+    text = str(brief.get("presenter") or "").strip().lower()
+    return text in _AVATAR_PRESENTERS or bool(brief.get("lipsync"))
+
+
+def split_screen_shows_the_person(style: StyleProfile, fmt: str, render_shorts: bool) -> bool:
+    """Split screen is built only into the extra vertical video of a long-form job.
+
+    The master stays the stock edit, so a short, or a job without the vertical video,
+    would be finished without the person.
+    """
+    return style.portrait_layout == "presenter_top" and fmt == "long_form" and render_shorts
+
+
+def _presenter_lost(why: str) -> PipelineFailure:
+    return PipelineFailure(
+        FailureType.USER_INPUT,
+        f"A presenter was asked for, but {why}. The video would be made without the person, "
+        "so it was stopped here. Start a new job with presenter off. The split-screen style "
+        "portrait_presenter_top shows the person only in the extra vertical video of a "
+        "long-form job, on a profile that has a presenter.",
+    )
 
 
 def planned_visual_sources(presenter: object, *, avatar_enabled: bool) -> list[str]:
@@ -350,6 +378,7 @@ class OfflinePipeline:
 
         self.current_stack_profile = profile_doc
         self.resolved_bindings = validate_profile(profile_doc, self.registry, production=True)
+        self._refuse_if_the_person_cannot_appear(brief, style, fmt, render_shorts)
         targets_doc = _targets_document()
         fmt = brief.get("format", "long_form")
         targets = resolve_targets(
@@ -1129,6 +1158,7 @@ class OfflinePipeline:
             source_error = visual_source_error(v_src, shot_params.get("allowed_visual_sources"))
             if source_error:
                 raise PipelineFailure(FailureType.POLICY_BLOCKED, source_error)
+        self._refuse_a_plan_without_the_person(brief, style, fmt, render_shorts, shots_ref)
 
         # Bind reviewed script text to bundle by hash (§2.2)
         reviewed_script_sha = getattr(review_res, "script_sha256", "") or script_ref.sha256
@@ -2119,6 +2149,15 @@ class OfflinePipeline:
             )
 
         data = self._load_checkpoint(job_id)
+        if "shots_ref" in data:
+            # A job saved before this check existed must not be finished without the person.
+            self._refuse_a_plan_without_the_person(
+                data.get("brief") or {},
+                StyleProfile.model_validate(data["style_profile"]),
+                data["fmt"],
+                data["render_shorts"],
+                _as_ref(data["shots_ref"]),
+            )
         if retry_edit:
             old_review = latest(self.session, job_id=job.id, kind="approval2")
             if not old_review or old_review.decision not in ("pending", "rejected"):
@@ -3110,6 +3149,44 @@ class OfflinePipeline:
         return self._last_result
 
     _last_result: Any = None
+
+    def _refuse_if_the_person_cannot_appear(
+        self, brief: dict[str, Any], style: StyleProfile, fmt: str, render_shorts: bool
+    ) -> None:
+        """Before the script is paid: refuse only what is certain from the profile and style."""
+        if not presenter_asked_for(brief):
+            return
+        avatar = self.resolved_bindings.get("avatar") or {}
+        if not avatar or avatar.get("not_used"):
+            raise _presenter_lost("this profile has no presenter")
+        if style.portrait_layout == "presenter_top":
+            if not split_screen_shows_the_person(style, fmt, render_shorts):
+                raise _presenter_lost("this job does not make the vertical split-screen video")
+            return
+        planning = self.resolved_bindings.get("shot_planning") or {}
+        planners = {
+            planning.get("adapter"),
+            *(fallback["adapter"] for fallback in planning.get("fallbacks", ())),
+        }
+        if planners <= STOCK_ONLY_PLANNERS:
+            raise _presenter_lost("the shot planner of this profile plans only stock footage")
+
+    def _refuse_a_plan_without_the_person(
+        self,
+        brief: dict[str, Any],
+        style: StyleProfile,
+        fmt: str,
+        render_shorts: bool,
+        shots_ref: ArtifactRef,
+    ) -> None:
+        """Read the saved plan itself, so it holds for every planner and for a resumed job."""
+        if not presenter_asked_for(brief):
+            return
+        if split_screen_shows_the_person(style, fmt, render_shorts):
+            return
+        plan = json.loads(self.store.get_bytes(shots_ref.artifact_id).decode("utf-8"))
+        if not any(scene.get("visual_source") == "avatar" for scene in plan.get("scenes", [])):
+            raise _presenter_lost("no scene of the shot plan shows the person")
 
     def _resolve_adapter_candidates(
         self, request: Any, fallback_adapter_id: str | None = None

@@ -41,7 +41,8 @@ The primary production profile configured for the owner's first video is `ollama
 - **Narration:**
   - Model: `eleven_v3` on ElevenLabs with timestamp alignment for Urdu support.
   - Voice: `voice_id` and `model` of the `voice` binding in the stack profile (today `EYuRJHRGEiUhUtCLc33A`). Changing them there is enough.
-  - Paid once: the key of a call holds the text, the part, the voice and the model. Recordings paid before the voice was part of the key keep their old key.
+  - Paid once: the key of a call holds the exact words of the part, the voice, the model and the take. A whole script recorded before scripts were cut into parts is found under its old key and reused.
+  - Text, parts and the one retake: see [VOICE.md](VOICE.md).
   - Length: taken from the audio itself. Words that ElevenLabs sends without time get a share of the audio around them; audio that stops before its words stops the run.
   - Settlement: Characters billed settled against response body alignment or character headers, at $0.30 per 1,000 until the price of the owner's plan is confirmed (the list price is lower).
 - **Stock B-Roll:**

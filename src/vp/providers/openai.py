@@ -33,7 +33,12 @@ from vp.contracts.capabilities import (
 )
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
-from vp.ledger.estimate import OPENAI_MAX_OUTPUT_TOKENS, UnknownPrice, openai_reserve_minor
+from vp.ledger.estimate import (
+    OPENAI_MAX_OUTPUT_TOKENS,
+    UnknownPrice,
+    openai_reserve_minor,
+    openai_token_minor,
+)
 from vp.providers.config import get_provider_config
 from vp.providers.http import ProviderHTTPClient
 from vp.providers.secrets import resolve_secret
@@ -164,6 +169,35 @@ class OpenAIBase:
         self.ctx = ctx
 
 
+def _reported_token_cost(model: str, usage: dict[str, Any]) -> CostUsage:
+    """What the call really cost, at the rate card's prices.
+
+    This is shown beside the finished video, so it has to agree with what the
+    spend record books. The flat figure it replaces — two cents a thousand
+    tokens, written here rather than taken from the rate card — ignored both the
+    model and the difference between input and output tokens: for gpt-4o it
+    showed about five times the real price, and an answer-heavy call the same as
+    a prompt-heavy one of the same size.
+
+    The model is known to have a price here: `_call_openai_chat` refuses to send
+    the call at all when the rate card has none, so an unpriced model never
+    reaches this point.
+    """
+    prompt_tokens = int(usage.get("prompt_tokens", 0))
+    completion_tokens = int(usage.get("completion_tokens", 0))
+    total_tokens = int(usage.get("total_tokens", prompt_tokens + completion_tokens))
+    return CostUsage(
+        amount_minor=openai_token_minor(model, prompt_tokens, completion_tokens),
+        currency="USD",
+        billing_unit="token",
+        evidence=(
+            f"OpenAI usage: prompt_tokens={prompt_tokens}, "
+            f"completion_tokens={completion_tokens}, total={total_tokens} "
+            f"(priced at the rate card for {model})"
+        ),
+    )
+
+
 class OpenAILLMResearch(OpenAIBase):
     adapter_id = "openai_research"
     capability = Capability.RESEARCH
@@ -181,10 +215,7 @@ class OpenAILLMResearch(OpenAIBase):
             f"openai_res:{sha256_hex(topic.encode('utf-8'))[:24]}",
         )
 
-        prompt_tokens = usage.get("prompt_tokens", 0)
-        completion_tokens = usage.get("completion_tokens", 0)
-        total_tokens = usage.get("total_tokens", prompt_tokens + completion_tokens)
-        cost_minor = max(round(total_tokens * 0.002), 1)
+        cost = _reported_token_cost(model, usage)
 
         payload = {"raw": text, "provider_request_id": call.provider_request_id, "usage": usage}
         art = ctx.write_artifact(
@@ -204,12 +235,7 @@ class OpenAILLMResearch(OpenAIBase):
                 "sources": [],
                 "claim_map": [],
                 "provider_request_id": call.provider_request_id,
-                "cost": CostUsage(
-                    amount_minor=cost_minor,
-                    currency="USD",
-                    billing_unit="token",
-                    evidence=f"OpenAI usage: prompt_tokens={prompt_tokens}, completion_tokens={completion_tokens}, total={total_tokens}",
-                ),
+                "cost": cost,
             },
         )
 
@@ -230,10 +256,7 @@ class OpenAILLMScript(OpenAIBase):
             model,
             f"openai_script:{sha256_hex(request.topic.encode('utf-8'))[:24]}",
         )
-        prompt_tokens = usage.get("prompt_tokens", 0)
-        completion_tokens = usage.get("completion_tokens", 0)
-        total_tokens = usage.get("total_tokens", prompt_tokens + completion_tokens)
-        cost_minor = max(round(total_tokens * 0.002), 1)
+        cost = _reported_token_cost(model, usage)
 
         segments = [ScriptSegment(segment_id="seg_1", text=text[:300], target_duration_s=150.0)]
         payload = {"segments": [s.model_dump(mode="json") for s in segments], "raw": text}
@@ -253,11 +276,6 @@ class OpenAILLMScript(OpenAIBase):
             extra={
                 "segments": segments,
                 "provider_request_id": call.provider_request_id,
-                "cost": CostUsage(
-                    amount_minor=cost_minor,
-                    currency="USD",
-                    billing_unit="token",
-                    evidence=f"OpenAI usage: prompt_tokens={prompt_tokens}, completion_tokens={completion_tokens}",
-                ),
+                "cost": cost,
             },
         )
