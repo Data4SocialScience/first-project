@@ -1212,6 +1212,10 @@ def _get_ollama_client(ctx: AdapterRunContext) -> tuple[ProviderHTTPClient, str,
     return client, base_url, key
 
 
+# The search after a refused sentence is paid, so its size does not grow with the refusals.
+MAX_RECHECK_QUERIES = 8
+
+
 def _call_ollama_chat(
     client: ProviderHTTPClient,
     base_url: str,
@@ -1597,6 +1601,9 @@ class OllamaCloudResearch(OllamaCloudBase):
         search_queries: list[str] = []
         if getattr(request, "queries", None):
             search_queries = list(request.queries)
+            if getattr(request, "is_supplemental", False):
+                # Two questions per refused sentence. One nobody searched for stays refused.
+                search_queries = search_queries[:MAX_RECHECK_QUERIES]
         elif expanded:
             search_queries = expanded_research_queries(
                 topic,
@@ -3845,7 +3852,7 @@ class OllamaCloudEvidenceReview:
                 if cleaned.endswith("```"):
                     cleaned = cleaned[:-3]
                 data = json.loads(cleaned.strip())
-                if isinstance(data, list):
+                if isinstance(data, list) and all(isinstance(item, dict) for item in data):
                     return data
             except Exception:
                 pass
@@ -3868,13 +3875,20 @@ class OllamaCloudEvidenceReview:
                 idempotency_key=idempotency_key,
             )
             parsed_claims = _parse_claims_json(text)
-            if parsed_claims is None:
-                # 1. One retry allowed on unparseable output
+            expected_ids = sorted(c["claim_id"] for c in claims_to_review)
+            returned_ids = sorted(str(item.get("claim_id", "")) for item in parsed_claims or [])
+            if returned_ids != expected_ids:
+                # 1. One retry for a reply that is unreadable or not complete. Never a third call.
+                problem = (
+                    "was not a valid JSON array of objects"
+                    if parsed_claims is None
+                    else "did not judge every sentence exactly once"
+                )
                 retry_prompt = (
-                    user_prompt
-                    + "\n\nCRITICAL: Your previous response was not a valid JSON array. "
-                    "Respond ONLY with a valid JSON array of objects with keys: "
-                    "claim_id, statement, status, source_ids, note. Do not return prose or markdown formatting."
+                    f"{user_prompt}\n\nCRITICAL: Your previous response {problem}. "
+                    f"Return every claim id exactly once: {', '.join(expected_ids)}. "
+                    "Respond ONLY with a valid JSON array of objects with keys: claim_id, status, "
+                    "source_ids, quote, note. Do not return prose or markdown formatting."
                 )
                 retry_text, retry_call = _call_ollama_chat(
                     client,
@@ -3883,37 +3897,7 @@ class OllamaCloudEvidenceReview:
                     system_prompt,
                     retry_prompt,
                     model,
-                    idempotency_key=f"{idempotency_key}:json",
-                )
-                parsed_claims = _parse_claims_json(retry_text)
-                if parsed_claims is not None:
-                    text = retry_text
-                    call = retry_call
-
-            if parsed_claims is None:
-                raise PipelineFailure(
-                    FailureType.INTEGRITY_FAILED,
-                    "Evidence review response could not be parsed as a JSON array",
-                    {"raw": text, "provider": "ollama_cloud"},
-                )
-            expected_ids = {c["claim_id"] for c in claims_to_review}
-            returned_ids = [str(item.get("claim_id", "")) for item in parsed_claims]
-            if expected_ids - set(returned_ids) or len(returned_ids) != len(expected_ids):
-                # One retry when the array is valid but a claim is missing or repeated.
-                retry_prompt = (
-                    user_prompt
-                    + "\n\nCRITICAL: Return every claim id exactly once: "
-                    + ", ".join(sorted(expected_ids))
-                    + ". Respond ONLY with a valid JSON array."
-                )
-                retry_text, retry_call = _call_ollama_chat(
-                    client,
-                    base_url,
-                    key,
-                    system_prompt,
-                    retry_prompt,
-                    model,
-                    idempotency_key=f"{idempotency_key}:gap",
+                    idempotency_key=f"{idempotency_key}:again",
                 )
                 retry_parsed = _parse_claims_json(retry_text)
                 if retry_parsed is not None:
@@ -3921,17 +3905,24 @@ class OllamaCloudEvidenceReview:
                     call = retry_call
                     parsed_claims = retry_parsed
 
+            if parsed_claims is None:
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    "Evidence review response could not be parsed as a JSON array",
+                    {"raw": text, "provider": "ollama_cloud"},
+                )
+
         # 2. Every claim sent must come back exactly once, or review fails
         reviewed_claims = parsed_claims or []
-        expected_ids = {c["claim_id"] for c in claims_to_review}
+        wanted_ids = {c["claim_id"] for c in claims_to_review}
         returned_ids = [str(item.get("claim_id", "")) for item in reviewed_claims]
-        missing_ids = expected_ids - set(returned_ids)
-        if missing_ids or len(returned_ids) != len(expected_ids):
+        missing_ids = wanted_ids - set(returned_ids)
+        if missing_ids or len(returned_ids) != len(wanted_ids):
             raise PipelineFailure(
                 FailureType.INTEGRITY_FAILED,
-                f"Evidence review response missing claims or duplicated: expected {sorted(expected_ids)}, received {sorted(returned_ids)}",
+                f"Evidence review response missing claims or duplicated: expected {sorted(wanted_ids)}, received {sorted(returned_ids)}",
                 {
-                    "expected": list(expected_ids),
+                    "expected": list(wanted_ids),
                     "received": returned_ids,
                     "missing": list(missing_ids),
                 },
@@ -3957,7 +3948,8 @@ class OllamaCloudEvidenceReview:
             orig_c = orig_claims_by_id.get(claim_id, {})
             st_raw = str(item.get("status", "unsupported")).lower()
             quote = str(item.get("quote") or "").strip() or None
-            src_ids = tuple(str(x) for x in item.get("source_ids") or [])
+            raw_ids = item.get("source_ids")
+            src_ids = tuple(str(x) for x in raw_ids) if isinstance(raw_ids, list) else ()
             # The sentence comes from the script, so a reworded reply cannot hide a change.
             statement = str(orig_c.get("statement") or item.get("statement") or "")
             refusal = overrule_verdict(
