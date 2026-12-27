@@ -20,12 +20,20 @@ owner scores or grant Approval 1 or 2.
   Short, presenter work included). Only an edit to `config/targets.yaml` can raise them; a brief,
   prompt, profile or typed cap is refused above them (`docs/TARGETS.md`).
 - The daily cap and kill switch count every session on this computer together,
-  in one shared record at `~/.vp/spend.db` (UTC day). The owner creates it once
-  with `vp spend init --by <name>`; while it is missing, damaged or locked no
-  paid call is made. `vp spend status` shows today's total, what is left and the
-  kill switch; `vp spend kill-switch on|off --by <name> --reason <why>` changes
-  it. Live `vp run`/`vp resume` and the one-prompt session print what is left
-  first. Tests use their own record per test and fail if the real one changes.
+  in one shared record, on Windows at `C:\ProgramData\content-engine\spend.db`
+  (UTC day). Its place is written per operating system in
+  `fixed_record_path` (`src/vp/ledger/shared.py`) and is never read from the
+  environment, so every Windows account counts against the same $4.00. The owner
+  creates it once with `vp spend init --by <name>`, which also prints the one
+  administrator command that lets a second account write it; while the record is
+  missing, damaged, locked or unwritable no paid call is made. `vp spend status`
+  shows today's total, what is left, the kill switch and any reservation that was
+  never sent; `vp spend kill-switch on|off --by <name> --reason <why>` changes
+  the switch, and `vp spend release <entry> --by <name> --reason <why>` gives
+  back a reservation that no call was sent for. A reservation the kill switch
+  refuses is given back by itself. Live `vp run`/`vp resume` and the one-prompt
+  session print what is left first. Tests use their own record per test and fail
+  if the real one changes.
 - Never stage secrets, media, model weights, generated artifacts, owner media
   or private blind-review mappings. Stage explicit paths; check
   `git status --short` and the staged diff before every commit.
@@ -145,7 +153,7 @@ does not start a second paid job.
   exceed `VP_TEXT_STAGE_TIMEOUT_S` (default 180). Marketing evidence review does not
   search the web. Per-stage spend, including a stage that then failed, is in
   `spend-stages.json` and on the session screen when a run stops.
-  Evidence review marks questions as opinion without a model call; A4 then strips leftover
+  Evidence review checks every sentence, questions included; A4 then strips leftover
   unsupported clauses before fail-closed. The
   owner writes the run approval for live runs; never mint it. Text stages follow `VP_M1_PROVIDER`
   (`ollama`, `gemini`, or `openai`; `openapi` means OpenAI). Unset keeps Ollama when `OLLAMA_API_KEY`

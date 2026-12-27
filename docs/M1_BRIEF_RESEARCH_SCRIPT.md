@@ -42,9 +42,8 @@ the prompt is built in [src/vp/providers/ollama.py](../src/vp/providers/ollama.p
 
 Prompt versions are `<style>_<lang>_v3`, so cached scripts for old briefs are not reused. The script
 adapter accepts a segment `kind` (`hook`, `narration`, `cta`, `chapter`) and shows it in Approval 1. Each segment also carries 4-6 `visuals`: short plain-noun camera search hints, best first. Visuals are never spoken and never enter narration text, character counts or TTS.
-Evidence review marks a question as opinion without a model call when it names no source and holds no
-number. Every other spoken sentence is compared with the saved sources; see "Fact check" below. After
-the A4 rewrite, leftover unsupported clauses are stripped from the script before fail-closed.
+Evidence review compares every spoken sentence with the saved sources, questions included; see "Fact
+check" below. After the A4 rewrite, leftover unsupported clauses are stripped from the script before fail-closed.
 
 ## Research (when `script_style` is set)
 
@@ -83,14 +82,17 @@ A sentence passes only when a saved source says the same thing.
    `offer_facts` for marketing. This includes uncited sentences and sentences the writer marked as opinion.
    The spoken `text` decides what is checked, not the writer's `sentences` list.
 3. Code checks the reply. A `supported` verdict needs a cited source, a quote that is really in that
-   source, and no number the source lacks. An `opinion` verdict with an unsourced number is refused, except
-   in the call to action, where the phone number or link comes from the brief. Code never improves a verdict.
+   source, and no number the source lacks. An `opinion` verdict with an unsourced number is refused too.
+   A web address in any line must be in the sources or in the brief's `cta`. In marketing, and in every
+   closing line, a guarantee, discount, refund, approval, proof or "free" must be in the client's facts.
+   The closing line may also use the brief's `cta` and any phone number. Code never improves a verdict.
 
 An unreadable or incomplete reply stops the run. The model call goes through the spend record like every
 other text call. On `gpt-4o` one check of a 90 s news script cost 4 to 7 cents (12 Dec 2026).
 
-Known limits: a question with no source and no number is not checked ("Did you know that ...?"), and the
-model's own judgement is not measured yet.
+Known limits: code knows a promise only by the words in `_PROMISES` (`src/vp/source_gate.py`, English and
+Urdu) and cannot read an address spelled in Urdu letters; both are then left to the model. The model's own
+judgement is not measured yet.
 
 ## New script stage (not connected yet)
 

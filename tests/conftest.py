@@ -181,7 +181,11 @@ _REAL_SPEND_DB: Path | None = None
 
 @pytest.fixture(autouse=True, scope="session")
 def real_spend_record_untouched():
-    """The owner's shared spend record (~/.vp/spend.db) is never read or changed by tests."""
+    """The owner's one shared spend record is never read or changed by tests.
+
+    Its place comes from `vp.ledger.shared.fixed_record_path`, read here before
+    any test redirects it, so this guard follows the record wherever it lives.
+    """
     global _REAL_SPEND_DB
     from vp.ledger import shared
 
