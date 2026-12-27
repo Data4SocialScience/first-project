@@ -18,7 +18,10 @@ subject, licensing and uniqueness checks. Missing coverage and pinned inserts
 are rejected rather than silently substituted or hidden. Presenter generation
 still uses the existing consent, approval and spending controls.
 
-The landscape export remains the stock edit. Approval 2 includes a separate
+The landscape export remains the stock edit. So the person is only in the extra
+vertical video of a long-form brief. When a presenter is asked for, a short, or
+`render_short: false`, is refused before the script is paid: the finished video
+would have no person. Approval 2 includes a separate
 portrait proxy artifact; the final portrait uses that frozen derived timeline.
 Review both previews before approving. The top uses contain fitting: landscape
 presenters can leave padding within the panel, preserving the full source frame.
