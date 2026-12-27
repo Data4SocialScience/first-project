@@ -12,22 +12,34 @@ from __future__ import annotations
 import math
 import random
 import re
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, replace
-from itertools import pairwise
 from typing import Any
 
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
+from vp.media.rhythm import (
+    MAX_OPENING_S,
+    MAX_UNCHANGED_S,
+    MIN_PACE_RANGE,
+    Rhythm,
+    rhythm_of,
+)
 
 SECTION_FADE_S = 0.3
 OPENING_SHOTS = 3
-OPENING_TARGET_S = 2.8  # the finished-file check stops at 3.5 s
-WANTED_PACE_RANGE = 2.1  # the finished-file check stops at 1.75
+# The planner aims a little inside the limits of the finished-file check, because a
+# cut lands on a word and the file is measured from its pixels.
+OPENING_TARGET_S = 0.8 * MAX_OPENING_S
+LATEST_OPENING_S = MAX_OPENING_S - 0.1
+SHORTEST_AT_MOST_S = LATEST_OPENING_S - 0.6  # leaves room to find a word to cut on
+LONGEST_SHOT_S = MAX_UNCHANGED_S - 0.5
+WANTED_PACE_RANGE = 1.2 * MIN_PACE_RANGE
 MIN_WINDOW_S = 1.0  # seconds a group needs per window, so each can be seen
 WINDOWS_OPEN_AT = 0.42  # share of the slot in which the first clip is alone
 JUMP_SCALES = (1.28, 1.35, 1.42)
 MIN_JUMP = 1.2  # a smaller step looks like a mistake, not like a closer picture
-_TRIES = 24
+_TRIES = 40
 _SENTENCE_END = ("۔", ".", "?", "!", "؟")  # noqa: RUF001
 
 
@@ -40,6 +52,28 @@ class Unit:
     weight: float = 1.0
     start_s: float = 0.0
     end_s: float = 0.0
+
+
+def longest_shot_s(max_shot_s: float) -> float:
+    """The style's longest shot, but never one the finished-file check refuses."""
+    return min(max_shot_s, LONGEST_SHOT_S)
+
+
+def pacing_problem(min_shot_s: float, max_shot_s: float) -> str:
+    """Why no narration can pass the finished-file check in this style, or ""."""
+    longest = longest_shot_s(max_shot_s)
+    if min_shot_s > SHORTEST_AT_MOST_S:
+        return (
+            f"min_shot_s {min_shot_s:g} is too long: the first picture must change "
+            f"within {MAX_OPENING_S:g}s, on a word, so at most {SHORTEST_AT_MOST_S:g}"
+        )
+    if longest < WANTED_PACE_RANGE * min_shot_s:
+        return (
+            f"shots of {min_shot_s:g} to {longest:g}s are too much alike: slow parts must last "
+            f"{MIN_PACE_RANGE:g} times as long as quick ones, so max_shot_s must be at least "
+            f"{WANTED_PACE_RANGE:g} times min_shot_s (at most {LONGEST_SHOT_S:g}s counts)"
+        )
+    return ""
 
 
 def _tokens(text: str) -> list[str]:
@@ -109,8 +143,11 @@ def _group(
     return units
 
 
-def _weigh(units: list[Unit], rng: random.Random) -> list[Unit]:
-    """Quick opening, then stretches that are quick or calm, never one steady beat."""
+def _weigh(units: list[Unit], rng: random.Random, *, strong: bool = False) -> list[Unit]:
+    """Quick opening, then stretches that are quick or calm, never one steady beat.
+
+    `strong` makes the two differ more, for a narration where that was not enough.
+    """
     weighed: list[Unit] = []
     calm = rng.random() < 0.5
     left = 0
@@ -119,9 +156,10 @@ def _weigh(units: list[Unit], rng: random.Random) -> list[Unit]:
             weight = rng.uniform(0.5, 0.65)
         else:
             if left == 0:
-                calm, left = not calm, rng.randint(2, 3)
+                calm, left = not calm, 3 if strong else rng.randint(2, 3)
             left -= 1
-            weight = rng.uniform(1.2, 1.7) if calm else rng.uniform(0.6, 0.95)
+            slow, quick = ((1.8, 2.2), (0.5, 0.6)) if strong else ((1.2, 1.7), (0.6, 0.95))
+            weight = rng.uniform(*slow) if calm else rng.uniform(*quick)
         if unit.count > 1:
             weight = max(weight, 0.45 * unit.count + 0.5)
         weighed.append(replace(unit, weight=weight))
@@ -135,6 +173,7 @@ def _cut(
     quality: dict[float, float],
     wanted_starts: dict[int, float],
     forced: dict[int, float],
+    pull: float,
 ) -> list[Unit] | None:
     """Cheapest set of cuts: near the wanted length, in a pause, with the sentence."""
     scale = total_s / sum(u.weight for u in units)
@@ -153,16 +192,17 @@ def _cut(
             ends = times
         sentence = wanted_starts.get(units[i + 1].first) if i + 1 < len(units) else None
         reached: dict[float, tuple[float, tuple[float, ...]]] = {}
+        before = sorted(best)
         for end in ends:
             if not rest_lo[i] - 1e-6 <= total_s - end <= rest_hi[i] + 1e-6:
                 continue
             extra = quality.get(end, 0.0)
             if sentence is not None:
-                extra += min(8.0, 2.0 * abs(end - sentence))
-            for start, (cost, path) in best.items():
+                extra += pull * min(8.0, 2.0 * abs(end - sentence))
+            nearest = bisect_right(before, end - lo + 1e-6)
+            for start in before[bisect_left(before, end - hi - 1e-6) : nearest]:
+                cost, path = best[start]
                 length = end - start
-                if not lo - 1e-6 <= length <= hi + 1e-6:
-                    continue
                 value = cost + extra + 4.0 * math.log(max(length, 0.05) / target) ** 2
                 if end not in reached or value < reached[end][0]:
                     reached[end] = (value, (*path, end))
@@ -174,21 +214,22 @@ def _cut(
     return [replace(u, start_s=s, end_s=e) for u, s, e in zip(units, starts, path, strict=True)]
 
 
-def pace_range(lengths: list[float]) -> float:
-    """Same number the finished file is measured with: slowest / fastest three shots."""
-    lengths = lengths[:-1]
-    three = [sum(lengths[i : i + 3]) for i in range(len(lengths) - 2)]
-    return max(three) / min(three) if three else 1.0
+def planned_rhythm(plan: list[dict[str, Any]], total_s: float) -> Rhythm:
+    """What the finished-file check will see of this plan."""
+    moments = [
+        s["timeline_start_s"] + point
+        for s in plan
+        for point in (0.0, *s.get("emphasis_points", ()))
+    ]
+    return rhythm_of(moments, total_s)
 
 
-def _changes(units: list[Unit], jumps: dict[int, float]) -> list[float]:
-    edges = {0.0, units[-1].end_s, *jumps.values()}
-    for unit in units:
-        edges.add(unit.start_s)
-        if unit.count > 1:
-            edges.add(unit.start_s + WINDOWS_OPEN_AT * (unit.end_s - unit.start_s))
-    ordered = sorted(edges)
-    return [b - a for a, b in pairwise(ordered)]
+def _miss(rhythm: Rhythm, shortest_s: float) -> float:
+    """How far a cut is from what the planner wants, in shares of each limit; 0 is good."""
+    # A style with long shots may open a little later.
+    opening = max(OPENING_TARGET_S, min(LATEST_OPENING_S, shortest_s + 0.5))
+    late = max(0.0, rhythm.first_change_s / opening - 1)
+    return late + max(0.0, 1 - rhythm.pace_range / WANTED_PACE_RANGE)
 
 
 def _jumps(
@@ -221,7 +262,7 @@ def plan_edit(
     """Give every scene its place, length and recipe. Raises when no legal cut exists."""
     total = float(params["total_duration_s"])
     pacing = params["pacing"]
-    lo, hi = float(pacing["min_shot_s"]), float(pacing["max_shot_s"])
+    lo, hi = float(pacing["min_shot_s"]), longest_shot_s(float(pacing["max_shot_s"]))
     words = params.get("word_timings", [])
     speech_end = max((float(w["end_s"]) for w in words), default=0.0)
     if lo > hi:
@@ -253,12 +294,14 @@ def plan_edit(
             [str(w.get("word", "")) for w in words] + [str(s["scene_id"]) for s in scenes]
         ).encode()
     )
-    best: tuple[float, list[Unit], dict[int, float]] | None = None
+    scales = tuple(min(scale, closest) for scale in JUMP_SCALES)
+    best: tuple[float, list[dict[str, Any]]] | None = None
     for attempt in range(_TRIES):
         rng = random.Random(f"{seed}:{attempt}")
+        strong = attempt >= 14
         grouped = allow_recipes and attempt < _TRIES - 6
         units = _group(scenes, rng, total, hi) if grouped else [Unit(i) for i in range(len(scenes))]
-        units = _weigh(units, rng)
+        units = _weigh(units, rng, strong=strong)
         overlap = [_fades_after(scenes, u.first + u.count - 1) for u in units]
         bounds = [
             (
@@ -267,25 +310,30 @@ def plan_edit(
             )
             for i, u in enumerate(units)
         ]
+        # The opening must change in time. Only when no cut allows it may it run longer.
+        if attempt < _TRIES - 3 and len(units) > 1 and bounds[0][0] <= LATEST_OPENING_S:
+            bounds[0] = (bounds[0][0], min(bounds[0][1], LATEST_OPENING_S))
         if not sum(b[0] for b in bounds) <= total + 1e-6 <= sum(b[1] for b in bounds) + 2e-6:
             continue
-        cut = _cut(units, bounds, total, quality, sentences, forced)
+        # Sentences of even length would give an even pace. When that happens, a
+        # picture may start a little before or after its sentence.
+        pull = 1.0 if not strong else 0.4 if attempt < 26 else 0.1
+        cut = _cut(units, bounds, total, quality, sentences, forced, pull)
         if cut is None:
             continue
         jumps = _jumps(cut, scenes, sorted(quality), rng) if allow_recipes and may_jump else {}
-        changes = _changes(cut, jumps)
-        # A slow opening is worse than an even pace.
-        miss = max(0.0, changes[0] - OPENING_TARGET_S) + max(
-            0.0, WANTED_PACE_RANGE - pace_range(changes)
-        )
-        if best is None or miss < best[0] - 1e-9:
-            best = (miss, cut, jumps)
-        if miss == 0.0:
+        # A jump closer also splits a calm shot. Late attempts try without them, too.
+        fewer = {k: at for k, at in jumps.items() if k == 0}
+        for chosen in (jumps, fewer) if strong and fewer != jumps else (jumps,):
+            plan = _write(scenes, cut, chosen, sorted(quality), scales, random.Random(seed))
+            miss = _miss(planned_rhythm(plan, total), lo)
+            if best is None or miss < best[0] - 1e-9:
+                best = (miss, plan)
+        if best is not None and best[0] == 0.0:
             break
     if best is None:
         raise PipelineFailure(FailureType.INTEGRITY_FAILED, "No legal narration cut for this voice")
-    scales = tuple(min(scale, closest) for scale in JUMP_SCALES)
-    return _write(scenes, best[1], best[2], sorted(quality), scales, random.Random(seed))
+    return best[1]
 
 
 def _fades_after(scenes: list[dict[str, Any]], index: int) -> float:

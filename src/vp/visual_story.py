@@ -13,6 +13,7 @@ SIZES = ("wide", "medium", "close")
 SHOTS_PER_BEAT = 3
 # How many pictures to look for: about one beat of three per this many seconds.
 PICTURE_BEAT_S = 9.0
+VOICE_MAY_RUN_LONGER = 1.15  # the pipeline stops a voice that runs over by more
 
 
 def require(condition: bool, message: str) -> None:
@@ -110,11 +111,13 @@ def narration_sentences(script: dict[str, Any]) -> list[str]:
 
 
 def shot_bounds(pacing: dict[str, Any] | None) -> tuple[float, float] | None:
-    """The style's shortest and longest shot; None when it has no legal length."""
+    """The style's shortest and longest usable shot; None when it has no legal length."""
+    from vp.recipes import longest_shot_s
+
     pacing = pacing or {}
     try:
         low = float(pacing.get("min_shot_s") or 2.0)
-        high = float(pacing.get("max_shot_s") or 6.0)
+        high = longest_shot_s(float(pacing.get("max_shot_s") or 6.0))
     except (TypeError, ValueError):
         return None
     return (low, high) if 0 < low <= high else None
@@ -132,6 +135,12 @@ def fitted_beat_count(
     most = math.floor((duration_s + 1e-9) / lo)
     if most < least:
         return None
+    # Shots can only differ in length when their average stays away from both limits,
+    # also when the voice runs a little longer than planned.
+    roomy_least = math.ceil(VOICE_MAY_RUN_LONGER * duration_s / (0.9 * hi) - 1e-9)
+    roomy_most = math.floor((duration_s + 1e-9) / (1.35 * lo))
+    if least <= roomy_least <= roomy_most <= most:
+        least, most = roomy_least, roomy_most
     # More pictures cost more searching, not a better edit.
     enough = math.floor((duration_s + 1e-9) / max(lo + 1.0, PICTURE_BEAT_S))
     return min(most, max(least, min(enough, sentence_count)))
