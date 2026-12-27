@@ -79,8 +79,10 @@ The prepared directory contains `stack.yaml`, `backend.json` (`kind: fake`),
 `config_hashes.json`, and `run_evidence.md`. Keep its fake providers and dry-run
 publisher. Do not treat fixture licensing records as real media rights.
 
-Hand-written briefs remain valid. Replace every absolute path and hash before
-use. The backend file must already exist and follow Talking Avatar's backend
+Hand-written briefs remain valid. A brief with a `lipsync` part must also say
+`presenter: footage` or `presenter: photo`; without it the brief is refused,
+because the video would be made without the person. Replace every absolute path
+and hash before use. The backend file must already exist and follow Talking Avatar's backend
 contract. A fake backend uses `kind: fake`, a private `root`, and
 `ffmpeg`/`ffprobe` executable paths. See
 `examples/lipsync-operator/brief.video.yaml.example` and

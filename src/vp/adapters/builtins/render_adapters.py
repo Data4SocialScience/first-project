@@ -23,17 +23,29 @@ from vp.adapters.manifest import AdapterManifest, NetworkPolicy
 from vp.contracts.base import Capability
 from vp.domain.timeline import Timeline
 from vp.media.ffmpeg import ffprobe, run_ffmpeg
+from vp.media.graphics import GraphicsError, draw_text_layers
 from vp.media.renderer import (
     RenderPlanError,
+    RenderPreset,
     build_render_plan,
     execute_plan,
     probe_or_raise,
 )
+from vp.media.rhythm import METRIC_REVISION, measure_rhythm, rhythm_checks
+from vp.media.voice_check import voice_to_the_end
+
+
+def _time_limit_s(duration_s: float, drawn_text: bool) -> float:
+    """When a render counts as hung. Laying drawn text over the picture takes longer."""
+    # Measured on the shared PC at full load: 165 s of video took up to 559 s with
+    # captions alone, so four times the length would be too close.
+    limit = max(600.0, float(duration_s) * 4.0) * (2.0 if drawn_text else 1.0)
+    return min(5400.0, limit)
 
 
 class FFmpegRenderer:
     adapter_id = "ffmpeg_renderer"
-    version = "1.0.1"
+    version = "1.2.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -52,8 +64,8 @@ class FFmpegRenderer:
             heartbeat_s=10.0,
             licences=LIC_MIT,  # type: ignore[arg-type]
             synthetic_output=False,
-            limitations="M2 baseline: cuts/pip/blur-fill/pan-zoom/karaoke captions; "
-            "J/L cuts, transitions and keyframed curves are M3",
+            limitations="Cuts, dissolves, pip, blur-fill, zoom keyframes, speed, karaoke "
+            "captions, drawn text (needs Chrome or Edge) and voice-keyed music; no rotation, opacity curves or freeze frames",
         )
 
     def __init__(self, ctx: AdapterRunContext | None = None) -> None:
@@ -82,21 +94,28 @@ class FFmpegRenderer:
             if timeline.caption_clips:
                 font_size_px = timeline.caption_clips[0].font_size_px
                 font_asset = timeline.caption_clips[0].font_asset_id
-            plan = build_render_plan(
-                timeline,
-                media_paths,
-                out,
-                preset=request.preset,
-                font_dir=ctx.extra.get("font_dir")
-                or (Path(__file__).resolve().parents[4] / "config" / "fonts"),
-                font_asset=font_asset,
-                font_size_px=font_size_px,
+            font_dir = Path(
+                ctx.extra.get("font_dir")
+                or (Path(__file__).resolve().parents[4] / "config" / "fonts")
             )
+            size = RenderPreset.for_timeline(timeline, request.preset)
             try:
-                timeout_s = min(5400.0, max(600.0, float(timeline.duration_s) * 4.0))
-                execute_plan(plan, timeout_s=timeout_s)
+                text_layers = draw_text_layers(
+                    timeline, width=size.width, height=size.height, fonts=font_dir, work=work
+                )
+                plan = build_render_plan(
+                    timeline,
+                    media_paths,
+                    out,
+                    preset=request.preset,
+                    font_dir=font_dir,
+                    font_asset=font_asset,
+                    font_size_px=font_size_px,
+                    text_layers=text_layers,
+                )
+                execute_plan(plan, timeout_s=_time_limit_s(timeline.duration_s, bool(text_layers)))
                 probe = probe_or_raise(out)
-            except RenderPlanError as exc:
+            except (RenderPlanError, GraphicsError) as exc:
                 from vp.failures import FailureType, PipelineFailure
 
                 raise PipelineFailure(
@@ -251,9 +270,40 @@ def _extract_intentional_static_intervals(
     return merged
 
 
+def _timeline_of(request: Any, ctx: AdapterRunContext) -> Timeline | None:
+    params = getattr(request, "params", {}) or {}
+    ref = getattr(request, "timeline_ref", None) or (
+        params.get("timeline_ref") if isinstance(params, dict) else None
+    )
+    aid = getattr(ref, "artifact_id", None) or (
+        ref.get("artifact_id") if isinstance(ref, dict) else None
+    )
+    return Timeline.model_validate_json(ctx.read_bytes(aid)) if aid else None
+
+
+def _is_visual_story(timeline: Timeline | None) -> bool:
+    """True for videos cut from planned beats, the ones the old beat rule covered."""
+    clips = timeline.video_clips if timeline else ()
+    return any(c.visual_intent.get("beat_id") for c in clips)
+
+
+def _voice_check(
+    ctx: AdapterRunContext, finished: Path, duration_s: float, has_sound: bool, timeline: Timeline
+) -> tuple[bool, str] | None:
+    if timeline.audio_clips and not has_sound:
+        return False, "the finished video has no sound at all"
+    recordings: dict[str, Path] = {}
+    for clip in timeline.audio_clips:
+        aid = clip.artifact.artifact_id
+        if clip.track_id == "A1" and aid not in recordings:
+            recordings[aid] = finished.with_name(f"voice_{len(recordings)}")
+            recordings[aid].write_bytes(ctx.read_bytes(aid))
+    return voice_to_the_end(finished, duration_s, timeline, recordings)
+
+
 class FFMpegTechnicalQC:
     adapter_id = "ffmpeg_technical_qc"
-    version = "1.0.0"
+    version = "1.2.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -318,7 +368,8 @@ class FFMpegTechnicalQC:
                 )
             if "has_audio" in expect:
                 check("has_audio", probe.has_audio == (expect["has_audio"] == "true"))
-            if "stream_duration_match" in request.checks or "stream_duration_match" in expect:
+            # Not only on request: a caller that forgets to ask must not get a pass.
+            if probe.has_video and probe.has_audio:
                 tol = float(expect.get("stream_duration_tolerance", expect.get("duration_tolerance", 0.5)))
                 if probe.video_duration_s is not None and probe.audio_duration_s is not None:
                     diff = abs(probe.video_duration_s - probe.audio_duration_s)
@@ -328,7 +379,12 @@ class FFMpegTechnicalQC:
                         f"video {probe.video_duration_s:.2f}s vs audio {probe.audio_duration_s:.2f}s (diff {diff:.2f}s, tol {tol:.2f}s)",
                     )
                 else:
-                    check("stream_duration_match", True, "stream duration metadata missing")
+                    check("stream_duration_match", False, "stream duration NOT_EVALUATED")
+            timeline = _timeline_of(request, ctx)
+            if timeline is not None:
+                voice = _voice_check(ctx, p, probe.duration_s, probe.has_audio, timeline)
+                if voice is not None:
+                    check("voice_to_the_end", *voice)
 
             # stream-level scans: black, frozen, silence, loudness (real metrics)
             scan = run_ffmpeg(
@@ -397,6 +453,14 @@ class FFMpegTechnicalQC:
                 )
             check("no_long_silence", len(silences) == 0, "; ".join(silences[:3]))
 
+            rhythm = None
+            if _is_visual_story(timeline):
+                # What the viewer sees change, from the pixels of this file.
+                rhythm = measure_rhythm(p, probe.duration_s)
+                recent = (request.params or {}).get("recent_changes_s", ())
+                for name, passed, message in rhythm_checks(rhythm, recent):
+                    check(name, passed, message)
+
             loud = run_ffmpeg(
                 ["-loglevel", "info", "-i", str(p), "-af", "ebur128=peak=true", "-f", "null", "-"],
                 timeout_s=300,
@@ -463,6 +527,21 @@ class FFMpegTechnicalQC:
                     "metric_revision": "ffmpeg-ebur128-v1",
                 }
             )
+        if rhythm is not None:
+            for code, value in (
+                ("first_change_s", rhythm.first_change_s),
+                ("changes_per_minute", rhythm.changes_per_minute),
+                ("longest_unchanged_s", rhythm.longest_unchanged_s),
+                ("pace_range", rhythm.pace_range),
+            ):
+                metrics.append(
+                    {
+                        "code": code,
+                        "value": float(value),
+                        "state": "MEASURED",
+                        "metric_revision": METRIC_REVISION,
+                    }
+                )
         return _result(
             request,
             ctx,
@@ -474,7 +553,7 @@ class FFMpegTechnicalQC:
 
 class EditQCChecker:
     adapter_id = "edit_qc_checker"
-    version = "1.0.0"
+    version = "1.1.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -548,14 +627,8 @@ class EditQCChecker:
                 if r.get("shot_size") and r.get("actual_shot_size") != r.get("shot_size")
             ]
             check("visual_shot_sizes", True, "; ".join(off_size), warning=bool(off_size))
-            beats: dict[str, list[Any]] = {}
-            for row in rows:
-                if row.get("beat_id"):
-                    beats.setdefault(row["beat_id"], []).append(row.get("shot_size"))
-            if beats:
-                # A fast voice may drop a beat's medium shot (fit_beats_to_speech).
-                check("visual_beat_order", all(
-                    sizes in (["wide", "medium", "close"], ["wide", "close"]) for sizes in beats.values()))
+            if any(r.get("beat_id") for r in rows):
+                # The rhythm itself is measured on the rendered file (technical QC).
                 planned_jumps = [
                     b for a, b in itertools.pairwise(rows)
                     if (a.get("main_subject"), a.get("shot_size")) == (b.get("main_subject"), b.get("shot_size"))
@@ -592,7 +665,7 @@ class EditQCChecker:
             anchor_kind = getattr(anchor, "kind", None)
             if anchor_kind == "timecode":
                 expected_t = float(getattr(anchor, "t_s", 0.0))
-                anchor_ok = abs(clip.timeline_start_s - expected_t) <= 1.0
+                anchor_ok = abs(clip.timeline_start_s - expected_t) <= 1.0 / timeline.fps + 1e-6
                 check(
                     f"insert_anchor:{p.insert_id}",
                     anchor_ok,

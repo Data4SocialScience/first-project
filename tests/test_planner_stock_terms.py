@@ -210,9 +210,11 @@ def test_pacing_gap_gets_a_clear_message() -> None:
     from vp.visual_story import pacing_gap_message
 
     tight = {"min_shot_s": 3.0, "max_shot_s": 4.0}
-    message = pacing_gap_message(45, tight)
-    assert "10-11s" in message and "40-44s or 50-55s" in message
+    # Shots of any size may use the whole range now, so 45s fits (4 beats of 9-12s).
+    assert pacing_gap_message(45, tight) == ""
     assert pacing_gap_message(42, tight) == ""
+    message = pacing_gap_message(15, tight)
+    assert "9-12s" in message and "9-12s or 18-24s" in message
     assert pacing_gap_message(45, {"min_shot_s": 2.0, "max_shot_s": 6.0}) == ""
 
 
@@ -240,8 +242,9 @@ def test_a_fast_voice_still_gets_legal_cuts() -> None:
     planned = story_plan(scenes, {"total_duration_s": 45.0, "pacing": pacing, "word_timings": words})
 
     sizes = [p["shot_size"] for p in planned]
-    assert sizes.count("wide") == 5 and sizes.count("close") == 5  # every beat keeps both
-    assert len(planned) < 15
+    # Without fixed lengths per size the fast voice no longer costs any picture.
+    assert len(sizes) == 15
+    assert all(p["target_duration_s"] <= 6.0 + 1e-6 for p in planned)
     end = planned[-1]["timeline_start_s"] + planned[-1]["target_duration_s"]
     assert abs(end - 45.0) < 0.5  # the video keeps its full length
 
