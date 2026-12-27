@@ -248,7 +248,12 @@ class PaidPresenterJob:
         if answer["ok"]:
             return {"job_id": answer["job_id"], "highest_cost_cents": amount}
         if not self._sent():
-            shared.update(self.key, "RESERVED")
+            # Nothing left this PC, so the row must read "never sent" again. Only
+            # `not_sent` can write that, and it fails loudly if it cannot: a row
+            # still saying sent keeps counting, and `release` refuses it.
+            shared.not_sent(
+                self.key, reason=f"engine refused: {redact_text(str(answer.get('error')))}"
+            )
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED,
                 f"not sent: {redact_text(str(answer.get('error')))}. The amount stays counted. "
