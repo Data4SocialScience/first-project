@@ -2,8 +2,8 @@ schema_version: "1"
 name: task15_news
 description: Spoken-news edit with pause-aligned hard cuts and section crossfades.
 pacing:
-  min_shot_s: 3.0
-  max_shot_s: 4.0
+  min_shot_s: 2.0
+  max_shot_s: 6.0
   broll_cadence_s: 4.0
   punch_in_max_zoom: 1.0
 captions:

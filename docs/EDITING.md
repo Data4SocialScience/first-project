@@ -72,6 +72,13 @@ This replaced the fixed "wide, medium, close" order (owner, 27 Dec 2026).
 
 All four December 2026 videos fail the first and third check.
 
+The planner takes its limits from this check and aims a little inside them, so a
+picture is never planned longer than 7.5 s, whatever the style says. A style must
+leave room for a changing pace: `min_shot_s` at most 2.8 and `max_shot_s` at least
+2.1 times as long. Any other style is refused when it is loaded, before anything is
+paid. `tests/test_every_style_passes_its_own_check.py` plans narrations of 30 to
+180 s in every shipped style.
+
 ## Text on screen (`vp/media/graphics.py`)
 
 - **Openings:** `hook_pop`, `hook_slam`, `hook_band`, `hook_rise`. **Others:**

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
@@ -128,6 +128,18 @@ def _soft_changes(pictures: list[list[float]], hard: Sequence[float]) -> list[fl
     return sorted(found)
 
 
+def rhythm_of(moments_s: Iterable[float], duration_s: float) -> Rhythm:
+    """The changes a viewer notices among these moments; also used to judge a plan."""
+    changes: list[float] = []
+    for t in sorted(moments_s):
+        # A burst (a flash, windows opening one by one) is one change, not a fast pace.
+        if _OPENING_FLASH_S <= t < duration_s - 0.1 and (
+            not changes or t - changes[-1] >= _BURST_S
+        ):
+            changes.append(t)
+    return Rhythm(round(duration_s, 3), tuple(round(t, 3) for t in changes))
+
+
 def measure_rhythm(path: Path, duration_s: float, *, timeout_s: float = 600.0) -> Rhythm:
     """Find hard changes at full frame rate and soft ones between half seconds."""
     size = _SOFT_SIDE_PX
@@ -157,12 +169,7 @@ def measure_rhythm(path: Path, duration_s: float, *, timeout_s: float = 600.0) -
     step = size * size * 3
     pictures = [_colours(raw[i : i + step]) for i in range(0, len(raw) - step + 1, step)]
     soft = _soft_changes(pictures, hard)
-    changes: list[float] = []
-    for t in sorted((*hard, *soft)):
-        # A burst (a flash, windows opening one by one) is one change, not a fast pace.
-        if t < duration_s - 0.1 and (not changes or t - changes[-1] >= _BURST_S):
-            changes.append(t)
-    return Rhythm(round(duration_s, 3), tuple(round(t, 3) for t in changes))
+    return rhythm_of((*hard, *soft), duration_s)
 
 
 def opening_likeness(

@@ -11,6 +11,7 @@ A style is live only after three different topics reach Approval 1. English news
 
 ## Changed
 
+- **27 Dec 2026.** Every shipped style now passes the rhythm check it is measured with. The news style `task15_news` allowed only 3 to 4 s per shot, so its pace could not change and almost every video would have been stopped after the voice was paid; it now uses 2 to 6 s, and `calm_documentary` 2.5 to 10 s. A style that can never pass is refused when it is loaded. The check itself is unchanged. Checked offline only.
 - **27 Dec 2026.** Videos with a lip-synced presenter run at 25 pictures per second, like the presenter clips; all others keep 30. Checked offline with a made-up presenter clip only; no live run and no approval.
 - **27 Dec 2026.** Text on screen: four openings, a counting number, a list, a chapter label and three caption looks, in Urdu and English, wide and tall. Chrome or Edge draws them from bundled fonts without network. Text appears only when the script asks for it. Checked offline only; no live run and no approval.
 - **27 Dec 2026.** Free pace and recipes: shots follow the sentences with a quick opening and changing pace, one clip can jump closer, and two to five clips can stand side by side. By the owner's decision the fixed wide, medium, close order is gone; measurements on the finished file replace it, and all four December videos fail them. "No clip twice" and every other check stay. Checked offline only; no live run and no approval.

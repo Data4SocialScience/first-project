@@ -1153,7 +1153,10 @@ class ProviderHTTPClient:
                     amount_minor=estimated_minor,
                     daily_cap_minor=configured_daily_cap_minor(),
                 )
-                shared.update(shared_key, "SUBMITTED")
+                # The shared record is written before the call goes out, and a
+                # failure stops it: a row left at RESERVED reads as "never sent"
+                # and `vp spend release` would give its money back afterwards.
+                shared.mark_submitted(shared_key, daily_cap_minor=configured_daily_cap_minor())
 
         if base_idem:
             _SUBMITTED_CALLS.add((self.tenant_id, base_idem))
