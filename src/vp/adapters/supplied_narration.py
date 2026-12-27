@@ -191,8 +191,14 @@ class SuppliedScript:
                 "source_ids": [],
             }
         ]
+        # The text itself is checked like any other. Only what the client typed as the call to
+        # action in the brief shows which address and phone number are theirs.
+        brief = json.loads(ctx.read_bytes(request.brief_ref.artifact_id)) if request.brief_ref else {}
+        call_to_action = str(brief.get("cta") or "")
         art = ctx.write_artifact(
-            json.dumps({"segments": segments}, ensure_ascii=False).encode(),
+            json.dumps(
+                {"segments": segments, "call_to_action": call_to_action}, ensure_ascii=False
+            ).encode(),
             media_type="application/json",
             synthetic=False,
             parent_ids=(ref["artifact_id"],),

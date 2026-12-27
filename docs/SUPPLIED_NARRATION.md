@@ -41,3 +41,9 @@ uv run vp demo offline-e2e \
 The demo uses your real audio/transcript with fixture research and visuals. Default fixture photo/clip inserts are omitted because their hardcoded script anchors do not exist in supplied text. It retains the human approval pauses. Pass the same work directory and database to approval/resume commands. `--auto-approve` is available for isolated offline validation only; it is not a real production acceptance record.
 
 This feature does not yet reproduce a curated stock selection or the standalone preview's exact layout. It does not implement the avatar-engine integration.
+
+## Your own address and phone number
+
+The text is checked like any other script. A web address or phone number in it passes only when the brief's `cta`
+names the same one, for example `cta: "Order at example.com/noor or call 0300 1234567"`. Any other address or number
+that is not in the saved sources stops the job, because the recording cannot be changed automatically.
