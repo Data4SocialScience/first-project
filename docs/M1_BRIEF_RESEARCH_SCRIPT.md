@@ -114,8 +114,8 @@ It needs `VP_M1_PROVIDER=openai` or `gemini` and the keys of **both**: one compa
 
 At most 13 model calls and one search, plus one repeat for each reply that is not JSON.
 
-Too long: the least important sentences go. Too little material: the video gets shorter. Approval 1 shows this before
-the voice is paid. The voice may then be up to 15% shorter than the script promises, and never more than 15% longer than
+Too long: the least important sentences go. Too little material: the video gets shorter. Approval 1 compares the
+script with the length that was asked, so a person sees this before the voice is paid. The voice may then be up to 15% shorter than the script promises, and never more than 15% longer than
 what was asked. Fewer than two independent sources still stops a news or explainer job. Up to 5 minutes.
 
 The checked opening text goes to the editor as a graphic on the first scene (at most 6 words in English, 5 in Urdu).

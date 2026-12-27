@@ -1367,7 +1367,7 @@ class OfflinePipeline:
         if new_script:
             approval1_bundle["title"] = script_data["title"]
             approval1_bundle["opening_text"] = script_data["opening_text"]
-            approval1_bundle["asked_duration_s"] = brief["asked_duration_s"]
+            approval1_bundle["promised_duration_s"] = brief["promised_duration_s"]
         for w in pipeline_relaxed_warnings:
             if w not in report.warnings:
                 report.warnings.append(w)
@@ -1531,6 +1531,9 @@ class OfflinePipeline:
         def C(stage: str) -> StageContext:
             return self._ctx(tenant_id, job.id, stage, profile_hashes)
 
+        asked_duration_s = brief.get("target_duration_s")
+        if promised := brief.get("promised_duration_s"):
+            brief = {**brief, "target_duration_s": promised}
         # A job paused before the pace check existed can carry a style that never passes it.
         # Said here, before footage and voice are paid.
         if problem := pacing_problem(style.pacing.min_shot_s, style.pacing.max_shot_s):
@@ -1780,7 +1783,7 @@ class OfflinePipeline:
         tol_pct = float(getattr(targets, "spoken_duration_tolerance_pct", 0.15))
         min_dur = target_duration_s * (1.0 - tol_pct)
         # A shorter script lowers only the lower limit. A slow voice may still fill the asked length.
-        max_dur = float(brief.get("asked_duration_s") or target_duration_s) * (1.0 + tol_pct)
+        max_dur = float(asked_duration_s or target_duration_s) * (1.0 + tol_pct)
         from vp.providers.ollama import chars_per_second_for
 
         configured_cps = chars_per_second_for(targets, language)
@@ -3218,29 +3221,29 @@ class OfflinePipeline:
     def _promise_length(
         self, job: Job, brief: dict[str, Any], brief_ref: ArtifactRef, script_ref: ArtifactRef
     ) -> tuple[dict[str, Any], ArtifactRef]:
-        """Hold the rest of the job to the length the script really has, never to a longer one.
+        """Save the length the script really has next to the length that was asked.
 
-        A person sees the shorter length at approval 1, before the voice is paid. The check
-        on the finished voice then allows 15% less than this length, and still never more
-        than 15% above what was asked.
+        Approval 1 compares the script with what was asked, so a person sees that the video
+        gets shorter before the voice is paid. The shot plan and the steps after approval
+        use the promised length, which is never longer than the asked one.
         """
         script = json.loads(self.store.get_bytes(script_ref.artifact_id).decode("utf-8"))
         saved = json.loads(self.store.get_bytes(brief_ref.artifact_id).decode("utf-8"))
         asked = float(saved["target_duration_s"])
-        length = {
-            "target_duration_s": min(asked, float(script["spoken_seconds"])),
-            "asked_duration_s": asked,
-        }
+        promised = min(asked, float(script["spoken_seconds"]))
         row = self.store.put(
             tenant_id=job.tenant_id,
             job_id=job.id,
-            data=json.dumps({**saved, **length}, ensure_ascii=False, indent=2).encode("utf-8"),
+            data=json.dumps(
+                {**saved, "target_duration_s": promised}, ensure_ascii=False, indent=2
+            ).encode("utf-8"),
             media_type="application/json",
             adapter_id="script_stage",
             adapter_version="1.0.0",
-            exact_params=length,
+            exact_params={"asked_s": asked, "promised_s": promised},
         )
-        return {**brief, **length}, _as_ref(self.store.ref_dict(row.artifact_id))
+        brief = {**brief, "target_duration_s": asked, "promised_duration_s": promised}
+        return brief, _as_ref(self.store.ref_dict(row.artifact_id))
 
     def _with_opening_text(
         self, job: Job, report: PipelineReport, edit_plan_ref: ArtifactRef, text: str

@@ -224,7 +224,7 @@ def test_switched_off_the_pipeline_asks_the_old_adapters(
     assert calls == []
     assert _PageResearch.asked == [()]
     assert "opening_text" not in bundle
-    assert bundle["_brief"].get("asked_duration_s") is None
+    assert "promised_duration_s" not in bundle["_brief"]
 
 
 def test_switched_on_a_checked_script_reaches_approval_1(
@@ -280,9 +280,11 @@ def test_a_short_script_is_shown_at_approval_and_sets_the_length(
 ) -> None:
     monkeypatch.setenv("VP_SCRIPT_STAGE", "new")
     _, bundle, _, _ = _run(tmp_path, monkeypatch, seconds=60)
-    assert bundle["asked_duration_s"] == 60
-    promised = bundle["_brief"]["target_duration_s"]
-    assert 10 < promised < 30
+    # `vp approvals show` compares the script with this number, so it stays what was asked.
+    assert bundle["_brief"]["target_duration_s"] == 60
+    assert bundle["estimated_spoken_duration_s"] < 30
+    assert 10 < bundle["promised_duration_s"] < 30
+    assert bundle["_brief"]["promised_duration_s"] == bundle["promised_duration_s"]
     assert any("not 60" in warning for warning in bundle["warnings"])
 
 
@@ -291,7 +293,8 @@ def test_a_long_script_never_raises_the_length_that_was_asked(
 ) -> None:
     monkeypatch.setenv("VP_SCRIPT_STAGE", "new")
     _, bundle, _, _ = _run(tmp_path, monkeypatch, seconds=16)
-    assert bundle["_brief"]["target_duration_s"] <= 16
+    assert bundle["promised_duration_s"] <= 16
+    assert bundle["_brief"]["target_duration_s"] == 16
 
 
 @pytest.mark.parametrize(("asked", "stops"), [(60, False), (20, False), (16, True)])
