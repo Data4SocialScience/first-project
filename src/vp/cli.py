@@ -2342,6 +2342,18 @@ def spend_status_cmd() -> None:
                 f"  {u['entry_key']}  ${u['amount_minor'] / 100:.2f}  "
                 f"{u['provider_id']}  job {u['job_id']}  reserved {u['updated_at']}"
             )
+    earlier = s.get("reserved_unsent_earlier") or []
+    if earlier:
+        typer.echo(
+            f"From an earlier day, never sent: {len(earlier)} "
+            f"(${sum(u['amount_minor'] for u in earlier) / 100:.2f}). These do not count "
+            "today, but each will count today's limit if it is ever sent."
+        )
+        for u in earlier:
+            typer.echo(
+                f"  {u['entry_key']}  ${u['amount_minor'] / 100:.2f}  "
+                f"{u['provider_id']}  job {u['job_id']}  reserved on {u['day']} (UTC)"
+            )
 
 
 @spend_app.command("kill-switch")

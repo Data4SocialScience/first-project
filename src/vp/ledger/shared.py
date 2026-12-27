@@ -17,6 +17,12 @@ so two jobs cannot both pass the cap.
 - A reservation that was refused before anything was sent is given back to the
   day (`release`). One that may already have been charged is not: it stays
   counted and the operator settles it.
+- This record decides whether a call was sent. A call goes out only after
+  `mark_submitted` has written SUBMITTED here; nothing else may write that
+  state, because a row left at RESERVED reads as "never sent" and could be
+  given back after the call had gone out.
+- Money counts on the day it is sent. A reservation made on an earlier UTC day
+  is moved onto today by `mark_submitted` and has to fit today's limit.
 """
 
 from __future__ import annotations
@@ -284,7 +290,15 @@ def reserve(
 
 
 def update(entry_key: str, state: str, amount_minor: int | None = None) -> None:
-    """Move a counted reservation on. A failure leaves the reserved amount counted."""
+    """Move a counted reservation on, after the call has gone out.
+
+    A failure only warns: the call has already been sent, so the safe direction
+    is to leave the amount counted. SUBMITTED is refused here for exactly that
+    reason -- it is the one state that must be written *before* a call goes out,
+    and it must fail loudly. Use `mark_submitted`.
+    """
+    if state == "SUBMITTED":
+        raise ValueError("use mark_submitted: SUBMITTED must be written before the call")
     try:
         with closing(_connect()) as conn:
             if amount_minor is None:
@@ -305,6 +319,97 @@ def update(entry_key: str, state: str, amount_minor: int | None = None) -> None:
             file=sys.stderr,
             flush=True,
         )
+
+
+_SENT_STATES = ("SUBMITTED", "RECONCILING", "SETTLED")
+
+
+def mark_submitted(entry_key: str, *, daily_cap_minor: int) -> int:
+    """Write down, before the call goes out, that it is being sent. Returns the day's total.
+
+    A call is sent only when this succeeds. It is the one place that writes
+    SUBMITTED: if the record cannot be written, nothing is sent, because a row
+    left at RESERVED reads as "never sent" and `release` would give its money
+    back after the call had gone out.
+
+    Money counts on the day it is sent. A reservation made on an earlier UTC day
+    (a job that waited overnight for the kill switch or an approval) is moved
+    onto today and has to fit today's limit; passing it turns the kill switch on,
+    exactly as a reservation does. Calling this twice changes nothing.
+    """
+    day = today()
+    try:
+        with closing(_connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute(
+                    "SELECT day, state, amount_minor FROM spend WHERE entry_key = ?",
+                    (entry_key,),
+                ).fetchone()
+                if row is None:
+                    total = _total(conn, day)
+                    conn.execute("COMMIT")
+                    raise PipelineFailure(
+                        FailureType.BUDGET_BLOCKED,
+                        f"{entry_key} is not counted in the shared spend record, so it is "
+                        "not sent. A paid call is only sent from a reservation this record "
+                        "holds.",
+                        {"entry_key": entry_key, "today_minor": total},
+                    )
+                row_day, state, amount = str(row[0]), str(row[1]), int(row[2])
+                if state in _SENT_STATES:
+                    total = _total(conn, day)
+                    conn.execute("COMMIT")
+                    return total  # already written down as sent
+                if state != "RESERVED":
+                    total = _total(conn, day)
+                    conn.execute("COMMIT")
+                    raise PipelineFailure(
+                        FailureType.BUDGET_BLOCKED,
+                        f"{entry_key} is {state} in the shared spend record, not a live "
+                        "reservation, so it is not sent. Reserve it again first.",
+                        {"entry_key": entry_key, "state": state},
+                    )
+                if row_day == day:
+                    conn.execute(
+                        "UPDATE spend SET state = 'SUBMITTED', updated_at = ? "
+                        "WHERE entry_key = ? AND state = 'RESERVED'",
+                        (_now(), entry_key),
+                    )
+                    total = _total(conn, day)
+                    conn.execute("COMMIT")
+                    return total
+                # Reserved on an earlier day: the money leaves today, so it is
+                # counted today and has to fit today's limit.
+                total = _total(conn, day)
+                if total + amount > daily_cap_minor:
+                    _set_kill(
+                        conn,
+                        True,
+                        f"daily cap ${daily_cap_minor / 100:.2f} reached on {day} (UTC)",
+                        "ledger",
+                    )
+                    conn.execute("COMMIT")
+                    raise PipelineFailure(
+                        FailureType.BUDGET_BLOCKED,
+                        f"global daily spend cap exceeded — kill switch triggers (§2.4): "
+                        f"this reservation was made on {row_day} and is sent on {day}, so it "
+                        f"counts today: {total} + {amount} > {daily_cap_minor} minor, all "
+                        "sessions (UTC day)",
+                        {"cap_minor": daily_cap_minor, "today_minor": total, "made_on": row_day},
+                    )
+                conn.execute(
+                    "UPDATE spend SET state = 'SUBMITTED', day = ?, updated_at = ? "
+                    "WHERE entry_key = ? AND state = 'RESERVED'",
+                    (day, _now(), entry_key),
+                )
+                conn.execute("COMMIT")
+                return total + amount
+            except sqlite3.Error:
+                conn.execute("ROLLBACK")
+                raise
+    except sqlite3.OperationalError as exc:
+        raise _unavailable(f"locked or unwritable: {exc}") from exc
 
 
 def release(entry_key: str, *, by: str, reason: str) -> dict[str, Any]:
@@ -346,7 +451,7 @@ def release(entry_key: str, *, by: str, reason: str) -> dict[str, Any]:
                     }
                 day, state, amount = str(row[0]), str(row[1]), int(row[2])
                 if state != "RESERVED":
-                    total = _total(conn, day)
+                    total = _total(conn, today())
                     conn.execute("COMMIT")
                     return {
                         "entry_key": entry_key,
@@ -367,7 +472,9 @@ def release(entry_key: str, *, by: str, reason: str) -> dict[str, Any]:
                     "VALUES (?, ?, ?, ?, ?, ?)",
                     (entry_key, day, amount, by.strip(), reason.strip(), _now()),
                 )
-                total = _total(conn, day)
+                # Always today's total: an older reservation given back does not
+                # change today, and the operator is told today's number.
+                total = _total(conn, today())
                 conn.execute("COMMIT")
                 return {
                     "entry_key": entry_key,
@@ -416,6 +523,13 @@ def status(daily_cap_minor: int, warn_minor: int) -> dict[str, Any]:
             "WHERE day = ? AND state = 'RESERVED' ORDER BY updated_at, entry_key",
             (day,),
         ).fetchall()
+        # Reservations left from an earlier UTC day. They do not count today, but
+        # they will if they are ever sent, so the owner must be able to see them.
+        earlier = conn.execute(
+            "SELECT entry_key, job_id, provider_id, amount_minor, day FROM spend "
+            "WHERE day < ? AND state = 'RESERVED' ORDER BY day, entry_key",
+            (day,),
+        ).fetchall()
     return {
         "day_utc": day,
         "total_minor": total,
@@ -438,6 +552,16 @@ def status(daily_cap_minor: int, warn_minor: int) -> dict[str, Any]:
                 "updated_at": str(r[4]),
             }
             for r in unsent
+        ],
+        "reserved_unsent_earlier": [
+            {
+                "entry_key": str(r[0]),
+                "job_id": str(r[1]),
+                "provider_id": str(r[2]),
+                "amount_minor": int(r[3]),
+                "day": str(r[4]),
+            }
+            for r in earlier
         ],
     }
 

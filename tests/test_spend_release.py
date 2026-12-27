@@ -10,6 +10,7 @@ call that was sent. Every test here fails on that code.
 from __future__ import annotations
 
 import sqlite3
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -247,3 +248,116 @@ def test_a_record_written_before_the_release_log_still_gives_money_back(
     )
     assert shared.release("led_old", by="Raza", reason="never sent")["released"]
     assert shared.status(400, 300)["total_minor"] == 0
+
+
+# --- the shared record decides whether a call was sent ----------------------
+# Found by the coordinator on ad9117d: `submit` wrote SUBMITTED with the lenient
+# `shared.update`, which only warns when the record cannot be written. The call
+# then went out while the shared row stayed RESERVED, so `vp spend status` listed
+# it as never sent and `vp spend release` gave its $1.63 back for a call that had
+# been sent. These two fail on that commit.
+
+
+def _shared_state(entry_key: str) -> str | None:
+    with sqlite3.connect(shared.path()) as conn:
+        row = conn.execute("SELECT state FROM spend WHERE entry_key = ?", (entry_key,)).fetchone()
+    return None if row is None else str(row[0])
+
+
+def test_a_call_is_not_sent_when_the_record_cannot_say_it_was_sent(
+    ledger: LedgerService, monkeypatch
+) -> None:
+    entry = _reserved(ledger)
+    real = shared._connect
+    seen = {"n": 0}
+
+    def locked_on_the_third_look(*args, **kwargs):
+        # the kill-switch check and the counting pass; writing SUBMITTED hits a lock
+        seen["n"] += 1
+        if seen["n"] == 3:
+            raise sqlite3.OperationalError("database is locked")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(shared, "_connect", locked_on_the_third_look)
+    with pytest.raises(PipelineFailure, match="locked or unwritable"):
+        ledger.submit(entry.id)
+    monkeypatch.setattr(shared, "_connect", real)
+
+    # Nothing was sent: the caller only sends after submit returns.
+    assert entry.state == "RESERVED"
+    assert _shared_state(entry.id) == "RESERVED"
+    # So giving it back is now honest, and the day really is free again.
+    given = _cli("spend", "release", entry.id, "--by", "Raza", "--reason", "never sent")
+    assert given.exit_code == 0, given.output
+    assert shared.status(400, 300)["total_minor"] == 0
+
+
+def test_the_record_is_never_told_a_call_was_sent_by_the_lenient_path(
+    ledger: LedgerService,
+) -> None:
+    """`update` only warns on failure, so it must never be used to write SUBMITTED."""
+    entry = _reserved(ledger)
+    with pytest.raises(ValueError, match="mark_submitted"):
+        shared.update(entry.id, "SUBMITTED")
+    assert _shared_state(entry.id) == "RESERVED"
+
+
+# --- money counts on the day it is sent -------------------------------------
+# Also found by the coordinator, and older than this branch: the day on a row was
+# the day it was reserved, so a presenter job that waited overnight for the kill
+# switch or an approval was sent without counting against the day it went out.
+
+
+def _reserved_yesterday(entry_key: str, amount: int) -> str:
+    yesterday = (datetime.now(UTC) - timedelta(days=1)).date().isoformat()
+    with sqlite3.connect(shared.path()) as conn:
+        conn.execute("UPDATE spend SET day = ? WHERE entry_key = ?", (yesterday, entry_key))
+    return yesterday
+
+
+def test_a_reservation_from_an_earlier_day_counts_on_the_day_it_is_sent(
+    ledger: LedgerService,
+) -> None:
+    entry = _reserved(ledger)
+    _reserved_yesterday(entry.id, PRESENTER_HOLD)
+    assert shared.status(400, 300)["total_minor"] == 0  # yesterday's, not today's
+
+    # $1.00 already gone today: $1.63 more fits, and it has to show up today.
+    shared.reserve(
+        entry_key="today_other",
+        job_id="job_two",
+        provider_id="openai",
+        amount_minor=100,
+        daily_cap_minor=400,
+    )
+    ledger.submit(entry.id)
+    assert entry.state == "SUBMITTED"
+    assert shared.status(400, 300)["total_minor"] == 100 + PRESENTER_HOLD
+
+
+def test_an_earlier_day_reservation_cannot_pass_todays_limit(ledger: LedgerService) -> None:
+    entry = _reserved(ledger)
+    _reserved_yesterday(entry.id, PRESENTER_HOLD)
+    shared.reserve(
+        entry_key="today_other",
+        job_id="job_two",
+        provider_id="openai",
+        amount_minor=390,
+        daily_cap_minor=400,
+    )
+    with pytest.raises(PipelineFailure, match="global daily spend cap"):
+        ledger.submit(entry.id)
+    # $5.53 must not go out on a day the record shows as $3.90.
+    assert shared.status(400, 300)["total_minor"] == 390
+    assert entry.state == "RESERVED"
+    assert shared.kill_switch_enabled()
+
+
+def test_the_owner_sees_a_reservation_left_from_an_earlier_day(ledger: LedgerService) -> None:
+    entry = _reserved(ledger)
+    yesterday = _reserved_yesterday(entry.id, PRESENTER_HOLD)
+    shown = _cli("spend", "status")
+    assert shown.exit_code == 0
+    assert "From an earlier day, never sent: 1" in shown.output
+    assert entry.id in shown.output and yesterday in shown.output
+    assert "$1.63" in shown.output

@@ -192,11 +192,25 @@ class LedgerService:
                 "kill switch active: new paid submissions are blocked",
                 {"entry_id": entry_id},
             )
+        # Nothing is written to the shared record for an entry that cannot be
+        # sent from here anyway, so the two never disagree about what was sent.
+        if LedgerState.SUBMITTED not in _TRANSITIONS[LedgerState(entry.state)]:
+            raise InvalidTransition(f"illegal ledger transition {entry.state} → SUBMITTED")
         # A reservation that was given back is counted again here, through the
         # same cap check, so nothing is ever sent without being counted.
         self._count_again_if_given_back(entry)
+        # The shared record decides whether a call was sent. It is written first,
+        # and a failure here stops the call: a row left at RESERVED reads as
+        # "never sent", and `vp spend release` would give its money back after
+        # the call had gone out. This also moves a reservation made on an earlier
+        # UTC day onto today, where the money really leaves, and checks today's
+        # limit before it does.
+        if int(entry.estimated_minor or 0) > 0:
+            day_total = shared.mark_submitted(
+                entry.id, daily_cap_minor=self._owner_daily_limits()[0]
+            )
+            self._warn_near_daily_cap(day_total)
         self._transition(entry, LedgerState.SUBMITTED)
-        self._shared_update(entry, LedgerState.SUBMITTED.value)
         return entry
 
     def give_back_unsent(self, entry_id: str, reason: str) -> LedgerEntry:
