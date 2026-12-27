@@ -121,7 +121,12 @@ def validate_brief(data: Mapping[str, Any]) -> BriefCheck:
     else:
         check.presenter = presenter
         has_lipsync = bool(data.get("lipsync"))
-        if presenter == "off" and has_lipsync and data.get("presenter") is not None:
+        if has_lipsync and data.get("presenter") is None:
+            err(
+                "a 'lipsync' request is given but no 'presenter', so the video would be made "
+                "without the person; set presenter to footage or photo"
+            )
+        elif presenter == "off" and has_lipsync:
             err(
                 "'presenter: off' conflicts with a 'lipsync' request; set presenter to footage or photo"
             )
