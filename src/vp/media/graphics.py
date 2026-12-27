@@ -152,6 +152,13 @@ def _bare(word: str) -> str:
     return re.sub(r"^\W+|\W+$", "", word).lower()
 
 
+def _grown(word: str, face: str, push: float) -> float:
+    """A long English word grows less, or it would touch the words beside it."""
+    if face != "en" or len(word) < 10:
+        return push
+    return min(push, 1 + 0.45 / len(word))
+
+
 # --- captions ---------------------------------------------------------------
 
 
@@ -174,7 +181,7 @@ def _caption_states(clip: CaptionClip, tall: bool) -> list[tuple[float, str]]:
             if i == active:
                 name += " on"
                 if kind == "pop_word":
-                    css = _style(transform=f"scale({push:.3f})")
+                    css = _style(transform=f"scale({_grown(word, face, push):.3f})")
             elif i > active and kind == "calm_plate":
                 css = _style(opacity=0.5)
             spans.append(f'<span class="{name}" style="{css}">{html.escape(word)}</span>')
