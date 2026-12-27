@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from itertools import pairwise
+from itertools import accumulate, pairwise
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +18,6 @@ from vp.domain.timeline import Timeline, VideoClip, WindowSlot
 from vp.media.ffmpeg import run_ffmpeg
 from vp.media.renderer import build_render_plan, execute_plan, window_rects
 from vp.media.rhythm import Rhythm, measure_rhythm, opening_likeness, rhythm_checks
-from vp.recipes import pace_range
 from vp.visual_story import story_plan
 
 HERBS = Path(__file__).parent / "fixtures" / "herbs_run" / "edit_inputs.json"
@@ -42,6 +41,11 @@ DECEMBER = {
 
 def _herbs() -> dict[str, Any]:
     return json.loads(HERBS.read_text(encoding="utf-8"))
+
+
+def pace_range(lengths: list[float]) -> float:
+    ends = list(accumulate(lengths))
+    return Rhythm(ends[-1], tuple(ends[:-1])).pace_range
 
 
 def _starts(plan: list[dict[str, Any]]) -> list[float]:

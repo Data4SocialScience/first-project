@@ -26,7 +26,7 @@ The repository ships two style profiles that produce visibly and measurably diff
 - **Audio**: Prominent, rhythmic music bed ducked tightly under voice cuts.
 
 ### 2.2 `calm_documentary` (`config/style_profiles/calm_documentary.yaml`)
-- **Pacing**: Deliberate, relaxed tempo; holds shots for 6–8s to allow viewers to absorb detailed B-roll.
+- **Pacing**: Deliberate, relaxed tempo; shots of 2.5 to 7.5s. Nothing stays unchanged longer than the 8s the finished-file check allows.
 - **Transitions**: Soft cross-dissolves and gentle dips to black/color.
 - **Captions**: Lower-third placement with subtle color highlighting.
 - **Audio**: Ambient soundscapes and acoustic music beds with gentle fade envelopes.
