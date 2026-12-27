@@ -182,14 +182,75 @@ class LedgerService:
     def submit(self, entry_id: str) -> LedgerEntry:
         entry = self._get(entry_id)
         if self.kill_switch_enabled():
+            # Refused before anything leaves this computer, so this reservation is
+            # certainly unsent: the day gets its money back at once instead of
+            # holding part of the daily cap until the next UTC day. The entry
+            # stays RESERVED, so the same attempt can still be sent later, once.
+            self.give_back_unsent(entry_id, "refused before sending: kill switch active")
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED,
                 "kill switch active: new paid submissions are blocked",
                 {"entry_id": entry_id},
             )
+        # Nothing is written to the shared record for an entry that cannot be
+        # sent from here anyway, so the two never disagree about what was sent.
+        if LedgerState.SUBMITTED not in _TRANSITIONS[LedgerState(entry.state)]:
+            raise InvalidTransition(f"illegal ledger transition {entry.state} → SUBMITTED")
+        # A reservation that was given back is counted again here, through the
+        # same cap check, so nothing is ever sent without being counted.
+        self._count_again_if_given_back(entry)
+        # The shared record decides whether a call was sent. It is written first,
+        # and a failure here stops the call: a row left at RESERVED reads as
+        # "never sent", and `vp spend release` would give its money back after
+        # the call had gone out. This also moves a reservation made on an earlier
+        # UTC day onto today, where the money really leaves, and checks today's
+        # limit before it does.
+        if int(entry.estimated_minor or 0) > 0:
+            day_total = shared.mark_submitted(
+                entry.id, daily_cap_minor=self._owner_daily_limits()[0]
+            )
+            self._warn_near_daily_cap(day_total)
         self._transition(entry, LedgerState.SUBMITTED)
-        self._shared_update(entry, LedgerState.SUBMITTED.value)
         return entry
+
+    def give_back_unsent(self, entry_id: str, reason: str) -> LedgerEntry:
+        """Give a refused reservation back to the day. Nothing was sent for it.
+
+        Only an entry still RESERVED is given back: that state is reached before
+        any request leaves, so nothing can have been charged. SUBMITTED and
+        RECONCILING may already have been charged and are left alone, to be
+        settled by hand. The entry itself keeps its state; only the shared
+        record stops counting it, and `submit` counts it again before anything
+        is sent, so no release can make a sent call look free.
+        """
+        entry = self._get(entry_id)
+        if entry.state != LedgerState.RESERVED.value:
+            return entry
+        if int(entry.estimated_minor or 0) > 0:
+            try:
+                shared.release(entry.id, by="ledger", reason=reason)
+            except Exception as exc:  # a record that cannot be written keeps counting
+                with contextlib.suppress(Exception):
+                    print(
+                        f"WARNING: the refused reservation {entry.id} was not given back "
+                        f"to the day ({exc}). It still counts today; give it back with "
+                        f"`vp spend release {entry.id} --by <name> --reason <why>`.",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+        return entry
+
+    def _count_again_if_given_back(self, entry: LedgerEntry) -> None:
+        amount = int(entry.reserved_minor or entry.estimated_minor or 0)
+        if amount <= 0:
+            return
+        shared.reserve(
+            entry_key=entry.id,
+            job_id=entry.job_id,
+            provider_id=entry.provider_id,
+            amount_minor=amount,
+            daily_cap_minor=self._owner_daily_limits()[0],
+        )
 
     def settle(self, entry_id: str, *, actual_minor: int, evidence: str) -> LedgerEntry:
         entry = self._get(entry_id)
