@@ -217,6 +217,16 @@ def test_the_owner_decides_the_real_shots() -> None:
         ev.score(found, ev.truth(found, {}), {})
 
 
+def test_the_owners_saved_answers_are_complete_and_a_dispute_stays_strict() -> None:
+    found = ev.cases()
+    right = ev.truth(found, ev.owner_answers())
+    assert "open" not in right.values()
+    result = ev.score(found, right, _verdicts(right))
+    assert result["known_bad_disputed"] == ["W4"]
+    assert result["known_bad_passed"] == ["W4"] and not result["passes"]
+    assert ev.score(found, right, _verdicts(right) | {"W4": "wrong"})["passes"]
+
+
 def test_pasted_answers_must_be_complete() -> None:
     ids = [c.id for c in ev.cases() if c.kind == "real"]
     text = "Picture labels, 35 of 35 answered\n" + "\n".join(f"{i}=yes" for i in ids)

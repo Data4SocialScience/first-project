@@ -266,13 +266,16 @@ def score(found: Sequence[Case], right: dict[str, str], verdicts: dict[str, str]
     lost_good = [c.id for c in good if not fits[c.id]]
     bad_rejected = 1 - len(passed_bad) / len(bad)
     good_rejected = len(lost_good) / len(good)
+    # On the list of faults, but the owner now says it fits. The strict rule stays: such a shot
+    # must be rejected. Only the owner can take it off the list.
+    disputed = [c.id for c in found if c.known_bad and right[c.id] == "yes"]
     unchecked = [c.id for c in found if verdicts.get(c.id, Verdict.UNCHECKED) == Verdict.UNCHECKED]
     return {
         "passes": not known_passed
         and bad_rejected >= MIN_BAD_REJECTED
         and good_rejected <= MAX_GOOD_REJECTED,
         "bad": len(bad), "good": len(good),
-        "known_bad_passed": known_passed,
+        "known_bad_passed": known_passed, "known_bad_disputed": disputed,
         "bad_rejected": round(bad_rejected, 3), "bad_passed": passed_bad,
         "good_rejected": round(good_rejected, 3), "good_lost": lost_good,
         "urdu_wrong": [c.id for c in bad + good if c.lang == "ur" and fits[c.id] != (right[c.id] == "yes")],

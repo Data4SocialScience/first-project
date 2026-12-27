@@ -1,5 +1,5 @@
 {
-  "about": "35 real shots from three finished videos, with the words spoken while each shot is on screen. A word belongs to the shot in which most of it is spoken. 'lead' is the draft label of the Visuals lead, not the owner's. 'was' is the first draft (26 December 2026), made from one still picture per shot, where it differs. 'known_bad' shots are in the owner's list of faults. No media is stored here.",
+  "about": "35 real shots from three finished videos, with the words spoken while each shot is on screen. A word belongs to the shot in which most of it is spoken. 'lead' is the draft label of the Visuals lead, not the owner's. 'was' is the first draft (26 December 2026), made from one still picture per shot, where it differs. 'known_bad' shots are in an independent reviewer's list of faults; the owner's own answers are in owner_labels.json and differ for W4. No media is stored here.",
   "caption_box": [310, 915, 1300, 95],
   "frame_size": [1920, 1080],
   "videos": [
