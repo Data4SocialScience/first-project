@@ -20,7 +20,7 @@ import shutil
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -94,23 +94,20 @@ def find_browser() -> Path:
     )
 
 
-def missing_browser(looks: Iterable[str]) -> str:
-    """Why captions in these looks cannot be drawn on this computer, or ""."""
-    drawn = sorted({look for look in looks if look in CAPTION_TEMPLATES})
-    if not drawn:
-        return ""
-    try:
-        find_browser()
-    except GraphicsError as exc:
-        return f"The caption look {' and '.join(drawn)} cannot be drawn here. {exc}"
-    return ""
-
-
 def require_caption_browser(style: StyleProfile) -> None:
     """Stop before anything is paid when this computer cannot draw the style's captions."""
     looks = [c.style for c in (style.captions, style.shorts_captions) if c]
-    if problem := missing_browser(looks):
-        raise PipelineFailure(FailureType.USER_INPUT, f"Style {style.name!r}: {problem}")
+    if not any(look in CAPTION_TEMPLATES for look in looks):
+        return
+    try:
+        find_browser()
+    except GraphicsError as exc:
+        raise PipelineFailure(
+            FailureType.USER_INPUT,
+            f"The style {style.name!r} needs Google Chrome or Microsoft Edge to draw its captions, "
+            "and neither was found on this computer. Install one of them, then start again. "
+            f"Nothing was paid for this step. ({exc})",
+        ) from exc
 
 
 # --- movement ---------------------------------------------------------------
