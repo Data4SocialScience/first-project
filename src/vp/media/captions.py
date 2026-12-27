@@ -52,8 +52,54 @@ def _value(word: Any, field: str) -> Any:
     return word[field] if isinstance(word, dict) else getattr(word, field)
 
 
-def group_caption_words(words: Sequence[Any]) -> list[list[Any]]:
+MIN_WORD_S = 0.08
+GUESSED_WORD_S = 0.25
+
+
+def _with_times(word: Any, start_s: float, end_s: float) -> Any:
+    update = {"start_s": round(start_s, 3), "end_s": round(end_s, 3)}
+    return {**word, **update} if isinstance(word, dict) else word.model_copy(update=update)
+
+
+def repair_word_times(words: Sequence[Any], *, limit_s: float | None = None) -> list[Any]:
+    """Give words without a length a short, ordered place of their own.
+
+    A voice service sometimes returns several words at one instant, mostly at the
+    end. They share the free time after that instant, up to the next word or
+    `limit_s` (the end of the video). With no free time they share the span of
+    the word before them. Words that already have a length are not changed.
+    """
+    fixed = list(words)
+    index = 0
+    while index < len(fixed):
+        first = index
+        while index < len(fixed) and float(_value(fixed[index], "end_s")) <= float(
+            _value(fixed[index], "start_s")
+        ):
+            index += 1
+        if index == first:
+            index += 1
+            continue
+        start = float(_value(fixed[first], "start_s"))
+        end = start + GUESSED_WORD_S * (index - first)
+        if index < len(fixed):
+            end = min(end, float(_value(fixed[index], "start_s")))
+        if limit_s is not None:
+            end = min(end, limit_s)
+        while first > 0 and end - start < MIN_WORD_S * (index - first):
+            first -= 1
+            start = float(_value(fixed[first], "start_s"))
+        step = max(0.01, (end - start) / (index - first))
+        for offset in range(index - first):
+            fixed[first + offset] = _with_times(
+                fixed[first + offset], start + offset * step, start + (offset + 1) * step
+            )
+    return fixed
+
+
+def group_caption_words(words: Sequence[Any], *, limit_s: float | None = None) -> list[list[Any]]:
     """Build 3-6-word spoken phrases, favouring audible pauses."""
+    words = repair_word_times(words, limit_s=limit_s)
     groups: list[list[Any]] = []
     current: list[Any] = []
     for index, word in enumerate(words):
