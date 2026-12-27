@@ -8,6 +8,7 @@ import subprocess
 import sys
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -68,7 +69,7 @@ def _answer(request: httpx.Request, fits: Judge = lambda model, item: True, **ch
         {"id": i, "shows": "thing", "different_thing": not fits(body["model"], i),
          "against_words": False, "text_card": False, "brand": False, "reason": "ok"}
         for i in _ids(body)
-    ]  # fmt: skip
+    ] or [{"id": "trial", "colours": ["Red", "green", "blue"]}]  # fmt: skip
     payload = {
         "id": "gen-1",
         "model": body["model"],
@@ -87,8 +88,15 @@ def _sees(right: dict[str, str]) -> Judge:
     return lambda model, item: right.get(item) == "yes"
 
 
+def _command(name: str, work: Path, handler, *more: str) -> None:
+    ev.main([name, "--work", str(work), "--run-id", RUN, *more],
+            transport=httpx.MockTransport(handler))  # fmt: skip
+
+
 def _run(work: Path, handler) -> None:
-    ev.main(["run", "--work", str(work), "--run-id", RUN], transport=httpx.MockTransport(handler))
+    """The trial calls and then the test, as on the day itself."""
+    _command("trial", work, handler)
+    _command("run", work, handler)
 
 
 def _spent() -> int:
@@ -373,6 +381,17 @@ def test_the_named_pair_is_tried_only_when_no_model_passes(tmp_path: Path) -> No
     assert _winner(tmp_path)["winner"] is None  # the pair fails in round 2
 
 
+def test_round_two_alone_does_not_help_a_model_that_failed_round_one(tmp_path: Path) -> None:
+    good = _sees(_right())
+    _save(tmp_path, "gpt-6-luna", 1, lambda m, i: True)
+    _save(tmp_path, "gpt-6-luna", 2, good)
+    assert _winner(tmp_path)["winner"] is None
+    _save(tmp_path, "claude-haiku-5.5", 2, good)
+    assert _winner(tmp_path)["winner"] is None  # the pair needs round 1 as well
+    _save(tmp_path, "claude-haiku-5.5", 1, good, 0.01)
+    assert _winner(tmp_path)["winner"] == "claude-haiku-5.5"
+
+
 def test_another_pair_or_an_unfinished_round_never_wins(tmp_path: Path) -> None:
     good = _sees(_right())
     _save(tmp_path, "gemini-3.5-flash-lite", 1, good)
@@ -387,18 +406,136 @@ def test_nothing_may_change_after_the_first_paid_call(work: Path, approved, monk
     def turned_away(request: httpx.Request) -> httpx.Response:
         return httpx.Response(402, json={"error": {"message": "no credit"}})
 
-    _run(work, turned_away)
-    ev.main(["report", "--work", str(work)])  # nothing changed: allowed
-    monkeypatch.setattr(ev, "MAX_GOOD_REJECTED", 0.5)
-    for command in (["run", "--run-id", RUN], ["report"]):
+    _command("trial", work, _answer)
+    renamed = replace(LUNA, dated="openai/gpt-6-luna-20270101")
+    monkeypatch.setitem(MODELS, LUNA.name, renamed)  # a repair of the connection: allowed
+    _command("run", work, turned_away)
+    ev.main(["report", "--work", str(work)])
+    with monkeypatch.context() as patch:  # the test has begun: no more repairs
+        patch.setitem(MODELS, LUNA.name, LUNA)
         with pytest.raises(SystemExit, match="first paid call"):
-            ev.main([command[0], "--work", str(work), *command[1:]])
+            _command("run", work, _answer)
+    for name, value in (("MAX_GOOD_REJECTED", 0.5), ("THINKING", {"effort": "high"})):
+        with monkeypatch.context() as patch:
+            patch.setattr(ev, name, value)
+            for command in (["trial", "--run-id", RUN], ["run", "--run-id", RUN], ["report"]):
+                with pytest.raises(SystemExit, match="first paid call"):
+                    ev.main([command[0], "--work", str(work), *command[1:]])
+
+
+# --- the trial calls ----------------------------------------------------------------------------
+
+
+def test_the_trial_is_small_and_has_nothing_from_the_test(work: Path) -> None:
+    parts = ev.trial_parts(work)
+    pictures = [p for p in parts if isinstance(p, bytes)]
+    assert len(pictures) == 3 and all(p.startswith(b"\xff\xd8") for p in pictures)
+    text = " ".join(p for p in parts if isinstance(p, str))
+    assert "different_thing" not in text and not any(c.line.words in text for c in ev.cases())
+    assert ev.trial_cents(work) <= 8
+
+
+def test_the_test_waits_for_every_trial_and_a_trial_is_paid_once(work, approved, capsys) -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(json.loads(request.content)["model"])
+        return _answer(request)
+
+    with pytest.raises(SystemExit, match="no trial call has worked yet for gpt-6-luna, claude"):
+        _command("run", work, handler)
+    assert not calls
+    for _ in range(2):
+        _command("trial", work, handler)
+    assert calls == [m.slug for m in MODELS.values()]
+    assert _spent() == ev.Wallet(work, 0).spent() == ev.trial_cents(work) == 4
+    with pytest.raises(SystemExit, match="no failed trial"):
+        _command("trial", work, handler, "--again", "gpt-6-luna")
+    assert (
+        "claude-haiku-5.5: trial worked, 1000 tokens in, 200 out, $0.0002"
+        in capsys.readouterr().out
+    )
+
+
+def _broken(**changes) -> Callable[[httpx.Request], httpx.Response]:
+    return lambda request: _answer(request, **changes)
+
+
+def _says(text: str, finish: str = "stop") -> dict:
+    return {"choices": [{"message": {"content": text}, "finish_reason": finish}]}
+
+
+def _timeout(request: httpx.Request) -> httpx.Response:
+    raise httpx.ReadTimeout("no answer")
+
+
+GOOD = json.dumps({"clips": [{"id": "trial", "colours": ["red", "green", "blue"]}]})
+USAGE = {"prompt_tokens": 1000, "completion_tokens": 200, "cost": 0.0002}
+
+
+@pytest.mark.parametrize(
+    ("handler", "why", "booked"),
+    [
+        (_timeout, "", 1),
+        (lambda r: httpx.Response(404, json={"error": {"message": "no maker"}}), "no maker", 0),
+        (_broken(model="openai/gpt-6-luna-pro"), "answered by", 1),
+        (_broken(usage={}), "no usable cost", 1),
+        (_broken(usage=USAGE | {"cost": 0.05}), "more than our worst case", 6),
+        (_broken(usage=USAGE | {"prompt_tokens": 9000}), "9000 input tokens", 1),
+        (_broken(**_says("Red, green and blue.")), "cannot be read", 1),
+        (_broken(**_says(GOOD.replace("green", "black"))), "did not arrive", 1),
+        (_broken(**_says(GOOD, "length")), "length limit", 1),
+    ],
+)
+def test_a_failed_trial_stops_the_others_and_is_not_repeated(
+    work: Path, approved: Path, handler, why: str, booked: int
+) -> None:
+    calls: list[int] = []
+
+    def counted(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return handler(request)
+
+    for _ in range(2):
+        with pytest.raises(SystemExit, match=f"gpt-6-luna FAILED.*{why}.*other models wait"):
+            _command("trial", work, counted)
+    assert len(calls) == 1 and _spent() == ev.Wallet(work, 0).spent() == booked
+    with pytest.raises(SystemExit, match="no trial call has worked"):
+        _command("run", work, _answer)
+    _command("trial", work, _answer, "--again", "gpt-6-luna")  # after a repair
+    assert _spent() == ev.Wallet(work, 0).spent() == booked + 4  # the failed one still counts
+
+
+def test_a_crash_in_a_trial_is_a_failed_trial(work: Path, approved: Path) -> None:
+    class PowerCut(BaseException):
+        pass
+
+    def dies(request: httpx.Request) -> httpx.Response:
+        raise PowerCut
+
+    with pytest.raises(PowerCut):
+        _command("trial", work, dies)
+    with pytest.raises(SystemExit, match="gpt-6-luna FAILED: sent, no answer saved"):
+        _command("trial", work, _answer)
+    assert _spent() == ev.Wallet(work, 0).spent() == 1
+
+
+def test_trials_never_push_the_test_above_its_limit(work: Path, approved: Path) -> None:
+    folder = work / "replies" / "trial"
+    folder.mkdir(parents=True)
+    lost = {"ok": False, "why": "x", "booked": 240}
+    (folder / "gpt-6-luna_1.json").write_text(json.dumps(lost))
+    with pytest.raises(SystemExit, match="above 250 cents"):
+        _command("trial", work, _answer, "--again", "gpt-6-luna")
+    assert _spent() == 0
 
 
 # --- the rehearsal ------------------------------------------------------------------------------
 
 
-def test_only_models_that_pass_round_one_run_again(work: Path, approved: Path, capsys) -> None:
+def test_only_models_that_pass_round_one_and_the_pair_run_again(
+    work: Path, approved: Path, capsys
+) -> None:
     right = _right()
     good = _sees(right)
     calls: Counter[str] = Counter()
@@ -406,15 +543,17 @@ def test_only_models_that_pass_round_one_run_again(work: Path, approved: Path, c
     def handler(request: httpx.Request) -> httpx.Response:
         name = json.loads(request.content)["model"]
         calls[name] += 1
-        return _answer(request, lambda m, i: good(m, i) or "luna" in m)
+        return _answer(request, lambda m, i: good(m, i) or "luna" in m or "gemini" in m)
 
     _run(work, handler)
-    assert calls == {"openai/gpt-6-luna": 14, "anthropic/claude-haiku-5.5": 28,
-                     "google/gemini-3.5-flash-lite": 28, "openai/gpt-6.1-terra": 28}  # fmt: skip
+    # One trial call each; then 14 calls a round. Luna fails round 1 and goes on for the pair.
+    assert calls == {"openai/gpt-6-luna": 29, "anthropic/claude-haiku-5.5": 29,
+                     "google/gemini-3.5-flash-lite": 15, "openai/gpt-6.1-terra": 29}  # fmt: skip
     text = capsys.readouterr().out
-    assert "gpt-6-luna, round 2: not needed" in text
+    assert "gemini-3.5-flash-lite, round 2: not needed" in text
+    assert "| gpt-6-luna | 2 (only for the pair) |" in text
     assert "Winner by the rule: claude-haiku-5.5" in text
-    assert _spent() == 98 == ev.Wallet(work, 0).spent()  # one cent a call
+    assert _spent() == 102 == ev.Wallet(work, 0).spent()  # one cent a call
 
 
 CRASH = """
@@ -455,11 +594,11 @@ def test_a_crash_and_a_restart_never_pay_twice(work: Path, approved: Path) -> No
             capture_output=True, text=True, timeout=300, cwd=root, env=dict(os.environ),
         )  # fmt: skip
 
-    assert start(20).returncode == 9
+    assert start(22).returncode == 9
     again = start(0)
     assert again.returncode == 0, again.stderr[-2000:]
     keys = (work / "service.log").read_text().splitlines()
-    assert len(keys) == len(set(keys)) == 14 + 6 + 14  # nothing was sent twice
+    assert len(keys) == len(set(keys)) == 2 + 14 + 6 + 14 + 14  # nothing was sent twice
     assert "claude-haiku-5.5, round 1: NOT FINISHED" in again.stdout
     assert "Winner by the rule: gpt-6-luna" in again.stdout
     assert f"TOTAL {len(keys)} {len(keys)}" in again.stdout  # the lost call counts too

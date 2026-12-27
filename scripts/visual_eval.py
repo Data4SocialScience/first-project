@@ -3,15 +3,20 @@
     uv run python scripts/visual_eval.py frames --videos <folder> --work <folder>
     uv run python scripts/visual_eval.py labels <file with the text pasted by the owner>
     uv run python scripts/visual_eval.py plan   --work <folder>
+    uv run python scripts/visual_eval.py trial  --work <folder> --run-id <id>      (PAID)
     uv run python scripts/visual_eval.py run    --work <folder> --run-id <id>      (PAID)
     uv run python scripts/visual_eval.py report --work <folder>
 
-Everything but `run` is free and offline. The rule for choosing is in
-tests/visual_eval/RULE.md and was written before the first paid call. `run` needs the owner's 35
-labels, a run approval file, the shared spend record, OPENROUTER_API_KEY and
-VP_NETWORK_POLICY=allow_listed, and refuses when the worst case is above --max-cents. Every reply
+Everything but `trial` and `run` is free and offline. The rule for choosing is in
+tests/visual_eval/RULE.md and was written before the first paid call. Both paid commands need the
+owner's 35 labels, a run approval file, the shared spend record, OPENROUTER_API_KEY and
+VP_NETWORK_POLICY=allow_listed, and refuse when the worst case is above --max-cents. Every reply
 is kept in the work folder, so a stopped run continues without paying twice. The work folder
 holds media and replies: keep it outside the repository.
+
+`trial` sends one small call to each model, with a picture that is not in the test, and stops at
+the first one that fails. It never repeats a call by itself: `--again <model>` does it once, after
+a repair. `run` starts only when every model's trial has worked.
 """
 
 from __future__ import annotations
@@ -29,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from vp.failures import PipelineFailure
+from vp.media.ffmpeg import run_ffmpeg
 from vp.providers.http import run_approval
 from vp.visuals import judge
 from vp.visuals.frames import shot_frames
@@ -36,11 +42,13 @@ from vp.visuals.judge import Item, Judgement, Line, Picture, Verdict
 from vp.visuals.vision_model import (
     CREDIT_FEE,
     MODELS,
+    THINKING,
     MaybePaid,
     Refused,
     Reply,
     VisionModel,
     ask,
+    cents,
 )
 
 DATA = Path(__file__).resolve().parents[1] / "tests" / "visual_eval"
@@ -50,6 +58,7 @@ PAIR = ("gpt-6-luna", "claude-haiku-5.5")
 ROUNDS = (1, 2)
 SHOTS_A_MINUTE = 17
 BATCH = 8
+TRIAL_COLOURS = ("red", "green", "blue")
 FPS = 30
 MIN_BAD_REJECTED = 0.95
 MAX_GOOD_REJECTED = 0.15
@@ -301,6 +310,131 @@ def _kept(path: Path, reserve: int, wallet: Wallet, send: Callable[[], Reply]) -
     return reply.text
 
 
+# --- trial ----------------------------------------------------------------------------------
+
+
+def trial_parts(work: Path) -> list[judge.Part]:
+    """Three plain pictures and a question that is not from the test."""
+    folder = work / "trial"
+    folder.mkdir(parents=True, exist_ok=True)
+    parts: list[judge.Part] = [
+        "You see three pictures. Each is one plain colour. Name the colours in the order of the "
+        "pictures, in simple English words. Answer only with JSON in this form: "
+        '{"clips": [{"id": "trial", "colours": ["...", "...", "..."]}]}'
+    ]
+    for colour in TRIAL_COLOURS:
+        path = folder / f"{colour}.jpg"
+        if not path.exists():
+            source = f"color=c={colour}:s=768x432"
+            run_ffmpeg(["-f", "lavfi", "-i", source, "-frames:v", "1", str(path)])
+        parts.append(path.read_bytes())
+    return parts
+
+
+def trial_attempts(work: Path, name: str) -> list[dict[str, Any]]:
+    """Every trial call of this model, the last one at the end. A lost answer is a failed one."""
+    rows = []
+    folder = work / "replies" / "trial"
+    while True:
+        path = folder / f"{name}_{len(rows) + 1}.json"
+        path = path if path.exists() else path.with_suffix(".sent")
+        if not path.exists():
+            return rows
+        rows.append({"ok": False} | json.loads(path.read_text(encoding="utf-8")))
+
+
+def trial_cents(work: Path) -> int:
+    """What the trials have cost, and the most that the missing ones can cost."""
+    parts = trial_parts(work)
+    total = 0
+    for name, model in MODELS.items():
+        rows = trial_attempts(work, name)
+        total += sum(int(r["booked"]) for r in rows)
+        if not (rows and rows[-1]["ok"]):
+            total += model.reserve_minor(parts)
+    return total
+
+
+def trial_fault(model: VisionModel, parts: list[judge.Part], reply: Reply) -> str:
+    """What is wrong with the connection, or nothing."""
+    if reply.cost_usd is None:
+        return "no usable cost in the reply"
+    if cents(reply.cost_usd) > model.reserve_minor(parts):
+        return f"it cost ${reply.cost_usd}, more than our worst case"
+    if reply.input_tokens > model.most_input_tokens(parts):
+        return f"{reply.input_tokens} input tokens, more than our worst case"
+    if reply.cut_off:
+        return "the answer hit the length limit"
+    shown = Picture("trial", tuple(p for p in parts if isinstance(p, bytes)))
+    answer = judge.read_descriptions(reply.text, [shown]).get("trial", {}).get("colours")
+    if not isinstance(answer, list) or len(answer) != len(TRIAL_COLOURS):
+        return f"the answer cannot be read: {reply.text[:200]!r}"
+    if not all(want in str(got).lower() for want, got in zip(TRIAL_COLOURS, answer, strict=True)):
+        return f"the pictures did not arrive as sent: {answer}"
+    return ""
+
+
+def one_trial(
+    model: VisionModel, work: Path, *, run_id: str, max_cents: int, transport: Any
+) -> dict[str, Any]:
+    """One call. Whatever comes back is kept, also a refusal, so that nothing repeats it."""
+    parts = trial_parts(work)
+    number = len(trial_attempts(work, model.name)) + 1
+    path = work / "replies" / "trial" / f"{model.name}_{number}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    reserve = model.reserve_minor(parts)
+    Wallet(work, max_cents).check(reserve)
+    sent = path.with_suffix(".sent")
+    _write(sent, {"booked": reserve, "why": "sent, no answer saved"})
+    try:
+        reply = ask(model, parts, run_id=run_id, purpose=f"trial:{number}", transport=transport)
+    except MaybePaid as exc:
+        row: dict[str, Any] = {"ok": False, "why": str(exc), "booked": exc.booked_minor}
+    except Refused as exc:
+        row = {"ok": False, "why": f"refused without charge: {exc}", "booked": 0}
+    except PipelineFailure:
+        sent.unlink()  # our own rules stopped it; nothing went out
+        raise
+    else:
+        fault = trial_fault(model, parts, reply)
+        row = {
+            "ok": not fault, "why": fault, "booked": reply.booked_minor, "reply": reply.text,
+            "input": reply.input_tokens, "output": reply.output_tokens, "cost_usd": reply.cost_usd,
+        }  # fmt: skip
+    _write(path, row)
+    sent.unlink()
+    return row
+
+
+def run_trials(
+    work: Path, *, run_id: str, max_cents: int, again: str | None = None, transport: Any = None
+) -> None:
+    """One call for each model that has none yet. The first failure stops the others."""
+    if again:
+        before = trial_attempts(work, again)
+        if not before or before[-1]["ok"]:
+            sys.exit(f"refused: {again} has no failed trial to repeat")
+    for name, model in MODELS.items():
+        rows = trial_attempts(work, name)
+        if not rows or (again == name and not rows[-1]["ok"]):
+            rows.append(
+                one_trial(model, work, run_id=run_id, max_cents=max_cents, transport=transport)
+            )
+        last = rows[-1]
+        if not last["ok"]:
+            sys.exit(
+                f"stopped: the trial of {name} FAILED: {last['why']}. The other models wait for "
+                f"the coordinator. After a repair: trial --again {name}"
+            )
+        print(
+            f"{name}: trial worked, {last['input']} tokens in, {last['output']} out, "
+            f"${last['cost_usd']} reported, {last['booked']} cent(s) booked"
+        )
+
+
+# --- rounds ---------------------------------------------------------------------------------
+
+
 def round_folder(work: Path, name: str, number: int) -> Path:
     return work / "replies" / f"{name}_{number}"
 
@@ -348,7 +482,9 @@ def fingerprint(found: Sequence[Case], pictures: dict[str, Picture]) -> str:
     for part in (
         repr(sorted(truth(found, owner_answers()).items())),
         repr([(c.id, c.picture, c.line, c.kind, c.known_bad) for c in found]),
-        repr((MIN_BAD_REJECTED, MAX_GOOD_REJECTED, PAIR, ROUNDS, list(MODELS.values()))),
+        repr((MIN_BAD_REJECTED, MAX_GOOD_REJECTED, PAIR, ROUNDS, THINKING)),
+        # The rest of a model's entry belongs to the connection: see `connection`.
+        repr([(m.name, m.maker, m.max_output_tokens) for m in MODELS.values()]),
         repr([[[c.id for c in g] for g in batches(found, n)] for n in ROUNDS]),
         text(RULE),
         text(Path(judge.__file__)),
@@ -360,13 +496,18 @@ def fingerprint(found: Sequence[Case], pictures: dict[str, Picture]) -> str:
     return digest.hexdigest()
 
 
-def freeze(work: Path, mark: str, *, start: bool) -> None:
+def connection() -> str:
+    """May be repaired after the trial calls, but not once the test itself has begun."""
+    return hashlib.sha256(repr(list(MODELS.values())).encode("utf-8")).hexdigest()
+
+
+def freeze(work: Path, mark: str, *, start: bool, name: str = "frozen") -> None:
     """Remember the state at the first paid call, and refuse any other state afterwards."""
-    path = work / "frozen.json"
+    path = work / f"{name}.json"
     if path.exists():
         if json.loads(path.read_text(encoding="utf-8"))["fingerprint"] != mark:
             sys.exit(
-                "refused: the questions, limits, pictures, labels or the rule are not the ones "
+                "refused: the questions, limits, pictures, labels, models or the rule are not the ones "
                 "from the first paid call"
             )
     elif start:
@@ -377,11 +518,12 @@ def run_test(
     found: Sequence[Case], pictures: dict[str, Picture], work: Path,
     *, run_id: str, max_cents: int, transport: Any = None,
 ) -> None:  # fmt: skip
-    """Round 1 for every model, then round 2 for those that passed (RULE.md)."""
+    """Round 1 for every model, then round 2 for those that passed and for the pair (RULE.md)."""
     right = truth(found, owner_answers())
     for number in ROUNDS:
         for name, model in MODELS.items():
-            if number > 1 and not passed(work, found, right, name, number - 1):
+            before = number == 1 or passed(work, found, right, name, number - 1)
+            if not before and name not in PAIR:
                 print(f"{name}, round {number}: not needed, round {number - 1} was not passed")
                 continue
             try:
@@ -499,7 +641,7 @@ def report(work: Path, found: Sequence[Case], right: dict[str, str]) -> str:
         "|---|---|---|---|---|---|---|---|---|",
     ]
 
-    def row(name: str, number: int, s: dict[str, Any], cost: dict[str, float] | None) -> str:
+    def row(name: str, number: int | str, s: dict[str, Any], cost: dict[str, float] | None) -> str:
         def listed(ids: list[str], total: int) -> str:
             return f"{len(ids)} of {total}" + (f" ({', '.join(ids)})" if ids else "")
 
@@ -518,7 +660,9 @@ def report(work: Path, found: Sequence[Case], right: dict[str, str]) -> str:
         for number, found_verdicts in given.items():
             if found_verdicts is not None:
                 result = score(found, right, found_verdicts)
-                lines.append(row(name, number, result, dollars(work, name, number)))
+                alone = number == 1 or passed(work, found, right, name, number - 1)
+                shown = f"{number}" if alone else f"{number} (only for the pair)"
+                lines.append(row(name, shown, result, dollars(work, name, number)))
             elif round_folder(work, name, number).exists():
                 lines.append(f"| {name} | {number} | **not finished** | | | | | | |")
         one, two = given[1], given[2]
@@ -537,10 +681,12 @@ def report(work: Path, found: Sequence[Case], right: dict[str, str]) -> str:
         winner += " Weaker proof: only round 1 has answers from both."
     booked = Wallet(work, 0).spent()
     cut = sum(
-        bool(c["cut_off"]) for f in (work / "replies").glob("*") for c in saved_calls(f).values()
+        bool(c["cut_off"])
+        for f in (work / "replies").glob("*_[12]")
+        for c in saved_calls(f).values()
     )
     return "\n".join(
-        [winner, "", *lines, "", *changed, f"- Booked in the spend record: {booked} cents",
+        [winner, "", *lines, "", *changed, f"- Booked in the spend record, with the trial calls: {booked} cents",
          f"- Answers that hit the length limit: {cut}"]
     )  # fmt: skip
 
@@ -550,15 +696,17 @@ def main(argv: Sequence[str] | None = None, *, transport: Any = None) -> None:
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
     )
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("frames", "plan", "run", "report"):
+    for name in ("frames", "plan", "trial", "run", "report"):
         cmd = sub.add_parser(name)
         cmd.add_argument("--work", type=Path, required=True)
         if name == "frames":
             cmd.add_argument("--videos", type=Path, required=True)
-        if name in ("plan", "run"):
+        if name in ("plan", "trial", "run"):
             cmd.add_argument("--max-cents", type=int, default=250)
-        if name == "run":
+        if name in ("trial", "run"):
             cmd.add_argument("--run-id", required=True)
+        if name == "trial":
+            cmd.add_argument("--again", choices=list(MODELS), help="repeat one failed trial")
     labels = sub.add_parser("labels")
     labels.add_argument("file", type=Path)
     args = parser.parse_args(argv)
@@ -595,6 +743,9 @@ def main(argv: Sequence[str] | None = None, *, transport: Any = None) -> None:
     print(
         f"{len(found)} items, {len(pictures)} pictures, both rounds together at most {total} cents"
     )
+    trials = trial_cents(args.work)
+    total += trials
+    print(f"trial calls: at most {trials} cents; everything together at most {total} cents")
     if total > args.max_cents:
         sys.exit(f"refused: the worst case is above {args.max_cents} cents")
     if args.command == "plan":
@@ -603,7 +754,18 @@ def main(argv: Sequence[str] | None = None, *, transport: Any = None) -> None:
         sys.exit("refused: the owner's 35 labels are not there yet")
     if run_approval(args.run_id) is None:
         sys.exit(f"refused: no valid run approval for {args.run_id}")
+    if args.command == "trial":
+        freeze(args.work, fingerprint(found, pictures), start=True)
+        run_trials(
+            args.work,
+            run_id=args.run_id, max_cents=args.max_cents, again=args.again, transport=transport,
+        )  # fmt: skip
+        return
+    waiting = [n for n in MODELS if not (t := trial_attempts(args.work, n)) or not t[-1]["ok"]]
+    if waiting:
+        sys.exit(f"refused: no trial call has worked yet for {', '.join(waiting)}")
     freeze(args.work, fingerprint(found, pictures), start=True)
+    freeze(args.work, connection(), start=True, name="frozen_connection")
     run_test(
         found, pictures, args.work,
         run_id=args.run_id, max_cents=args.max_cents, transport=transport,

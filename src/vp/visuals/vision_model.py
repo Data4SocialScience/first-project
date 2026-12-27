@@ -29,6 +29,7 @@ from vp.visuals.judge import Part
 
 PROVIDER = "openrouter"
 CREDIT_FEE = 1.055  # OpenRouter takes 5.5% when credit is bought by card
+THINKING = {"effort": "low", "exclude": True}  # the same for every model
 
 # OpenRouter: "An error code unless the model started processing your request". These say that
 # clearly. A time-out (408) or a server error may come after the work, so it may be charged.
@@ -65,11 +66,14 @@ class VisionModel:
     tokens_per_frame: int
     max_output_tokens: int  # thinking counts here too
 
-    def reserve_minor(self, parts: Sequence[Part]) -> int:
-        """The most this request can cost, in whole cents, with the credit fee."""
+    def most_input_tokens(self, parts: Sequence[Part]) -> int:
         text = sum(len(p) for p in parts if isinstance(p, str))
         frames = sum(1 for p in parts if isinstance(p, bytes))
-        tokens = (text + 1) // 2 + frames * self.tokens_per_frame  # as in vp.ledger.estimate
+        return (text + 1) // 2 + frames * self.tokens_per_frame  # as in vp.ledger.estimate
+
+    def reserve_minor(self, parts: Sequence[Part]) -> int:
+        """The most this request can cost, in whole cents, with the credit fee."""
+        tokens = self.most_input_tokens(parts)
         return cents(
             (tokens * self.input_usd + self.max_output_tokens * self.output_usd) / 1_000_000
         )
@@ -132,7 +136,7 @@ def request_body(model: VisionModel, parts: Sequence[Part]) -> dict[str, Any]:
             "max_price": {"prompt": model.input_usd, "completion": model.output_usd},
         },
         "max_tokens": model.max_output_tokens,
-        "reasoning": {"effort": "low", "exclude": True},
+        "reasoning": THINKING,
         "response_format": {"type": "json_object"},
         "messages": [{"role": "user", "content": [content(p) for p in parts]}],
     }
