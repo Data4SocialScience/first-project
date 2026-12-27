@@ -11,6 +11,7 @@ A style is live only after three different topics reach Approval 1. English news
 
 ## Changed
 
+- **27 Dec 2026.** Presenter: a second, separate route is built offline beside the proven one. A presenter (own video or photo) is set up once with one look; each video then gets one paid job for all appearances. The paid step runs outside `vp run` but counts its highest cost in the shared spend record first, needs the owner's approval for exactly that job, and is never sent twice. Not connected to `pipeline.py`; no GPU run, no paid call, no upload. See `docs/PRESENTER_JOBS.md`.
 - **27 Dec 2026.** Six voice faults repaired, offline only, no paid call. The Urdu speed is 16 characters a second instead of 12 (12 was measured on the offline test tone; four real narrations give 15.5 to 16.1). Words that ElevenLabs sends without time get time inside the audio. The narration length, and the start of each next part, come from the audio and not from the last word. The profile's `voice_id` and `model` now reach the provider. The "already paid" key holds voice and model; older recordings keep their key and are not paid again. The voice price stays $0.30 per 1,000 characters until the owner's plan price is confirmed; the estimate now uses the real speed and never rounds down.
 - **27 Dec 2026.** Every shipped style now passes the rhythm check it is measured with. The news style `task15_news` allowed only 3 to 4 s per shot, so its pace could not change and almost every video would have been stopped after the voice was paid; it now uses 2 to 6 s, and `calm_documentary` 2.5 to 10 s. A style that can never pass is refused when it is loaded. The check itself is unchanged. Checked offline only.
 - **27 Dec 2026.** A video whose voice ends too early is always stopped, also when music plays on. The compiler no longer guesses one second when the length of the voice is missing; that guess had cut the voice of all six before/after test videos, which were made without the technical check. Checked offline only; no live run and no approval.
@@ -183,9 +184,9 @@ Gate: one live brief per **working** style through Approval 1, tone and length m
 |---|---|---|---|
 | M3-01 | Urdu and English voices actually used | not started | — |
 | M3-02 | Word timings, loudness, supplied narration | done | — |
-| M3-03 | Footage presenter native 16:9 and 9:16; split ≤45s; resume without double pay | in progress | — |
+| M3-03 | Footage presenter native 16:9 and 9:16; split ≤45s; resume without double pay (new route: one job for all appearances, built offline 27 Dec) | in progress | — |
 | M3-04 | Long narration batch join | in progress | — |
-| M3-05 | Photo presenter (LivePortrait) on the main path | not started | — (blocked on quality) |
+| M3-05 | Photo presenter (LivePortrait) on the main path (own private job built offline 27 Dec; not connected) | in progress | — (needs the photo test) |
 | M3-06 | Pronunciation list; face-detector replacement; auto lip-sync QC; $1 / $0.60 checkbox | not started | — |
 
 ## M4 — Edit, QC, approval 2 (was 10 Dec)
