@@ -459,6 +459,8 @@ def test_news_middle_east_oil_urdu_e2e_verification(tmp_path: Path, monkeypatch)
     # 5. Load and validate brief file
     brief_yaml_path = EXAMPLES_DIR / "news_middle_east_oil_urdu.yaml"
     brief_data = yaml.safe_load(brief_yaml_path.read_text(encoding="utf-8"))
+    # The sample scripts have the length that fits 12 characters a second.
+    brief_data["target_overrides"] = {"urdu_chars_per_second": 12.0}
     assert brief_data.get("synthetic_disclosure") is True
 
     # Setup adapter registry
@@ -893,6 +895,8 @@ def test_negative_zero_pixabay_hits_fails_closed_before_paid_call(tmp_path: Path
 
     brief_yaml_path = EXAMPLES_DIR / "news_middle_east_oil_urdu.yaml"
     brief_data = yaml.safe_load(brief_yaml_path.read_text(encoding="utf-8"))
+    # The sample scripts have the length that fits 12 characters a second.
+    brief_data["target_overrides"] = {"urdu_chars_per_second": 12.0}
 
     registry = AdapterRegistry()
     registry.discover_entry_points()

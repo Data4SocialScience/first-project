@@ -27,6 +27,11 @@ from vp.failures import FailureType, PipelineFailure
 from vp.providers.ollama import OllamaCloudScript
 
 
+# The sample scripts below have the length that fits 12 characters a second, so these
+# tests set that speed themselves. The real speed is in config/targets.yaml.
+SAMPLE_SPEED = {"urdu_chars_per_second": 12.0}
+
+
 def _make_ctx(tmp_path: Path, run_id: str, transport: httpx.BaseTransport):
     appr_dir = tmp_path / "approvals"
     appr_dir.mkdir(parents=True, exist_ok=True)
@@ -111,6 +116,7 @@ def test_prose_reply_produces_typed_failure_not_stub(tmp_path: Path, monkeypatch
 
     adapter = OllamaCloudScript(ctx)
     request = ScriptWritingRequest(
+        params=SAMPLE_SPEED,
         tenant_id="tenant_default",
         job_id="job_test_script",
         brief_ref=brief_art,
@@ -164,6 +170,7 @@ def test_reply_whose_segment_durations_miss_target_by_more_than_10_percent_fails
 
     adapter = OllamaCloudScript(ctx)
     request = ScriptWritingRequest(
+        params=SAMPLE_SPEED,
         tenant_id="tenant_default",
         job_id="job_test_script",
         brief_ref=brief_art,
@@ -221,6 +228,7 @@ def test_150s_and_480s_briefs_produce_valid_duration_budgets(tmp_path: Path, mon
 
         adapter = OllamaCloudScript(ctx)
         request = ScriptWritingRequest(
+            params=SAMPLE_SPEED,
             tenant_id="tenant_default",
             job_id=f"job_budget_{target_dur}",
             brief_ref=brief_art,
@@ -274,6 +282,7 @@ def test_retry_recovers_if_second_attempt_is_valid_json(tmp_path: Path, monkeypa
 
     adapter = OllamaCloudScript(ctx)
     request = ScriptWritingRequest(
+        params=SAMPLE_SPEED,
         tenant_id="tenant_default",
         job_id="job_retry_success",
         brief_ref=brief_art,
