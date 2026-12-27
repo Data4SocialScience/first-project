@@ -44,13 +44,14 @@ from vp.providers.m1_backend import (
 )
 from vp.script_styles import outline_spec_for
 from vp.source_gate import (
-    QUESTION_NOTE,
     UNCHECKED,
+    is_question,
     numbers_in,
     overrule_verdict,
-    question_without_fact,
     review_script_claims,
     spoken_pieces,
+    unknown_links,
+    without_phone_numbers,
 )
 
 _logger = get_logger("vp.providers.ollama")
@@ -718,7 +719,11 @@ def _is_opinion_claim(claim: dict[str, Any]) -> bool:
 
 
 def classify_offer_fact_claim(
-    claim: dict[str, Any], sources_by_id: dict[str, dict[str, Any]]
+    claim: dict[str, Any],
+    sources_by_id: dict[str, dict[str, Any]],
+    *,
+    closing: bool = False,
+    call_to_action: str = "",
 ) -> str:
     """Free first look at a marketing claim. Only ``unsupported`` is a final answer.
 
@@ -745,8 +750,10 @@ def classify_offer_fact_claim(
         for sid in src_ids
         if sid in sources_by_id
     )
-    links = {t for t in _inventable_tokens(statement) if re.search(r"[a-z]", t)}
-    if numbers_in(statement) - numbers_in(cited) or links - _inventable_tokens(cited):
+    spoken = without_phone_numbers(statement) if closing else statement
+    own_words = call_to_action if closing else ""
+    extra = numbers_in(spoken) - numbers_in(cited) - numbers_in(own_words)
+    if extra or unknown_links(statement, [cited, call_to_action]):
         return "unsupported"
     return "supported"
 
@@ -2690,6 +2697,7 @@ class OllamaCloudScript(OllamaCloudBase):
             "warnings": script_warnings,
             "outline": outline,
             "source_claims": source_claims,
+            "call_to_action": cta_text,
             "length_shortened": length_shortened,
         }
         art = ctx.write_artifact(
@@ -3757,8 +3765,16 @@ class OllamaCloudEvidenceReview:
         allow_search = bool(getattr(request, "allow_search", True))
         offer_facts_only = sources_are_offer_facts(raw_sources)
 
-        # Free checks first. They may refuse a sentence or set a plain question aside.
-        # They never call a sentence supported; only a comparison with the source can.
+        cta_segments = {
+            str(seg.get("segment_id"))
+            for seg in claims_data.get("segments") or []
+            if isinstance(seg, dict) and seg.get("kind") == "cta"
+        }
+        # The client's own words, saved by the script stage from the brief.
+        call_to_action = str(claims_data.get("call_to_action") or "").strip()
+
+        # Free checks first. They may refuse a sentence, but never call one supported;
+        # only a comparison with the source can.
         decided: dict[str, tuple[ClaimStatus, str]] = {}
         sorted_rows = None if offer_facts_only else review_script_claims(claims_data, raw_sources)
         if sorted_rows is not None:
@@ -3768,25 +3784,33 @@ class OllamaCloudEvidenceReview:
                     decided[row["claim_id"]] = (ClaimStatus(row["status"]), row["note"])
         else:
             for c in claims_to_check:
-                own_sources = c.get("source_ids") if c.get("sentence") else None
                 spoken = str(c.get("sentence") or c.get("statement") or "")
-                if question_without_fact(spoken, cites=bool(own_sources)):
-                    decided[c["claim_id"]] = (ClaimStatus.OPINION, QUESTION_NOTE)
-                elif offer_facts_only:
-                    if classify_offer_fact_claim(c, known_sources_by_id) == "unsupported":
+                if offer_facts_only:
+                    first_look = classify_offer_fact_claim(
+                        c,
+                        known_sources_by_id,
+                        closing=str(c.get("segment_id")) in cta_segments,
+                        call_to_action=call_to_action,
+                    )
+                    if first_look == "unsupported":
                         decided[c["claim_id"]] = (
                             ClaimStatus.UNSUPPORTED,
                             "Adds a figure or link that is not in the cited offer fact, "
                             "or cites an offer fact that does not exist",
                         )
-                elif not allow_search:
+                elif not allow_search and not (
+                    _looks_like_question(spoken) and not c.get("source_ids")
+                ):
                     decided[c["claim_id"]] = (
                         ClaimStatus.UNSUPPORTED,
                         "This evidence review does not search the web",
                     )
         claims_to_review = [c for c in claims_to_check if c["claim_id"] not in decided]
+        # Splitting removes the question mark, and without it a question reads as a claim.
         claims_summary = "\n".join(
-            f"- [{c['claim_id']}] {c['statement']}" for c in claims_to_review
+            f"- [{c['claim_id']}] {c['statement']}"
+            + ("?" if is_question(c.get("sentence")) and not is_question(c["statement"]) else "")
+            for c in claims_to_review
         )
 
         source_kind = (
@@ -3818,8 +3842,16 @@ class OllamaCloudEvidenceReview:
             "already true; then judge that part."
         )
         user_prompt = (
-            "Verified Sources:\n" + "\n".join(sources_summary) + "\n\n"
-            "Factual Claims:\n"
+            "Verified Sources:\n"
+            + "\n".join(sources_summary)
+            + "\n\n"
+            + (
+                "The client asked for this call to action. A sentence that only repeats it is an "
+                f"opinion: {call_to_action}\n\n"
+                if call_to_action
+                else ""
+            )
+            + "Factual Claims:\n"
             f"{claims_summary}\n\n"
             "Judge every sentence in the list and return the JSON array:"
         )
@@ -3834,7 +3866,7 @@ class OllamaCloudEvidenceReview:
         model = m1_model(resolve_m1_provider(), model)
 
         repair_attempt = getattr(request, "repair_attempt", 0)
-        schema_version = "1.2"
+        schema_version = "1.3"
         ev_key_str, idempotency_key = compute_evidence_request_key(
             claims_to_check,
             raw_sources,
@@ -3932,11 +3964,6 @@ class OllamaCloudEvidenceReview:
         # A source_id not in fetched sources makes claim unsupported.
         # Source title, URL, publication date must come from source record, never from model text.
         orig_claims_by_id = {c["claim_id"]: c for c in claims_to_check}
-        cta_segments = {
-            str(seg.get("segment_id"))
-            for seg in claims_data.get("segments") or []
-            if isinstance(seg, dict) and seg.get("kind") == "cta"
-        }
 
         claim_map_entries: list[ClaimMapEntry] = []
         unresolved_risks: list[str] = []
@@ -3958,7 +3985,9 @@ class OllamaCloudEvidenceReview:
                 quote=quote or "",
                 cited=[known_sources_by_id[sid] for sid in src_ids if sid in known_sources_by_id],
                 sources=raw_sources,
-                numbers_exempt=str(orig_c.get("segment_id")) in cta_segments,
+                closing=str(orig_c.get("segment_id")) in cta_segments,
+                call_to_action=call_to_action,
+                client_offer=offer_facts_only,
             )
             st = ClaimStatus.UNSUPPORTED if refusal else ClaimStatus(st_raw)
             has_unknown_source = any(sid not in known_sources_by_id for sid in src_ids)

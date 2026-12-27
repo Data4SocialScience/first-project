@@ -153,7 +153,7 @@ does not start a second paid job.
   exceed `VP_TEXT_STAGE_TIMEOUT_S` (default 180). Marketing evidence review does not
   search the web. Per-stage spend, including a stage that then failed, is in
   `spend-stages.json` and on the session screen when a run stops.
-  Evidence review marks questions as opinion without a model call; A4 then strips leftover
+  Evidence review checks every sentence, questions included; A4 then strips leftover
   unsupported clauses before fail-closed. The
   owner writes the run approval for live runs; never mint it. Text stages follow `VP_M1_PROVIDER`
   (`ollama`, `gemini`, or `openai`; `openapi` means OpenAI). Unset keeps Ollama when `OLLAMA_API_KEY`

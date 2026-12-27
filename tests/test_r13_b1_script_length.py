@@ -662,7 +662,7 @@ def test_marketing_sentences_are_compared_with_the_offer_facts(
     assert "Special flavours" in by_status["opinion"]
 
 
-def test_evidence_review_marks_questions_as_opinion_without_sending_them_to_the_model(
+def test_evidence_review_sends_questions_to_the_model_and_keeps_a_plain_one_as_opinion(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
@@ -678,6 +678,7 @@ def test_evidence_review_marks_questions_as_opinion_without_sending_them_to_the_
                 "message": {
                     "content": json.dumps(
                         [
+                            {"claim_id": "c1", "status": "opinion", "source_ids": [], "quote": ""},
                             {
                                 "claim_id": "c2",
                                 "statement": "Wind blowing over the sea surface creates waves.",
@@ -738,7 +739,7 @@ def test_evidence_review_marks_questions_as_opinion_without_sending_them_to_the_
             allow_repair=False,
         )
     )
-    assert sent_prompts and "How do ocean waves form?" not in sent_prompts[0]
+    assert len(sent_prompts) == 1 and "How do ocean waves form?" in sent_prompts[0]
     by_id = {c.claim_id: c for c in res["claim_map"]}
     assert str(by_id["c1"].status) == "opinion"
     assert str(by_id["c2"].status) == "supported"
