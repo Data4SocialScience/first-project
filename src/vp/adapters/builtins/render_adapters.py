@@ -20,6 +20,7 @@ from vp.adapters.builtins.media_adapters import _ext_for
 from vp.adapters.builtins.text_adapters import LIC_MIT, _need_ctx, _result
 from vp.adapters.context import AdapterRunContext
 from vp.adapters.manifest import AdapterManifest, NetworkPolicy
+from vp.client_clips import timeline_spans
 from vp.contracts.base import Capability
 from vp.domain.timeline import Timeline
 from vp.media.ffmpeg import ffprobe, run_ffmpeg
@@ -31,7 +32,7 @@ from vp.media.renderer import (
     execute_plan,
     probe_or_raise,
 )
-from vp.media.rhythm import METRIC_REVISION, measure_rhythm, rhythm_checks
+from vp.media.rhythm import METRIC_REVISION, measure_rhythm, rhythm_checks, without_client
 from vp.media.voice_check import voice_to_the_end
 
 
@@ -456,7 +457,20 @@ class FFMpegTechnicalQC:
             rhythm = None
             if _is_visual_story(timeline):
                 # What the viewer sees change, from the pixels of this file.
-                rhythm = measure_rhythm(p, probe.duration_s)
+                assert timeline is not None
+                seen = measure_rhythm(p, probe.duration_s)
+                # A client's own clip may be as long as the client wants; only our part counts.
+                client = timeline_spans(timeline.model_dump(mode="json"))
+                rhythm = without_client(seen.changes_s, seen.duration_s, client)
+                filled = sum(b - a for a, b in client)
+                if filled > probe.duration_s / 2:
+                    check(
+                        "client_clips",
+                        True,
+                        f"the client's own clips fill {filled:.0f} of {probe.duration_s:.0f}s; "
+                        "their seconds are not part of the rhythm check",
+                        warning=True,
+                    )
                 recent = (request.params or {}).get("recent_changes_s", ())
                 for name, passed, message in rhythm_checks(rhythm, recent):
                     check(name, passed, message)
