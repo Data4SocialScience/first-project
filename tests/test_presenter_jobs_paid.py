@@ -213,6 +213,39 @@ def test_not_sent_starts_again_and_counts_on_the_day_it_is_sent(
     assert (engine.sent, _total()) == (1, 100)
 
 
+def test_a_locked_record_at_a_refusal_stops_loudly_and_sends_once_afterwards(
+    world: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`not_sent` raises rather than warns: the row still says sent, so it must be heard.
+
+    Asked for by the Presenter lead when agreeing TASKS 1e.
+    """
+    engine, job, approve = world
+    approve()
+    engine.trouble = "not sent"
+    real_not_sent = shared.not_sent
+
+    def locked() -> Any:
+        raise sqlite3.OperationalError("database is locked")
+
+    def not_sent_while_locked(*args: Any, **kwargs: Any) -> None:
+        with monkeypatch.context() as patch:
+            patch.setattr(shared, "_connect", locked)
+            real_not_sent(*args, **kwargs)
+
+    monkeypatch.setattr(shared, "not_sent", not_sent_while_locked)
+    with pytest.raises(PipelineFailure, match="nothing was sent") as caught:
+        job().start()
+    assert caught.value.failure_type is FailureType.BUDGET_BLOCKED
+    assert "hf missing" in caught.value.message  # the engine's own error survives
+    assert (engine.sent, _total()) == (0, 100), "nothing sent, and it still counts"
+
+    monkeypatch.setattr(shared, "not_sent", real_not_sent)
+    engine.trouble = ""
+    job().start()
+    assert (engine.sent, _total()) == (1, 100), "sent once, counted once"
+
+
 def test_power_cut_just_before_sending_counts_on_the_real_day(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
