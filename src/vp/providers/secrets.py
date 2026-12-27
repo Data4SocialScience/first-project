@@ -6,6 +6,7 @@ Secrets come ONLY from environment variables read at call time:
 - PIXABAY_API_KEY
 - PEXELS_API_KEY
 - OPENAI_API_KEY
+- OPENROUTER_API_KEY
 - GEMINI_API_KEY
 - HF_TOKEN
 - OPENVERSE_CLIENT_ID
@@ -31,6 +32,7 @@ ALLOWED_SECRET_ENV_VARS: frozenset[str] = frozenset(
         "PIXABAY_API_KEY",
         "PEXELS_API_KEY",
         "OPENAI_API_KEY",
+        "OPENROUTER_API_KEY",
         "GEMINI_API_KEY",
         "HF_TOKEN",
         "OPENVERSE_CLIENT_ID",

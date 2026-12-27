@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
-import base64
 import json
+import os
+import subprocess
+import sys
+from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -13,9 +17,10 @@ from scripts import visual_eval as ev
 from vp.failures import PipelineFailure
 from vp.ledger import shared
 from vp.visuals.judge import Picture
-from vp.visuals.vision_model import MODELS, ask
+from vp.visuals.vision_model import MODELS, MaybePaid, Refused, VisionModel, ask
 
 RUN = "run_test_a"
+LUNA = MODELS["gpt-6-luna"]
 
 
 @pytest.fixture
@@ -35,7 +40,7 @@ def approved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (folder / f"{RUN}.json").write_text(
         json.dumps(
             {
-                "provider": "openai", "max_budget_minor": 100, "currency": "USD",
+                "provider": "openrouter", "max_budget_minor": 250, "currency": "USD",
                 "purpose": "picture checker", "approved_by": "pytest",
                 "expires_at": "2999-01-01T00:00:00+00:00",
             }
@@ -43,32 +48,47 @@ def approved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     )  # fmt: skip
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(folder))
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
-    monkeypatch.setenv("GEMINI_API_KEY", "test-not-real")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-not-real")
     return folder
 
 
-def _answer(request: httpx.Request) -> httpx.Response:
-    """Says 'fits' to everything, in the shape of an OpenAI reply."""
+def _ids(body: dict) -> list[str]:
+    texts = [p["text"] for p in body["messages"][0]["content"] if p["type"] == "text"]
+    lines = [line for text in texts for line in text.splitlines()]
+    return [json.loads(x.split("id: ")[1]) for x in lines if x.startswith(("Item id", "Clip id"))]
+
+
+Judge = Callable[[str, str], bool]
+
+
+def _answer(request: httpx.Request, fits: Judge = lambda model, item: True, **changes):
+    """A reply in OpenRouter's shape."""
     body = json.loads(request.content)
-    text = "\n".join(p["text"] for p in body["messages"][0]["content"] if p["type"] == "text")
-    ids = [
-        line.split("id: ")[1]
-        for line in text.splitlines()
-        if line.startswith(("Item id", "Clip id"))
-    ]
-    good = {"shows": "thing", "different_thing": False, "against_words": False,
-            "text_card": False, "brand": False, "reason": "ok"}  # fmt: skip
-    rows = [{"id": json.loads(i)} | good for i in ids]
-    reply = json.dumps({"items": rows, "clips": rows})
-    return httpx.Response(
-        200,
-        json={
-            "model": body["model"],
-            "choices": [{"message": {"content": reply}}],
-            "usage": {"prompt_tokens": 1000, "completion_tokens": 200},
-        },
-    )
+    rows = [
+        {"id": i, "shows": "thing", "different_thing": not fits(body["model"], i),
+         "against_words": False, "text_card": False, "brand": False, "reason": "ok"}
+        for i in _ids(body)
+    ]  # fmt: skip
+    payload = {
+        "id": "gen-1",
+        "model": body["model"],
+        "choices": [{"message": {"content": json.dumps({"items": rows, "clips": rows})},
+                     "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 1000, "completion_tokens": 200, "cost": 0.0002},
+    }  # fmt: skip
+    return httpx.Response(200, json=payload | changes)
+
+
+def _right() -> dict[str, str]:
+    return ev.truth(ev.cases(), ev.owner_answers())
+
+
+def _sees(right: dict[str, str]) -> Judge:
+    return lambda model, item: right.get(item) == "yes"
+
+
+def _run(work: Path, handler) -> None:
+    ev.main(["run", "--work", str(work), "--run-id", RUN], transport=httpx.MockTransport(handler))
 
 
 def _spent() -> int:
@@ -102,91 +122,350 @@ def test_groups_hold_every_case_once_and_no_picture_twice() -> None:
     assert groups == ev.batches(ev.cases())
 
 
-def test_the_worst_case_stays_under_one_dollar(work: Path) -> None:
+def test_round_two_has_another_order_and_no_two_items_meet_again() -> None:
+    found = ev.cases()
+    first, second = ev.batches(found, 1), ev.batches(found, 2)
+    assert sorted(c.id for g in second for c in g) == sorted(c.id for c in found)
+    pairs = [
+        {(a.id, b.id) for g in r for a in g for b in g if a.id < b.id} for r in (first, second)
+    ]
+    assert pairs[0] and not pairs[0] & pairs[1]
+    assert all(len({c.picture for c in g}) == len(g) <= ev.BATCH for g in second)
+    assert second == ev.batches(found, 2)
+    ids = [c.picture for c in found]
+    one, two = (ev.picture_groups(sorted(set(ids)), n) for n in (1, 2))
+    assert sorted(i for g in two for i in g) == sorted(i for g in one for i in g)
+    assert max(len(set(a) & set(b)) for a in one for b in two) <= 2
+
+
+def test_the_worst_case_of_both_rounds_stays_under_the_limit(work: Path) -> None:
     found = ev.cases()
     big = {i: Picture(i, (b"x" * 60_000,) * 3) for i in ev.load_pictures(work, found)}
-    todo = ev.rounds(sorted(MODELS), ["gpt-6-luna"])
-    assert sum(ev.worst_cents(MODELS[m], found, big) for m, _ in todo) <= 100
+    total = sum(ev.worst_cents(m, found, big, n) for m in MODELS.values() for n in ev.ROUNDS)
+    assert 0 < total <= 250
 
 
 def test_run_refuses_without_the_owners_labels(work: Path, approved: Path, monkeypatch) -> None:
     monkeypatch.setattr(ev, "OWNER_LABELS", work / "none.json")
     with pytest.raises(SystemExit, match="labels"):
-        ev.main(["run", "--work", str(work), "--run-id", RUN, "--models", "gpt-6-luna"])
+        ev.main(["run", "--work", str(work), "--run-id", RUN])
     assert _spent() == 0
 
 
 def test_run_refuses_without_an_approval_and_above_the_limit(work: Path, monkeypatch) -> None:
-    labels = work / "labels.json"
-    labels.write_text(
-        json.dumps({"labels": {c.id: {"answer": "yes"} for c in ev.cases() if c.kind == "real"}})
-    )
-    monkeypatch.setattr(ev, "OWNER_LABELS", labels)
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(work / "nothing"))
     with pytest.raises(SystemExit, match="approval"):
-        ev.main(["run", "--work", str(work), "--run-id", RUN, "--models", "gpt-6-luna"])
+        ev.main(["run", "--work", str(work), "--run-id", RUN])
     with pytest.raises(SystemExit, match="worst case"):
         ev.main(["run", "--work", str(work), "--run-id", RUN, "--max-cents", "5"])
     assert _spent() == 0
 
 
+# --- one call through OpenRouter ----------------------------------------------------------------
+
+
+def _ask(handler, model: VisionModel = LUNA):
+    return ask(model, ["question", b"frame"], run_id=RUN, purpose="t",
+               transport=httpx.MockTransport(handler))  # fmt: skip
+
+
+@pytest.mark.parametrize("model", MODELS.values(), ids=lambda m: m.name)
+def test_the_maker_is_fixed_and_the_data_stays_private(approved: Path, model: VisionModel) -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return _answer(request, model=model.dated)
+
+    reply = _ask(handler, model)
+    body = json.loads(seen[0].content)
+    assert str(seen[0].url) == "https://openrouter.ai/api/v1/chat/completions"
+    assert body["model"] == model.slug and "models" not in body
+    assert body["provider"] == {
+        "only": [model.maker],
+        "allow_fallbacks": False,
+        "data_collection": "deny",
+        "require_parameters": True,
+        "max_price": {"prompt": model.input_usd, "completion": model.output_usd},
+    }
+    assert body["max_tokens"] == model.max_output_tokens
+    assert body["messages"][0]["content"][1]["image_url"]["url"].startswith(
+        "data:image/jpeg;base64"
+    )
+    assert (reply.input_tokens, reply.output_tokens, reply.cost_usd) == (1000, 200, 0.0002)
+
+
+@pytest.mark.parametrize(
+    ("usage", "booked"),
+    [
+        ({"cost": 0.02}, 3),  # 2.11 cents with the fee
+        ({"cost": 0.0001}, 1),
+        ({"cost": 0.5}, 53),  # more than the reserve: what was really paid counts
+        ({"cost": 0}, None),
+        ({"cost": "0.02"}, None),
+        ({"cost": True}, None),
+        ({"cost": 0.02, "is_byok": True}, None),
+        ({}, None),
+        (None, None),
+    ],
+)
+def test_the_reported_cost_is_booked_or_the_reserve_stays(approved, usage, booked) -> None:
+    model = MODELS["gpt-6.1-terra"]
+    reserve = model.reserve_minor(["question", b"frame"])
+    assert reserve > 1
+    reply = _ask(lambda r: _answer(r, usage=usage), model)
+    assert reply.booked_minor == _spent() == (booked or reserve)
+
+
+def test_a_cost_header_from_outside_is_not_believed(approved: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        reply = _answer(request, usage={})
+        reply.headers["x-cost-minor"] = "0"
+        return reply
+
+    model = MODELS["gpt-6.1-terra"]
+    assert _ask(handler, model).booked_minor == model.reserve_minor(["question", b"frame"])
+
+
+@pytest.mark.parametrize("status", [400, 401, 402, 403, 404, 429])
+def test_a_refusal_costs_nothing(approved: Path, status: int) -> None:
+    with pytest.raises(Refused, match="too busy"):
+        _ask(lambda r: httpx.Response(status, json={"error": {"message": "too busy"}}))
+    assert _spent() == 0
+
+
+@pytest.mark.parametrize("status", [302, 408, 500, 502, 503, 524])
+def test_an_unclear_error_keeps_the_reserve(approved: Path, status: int) -> None:
+    model = MODELS["gpt-6.1-terra"]
+    with pytest.raises(MaybePaid):
+        _ask(lambda r: httpx.Response(status, json={"error": {"message": "x"}}), model)
+    assert _spent() == model.reserve_minor(["question", b"frame"])
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"model": "openai/gpt-6-luna-pro"},
+        {"model": None},
+        {"choices": []},
+        {"error": {"code": 502, "message": "provider stopped"}},
+        {"choices": [{"error": {"message": "x"}, "finish_reason": "error"}]},
+    ],
+)
+def test_a_wrong_model_or_a_broken_answer_is_paid_and_refused(approved, changes) -> None:
+    with pytest.raises(MaybePaid):
+        _ask(lambda r: _answer(r, **changes))
+    assert _spent() == 1
+
+
+def test_an_answer_that_is_not_json_keeps_the_reserve(approved: Path) -> None:
+    with pytest.raises(MaybePaid):
+        _ask(lambda r: httpx.Response(200, content=b"<html>"))
+    assert _spent() == 1
+
+
+# --- a whole round ------------------------------------------------------------------------------
+
+
 def test_a_round_is_counted_and_never_paid_twice(work: Path, approved: Path) -> None:
     found = ev.cases()
     pictures = ev.load_pictures(work, found)
-    model = MODELS["gpt-6-luna"]
     calls: list[int] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append(1)
         return _answer(request)
 
-    transport = httpx.MockTransport(handler)
-    first = ev.run_round(model, 1, found, pictures, work, run_id=RUN, transport=transport)
-    assert {v.verdict for v in first.values()} == {"fits"} and len(first) == len(found)
+    def go() -> dict:
+        return ev.run_round(LUNA, 1, found, pictures, work, run_id=RUN,
+                            transport=httpx.MockTransport(handler))  # fmt: skip
+
+    assert {v.verdict for v in go().values()} == {"fits"}
     spent, sent = _spent(), len(calls)
-    assert spent == ev.worst_cents(model, found, pictures) == sent  # one cent a call
-    ev.run_round(model, 1, found, pictures, work, run_id=RUN, transport=transport)
+    assert spent == ev.worst_cents(LUNA, found, pictures) == sent == ev.Wallet(work, 0).spent()
+    go()
     assert (_spent(), len(calls)) == (spent, sent)
-    folder = work / "replies" / "gpt-6-luna_1"
-    assert ev.real_dollars(folder, model) == round(sent * (1000 * 0.10 + 200 * 0.50) / 1e6, 4)
+    cost = ev.dollars(work, "gpt-6-luna", 1)
+    assert cost["round"] == pytest.approx(sent * 0.0002 * 1.055)
+    assert cost["minute"] == pytest.approx(17 * 0.0002 * 1.055 * (5 / 37 + 9 / 69))
 
 
-def test_a_call_without_an_answer_is_not_sent_again(work: Path, approved: Path) -> None:
+def test_a_lost_answer_is_not_sent_again(work: Path, approved: Path) -> None:
+    found = ev.cases()
+    pictures = ev.load_pictures(work, found)
+    calls: list[int] = []
+
+    def broken(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        raise httpx.ReadTimeout("no answer")
+
+    for _ in range(2):
+        with pytest.raises(ev.RoundStopped, match="not sent again"):
+            ev.run_round(LUNA, 1, found, pictures, work, run_id=RUN,
+                         transport=httpx.MockTransport(broken))  # fmt: skip
+    assert len(calls) == 1 and _spent() == ev.Wallet(work, 0).spent() == 1
+
+
+def test_a_refused_call_and_our_own_stop_can_go_on_later(work: Path, approved, monkeypatch) -> None:
     found = ev.cases()
     pictures = ev.load_pictures(work, found)
 
-    def broken(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("no answer")
+    def go(handler) -> dict:
+        return ev.run_round(LUNA, 1, found, pictures, work, run_id=RUN,
+                            transport=httpx.MockTransport(handler))  # fmt: skip
 
-    def go(handler) -> None:
-        ev.run_round(MODELS["gpt-6-luna"], 1, found, pictures, work, run_id=RUN,
-                     transport=httpx.MockTransport(handler))  # fmt: skip
-
+    with pytest.raises(Refused):
+        go(lambda r: httpx.Response(429, json={"error": {"message": "wait"}}))
+    monkeypatch.setenv("VP_NETWORK_POLICY", "deny")
     with pytest.raises(PipelineFailure):
-        go(broken)
-    with pytest.raises(SystemExit, match="not sent again"):
         go(_answer)
+    monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
+    assert len(go(_answer)) == len(found)
 
 
-def test_gemini_gets_the_same_question(approved: Path) -> None:
-    seen: dict = {}
+def test_the_test_stops_at_its_own_limit(work: Path, approved: Path) -> None:
+    found = ev.cases()
+    with pytest.raises(SystemExit, match="next call may take"):
+        ev.run_round(LUNA, 1, found, ev.load_pictures(work, found), work, run_id=RUN, max_cents=3,
+                     transport=httpx.MockTransport(_answer))  # fmt: skip
+    assert _spent() == 3
+
+
+# --- choosing (RULE.md) -------------------------------------------------------------------------
+
+
+def _save(work: Path, name: str, number: int, fits: Judge, cost: float = 0.01) -> None:
+    folder = ev.round_folder(work, name, number)
+    folder.mkdir(parents=True)
+    rows = {c.id: {"verdict": "fits" if fits(name, c.id) else "wrong"} for c in ev.cases()}
+    (folder / "result.json").write_text(json.dumps(rows))
+    call = {"reply": "", "input": 1, "output": 1, "cost_usd": cost, "booked": 2, "cut_off": False}
+    (folder / "judge_0.json").write_text(json.dumps(call))
+
+
+def _winner(work: Path) -> dict:
+    return ev.decide_winner(work, ev.cases(), _right())
+
+
+def test_the_cheapest_model_that_passes_both_rounds_wins(tmp_path: Path) -> None:
+    good, bad = _sees(_right()), lambda model, item: True
+    _save(tmp_path, "gpt-6-luna", 1, good, 0.01)
+    _save(tmp_path, "gpt-6-luna", 2, bad, 0.01)  # lucky once
+    _save(tmp_path, "gemini-3.5-flash-lite", 1, good, 0.03)
+    _save(tmp_path, "gemini-3.5-flash-lite", 2, good, 0.03)
+    _save(tmp_path, "gpt-6.1-terra", 1, good, 0.09)
+    _save(tmp_path, "gpt-6.1-terra", 2, good, 0.09)
+    assert _winner(tmp_path) == {"winner": "gemini-3.5-flash-lite", "rounds": [1, 2]}
+
+
+def test_the_named_pair_is_tried_only_when_no_model_passes(tmp_path: Path) -> None:
+    right = _right()
+    good = _sees(right)
+    wrong = sorted(k for k, v in right.items() if v == "no")
+    # Each lets other bad clips through; together they let none through.
+    _save(tmp_path, "gpt-6-luna", 1, lambda m, i: good(m, i) or i in wrong[:5])
+    _save(tmp_path, "claude-haiku-5.5", 1, lambda m, i: good(m, i) or i in wrong[5:10])
+    end = _winner(tmp_path)
+    assert (end["winner"], end["rounds"]) == ("gpt-6-luna + claude-haiku-5.5", [1])
+    assert "Weaker proof" in ev.report(tmp_path, ev.cases(), right)
+    _save(tmp_path, "gpt-6-luna", 2, lambda m, i: True)
+    _save(tmp_path, "claude-haiku-5.5", 2, lambda m, i: True)
+    assert _winner(tmp_path)["winner"] is None  # the pair fails in round 2
+
+
+def test_another_pair_or_an_unfinished_round_never_wins(tmp_path: Path) -> None:
+    good = _sees(_right())
+    _save(tmp_path, "gemini-3.5-flash-lite", 1, good)
+    _save(tmp_path, "gpt-6.1-terra", 1, good)
+    ev.round_folder(tmp_path, "gpt-6.1-terra", 2).mkdir(parents=True)
+    assert _winner(tmp_path)["winner"] is None
+    text = ev.report(tmp_path, ev.cases(), _right())
+    assert "No model passes" in text and "| gpt-6.1-terra | 2 | **not finished**" in text
+
+
+def test_nothing_may_change_after_the_first_paid_call(work: Path, approved, monkeypatch) -> None:
+    def turned_away(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(402, json={"error": {"message": "no credit"}})
+
+    _run(work, turned_away)
+    ev.main(["report", "--work", str(work)])  # nothing changed: allowed
+    monkeypatch.setattr(ev, "MAX_GOOD_REJECTED", 0.5)
+    for command in (["run", "--run-id", RUN], ["report"]):
+        with pytest.raises(SystemExit, match="first paid call"):
+            ev.main([command[0], "--work", str(work), *command[1:]])
+
+
+# --- the rehearsal ------------------------------------------------------------------------------
+
+
+def test_only_models_that_pass_round_one_run_again(work: Path, approved: Path, capsys) -> None:
+    right = _right()
+    good = _sees(right)
+    calls: Counter[str] = Counter()
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen.update(
-            json.loads(request.content), url=str(request.url), key=request.headers["x-goog-api-key"]
-        )
-        return httpx.Response(200, json={
-            "candidates": [{"content": {"parts": [{"text": "{}"}]}}],
-            "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 2, "thoughtsTokenCount": 3},
-        })  # fmt: skip
+        name = json.loads(request.content)["model"]
+        calls[name] += 1
+        return _answer(request, lambda m, i: good(m, i) or "luna" in m)
 
-    reply = ask(MODELS["gemini-3.5-flash-lite"], ["question", b"frame"], run_id=RUN, purpose="t",
-                transport=httpx.MockTransport(handler))  # fmt: skip
-    assert (reply.text, reply.input_tokens, reply.output_tokens) == ("{}", 10, 5)
-    parts = seen["contents"][0]["parts"]
-    assert parts[0] == {"text": "question"}
-    assert base64.b64decode(parts[1]["inlineData"]["data"]) == b"frame"
-    assert "key" not in seen["url"].split("?")[-1]
+    _run(work, handler)
+    assert calls == {"openai/gpt-6-luna": 14, "anthropic/claude-haiku-5.5": 28,
+                     "google/gemini-3.5-flash-lite": 28, "openai/gpt-6.1-terra": 28}  # fmt: skip
+    text = capsys.readouterr().out
+    assert "gpt-6-luna, round 2: not needed" in text
+    assert "Winner by the rule: claude-haiku-5.5" in text
+    assert _spent() == 98 == ev.Wallet(work, 0).spent()  # one cent a call
+
+
+CRASH = """
+import json, os, sys
+from pathlib import Path
+import httpx
+from vp.ledger import shared
+root = Path(sys.argv[1]); stop_at = int(sys.argv[2])
+shared.SPEND_DB_PATH = root / "spend.db"
+sys.path[:0] = [sys.argv[3], sys.argv[3] + "/tests"]
+import test_visual_eval as t
+for name in t.ev.MODELS.keys() - set(t.ev.PAIR):
+    del t.ev.MODELS[name]  # two models are enough here, and quicker
+if not shared.SPEND_DB_PATH.exists():
+    shared.init(by="pytest")
+log = root / "service.log"
+fits = t._sees(t._right())
+def service(request):
+    with log.open("a") as out:
+        out.write(request.headers["idempotency-key"] + "\\n")
+    if len(log.read_text().splitlines()) == stop_at:
+        os._exit(9)  # the service has the call and this computer goes down
+    return t._answer(request, fits)
+t._run(root, service)
+print("TOTAL", t._spent(), t.ev.Wallet(root, 0).spent())
+"""
+
+
+def test_a_crash_and_a_restart_never_pay_twice(work: Path, approved: Path) -> None:
+    """Two real processes. The first dies while Haiku's 6th call is on its way."""
+    script = work / "crash.py"
+    script.write_text(CRASH, encoding="utf-8")
+    root = Path(__file__).resolve().parents[1]
+
+    def start(stop_at: int) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(script), str(work), str(stop_at), str(root)],
+            capture_output=True, text=True, timeout=300, cwd=root, env=dict(os.environ),
+        )  # fmt: skip
+
+    assert start(20).returncode == 9
+    again = start(0)
+    assert again.returncode == 0, again.stderr[-2000:]
+    keys = (work / "service.log").read_text().splitlines()
+    assert len(keys) == len(set(keys)) == 14 + 6 + 14  # nothing was sent twice
+    assert "claude-haiku-5.5, round 1: NOT FINISHED" in again.stdout
+    assert "Winner by the rule: gpt-6-luna" in again.stdout
+    assert f"TOTAL {len(keys)} {len(keys)}" in again.stdout  # the lost call counts too
+
+
+# --- scoring ------------------------------------------------------------------------------------
 
 
 def _verdicts(right: dict[str, str]) -> dict[str, str]:

@@ -1,39 +1,54 @@
-"""Test A: does the picture checker agree with a person?
+"""Test A: does the picture checker agree with a person, and which model is good enough?
 
     uv run python scripts/visual_eval.py frames --videos <folder> --work <folder>
     uv run python scripts/visual_eval.py labels <file with the text pasted by the owner>
-    uv run python scripts/visual_eval.py plan  --work <folder>
-    uv run python scripts/visual_eval.py run   --work <folder> --run-id <id>      (PAID)
-    uv run python scripts/visual_eval.py score --work <folder>
+    uv run python scripts/visual_eval.py plan   --work <folder>
+    uv run python scripts/visual_eval.py run    --work <folder> --run-id <id>      (PAID)
+    uv run python scripts/visual_eval.py report --work <folder>
 
-`frames`, `labels`, `plan` and `score` are free and offline. `run` is the only paid step. It
-needs the owner's 35 labels, a run approval file, the shared spend record and
-VP_NETWORK_POLICY=allow_listed; it refuses when the worst case is above --max-cents. Every
-reply is kept in the work folder, so a stopped run continues without paying twice.
-The work folder holds media and replies: keep it outside the repository.
+Everything but `run` is free and offline. The rule for choosing is in
+tests/visual_eval/RULE.md and was written before the first paid call. `run` needs the owner's 35
+labels, a run approval file, the shared spend record, OPENROUTER_API_KEY and
+VP_NETWORK_POLICY=allow_listed, and refuses when the worst case is above --max-cents. Every reply
+is kept in the work folder, so a stopped run continues without paying twice. The work folder
+holds media and replies: keep it outside the repository.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 import re
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from vp.failures import PipelineFailure
 from vp.providers.http import run_approval
 from vp.visuals import judge
 from vp.visuals.frames import shot_frames
 from vp.visuals.judge import Item, Judgement, Line, Picture, Verdict
-from vp.visuals.vision_model import MODELS, VisionModel, ask
+from vp.visuals.vision_model import (
+    CREDIT_FEE,
+    MODELS,
+    MaybePaid,
+    Refused,
+    Reply,
+    VisionModel,
+    ask,
+)
 
 DATA = Path(__file__).resolve().parents[1] / "tests" / "visual_eval"
 OWNER_LABELS = DATA / "owner_labels.json"
+RULE = DATA / "RULE.md"
+PAIR = ("gpt-6-luna", "claude-haiku-5.5")
+ROUNDS = (1, 2)
+SHOTS_A_MINUTE = 17
 BATCH = 8
 FPS = 30
 MIN_BAD_REJECTED = 0.95
@@ -91,8 +106,30 @@ def truth(found: Sequence[Case], owner: dict[str, str]) -> dict[str, str]:
     return {c.id: owner.get(c.id, "open") if c.kind == "real" else c.lead for c in found}
 
 
-def batches(found: Sequence[Case], size: int = BATCH) -> list[list[Case]]:
-    """Mixed groups in a fixed order. One picture is never twice in a group."""
+def batches(found: Sequence[Case], number: int = 1, size: int = BATCH) -> list[list[Case]]:
+    """Mixed groups in a fixed order. One picture is never twice in a group.
+
+    In round 2 the order is another one, and no two cases meet again.
+    """
+    if number == 1:
+        return _first_groups(found, size)
+    first = _first_groups(found, size)
+    for seed in range(1000):
+        dice = random.Random(number * 1000 + seed)
+        mixed = [dice.sample(group, len(group)) for group in first]
+        dice.shuffle(mixed)
+        groups: list[list[Case]] = [[] for _ in mixed]
+        for g, group in enumerate(mixed):
+            for place, case in enumerate(group):
+                groups[(g + place) % len(groups)].append(case)
+        if all(len({c.picture for c in g}) == len(g) <= size for g in groups):
+            for group in groups:
+                dice.shuffle(group)
+            return groups
+    raise ValueError("no second grouping found")
+
+
+def _first_groups(found: Sequence[Case], size: int) -> list[list[Case]]:
     rest = list(found)
     random.Random(7).shuffle(rest)
     count = -(-len(rest) // size)
@@ -104,6 +141,18 @@ def batches(found: Sequence[Case], size: int = BATCH) -> list[list[Case]]:
         if not open_groups:
             raise ValueError(f"no group left for {case.id}")
         min(open_groups, key=len).append(case)
+    return groups
+
+
+def picture_groups(ids: Sequence[str], number: int = 1, size: int = BATCH) -> list[list[str]]:
+    """The groups for the description step, again others in round 2."""
+    shown = sorted(ids)
+    if number == 1:
+        return [shown[i : i + size] for i in range(0, len(shown), size)]
+    count = -(-len(shown) // size)
+    groups = [shown[i::count] for i in range(count)]
+    for group in groups:
+        random.Random(number).shuffle(group)
     return groups
 
 
@@ -170,54 +219,105 @@ def load_pictures(work: Path, found: Sequence[Case]) -> dict[str, Picture]:
 # --- plan and run ---------------------------------------------------------------------------
 
 
-def _steps(found: Sequence[Case], pictures: dict[str, Picture]) -> Any:
-    shown = list(pictures.values())
-    describe = [shown[i : i + BATCH] for i in range(0, len(shown), BATCH)]
-    items = [[Item(c.id, pictures[c.picture], c.line) for c in group] for group in batches(found)]
+def _steps(found: Sequence[Case], pictures: dict[str, Picture], number: int) -> Any:
+    describe = [[pictures[i] for i in group] for group in picture_groups(list(pictures), number)]
+    items = [
+        [Item(c.id, pictures[c.picture], c.line) for c in group] for group in batches(found, number)
+    ]
     return describe, items
 
 
-def worst_cents(model: VisionModel, found: Sequence[Case], pictures: dict[str, Picture]) -> int:
+def worst_cents(
+    model: VisionModel, found: Sequence[Case], pictures: dict[str, Picture], number: int = 1
+) -> int:
     """The most one round can cost. Descriptions are taken as long as they may get."""
-    describe, items = _steps(found, pictures)
+    describe, items = _steps(found, pictures, number)
     filler = {p: {"things": "x" * 500} for p in pictures}
     return sum(model.reserve_minor(judge.describe_request(g)) for g in describe) + sum(
         model.reserve_minor(judge.judge_request(g, filler)) for g in items
     )
 
 
-def rounds(models: Sequence[str], repeat: Sequence[str]) -> list[tuple[str, int]]:
-    return [(m, 1) for m in models] + [(m, 2) for m in repeat]
+class RoundStopped(Exception):
+    """This round has no complete set of answers and gets none by itself."""
 
 
-def _kept(path: Path, send: Any) -> str:
+class Wallet:
+    """What this test has cost so far, from the work folder. Lost answers count in full."""
+
+    def __init__(self, work: Path, limit: int):
+        self.replies, self.limit = work / "replies", limit
+
+    def spent(self) -> int:
+        saved = [p for p in self.replies.glob("*/*.json") if p.name != "result.json"]
+        return sum(
+            int(json.loads(p.read_text(encoding="utf-8"))["booked"])
+            for p in [*saved, *self.replies.glob("*/*.sent")]
+        )
+
+    def check(self, reserve: int) -> None:
+        spent = self.spent()
+        if spent + reserve > self.limit:
+            sys.exit(f"stopped: {spent} cents are used and the next call may take {reserve}")
+
+
+def _write(path: Path, row: dict[str, Any]) -> None:
+    """All or nothing, so that a crash never leaves half an answer."""
+    fresh = path.with_suffix(path.suffix + ".new")
+    fresh.write_text(json.dumps(row, ensure_ascii=False), encoding="utf-8")
+    fresh.replace(path)
+
+
+def _kept(path: Path, reserve: int, wallet: Wallet, send: Callable[[], Reply]) -> str:
+    """The saved answer, or one new call. A call that may have been paid is never sent again."""
     if path.exists():
         return str(json.loads(path.read_text(encoding="utf-8"))["reply"])
     sent = path.with_suffix(".sent")
     if sent.exists():
-        raise SystemExit(
-            f"{sent} was sent before and its answer was never saved. It may have cost money and "
-            "is not sent again. Tell the coordinator."
-        )
+        raise RoundStopped(f"{path.stem} was sent before and its answer is lost; not sent again")
+    wallet.check(reserve)
     path.parent.mkdir(parents=True, exist_ok=True)
-    sent.write_text("sent\n", encoding="utf-8")
-    reply = send()
-    kept = {"reply": reply.text, "input": reply.input_tokens, "output": reply.output_tokens}
-    path.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
+    _write(sent, {"booked": reserve, "why": "sent, no answer saved"})
+    try:
+        reply = send()
+    except MaybePaid as exc:
+        _write(sent, {"booked": exc.booked_minor, "why": str(exc)})
+        raise RoundStopped(f"{path.stem}: {exc}; not sent again") from exc
+    except (Refused, PipelineFailure):
+        sent.unlink()  # nothing went out, or nothing was charged
+        raise
+    _write(
+        path,
+        {
+            "reply": reply.text,
+            "input": reply.input_tokens,
+            "output": reply.output_tokens,
+            "cost_usd": reply.cost_usd,
+            "booked": reply.booked_minor,
+            "cut_off": reply.cut_off,
+        },
+    )
     sent.unlink()
-    return str(reply.text)
+    return reply.text
+
+
+def round_folder(work: Path, name: str, number: int) -> Path:
+    return work / "replies" / f"{name}_{number}"
 
 
 def run_round(
     model: VisionModel, number: int, found: Sequence[Case], pictures: dict[str, Picture],
-    work: Path, *, run_id: str, transport: Any = None,
+    work: Path, *, run_id: str, max_cents: int = 250, transport: Any = None,
 ) -> dict[str, Judgement]:  # fmt: skip
-    folder = work / "replies" / f"{model.name}_{number}"
-    describe, items = _steps(found, pictures)
+    folder = round_folder(work, model.name, number)
+    wallet = Wallet(work, max_cents)
+    describe, items = _steps(found, pictures, number)
 
     def send(parts: list[judge.Part], name: str) -> str:
         return _kept(
             folder / f"{name}.json",
+            model.reserve_minor(parts),
+            wallet,
             lambda: ask(
                 model, parts, run_id=run_id, purpose=f"{name}:{number}", transport=transport
             ),
@@ -234,24 +334,85 @@ def run_round(
         k: {"verdict": v.verdict, "reason": v.reason, "answers": v.answers}
         for k, v in result.items()
     }
-    (folder / "result.json").write_text(
-        json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8"
-    )
+    _write(folder / "result.json", rows)
     return result
+
+
+def fingerprint(found: Sequence[Case], pictures: dict[str, Picture]) -> str:
+    """Everything that may not change once the first answer is there."""
+
+    def text(path: Path) -> str:
+        return path.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+    digest = hashlib.sha256()
+    for part in (
+        repr(sorted(truth(found, owner_answers()).items())),
+        repr([(c.id, c.picture, c.line, c.kind, c.known_bad) for c in found]),
+        repr((MIN_BAD_REJECTED, MAX_GOOD_REJECTED, PAIR, ROUNDS, list(MODELS.values()))),
+        repr([[[c.id for c in g] for g in batches(found, n)] for n in ROUNDS]),
+        text(RULE),
+        text(Path(judge.__file__)),
+    ):
+        digest.update(part.encode("utf-8") + b"\0")
+    for key in sorted(pictures):
+        for frame in pictures[key].frames:
+            digest.update(hashlib.sha256(frame).digest())
+    return digest.hexdigest()
+
+
+def freeze(work: Path, mark: str, *, start: bool) -> None:
+    """Remember the state at the first paid call, and refuse any other state afterwards."""
+    path = work / "frozen.json"
+    if path.exists():
+        if json.loads(path.read_text(encoding="utf-8"))["fingerprint"] != mark:
+            sys.exit(
+                "refused: the questions, limits, pictures, labels or the rule are not the ones "
+                "from the first paid call"
+            )
+    elif start:
+        _write(path, {"fingerprint": mark})
+
+
+def run_test(
+    found: Sequence[Case], pictures: dict[str, Picture], work: Path,
+    *, run_id: str, max_cents: int, transport: Any = None,
+) -> None:  # fmt: skip
+    """Round 1 for every model, then round 2 for those that passed (RULE.md)."""
+    right = truth(found, owner_answers())
+    for number in ROUNDS:
+        for name, model in MODELS.items():
+            if number > 1 and not passed(work, found, right, name, number - 1):
+                print(f"{name}, round {number}: not needed, round {number - 1} was not passed")
+                continue
+            try:
+                run_round(
+                    model, number, found, pictures, work,
+                    run_id=run_id, max_cents=max_cents, transport=transport,
+                )  # fmt: skip
+            except RoundStopped as exc:
+                print(f"{name}, round {number}: NOT FINISHED, {exc}")
+            except Refused as exc:
+                print(f"{name}, round {number}: NOT FINISHED, refused without charge: {exc}")
+            else:
+                print(f"{name}, round {number}: done")
 
 
 # --- score ----------------------------------------------------------------------------------
 
 
-def real_dollars(folder: Path, model: VisionModel) -> float:
-    """What the replies really cost at list price. The spend record counts the worst case."""
-    kept = [
-        json.loads(p.read_text(encoding="utf-8"))
-        for p in folder.glob("*.json")
+def saved_calls(folder: Path) -> dict[str, dict[str, Any]]:
+    return {
+        p.stem: json.loads(p.read_text(encoding="utf-8"))
+        for p in sorted(folder.glob("*.json"))
         if p.name != "result.json"
-    ]
-    used_in, used_out = (sum(int(k[name]) for k in kept) for name in ("input", "output"))
-    return round((used_in * model.input_usd + used_out * model.output_usd) / 1e6, 4)
+    }
+
+
+def verdicts_of(work: Path, name: str, number: int) -> dict[str, str] | None:
+    path = round_folder(work, name, number) / "result.json"
+    if not path.exists():
+        return None
+    return {k: v["verdict"] for k, v in json.loads(path.read_text(encoding="utf-8")).items()}
 
 
 def score(found: Sequence[Case], right: dict[str, str], verdicts: dict[str, str]) -> dict[str, Any]:
@@ -283,20 +444,119 @@ def score(found: Sequence[Case], right: dict[str, str], verdicts: dict[str, str]
     }  # fmt: skip
 
 
-def main(argv: Sequence[str] | None = None) -> None:
+def passed(
+    work: Path, found: Sequence[Case], right: dict[str, str], name: str, number: int
+) -> bool:
+    given = verdicts_of(work, name, number)
+    return given is not None and bool(score(found, right, given)["passes"])
+
+
+def both(first: dict[str, str], second: dict[str, str]) -> dict[str, str]:
+    """The pair: a clip fits only if both models say so."""
+    fits = str(Verdict.FITS)
+    return {
+        k: fits if first.get(k) == fits and second.get(k) == fits else str(Verdict.WRONG)
+        for k in first.keys() | second.keys()
+    }
+
+
+def dollars(work: Path, name: str, number: int) -> dict[str, float]:
+    """Real cost with the credit fee, and what checking a finished minute once would cost."""
+    calls = saved_calls(round_folder(work, name, number))
+    cost = {k: float(c["cost_usd"] or c["booked"] / 100 / CREDIT_FEE) for k, c in calls.items()}
+    describe = sum(v for k, v in cost.items() if k.startswith("describe")) * CREDIT_FEE
+    check = sum(v for k, v in cost.items() if k.startswith("judge")) * CREDIT_FEE
+    found = cases()
+    shots, shown = len(found), len({c.picture for c in found})
+    return {
+        "round": describe + check,
+        "minute": SHOTS_A_MINUTE * (describe / shown + check / shots),
+    }
+
+
+def decide_winner(work: Path, found: Sequence[Case], right: dict[str, str]) -> dict[str, Any]:
+    """RULE.md, points 5, 6 and 8."""
+    good = [n for n in MODELS if all(passed(work, found, right, n, r) for r in ROUNDS)]
+    if good:
+        cost = {n: sum(dollars(work, n, r)["round"] for r in ROUNDS) for n in good}
+        return {"winner": min(good, key=lambda n: cost[n]), "rounds": list(ROUNDS)}
+    answered = [
+        (r, a, b)
+        for r in ROUNDS
+        if (a := verdicts_of(work, PAIR[0], r)) and (b := verdicts_of(work, PAIR[1], r))
+    ]
+    results = {r: score(found, right, both(a, b)) for r, a, b in answered}
+    if 1 in results and all(r["passes"] for r in results.values()):
+        return {"winner": " + ".join(PAIR), "rounds": sorted(results), "pair": results}
+    return {"winner": None, "rounds": sorted(results), "pair": results}
+
+
+def report(work: Path, found: Sequence[Case], right: dict[str, str]) -> str:
+    urdu = {c.id for c in found if c.lang == "ur"}
+    lines = [
+        "| Model | Round | Result | Bad clips let through | Good clips lost | Urdu mistakes "
+        "| No usable answer | Real cost | One check of a finished minute |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+
+    def row(name: str, number: int, s: dict[str, Any], cost: dict[str, float] | None) -> str:
+        def listed(ids: list[str], total: int) -> str:
+            return f"{len(ids)} of {total}" + (f" ({', '.join(ids)})" if ids else "")
+
+        faults = f"; on the list of faults: {', '.join(s['known_bad_passed'])}"
+        return (
+            f"| {name} | {number} | {'passed' if s['passes'] else 'not passed'} "
+            f"| {listed(s['bad_passed'], s['bad'])}{faults if s['known_bad_passed'] else ''} "
+            f"| {listed(s['good_lost'], s['good'])} | {listed(s['urdu_wrong'], len(urdu))} "
+            f"| {len(s['unchecked'])} "
+            + (f"| ${cost['round']:.4f} | ${cost['minute']:.4f} |" if cost else "| - | - |")
+        )
+
+    changed = []
+    for name in MODELS:
+        given = {n: verdicts_of(work, name, n) for n in ROUNDS}
+        for number, found_verdicts in given.items():
+            if found_verdicts is not None:
+                result = score(found, right, found_verdicts)
+                lines.append(row(name, number, result, dollars(work, name, number)))
+            elif round_folder(work, name, number).exists():
+                lines.append(f"| {name} | {number} | **not finished** | | | | | | |")
+        one, two = given[1], given[2]
+        if one and two:
+            fits = str(Verdict.FITS)
+            differ = [k for k in one if (one[k] == fits) != (two.get(k) == fits)]
+            changed.append(
+                f"- {name}: {len(differ)} of {len(one)} answers changed between the rounds"
+                + (f" ({', '.join(differ)})" if differ else "")
+            )
+    end = decide_winner(work, found, right)
+    for number, result in end.get("pair", {}).items():
+        lines.append(row("pair: " + " + ".join(PAIR), number, result, None))
+    winner = f"**Winner by the rule: {end['winner']}**" if end["winner"] else "**No model passes.**"
+    if end["winner"] and end["rounds"] == [1]:
+        winner += " Weaker proof: only round 1 has answers from both."
+    booked = Wallet(work, 0).spent()
+    cut = sum(
+        bool(c["cut_off"]) for f in (work / "replies").glob("*") for c in saved_calls(f).values()
+    )
+    return "\n".join(
+        [winner, "", *lines, "", *changed, f"- Booked in the spend record: {booked} cents",
+         f"- Answers that hit the length limit: {cut}"]
+    )  # fmt: skip
+
+
+def main(argv: Sequence[str] | None = None, *, transport: Any = None) -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawTextHelpFormatter
     )
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("frames", "plan", "run", "score"):
+    for name in ("frames", "plan", "run", "report"):
         cmd = sub.add_parser(name)
         cmd.add_argument("--work", type=Path, required=True)
         if name == "frames":
             cmd.add_argument("--videos", type=Path, required=True)
         if name in ("plan", "run"):
-            cmd.add_argument("--models", nargs="+", choices=sorted(MODELS), default=sorted(MODELS))
-            cmd.add_argument("--repeat", nargs="*", choices=sorted(MODELS), default=[])
-            cmd.add_argument("--max-cents", type=int, default=100)
+            cmd.add_argument("--max-cents", type=int, default=250)
         if name == "run":
             cmd.add_argument("--run-id", required=True)
     labels = sub.add_parser("labels")
@@ -319,36 +579,36 @@ def main(argv: Sequence[str] | None = None) -> None:
         )  # fmt: skip
         print(f"{len(answers)} labels saved in {OWNER_LABELS}")
         return
-    if args.command == "score":
-        right = truth(found, owner_answers())
-        for path in sorted((args.work / "replies").glob("*/result.json")):
-            rows = json.loads(path.read_text(encoding="utf-8"))
-            result = score(found, right, {k: v["verdict"] for k, v in rows.items()})
-            result["real_dollars"] = real_dollars(
-                path.parent, MODELS[path.parent.name.rpartition("_")[0]]
-            )
-            print(path.parent.name, json.dumps(result, ensure_ascii=False, indent=1))
-        return
 
     pictures = load_pictures(args.work, found)
-    todo = rounds(args.models, args.repeat)
+    right = truth(found, owner_answers())
+    if args.command == "report":
+        freeze(args.work, fingerprint(found, pictures), start=False)
+        print(report(args.work, found, right))
+        return
+
     total = 0
-    for name, number in todo:
-        cents = worst_cents(MODELS[name], found, pictures)
-        total += cents
-        print(f"{name}, round {number}: at most {cents} cents")
-    print(f"{len(found)} items, {len(pictures)} pictures, together at most {total} cents")
+    for name, model in MODELS.items():
+        cost = [worst_cents(model, found, pictures, n) for n in ROUNDS]
+        total += sum(cost)
+        print(f"{name}: at most {cost[0]} cents in round 1 and {cost[1]} in round 2")
+    print(
+        f"{len(found)} items, {len(pictures)} pictures, both rounds together at most {total} cents"
+    )
     if total > args.max_cents:
         sys.exit(f"refused: the worst case is above {args.max_cents} cents")
     if args.command == "plan":
         return
-    if any(v == "open" for v in truth(found, owner_answers()).values()):
+    if any(v == "open" for v in right.values()):
         sys.exit("refused: the owner's 35 labels are not there yet")
     if run_approval(args.run_id) is None:
         sys.exit(f"refused: no valid run approval for {args.run_id}")
-    for name, number in todo:
-        run_round(MODELS[name], number, found, pictures, args.work, run_id=args.run_id)
-        print(f"{name}, round {number}: done")
+    freeze(args.work, fingerprint(found, pictures), start=True)
+    run_test(
+        found, pictures, args.work,
+        run_id=args.run_id, max_cents=args.max_cents, transport=transport,
+    )  # fmt: skip
+    print(report(args.work, found, right))
 
 
 if __name__ == "__main__":
