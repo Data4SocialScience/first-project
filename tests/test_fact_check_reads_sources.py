@@ -757,7 +757,12 @@ def test_the_script_stage_hands_the_clients_call_to_action_to_the_check(
             job_id="job_fact",
             brief_ref=ctx.write_artifact(json.dumps(brief).encode("utf-8")),
             research_ref=research,
-            params={"script_style": "marketing", "repair_instruction": "Edit the script."},
+            params={
+                "script_style": "marketing",
+                "repair_instruction": "Edit the script.",
+                # Its own speed, so a new value in targets.yaml does not change this test.
+                "urdu_chars_per_second": 12.0,
+            },
         )
     )
     checked = OllamaCloudEvidenceReview(ctx).execute(
