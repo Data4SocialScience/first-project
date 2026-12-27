@@ -1,0 +1,222 @@
+"""One presenter set up once; both routes; one job for many appearances (offline)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from vp.adapters.lipsync_jobs import Engine
+from vp.adapters.lipsync_presenters import (
+    Appearance,
+    Presenter,
+    orders,
+    plan_again,
+    plan_photo,
+    plan_video,
+)
+from vp.failures import PipelineFailure
+from vp.hashing import sha256_hex
+
+
+class FakeEngine(Engine):
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, ...]] = []
+        self.problems: list[str] = []
+
+    def run(self, *args: str | Path, timeout: float = 0) -> dict[str, Any]:
+        self.calls.append(tuple(str(a) for a in args))
+        if args[0] in ("check-video", "check-movement"):
+            folder = Path(args[2])
+            folder.mkdir(parents=True, exist_ok=True)
+            made: dict[str, Any] = {"frames": 1000, "canvas": [1920, 1080]}
+            for name in ("base", "back"):
+                path = folder / f"{name}.mp4"
+                path.write_bytes(name.encode() + Path(args[1]).read_bytes())
+                made |= {name: str(path), f"{name}_sha256": sha256_hex(path.read_bytes())}
+            report = {"problems": self.problems, "warnings": ["short"], "face_area": [1, 2, 3, 4]}
+            return {"ok": True, **made, **report}
+        if args[0] == "check-photo":
+            return {
+                "ok": True,
+                "photo": "photo.png",
+                "canvas": [1920, 1080],
+                "problems": self.problems,
+                "warnings": [],
+            }
+        if args[0] == "plan":
+            limits = {"highest_cost_cents": 90, "hourly_usd": 2.5}
+            previous = args[args.index("--previous") + 1] if "--previous" in args else None
+            made = {"identity": "a" * 64, "limits": limits, "engine": args[2], "previous": previous}
+            Path(args[1]).write_text(json.dumps(made))
+            return {"ok": True, **limits}
+        return {"ok": True, "items": [{"id": "a-1"}, {"id": "b-1"}]}
+
+
+@pytest.fixture
+def video(tmp_path: Path) -> Path:
+    path = tmp_path / "me.mp4"
+    path.write_bytes(b"video")
+    return path
+
+
+def _ready(tmp_path: Path, video: Path, route: str = "video") -> tuple[FakeEngine, Presenter]:
+    engine, presenter = FakeEngine(), Presenter(tmp_path / "presenters", "aisha")
+    record = presenter.set_up(engine, video, route=route)
+    presenter.approve(by="Test Person", seen_sha256=record["base"]["base_sha256"])
+    return engine, presenter
+
+
+@pytest.mark.parametrize("route", ["video", "photo"])
+def test_set_up_once_one_look_then_reuse(tmp_path: Path, video: Path, route: str) -> None:
+    engine, presenter = _ready(tmp_path, video, route)
+    assert presenter.set_up(engine, video, route=route)["approved"]["by"] == "Test Person"
+    assert len(engine.calls) == 1  # the second set-up of the same video does no work
+    assert presenter.ready()["frames"] == 1000
+    video.write_bytes(b"new video")
+    presenter.set_up(engine, video, route=route)
+    with pytest.raises(PipelineFailure, match="nobody has looked"):
+        presenter.ready()
+
+
+def test_the_look_counts_only_for_the_clip_that_was_seen(tmp_path: Path, video: Path) -> None:
+    engine, presenter = FakeEngine(), Presenter(tmp_path / "presenters", "aisha")
+    record = presenter.set_up(engine, video, route="video")
+    seen = record["base"]["base_sha256"]
+    with pytest.raises(PipelineFailure, match="nobody has looked"):
+        presenter.ready()
+    for by, clip in (("", seen), ("owner", seen), ("Test Person", "0" * 64)):
+        with pytest.raises(PipelineFailure):
+            presenter.approve(by=by, seen_sha256=clip)
+    presenter.approve(by="Test Person", seen_sha256=seen)
+    Path(record["base"]["back"]).write_bytes(b"changed")
+    with pytest.raises(PipelineFailure, match="changed after the look"):
+        presenter.ready()
+
+
+def test_a_clip_with_problems_cannot_be_approved(tmp_path: Path, video: Path) -> None:
+    engine, presenter = FakeEngine(), Presenter(tmp_path / "presenters", "aisha")
+    engine.problems = ["The face is too small."]
+    record = presenter.set_up(engine, video, route="video")
+    with pytest.raises(PipelineFailure, match="too small"):
+        presenter.approve(by="Test Person", seen_sha256=record["base"]["base_sha256"])
+
+
+BASE = {"frames": 1000, "base_sha256": "x"}
+
+
+def test_many_appearances_go_into_one_job_and_run_on() -> None:
+    appearances = [Appearance("outro", 50, 60), Appearance("intro", 0, 8.04)]
+    (order,) = orders(BASE, "video-1", "voice.wav", 60.2, appearances)
+    first, second = order["appearances"]
+    # Half a second extra for Editing, but not before the start or after the end of the voice.
+    assert (first["id"], first["voice_start"], first["frames"]) == ("intro-1", 0, 201 + 12)
+    assert (second["id"], second["voice_start"]) == ("outro-1", 1250 - 12)
+    assert second["frames"] == 12 + 250 + 5
+    assert (second["extra_before"], second["extra_after"]) == (12, 5)
+    assert second["base_start"] == (first["base_start"] + 213) % 2000
+    assert orders(BASE, "video-1", "voice.wav", 60.2, appearances) == [order]
+    (other,) = orders(BASE, "video-2", "voice.wav", 60.2, appearances)
+    assert other["appearances"][0]["base_start"] != first["base_start"]
+
+
+def test_extra_pictures_of_neighbours_never_overlap() -> None:
+    near = [Appearance("a", 0, 10), Appearance("b", 10.2, 20), Appearance("c", 20, 30)]
+    (order,) = orders(BASE, "v", "voice.wav", 30, near)
+    at = 0
+    for row in order["appearances"]:
+        assert row["voice_start"] >= at
+        at = row["voice_start"] + row["frames"]
+    assert [r["extra_after"] for r in order["appearances"]] == [2, 0, 0]
+
+
+def test_a_long_talk_is_cut_only_at_pauses_and_never_loses_a_picture() -> None:
+    talk = Appearance("talk", 0, 200, pauses_s=(20, 55, 70, 110, 160, 190))
+    made = orders(BASE, "v", "voice.wav", 200, [talk])
+    assert [len(o["appearances"]) for o in made] == [3, 1]
+    rows = [row for o in made for row in o["appearances"]]
+    assert [r["voice_start"] / 25 for r in rows] == [0, 55, 110, 160]
+    at = 0
+    for row in rows:
+        assert row["voice_start"] == at and row["frames"] <= 1500
+        at += row["frames"]
+    assert at == 5000
+
+
+@pytest.mark.parametrize(
+    "appearances",
+    [
+        [],
+        [Appearance("a", 0, 61)],
+        [Appearance("a", 5, 5)],
+        [Appearance("a", 0, 10), Appearance("b", 9, 12)],
+        [Appearance("a", 0, 1), Appearance("a", 2, 3)],
+        [Appearance("a", 50, 100)],
+    ],
+)
+def test_impossible_appearances_are_refused(appearances: list[Appearance]) -> None:
+    with pytest.raises(PipelineFailure):
+        orders(BASE, "v", "voice.wav", 90, appearances)
+
+
+def test_planning_a_video_twice_does_the_work_once(tmp_path: Path, video: Path) -> None:
+    engine, presenter = _ready(tmp_path, video)
+    voice = tmp_path / "voice.wav"
+    voice.write_bytes(b"voice")
+
+    def plan(model: str = "tbdub") -> list[dict[str, Any]]:
+        return plan_video(
+            engine,
+            presenter,
+            "v",
+            voice,
+            10,
+            [Appearance("a", 0, 10)],
+            tmp_path / "plans",
+            model=model,
+            hourly_usd=2.5,
+        )
+
+    first = plan()
+    before = len(engine.calls)
+    assert plan() == first and first[0]["highest_cost_cents"] == 90
+    assert len(engine.calls) == before
+    voice.write_bytes(b"another voice")
+    assert plan()[0]["plan"] != first[0]["plan"]
+    assert plan("latentsync")[0]["plan"] != plan()[0]["plan"]
+
+
+def test_missing_parts_get_one_more_try(tmp_path: Path, video: Path) -> None:
+    engine, presenter = _ready(tmp_path, video)
+    (tmp_path / "voice.wav").write_bytes(b"voice")
+    (made,) = plan_video(
+        engine,
+        presenter,
+        "v",
+        tmp_path / "voice.wav",
+        30,
+        [Appearance("a", 0, 10), Appearance("b", 20, 30)],
+        tmp_path / "plans",
+        model="tbdub",
+        hourly_usd=2.5,
+    )
+    with pytest.raises(PipelineFailure, match="missing"):
+        plan_again(engine, made["plan"], ["z-1"])
+    again = plan_again(engine, made["plan"], ["b-1"])
+    assert "--previous" in engine.calls[-1]
+    for plan in (made["plan"], again["plan"]):
+        with pytest.raises(PipelineFailure, match="tried twice"):
+            plan_again(engine, plan, ["b-1"])
+
+
+def test_photo_route_plans_one_job_or_says_why_not(tmp_path: Path, video: Path) -> None:
+    engine = FakeEngine()
+    plan = plan_photo(engine, tmp_path / "p.jpg", video, tmp_path / "photo", hourly_usd=2.5)
+    assert plan["highest_cost_cents"] == 90
+    (item,) = json.loads((tmp_path / "photo" / "items.json").read_text())["items"]
+    assert (item["photo"], item["frames"]) == ("photo.png", 1000)
+    engine.problems = ["No face was found."]
+    with pytest.raises(PipelineFailure, match="No face"):
+        plan_photo(engine, tmp_path / "p.jpg", video, tmp_path / "photo", hourly_usd=2.5)
