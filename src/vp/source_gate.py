@@ -205,15 +205,26 @@ def _plain(text: str) -> str:
     return " ".join(re.findall(r"\w+", _folded(text)))
 
 
-def _ascii_digits(text: str) -> str:
+def ascii_digits(text: str) -> str:
     return "".join(str(unicodedata.decimal(ch)) if ch.isdecimal() else ch for ch in text or "")
 
 
-def without_phone_numbers(text: str) -> str:
-    def drop(match: re.Match[str]) -> str:
-        return " " if 9 <= sum(ch.isdigit() for ch in match.group()) <= 15 else match.group()
+def _phone_digits(written: str) -> str:
+    """The digits without a leading 0, or nothing when this is not a phone number."""
+    digits = re.sub(r"\D", "", written)
+    return digits.lstrip("0") if 9 <= len(digits) <= 15 else ""
 
-    return _PHONE.sub(drop, _ascii_digits(text))
+
+def without_phone_numbers(text: str, *, only: str | None = None) -> str:
+    """Take phone numbers out. With ``only``, just the ones that text names, +92 or 0 alike."""
+    named = [_phone_digits(m.group()) for m in _PHONE.finditer(ascii_digits(only or ""))]
+
+    def drop(match: re.Match[str]) -> str:
+        digits = _phone_digits(match.group())
+        known = only is None or any(n and (digits.endswith(n) or n.endswith(digits)) for n in named)
+        return " " if digits and known else match.group()
+
+    return _PHONE.sub(drop, ascii_digits(text))
 
 
 def links_in(text: str) -> set[str]:
@@ -241,7 +252,7 @@ def promises_in(text: str) -> set[str]:
 
 def numbers_in(text: str) -> set[str]:
     """Numbers as plain ASCII, so Urdu digits and 1,200 match their source."""
-    ascii_text = _ascii_digits(text)
+    ascii_text = ascii_digits(text)
     ascii_text = ascii_text.replace("\u066b", ".")
     ascii_text = _GROUPED.sub(lambda m: re.sub(r"[,\u066c]", "", m.group()), ascii_text)
     found: set[str] = set()
@@ -325,6 +336,7 @@ def overrule_verdict(
     """Why code refuses a verdict the model gave, or None. Code never improves a verdict.
 
     ``closing``: the closing line may hold a phone number and the client's own call to action.
+    In any other line only the phone number and address of that call to action may stand.
     ``client_offer``: the sources are facts the client gave, so a promise must be among them.
     """
     if status not in ("supported", "opinion", "conflicting", "unsupported"):
@@ -337,7 +349,7 @@ def overrule_verdict(
     elif status != "opinion":
         return None
     own_words = call_to_action if closing else ""
-    spoken = without_phone_numbers(sentence) if closing else sentence
+    spoken = without_phone_numbers(sentence, only=None if closing else call_to_action)
     proof = cited if status == "supported" else sources
     extra = unsourced_numbers(spoken, proof) - numbers_in(own_words)
     if extra:
