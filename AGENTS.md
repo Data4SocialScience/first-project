@@ -186,6 +186,10 @@ does not start a second paid job.
 - Task 15 uses short concrete stock subjects, strict tag relevance, and one exact
   subject-phrase fallback before narration; do not replace these with curated IDs.
 - Task 16 adds sentence-level visual intents via `config/style_guides/visual_news.md`.
+- Picture direction (`src/vp/visuals/direct.py`, called by the Pixabay stock step) sets one world and mood
+  for the video, gives three ideas per shot, compares clips on the spoken words and lets the checker
+  replace or mark clips. A model may only reject or mark: a person sees every video.
+  `VP_PICTURE_DIRECTION=off` turns it off; the test suite does so, except `tests/test_picture_direction.py`.
   A candidate is reviewed against the spoken sentence, not against the plan's
   `context` word, so `IN CONTEXT february` can no longer score an obvious cable
   shot as irrelevant. Strict visual selection prefers subject score >=8 at the
