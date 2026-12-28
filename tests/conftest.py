@@ -13,6 +13,9 @@ from vp.profiles.targets import TargetsDocument, load_targets_document, resolve_
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# The real recogniser takes minutes. A test that needs a listener brings its own.
+os.environ["VP_VOICE_LISTENER"] = "off"
+
 
 @pytest.fixture(autouse=True)
 def plain_cli_output(monkeypatch):
@@ -20,6 +23,13 @@ def plain_cli_output(monkeypatch):
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setenv("TERM", "dumb")
     monkeypatch.delenv("FORCE_COLOR", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def picture_direction_off(monkeypatch):
+    """Tests of the stock search count its model calls. tests/test_picture_direction.py turns
+    the picture direction on, as it is in a real run."""
+    monkeypatch.setenv("VP_PICTURE_DIRECTION", "off")
 
 
 @pytest.fixture(autouse=True)

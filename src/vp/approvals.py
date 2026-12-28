@@ -53,7 +53,9 @@ AUTOMATIC_TEST = "automatic_test"
 POLICY_CHECK = "policy_check"  # automatic rejection only
 UNKNOWN = "unknown"
 DECIDING_ROLES = frozenset({OWNER, DEVELOPER_TEST, AUTOMATIC_TEST, POLICY_CHECK})
-AUTOMATIC_NAME = "automatic (offline test)"
+# Not "offline": a marked test video is a real, paid run that no person
+# approved. The name has to be true for both (owner, 28 Dec).
+AUTOMATIC_NAME = "automatic (test run)"
 POLICY_CHECK_NAME = "policy check"
 
 # Words that are not a person's name; an approval must name a person.
@@ -97,7 +99,7 @@ def role_label(role: str) -> str:
     return {
         OWNER: "OWNER",
         DEVELOPER_TEST: "DEVELOPER TEST: this job can never be published",
-        AUTOMATIC_TEST: "AUTOMATIC TEST (offline only): this job can never be published",
+        AUTOMATIC_TEST: "AUTOMATIC TEST: nobody approved this; it can never be published",
         POLICY_CHECK: "AUTOMATIC POLICY REJECTION",
     }.get(role, "UNKNOWN ROLE: recorded before 24 Dec 2026, not the owner's")
 
