@@ -87,8 +87,8 @@ their own yes after the script or the preview is shown. The driver shells out to
 `vp run`, `vp resume`, `vp approvals show`, and `vp approve`. A production
 `vp run` is started with `VP_NETWORK_POLICY=allow_listed`. The registered profile
 names the text provider and model. An English script is budgeted at
-`english_chars_per_second` (16) and an Urdu one at `urdu_chars_per_second` (16, from real
-narrations). Read it with `chars_per_second_for(targets, language)`; never write a speed as a
+`english_chars_per_second` (16) and an Urdu one at `urdu_chars_per_second` (13.5, measured with
+the voice of the profiles; measure again when the voice changes). Read it with `chars_per_second_for(targets, language)`; never write a speed as a
 number (`tests/test_speaking_speed.py`). The voice and its model are the `voice` binding of the profile. `src/vp/voice/`
 prepares speech for any provider: `spoken.py` writes numbers, dates and money out while captions
 keep the script's words, `parts.py` cuts at sentence ends into parts of at most 40 s, `sound.py`
