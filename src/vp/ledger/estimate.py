@@ -57,6 +57,7 @@ OPENROUTER_RATES: dict[str, dict[str, float]] = {
 # Input that the maker writes to its cache costs 25% more. Seen in real bills on 28 December,
 # without asking for a cache, so every estimate counts all input at this price.
 OPENROUTER_CACHE_WRITE = 1.25
+OPENROUTER_PICTURE_TOKENS = 900  # the most gpt-6-luna counts for one picture is 850
 OPENROUTER_CREDIT_FEE = 1.055  # OpenRouter takes 5.5% when credit is bought by card
 # As much answer as before (8,192), and room for the hidden thinking, which is paid too.
 OPENROUTER_MAX_OUTPUT_TOKENS = 12_288
@@ -194,6 +195,17 @@ def openrouter_reserve_minor(*, model: str, input_chars: int, searches: int) -> 
     tokens = tokens_in * rates["input_per_million"] * OPENROUTER_CACHE_WRITE
     tokens += turns * limit * rates["output_per_million"]
     return openrouter_minor(tokens / 1_000_000 + searches * OPENROUTER_SEARCH_USD)
+
+
+def openrouter_picture_reserve_minor(
+    *, model: str, input_chars: int, pictures: int, output_tokens: int
+) -> int:
+    """The most one question with pictures can cost."""
+    rates = openrouter_rate(model)
+    tokens_in = (max(0, input_chars) + 1) // 2 + pictures * OPENROUTER_PICTURE_TOKENS
+    dollars = tokens_in * rates["input_per_million"] * OPENROUTER_CACHE_WRITE
+    dollars += output_tokens * rates["output_per_million"]
+    return openrouter_minor(dollars / 1_000_000)
 
 
 def _token_cents(rates: dict[str, float], prompt_tokens: int, completion_tokens: int) -> int:

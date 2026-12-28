@@ -141,6 +141,14 @@ class Studio:
         if ids := _ids(prompt):
             self.calls.append(("compare", prompt))
             return 200, json.dumps({"reviews": [self.review(i) for i in ids]})
+        if "You choose the clips for several shots" in prompt:
+            self.calls.append(("compare", prompt))
+            rows = []
+            for part in prompt.split("Shot id: ")[1:]:
+                clips = re.findall(r"^Candidate id: (.*)$", part, re.M)
+                rows.append({"id": json.loads(part.splitlines()[0]),
+                             "reviews": [self.review(json.loads(c)) for c in clips]})  # fmt: skip
+            return 200, json.dumps({"shots": rows})
         if "These pictures follow each other" in prompt:
             self.calls.append(("film", prompt))
             return 200, json.dumps({"outside": self.outside})

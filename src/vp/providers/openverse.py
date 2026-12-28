@@ -271,7 +271,8 @@ def _find_candidate(
     auth_headers = _signed_in_headers(client, base_url)
 
     aspect = str(getattr(request, "aspect_ratio", "") or "")
-    for query in _scene_queries(scene):
+    # In the search for a doubtful shot, the best idea only: every query is a paid question.
+    for query in _scene_queries(scene)[: 1 if scene.get("photo_only") else None]:
         url = _search_url(base_url, query, aspect)
         response = client.request_json(
             "GET", url, headers=auth_headers, estimated_minor=0, provider_id="openverse"

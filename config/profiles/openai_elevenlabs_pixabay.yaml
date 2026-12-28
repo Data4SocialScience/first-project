@@ -34,7 +34,9 @@ bindings:
   planning_preview: { adapter: fake_animatic, version: "*" }
   voice: { adapter: elevenlabs_voice, version: "*", model: "eleven_v4", voice_id: "vH5LP38dcYJ3CIbC2rKX" }
   avatar: { adapter: presenter_person, version: "*", max_repairs: 0 }   # used only when the brief asks for a presenter
-  stock_broll: { adapter: pixabay_stock, version: "*" }
+  # The model answers every picture question, through OpenRouter. It is PICTURE_MODEL in
+  # src/vp/visuals/picture_questions.py; a test keeps the two lines the same.
+  stock_broll: { adapter: pixabay_stock, version: "*", model: openai/gpt-6-luna }
   video_generation: { adapter: fake_video_gen, version: "*" }
   image_generation: { adapter: fake_image_gen, version: "*" }
   owner_media_analysis: { adapter: fake_owner_media_analysis, version: "*" }
@@ -54,8 +56,7 @@ bindings:
   delivery_verification: { adapter: fake_delivery_verification, version: "*" }
   retention: { adapter: retention_service, version: "*" }
 secret_refs:
-  openrouter_api_key: OPENROUTER_API_KEY
-  ollama_api_key: OLLAMA_API_KEY      # the check of stock pictures
+  openrouter_api_key: OPENROUTER_API_KEY   # all text steps and all picture questions
   elevenlabs_api_key: ELEVENLABS_API_KEY
   pixabay_api_key: PIXABAY_API_KEY
   pexels_api_key: PEXELS_API_KEY      # optional; leave unset to skip Pexels search
