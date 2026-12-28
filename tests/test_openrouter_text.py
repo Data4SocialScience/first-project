@@ -170,14 +170,18 @@ def test_research_searches_a_fixed_number_of_times_and_reads_the_pages(
 
 def test_the_reserve_covers_the_most_a_call_can_cost() -> None:
     for model, rate in OPENROUTER_RATES.items():
-        plain = 5_000 * rate["input_per_million"] + 12_288 * rate["output_per_million"]
+        # All input at the price of writing to the maker's cache, 25% above the normal one.
+        plain = 5_000 * 1.25 * rate["input_per_million"] + 12_288 * rate["output_per_million"]
         reserve = openrouter_reserve_minor(model=model, input_chars=10_000, searches=0)
         assert reserve == openrouter_minor(plain / 1e6)
         # Three searches: four turns, and the results are read again in every later turn.
-        looped = (4 * 5_000 + 2_500 * 6) * rate["input_per_million"]
+        looped = (4 * 5_000 + 2_500 * 6) * 1.25 * rate["input_per_million"]
         looped += 4 * 3_000 * rate["output_per_million"]
         reserve = openrouter_reserve_minor(model=model, input_chars=10_000, searches=3)
         assert reserve == openrouter_minor(looped / 1e6 + 3 * 0.007)
+    # A long request, where the 25% is more than the rounding hides: 25 + 12.3 cents + fee.
+    long = openrouter_reserve_minor(model="openai/gpt-6.2-sol", input_chars=200_000, searches=0)
+    assert long == 40
 
 
 def test_one_line_in_the_profile_sets_the_model_of_every_text_step(tmp_path) -> None:
