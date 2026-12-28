@@ -194,9 +194,10 @@ def test_a_plan_that_shows_the_person_goes_on(world: Any) -> None:
     [
         # The planner of every real profile plans stock footage only.
         ("ollama_cloud_elevenlabs_pixabay_lipsync", "fast_explainer", True),
-        # The presenter is switched off in these two, so split screen cannot help either.
+        # Switched off in this one, so split screen cannot help either.
         ("ollama_cloud_elevenlabs_pixabay", "fast_explainer", True),
-        ("openai_elevenlabs_pixabay", "portrait_presenter_top", True),
+        # This one makes the person itself and needs one who was set up and has signed.
+        ("openai_elevenlabs_pixabay", "portrait_presenter_top", "the brief needs lipsync"),
         ("ollama_cloud_elevenlabs_pixabay_lipsync", "portrait_presenter_top", False),
     ],
 )
@@ -206,7 +207,7 @@ def test_a_real_profile_that_cannot_show_the_person_stops_before_the_script(
     monkeypatch: pytest.MonkeyPatch,
     profile: str,
     style: str,
-    refused: bool,
+    refused: bool | str,
 ) -> None:
     from vp.db.models import Job
 
@@ -225,7 +226,8 @@ def test_a_real_profile_that_cannot_show_the_person_stops_before_the_script(
     monkeypatch.setattr(pipe, "_run", first_stage)
     backend = tmp_path / "backend.json"
     backend.write_text(json.dumps({"kind": "hf-jobs"}), encoding="utf-8")
-    expected: Any = (PipelineFailure, LOST) if refused else (RuntimeError, "a stage was started")
+    why = refused if isinstance(refused, str) else LOST
+    expected: Any = (PipelineFailure, why) if refused else (RuntimeError, "a stage was started")
     with pytest.raises(expected[0], match=expected[1]):
         pipe.run(
             brief={

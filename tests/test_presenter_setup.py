@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from vp.adapters import lipsync_presenters
 from vp.adapters.lipsync_jobs import Engine
 from vp.adapters.lipsync_presenters import (
     Appearance,
@@ -62,9 +63,12 @@ def video(tmp_path: Path) -> Path:
     return path
 
 
+MADE_FROM: dict[str, list[str]] = {"video": [], "photo": ["c" * 64, "d" * 64]}
+
+
 def _ready(tmp_path: Path, video: Path, route: str = "video") -> tuple[FakeEngine, Presenter]:
     engine, presenter = FakeEngine(), Presenter(tmp_path / "presenters", "aisha")
-    record = presenter.set_up(engine, video, route=route)
+    record = presenter.set_up(engine, video, route=route, made_from=MADE_FROM[route])
     presenter.approve(by="Test Person", seen_sha256=record["base"]["base_sha256"])
     return engine, presenter
 
@@ -72,11 +76,12 @@ def _ready(tmp_path: Path, video: Path, route: str = "video") -> tuple[FakeEngin
 @pytest.mark.parametrize("route", ["video", "photo"])
 def test_set_up_once_one_look_then_reuse(tmp_path: Path, video: Path, route: str) -> None:
     engine, presenter = _ready(tmp_path, video, route)
-    assert presenter.set_up(engine, video, route=route)["approved"]["by"] == "Test Person"
+    again = presenter.set_up(engine, video, route=route, made_from=MADE_FROM[route])
+    assert again["approved"]["by"] == "Test Person"
     assert len(engine.calls) == 1  # the second set-up of the same video does no work
     assert presenter.ready()["frames"] == 1000
     video.write_bytes(b"new video")
-    presenter.set_up(engine, video, route=route)
+    presenter.set_up(engine, video, route=route, made_from=MADE_FROM[route])
     with pytest.raises(PipelineFailure, match="nobody has looked"):
         presenter.ready()
 
@@ -213,10 +218,50 @@ def test_missing_parts_get_one_more_try(tmp_path: Path, video: Path) -> None:
 
 def test_photo_route_plans_one_job_or_says_why_not(tmp_path: Path, video: Path) -> None:
     engine = FakeEngine()
+    (tmp_path / "p.jpg").write_bytes(b"photo")
     plan = plan_photo(engine, tmp_path / "p.jpg", video, tmp_path / "photo", hourly_usd=2.5)
     assert plan["highest_cost_cents"] == 90
+    # Both people have to sign: the one in the photo and the one whose head movement it is.
+    assert plan["made_from"] == [sha256_hex(b"photo"), sha256_hex(b"video")]
+    with pytest.raises(PipelineFailure, match="made from"):
+        Presenter(tmp_path, "someone").set_up(engine, video, route="photo")
     (item,) = json.loads((tmp_path / "photo" / "items.json").read_text())["items"]
     assert (item["photo"], item["frames"]) == ("photo.png", 1000)
     engine.problems = ["No face was found."]
     with pytest.raises(PipelineFailure, match="No face"):
         plan_photo(engine, tmp_path / "p.jpg", video, tmp_path / "photo", hourly_usd=2.5)
+
+
+def test_a_person_is_prepared_and_looked_at_by_command(
+    tmp_path: Path, video: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    fake = FakeEngine()
+    monkeypatch.setattr(fake, "check", lambda: None)
+    monkeypatch.setattr(lipsync_presenters, "Engine", lambda *_: fake)
+    settings = tmp_path / "settings.json"
+    settings.write_text(
+        json.dumps({"library": str(tmp_path / "people"), "engine": "e", "python": "p"})
+    )
+
+    def run(command: str, *more: str) -> tuple[int, str]:
+        code = lipsync_presenters.main([command, "aisha", "--settings", str(settings), *more])
+        return code, capsys.readouterr().out
+
+    code, out = run("video", "--video", str(video))
+    shown = json.loads(out)
+    assert code == 0 and Path(shown["watch"]).is_file() and shown["approved"] is None
+    assert run("approve", "--by", "Test Person", "--seen", "0" * 64)[0] == 1
+    assert run("approve", "--by", "Test Person", "--seen", shown["seen"])[0] == 0
+    person = Presenter(tmp_path / "people", "aisha")
+    assert person.ready()["frames"] == 1000
+
+    photo = ("--photo", str(video), "--movement", str(video))
+    code, out = run("photo", *photo)
+    assert code == 0 and json.loads(out)["highest_cost_cents"] == 90
+    clip = tmp_path / "moved.mp4"
+    clip.write_bytes(b"moved")
+    assert run("photo-result", "--clip", str(clip), *photo)[0] == 0
+    assert person.read()["made_from"] == [sha256_hex(b"video")] * 2
+    fake.problems = ["The face is too small."]
+    clip.write_bytes(b"another")
+    assert run("photo-result", "--clip", str(clip), *photo)[0] == 1

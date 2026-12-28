@@ -9,7 +9,7 @@ The steps below use a supplied presenter video. For an animated image, first
 prepare its animation as a presenter video, then supply that video in the same
 way. This guide does not claim automatic photo animation inside Content Engine.
 
-With a real profile the person appears only with the style `portrait_presenter_top`,
+With a real profile of this route the person appears only with the style `portrait_presenter_top`,
 in the extra vertical video of a long-form job (`render_short: true`); a short in
 that style is refused, also in the offline rehearsal, so give the kit a 1920x1080
 source.
