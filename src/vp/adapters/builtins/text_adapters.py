@@ -411,8 +411,7 @@ class FakeScriptReview:
                         issues.append(
                             f"script language mismatch: Urdu script segment {seg.get('segment_id')} contains Latin characters"
                         )
-        strict_checks = getattr(request, "strict_checks", True)
-        if request.evidence_ref is not None and strict_checks:
+        if request.evidence_ref is not None:
             ev = json.loads(ctx.read_bytes(request.evidence_ref.artifact_id).decode("utf-8"))
             for entry in ev.get("claim_map", []):
                 if entry.get("status") in ("unsupported", "conflicting"):
