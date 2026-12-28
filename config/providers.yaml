@@ -56,6 +56,16 @@ providers:
       - "videos.pexels.com"
     documentation: "https://www.pexels.com/api/documentation/"
 
+  # Free key: 50 requests an hour. Off until coverr.ENABLED is set.
+  coverr:
+    base_url: "https://api.coverr.co"
+    secret_env: "COVERR_API_KEY"
+    allowed_hosts:
+      - "api.coverr.co"
+      - "storage.coverr.co"
+      - "cdn.coverr.co"
+    documentation: "https://api.coverr.co/docs/"
+
   openverse:
     base_url: "https://api.openverse.org/v1"
     allowed_hosts:

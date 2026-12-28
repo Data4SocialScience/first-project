@@ -22,8 +22,10 @@ Requirements:
 from __future__ import annotations
 
 import base64
+import io
 import json
 import sys
+import wave
 from pathlib import Path
 
 import httpx
@@ -101,6 +103,14 @@ def _create_fixture_media(tmp_path: Path) -> tuple[bytes, bytes]:
     return mp4_path.read_bytes(), wav_path.read_bytes()
 
 
+def _first_seconds(wav: bytes, seconds: float) -> bytes:
+    out = io.BytesIO()
+    with wave.open(io.BytesIO(wav), "rb") as source, wave.open(out, "wb") as part:
+        part.setparams(source.getparams())
+        part.writeframes(source.readframes(round(seconds * source.getframerate())))
+    return out.getvalue()
+
+
 def test_news_middle_east_oil_urdu_e2e_verification(tmp_path: Path, monkeypatch):
     """Run news_middle_east_oil_urdu.yaml through both gates with realistic mocks."""
     if hasattr(sys.stdout, "reconfigure"):
@@ -145,7 +155,6 @@ def test_news_middle_east_oil_urdu_e2e_verification(tmp_path: Path, monkeypatch)
 
     # 2. Build lightweight real media bytes
     mp4_bytes, wav_bytes = _create_fixture_media(tmp_path)
-    wav_b64 = base64.b64encode(wav_bytes).decode("ascii")
 
     # 3. Setup tracking
     stock_queries_used: list[str] = []
@@ -438,11 +447,15 @@ def test_news_middle_east_oil_urdu_e2e_verification(tmp_path: Path, monkeypatch)
         # ElevenLabs API
         if "elevenlabs.io" in url or "/text-to-speech/" in url:
             paid_elevenlabs_calls += 1
-            # Return valid audio (150s) + word timings across the 150 seconds
+            # Each call speaks its own part of the script, 12 characters a second; the
+            # parts together last the 150 seconds.
+            spoken = json.loads(req.content)["text"]
+            words, step = spoken.split(), len(spoken) / 12.0 / len(spoken.split())
             timings = [
-                {"word": f"لفظ_{i}", "start_s": round(i * 2.5, 2), "end_s": round((i + 1) * 2.5, 2)}
-                for i in range(60)
+                {"word": word, "start_s": round(i * step, 3), "end_s": round((i + 1) * step, 3)}
+                for i, word in enumerate(words)
             ]
+            wav_b64 = base64.b64encode(_first_seconds(wav_bytes, len(spoken) / 12.0)).decode("ascii")
             return httpx.Response(200, json={"audio_base64": wav_b64, "word_timings": timings})
 
         return httpx.Response(200, json={})
@@ -463,6 +476,8 @@ def test_news_middle_east_oil_urdu_e2e_verification(tmp_path: Path, monkeypatch)
     # 5. Load and validate brief file
     brief_yaml_path = EXAMPLES_DIR / "news_middle_east_oil_urdu.yaml"
     brief_data = yaml.safe_load(brief_yaml_path.read_text(encoding="utf-8"))
+    # The sample scripts have the length that fits 12 characters a second.
+    brief_data["target_overrides"] = {"urdu_chars_per_second": 12.0}
     assert brief_data.get("synthetic_disclosure") is True
 
     # Setup adapter registry
@@ -897,6 +912,8 @@ def test_negative_zero_pixabay_hits_fails_closed_before_paid_call(tmp_path: Path
 
     brief_yaml_path = EXAMPLES_DIR / "news_middle_east_oil_urdu.yaml"
     brief_data = yaml.safe_load(brief_yaml_path.read_text(encoding="utf-8"))
+    # The sample scripts have the length that fits 12 characters a second.
+    brief_data["target_overrides"] = {"urdu_chars_per_second": 12.0}
 
     registry = AdapterRegistry()
     registry.discover_entry_points()

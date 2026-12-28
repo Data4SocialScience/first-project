@@ -28,13 +28,13 @@ from vp.providers.elevenlabs import ElevenLabsVoice, MAX_REQUEST_CHARACTERS, spl
 
 
 def _make_pcm_wav_b64(duration_s: float = 2.0, framerate: int = 44100) -> str:
-    """Helper to generate a small base64-encoded PCM WAV."""
+    """A small base64-encoded PCM WAV with a tone; silence is refused as a faulty recording."""
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(framerate)
-        w.writeframes(b"\x00\x00" * int(duration_s * framerate))
+        w.writeframes((b"\x40\x1f\xc0\xe0" * int(duration_s * framerate))[: 2 * int(duration_s * framerate)])
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 

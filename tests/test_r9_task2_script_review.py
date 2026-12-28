@@ -321,6 +321,8 @@ def test_reject_reply_stops_run_before_gate_1_with_reasons_visible(tmp_path: Pat
         "language": "ur",
         "format": "long_form",
         "target_duration_s": 150,
+        # The sample scripts have the length that fits 12 characters a second.
+        "target_overrides": {"urdu_chars_per_second": 12.0},
         "style": "fast_explainer",
         "profile": "ollama_cloud_elevenlabs_pixabay",
     }
@@ -519,6 +521,8 @@ def test_reviewed_script_hash_matches_script_in_bundle(tmp_path: Path, monkeypat
         "language": "ur",
         "format": "long_form",
         "target_duration_s": 150,
+        # The sample scripts have the length that fits 12 characters a second.
+        "target_overrides": {"urdu_chars_per_second": 12.0},
         "style": "fast_explainer",
         "profile": "ollama_cloud_elevenlabs_pixabay",
     }
