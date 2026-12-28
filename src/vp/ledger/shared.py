@@ -114,10 +114,18 @@ _TEST_BUDGET_SCHEMA = (
     # A new amount means "this much more", so what was spent under the one
     # before it does not eat it. Without this, approving again would either
     # hand the old spending a second budget or swallow the new one whole.
-    "counted_before_minor INTEGER NOT NULL DEFAULT 0)"
+    "counted_before_minor INTEGER NOT NULL DEFAULT 0, "
+    # The part of the amount the speaking person may use. The owner's own
+    # figure, never worked out from anything: it is what their lips job may
+    # cost, and the presenter step refuses to send without it.
+    "presenter_minor INTEGER NOT NULL DEFAULT 0, "
+    # The same mark as `counted_before_minor`, for the person's own figure.
+    "presenter_before_minor INTEGER NOT NULL DEFAULT 0)"
 )
-_TEST_BUDGET_COLUMN = (
-    "ALTER TABLE test_budget ADD COLUMN counted_before_minor INTEGER NOT NULL DEFAULT 0"
+_TEST_BUDGET_COLUMNS = (
+    "ALTER TABLE test_budget ADD COLUMN counted_before_minor INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE test_budget ADD COLUMN presenter_minor INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE test_budget ADD COLUMN presenter_before_minor INTEGER NOT NULL DEFAULT 0",
 )
 _TEST_RUNS_SCHEMA = (
     "CREATE TABLE IF NOT EXISTS test_runs ("
@@ -126,6 +134,9 @@ _TEST_RUNS_SCHEMA = (
     "registered_at TEXT NOT NULL)"
 )
 TEST_BUDGET_HOURS = 24
+# Who spends the owner's figure for the speaking person: every lips job goes
+# through this provider, and nothing else uses it.
+PRESENTER_PROVIDERS: tuple[str, ...] = ("huggingface_jobs",)
 
 
 def path() -> Path:
@@ -689,8 +700,9 @@ def _test_tables(conn: sqlite3.Connection) -> None:
     """
     conn.execute(_TEST_RUNS_SCHEMA)
     conn.execute(_TEST_BUDGET_SCHEMA)
-    with suppress(sqlite3.OperationalError):
-        conn.execute(_TEST_BUDGET_COLUMN)  # already there in a newer record
+    for column in _TEST_BUDGET_COLUMNS:
+        with suppress(sqlite3.OperationalError):
+            conn.execute(column)  # already there in a newer record
 
 
 def _test_room_problem(conn: sqlite3.Connection, job_id: str, amount_minor: int) -> str:
@@ -724,7 +736,9 @@ def _test_room_problem(conn: sqlite3.Connection, job_id: str, amount_minor: int)
     return ""
 
 
-def _test_spent(conn: sqlite3.Connection, counted_before_minor: int = 0) -> int:
+def _test_spent(
+    conn: sqlite3.Connection, counted_before_minor: int = 0, *, presenter_only: bool = False
+) -> int:
     """What the test videos have counted against the amount in force.
 
     Summed over the states that count, across days, exactly as the day's own
@@ -733,21 +747,31 @@ def _test_spent(conn: sqlite3.Connection, counted_before_minor: int = 0) -> int:
     already counted when this amount was approved is taken off, because a new
     amount is this much more; it can never read as less than nothing, even
     after a release has lowered the sum below that mark.
+
+    With `presenter_only`, just the money spent on making a speaking person,
+    across every test video. The owner approves one figure for the person, so
+    it has to be counted in one place; the provider that makes the lips is the
+    only one that spends it.
     """
     if not _has_table(conn, "test_runs"):
         return 0
     placeholders = ",".join("?" for _ in COUNTED_STATES)
+    clause = ""
+    values: tuple[str, ...] = COUNTED_STATES
+    if presenter_only:
+        clause = f" AND provider_id IN ({','.join('?' for _ in PRESENTER_PROVIDERS)})"
+        values = COUNTED_STATES + PRESENTER_PROVIDERS
     row = conn.execute(
         "SELECT COALESCE(SUM(amount_minor), 0) FROM spend "
-        f"WHERE state IN ({placeholders}) "
+        f"WHERE state IN ({placeholders}){clause} "
         "AND job_id IN (SELECT job_id FROM test_runs)",
-        COUNTED_STATES,
+        values,
     ).fetchone()
     return max(0, int(row[0] or 0) - counted_before_minor)
 
 
 def approve_test_budget(
-    *, amount_minor: int, by: str, hours: int = TEST_BUDGET_HOURS
+    *, amount_minor: int, by: str, hours: int = TEST_BUDGET_HOURS, presenter_minor: int = 0
 ) -> dict[str, Any]:
     """The owner approves one total amount for test videos. Returns what was written.
 
@@ -761,6 +785,13 @@ def approve_test_budget(
 
     if amount_minor <= 0:
         raise ValueError("the approved amount must be more than nothing")
+    if presenter_minor < 0:
+        raise ValueError("the speaking person's part cannot be less than nothing")
+    if presenter_minor > amount_minor:
+        raise ValueError(
+            f"the speaking person's part ({presenter_minor} cents) is more than the whole "
+            f"amount ({amount_minor} cents)"
+        )
     if problem := approver_name_problem(by):
         raise ValueError(problem)
     now = datetime.now(UTC)
@@ -777,15 +808,27 @@ def approve_test_budget(
                 # measured above this mark, so a fresh yes is "this much more"
                 # and the spending under the old one does not eat it.
                 counted_before = _test_spent(conn)
+                presenter_before = _test_spent(conn, presenter_only=True)
                 stamp = now.isoformat(timespec="seconds")
                 conn.execute(
                     "INSERT INTO test_budget (id, amount_minor, approved_by, approved_at, "
-                    "expires_at, counted_before_minor) VALUES (1, ?, ?, ?, ?, ?) "
+                    "expires_at, counted_before_minor, presenter_minor, presenter_before_minor) "
+                    "VALUES (1, ?, ?, ?, ?, ?, ?, ?) "
                     "ON CONFLICT(id) DO UPDATE SET amount_minor = excluded.amount_minor, "
                     "approved_by = excluded.approved_by, approved_at = excluded.approved_at, "
                     "expires_at = excluded.expires_at, "
-                    "counted_before_minor = excluded.counted_before_minor",
-                    (amount_minor, by.strip(), stamp, until, counted_before),
+                    "counted_before_minor = excluded.counted_before_minor, "
+                    "presenter_minor = excluded.presenter_minor, "
+                    "presenter_before_minor = excluded.presenter_before_minor",
+                    (
+                        amount_minor,
+                        by.strip(),
+                        stamp,
+                        until,
+                        counted_before,
+                        presenter_minor,
+                        presenter_before,
+                    ),
                 )
                 # The test videos already marked are carried over to the new
                 # amount, never forgotten. Forgetting them let a run that was
@@ -804,6 +847,7 @@ def approve_test_budget(
         "amount_minor": amount_minor,
         "approved_by": by.strip(),
         "expires_at": until,
+        "presenter_minor": presenter_minor,
         "carried_over": carried,
         "replaced": None
         if before is None
@@ -826,15 +870,21 @@ def test_budget() -> dict[str, Any] | None:
             if not _has_table(conn, "test_budget"):
                 return None
             columns = {str(c[1]) for c in conn.execute("PRAGMA table_info(test_budget)")}
-            # A record written before the mark existed has no such column.
+            # A record written before these marks existed has no such column.
             before_column = "counted_before_minor" if "counted_before_minor" in columns else "0"
+            presenter_column = "presenter_minor" if "presenter_minor" in columns else "0"
+            presenter_before = (
+                "presenter_before_minor" if "presenter_before_minor" in columns else "0"
+            )
             row = conn.execute(
                 "SELECT amount_minor, approved_by, approved_at, expires_at, "
-                f"{before_column} FROM test_budget WHERE id = 1"
+                f"{before_column}, {presenter_column}, {presenter_before} "
+                "FROM test_budget WHERE id = 1"
             ).fetchone()
             if row is None:
                 return None
             spent = _test_spent(conn, int(row[4]))
+            presenter_spent = _test_spent(conn, int(row[6]), presenter_only=True)
             runs = 0
             if _has_table(conn, "test_runs"):
                 runs = int(conn.execute("SELECT COUNT(*) FROM test_runs").fetchone()[0] or 0)
@@ -849,6 +899,12 @@ def test_budget() -> dict[str, Any] | None:
         "expired": _now() > str(row[3]),
         "spent_minor": spent,
         "left_minor": max(0, amount - spent),
+        "presenter_minor": int(row[5]),
+        "presenter_spent_minor": presenter_spent,
+        # What is left of the owner's one figure for the speaking person, across
+        # every test video. Nothing but this decides what a run may give the
+        # presenter step, so two videos with a person cannot each have it whole.
+        "presenter_left_minor": max(0, int(row[5]) - presenter_spent),
         "test_runs": runs,
     }
 

@@ -69,6 +69,11 @@ _DOLLARS = re.compile(r"\$(\d+(?:\.\d{1,2})?)")
 _CENTS = re.compile(r"\b(\d+)\s*cents\b", re.IGNORECASE)
 _JOB_ID = re.compile(r"Job ID:\s*(\S+)")
 _GATE = re.compile(r"vp approve \S+ (approval[12])")
+# The smallest job the presenter step can send: about twelve seconds of the
+# person, which counts 75 cents. Presenter lead measured it with the real engine.
+# Below this a run would pay for the script and the voice and then be refused at
+# the person, so it is better not to start at all.
+_PRESENTER_SMALLEST_JOB_MINOR = 75
 _OWNER_MEDIA_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".mp4", ".mov"})
 _MAX_OWNER_MEDIA_FILES = 40
 
@@ -115,6 +120,15 @@ class _Resolved:
     cap_minor: int | None
     approver: str
     offline: bool = False
+    # Who speaks, and with which settings: the owner profile's `lipsync` block.
+    # Never from the sentence -- a presenter's name and a settings file are not
+    # things to type into a topic line by accident.
+    lipsync_settings: str = ""
+    lipsync_presenter: str = ""
+    # Of the run's cap, what the speaking person may use. The owner's own
+    # figure: from the amount they approved for test videos, or typed by them
+    # for a real one. Never worked out here.
+    presenter_minor: int = 0
     # A test video: it runs through without waiting at approval 1 and 2, against
     # the one total amount the owner approved beforehand. Never publishable.
     test_run: bool = False
@@ -443,6 +457,34 @@ def run_once(
         assert budget is not None  # test_run_problem would have said so
         resolved.cap_minor = min(resolved.cap_minor or budget["left_minor"], budget["left_minor"])
         resolved.approver = str(budget["approved_by"])
+        # What is LEFT of the owner's one figure for the speaking person, not
+        # the figure itself: they approved it once, for all the test videos
+        # together, so an earlier video's lips job lowers what this one may use.
+        resolved.presenter_minor = int(budget.get("presenter_left_minor") or 0)
+        if resolved.presenter != "off" and resolved.presenter_minor < _PRESENTER_SMALLEST_JOB_MINOR:
+            # The presenter's step refuses to send without enough for its
+            # smallest job, and only the owner may set or raise the figure.
+            # Better to say so now than after the script and the voice are paid
+            # for, which is what a few cents left would really mean.
+            approved = int(budget.get("presenter_minor") or 0)
+            how = "`vp spend test-budget --amount <dollars> --presenter <dollars>`"
+            if not approved:
+                return SessionResult(
+                    "need_cap",
+                    "No test video was started: the amount the owner approved says nothing "
+                    f"about the speaking person. They set it with {how}.",
+                )
+            left = resolved.presenter_minor
+            used = "all" if not left else f"${(approved - left) / 100:.2f}"
+            return SessionResult(
+                "need_cap",
+                f"No test video was started: the earlier test videos have used {used} of "
+                f"the ${approved / 100:.2f} the owner approved for the speaking person, "
+                f"and ${left / 100:.2f} is too little for even the shortest appearance "
+                f"(about ${_PRESENTER_SMALLEST_JOB_MINOR / 100:.2f}). Starting would pay "
+                f"for the script and the voice and then stop at the person. Only the "
+                f"owner can approve more, with {how}.",
+            )
 
     if not resolved.offline and resolved.cap_minor is None:
         amount = parse_dollars(answers.ask("Spend cap in USD (for example 2.00)?"))
@@ -624,6 +666,10 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
         fmt = "shorts" if format_match.group(1).lower().startswith("short") else "long_form"
         noted.append(f"format {fmt}")
 
+    lipsync = profile.get("lipsync")
+    lipsync_settings = _text(lipsync.get("settings"), "") if isinstance(lipsync, dict) else ""
+    lipsync_presenter = _text(lipsync.get("presenter"), "") if isinstance(lipsync, dict) else ""
+
     # A test video, the owner's decision of 28 Dec: one sentence in, finished
     # file out, nobody in between. Only the owner profile can ask for it, and the
     # shared spend record still refuses it without an amount approved in advance.
@@ -724,6 +770,8 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
             approver_is_owner=_text(profile.get("approver_role"), "") == "owner",
             offline=offline,
             test_run=test_run,
+            lipsync_settings=lipsync_settings,
+            lipsync_presenter=lipsync_presenter,
             vertical_extra=vertical_extra,
             sentence_overrides=tuple(noted),
             offer_facts=offer_facts,
@@ -794,6 +842,11 @@ def _run_job(
             return SessionResult("need_cap", "No spend cap was given. The run was not started.")
         # A real profile calls the text model, ElevenLabs, and Pixabay. The process default is deny.
         env["VP_NETWORK_POLICY"] = "allow_listed"
+        if resolved.presenter != "off" and _presenter_is_connected(resolved):
+            # A face and a voice may leave this computer only for a run that
+            # really makes the speaking person, and only with the permission
+            # the presenter step checks in their own folder.
+            env["VP_ALLOW_OWNER_MEDIA_EGRESS"] = "1"
         # The registered profile names the text provider. This session does not pick one itself.
         text_provider, text_model = _profile_text(resolved.stack_profile)
         if text_provider:
@@ -868,6 +921,36 @@ def _run_job(
                     "The spend was not authorized. No job was started.",
                 )
             confirmed_with = "cap"
+            if resolved.presenter != "off" and _presenter_is_connected(resolved):
+                # A real video that will really make the speaking person: their
+                # part of the cap is the owner's figure too, so it is asked for
+                # here, beside the cap itself, and never worked out from the
+                # rate card. A rehearsal makes the lips on this computer and
+                # pays nobody, so it is never asked.
+                share = parse_dollars(
+                    answers.ask(
+                        "Of that cap, how much may the speaking person use? "
+                        f"Type a USD amount, at most ${cap / 100:.2f}. "
+                        "A 60-second video needs about $1.20, a 150-second one "
+                        "about $1.50; too small a figure is refused only after the "
+                        "voice is paid for, because only then are the seconds known."
+                    )
+                )
+                if share is None or share <= 0 or share > cap:
+                    return SessionResult(
+                        "need_cap",
+                        "The speaking person's part of the cap was not given as a clear "
+                        "amount inside the cap. No job was started.",
+                    )
+                if share < _PRESENTER_SMALLEST_JOB_MINOR:
+                    return SessionResult(
+                        "need_cap",
+                        f"${share / 100:.2f} is too little for even the shortest "
+                        f"appearance (about ${_PRESENTER_SMALLEST_JOB_MINOR / 100:.2f}): "
+                        "the run would pay for the script and the voice and then stop at "
+                        "the person. No job was started.",
+                    )
+                resolved.presenter_minor = share
 
     work_dir.mkdir(parents=True, exist_ok=True)
     print(f"Work folder: {work_dir.resolve()}", file=sys.stderr, flush=True)
@@ -935,6 +1018,8 @@ def _run_job(
             text_provider=env.get("VP_M1_PROVIDER", ""),
             text_model=env.get("VP_M1_MODEL", ""),
             confirmed_with=confirmed_with,
+            presenter_minor=min(resolved.presenter_minor, cap),
+            expires_at=_test_budget_expiry() if unattended else "",
         )
 
     needs_presenter = _needs_presenter(resolved)
@@ -1113,6 +1198,22 @@ def _vp(
     return result
 
 
+def _test_budget_expiry() -> str:
+    """When the owner's approved amount for test videos runs out, as a stamp."""
+    from vp.ledger import shared
+
+    state = shared.test_budget()
+    if state is None:
+        return ""
+    try:
+        when = datetime.fromisoformat(str(state["expires_at"]))
+    except ValueError:
+        return ""
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return _stamp(when)
+
+
 def _write_spend_file(
     path: Path,
     *,
@@ -1123,9 +1224,19 @@ def _write_spend_file(
     text_provider: str,
     text_model: str,
     confirmed_with: str,
+    presenter_minor: int = 0,
+    expires_at: str = "",
 ) -> Path:
+    """The run's own spend file. `expires_at` overrides the usual three hours.
+
+    A test video gets the expiry of the amount the owner approved, because the
+    presenter's step can start an hour or more into a run and must not be
+    refused by a clock that has nothing to do with the money.
+    """
     if not valid_approver(approved_by):
         raise RuntimeError("refusing to write a spend file without the person's name")
+    if presenter_minor > cap_minor:
+        raise RuntimeError("the speaking person's part cannot be more than the whole cap")
     now = datetime.now(UTC)
     payload = {
         "provider": provider,
@@ -1138,9 +1249,13 @@ def _write_spend_file(
         "confirmed_with": confirmed_with,
         "tty": True,
         "created_at": _stamp(now),
-        "expires_at": _stamp(now + _SPEND_TTL),
+        "expires_at": expires_at or _stamp(now + _SPEND_TTL),
         "consumed": False,
     }
+    if presenter_minor:
+        # The presenter step refuses to send without this figure (see
+        # docs/PRESENTER_JOBS.md, "Inside vp run").
+        payload["presenter_max_minor"] = presenter_minor
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return path
 
@@ -1156,6 +1271,14 @@ def _brief_yaml(resolved: _Resolved, topic: str) -> str:
         "presenter": resolved.presenter,
         "strict_checks": True,
     }
+    if resolved.presenter != "off" and resolved.lipsync_settings and resolved.lipsync_presenter:
+        # What `vp run` needs to make the speaking person: the settings file and
+        # whose face and voice it is. The permission for that person is checked
+        # by the presenter step itself, from their own folder.
+        data["lipsync"] = {
+            "settings": resolved.lipsync_settings,
+            "presenter": resolved.lipsync_presenter,
+        }
     if resolved.test_run:
         # The pipeline writes the job into the shared spend record against the
         # owner's approved amount and runs it through. The refusing is done
@@ -1227,7 +1350,10 @@ def _confirm_text(
             model_line = f"Text model: {text_provider} ({text_model})\n"
         mode = f"Profile: {resolved.stack_profile}\n{model_line}Cap: ${dollars} ({cap} cents)\n"
     paid = not resolved.offline and _entrypoint(resolved.stack_profile) == "run"
-    choices = "off (footage and photo are not connected yet)" if paid else "off, footage, or photo"
+    if not paid or _presenter_is_connected(resolved):
+        choices = "off, footage, or photo"
+    else:
+        choices = "off (this profile cannot make a speaking person)"
     return (
         f"Topic: {topic}\n"
         f"Language: {resolved.language}\n"
@@ -1815,6 +1941,27 @@ def _master_path(report: Mapping[str, object]) -> str:
     return master if isinstance(master, str) else ""
 
 
+def _presenter_is_connected(resolved: _Resolved) -> bool:
+    """Can this run really make the speaking person, or would it be lost?
+
+    Three things must agree, and all three come from the owner profile and the
+    registered stack profile, never from a sentence: who the presenter is, the
+    settings file for their lips, and a stack profile that actually binds the
+    presenter step. Anything less and the video would be made without the
+    person, which is why `_PRESENTER_NOT_CONNECTED` exists.
+    """
+    if not (resolved.lipsync_settings and resolved.lipsync_presenter):
+        return False
+    document = _profile_document(resolved.stack_profile)
+    not_used = document.get("not_used") or []
+    if isinstance(not_used, list) and "avatar" in not_used:
+        return False
+    bindings = document.get("bindings")
+    avatar = bindings.get("avatar") if isinstance(bindings, dict) else None
+    adapter = str(avatar.get("adapter") or "") if isinstance(avatar, dict) else ""
+    return adapter == "presenter_person"
+
+
 def _presenter_would_be_lost(resolved: _Resolved, words: str) -> bool:
     """True when a person is asked for in a paid run, which cannot show one yet.
 
@@ -1824,7 +1971,7 @@ def _presenter_would_be_lost(resolved: _Resolved, words: str) -> bool:
     if resolved.offline or _entrypoint(resolved.stack_profile) != "run":
         return False
     if resolved.presenter != "off":
-        return True
+        return not _presenter_is_connected(resolved)
     if "presenter off" in resolved.sentence_overrides:
         return False
     return any(match.group(1).lower() != "off" for match in _PRESENTER.finditer(words))
