@@ -77,6 +77,8 @@ class Studio:
         self.wrong: set[int] = set()
         self.weak: set[int] = set()
         self.check_breaks = False
+        self.new_ideas: list[dict[str, object]] = []
+        self.outside: list[str] = []
         self.calls: list[tuple[str, str]] = []
         self.searched: list[str] = []
         self.ctx = Context()
@@ -113,13 +115,19 @@ class Studio:
 
     def answer(self, prompt: str, images: list[str]) -> tuple[int, str]:
         if "You are the picture editor" in prompt:
-            self.calls.append(("direct", prompt))
+            again = "still open" in prompt
+            self.calls.append(("rethink" if again else "direct", prompt))
+            if again:
+                return 200, json.dumps({"shots": self.new_ideas})
             if isinstance(self.ideas, int):
                 return self.ideas, ""
             return 200, json.dumps(self.ideas)
         if ids := _ids(prompt):
             self.calls.append(("compare", prompt))
             return 200, json.dumps({"reviews": [self.review(i) for i in ids]})
+        if "These pictures follow each other" in prompt:
+            self.calls.append(("film", prompt))
+            return 200, json.dumps({"outside": self.outside})
         clips = [json.loads(x) for x in re.findall(r"^(?:Clip|Item) id: (.*)$", prompt, re.M)]
         if self.check_breaks:
             return 500, ""
@@ -145,6 +153,10 @@ class Studio:
         )  # fmt: skip
         assert len(result["artifacts"]) == len(result["candidates"]) == len(scenes)
         return result["candidates"]
+
+
+def _trail(studio: Studio) -> list[tuple[str, str]]:
+    return [(row["rung"], row["verdict"]) for row in studio.ctx.extra["stock_picture_checks"]]
 
 
 def _names(calls: list[tuple[str, str]]) -> list[str]:
@@ -193,16 +205,101 @@ def test_what_the_checker_finds_wrong_is_replaced(monkeypatch) -> None:
     studio.wrong = {GLOOMY}
     (chosen,) = studio.run(MORNING)
     assert (chosen.provider_clip_id, chosen.grade) == (str(BRIGHT), "good")
-    checks = [row["verdict"] for row in studio.ctx.extra["stock_picture_checks"]]
-    assert checks == ["wrong", "fits"]
+    assert _trail(studio) == [("first", "wrong"), ("next clip", "fits")]
 
 
-def test_a_wrong_clip_without_a_replacement_is_marked_for_the_person(monkeypatch) -> None:
+def test_a_picture_against_the_words_is_never_shown(monkeypatch) -> None:
     studio = Studio(monkeypatch, {"winter path": [_hit(GLOOMY, "winter, path")]})
     studio.ideas = {"world": "w", "shots": [_idea(2, "winter path")]}
     studio.wrong = {GLOOMY}
     (chosen,) = studio.run(MORNING)
-    assert (chosen.provider_clip_id, chosen.grade) == (str(GLOOMY), "weak")
+    assert (chosen.media_kind, chosen.grade) == ("card", "card")
+
+
+def test_new_ideas_know_why_the_last_picture_failed(monkeypatch) -> None:
+    library = {"winter path": [_hit(GLOOMY, "winter, path")],
+               "sunny park": [_hit(BRIGHT, "sunny, park")]}  # fmt: skip
+    studio = Studio(monkeypatch, library)
+    studio.ideas = {"world": "a bright morning", "shots": [_idea(2, "winter path")]}
+    studio.new_ideas = [_idea(2, "sunny park")]
+    studio.wrong = {GLOOMY}
+    (chosen,) = studio.run(MORNING)
+    assert (chosen.provider_clip_id, chosen.grade) == (str(BRIGHT), "good")
+    prompt = dict(studio.calls)["rethink"]
+    assert '"tried": "idea 2", "why_not": "seen"' in prompt and "a bright morning" in prompt
+    assert _trail(studio) == [("first", "wrong"), ("new idea", "fits")]
+
+
+def test_an_idea_that_fits_the_same_words_helps_the_other_shot(monkeypatch) -> None:
+    library = {"winter path": [_hit(GLOOMY, "winter, path")],
+               "sunny park": [_hit(BRIGHT, "sunny, park"), _hit(5, "park, sunny")]}  # fmt: skip
+    studio = Studio(monkeypatch, library)
+    studio.ideas = {"world": "w", "shots": [_idea(1, "winter path"), _idea(2, "sunny park")]}
+    studio.wrong = {GLOOMY}
+    words = str(MORNING["sentence"])
+    chosen = studio.run(_scene(1, words, "winter path"), _scene(2, words, "winter path"))
+    assert [c.grade for c in chosen] == ["good", "good"]
+    assert {c.provider_clip_id for c in chosen} == {str(BRIGHT), "5"}
+    assert ("same words", "fits") in _trail(studio)
+
+
+def test_a_calm_shot_of_the_world_is_the_last_answer(monkeypatch) -> None:
+    library = {"winter path": [_hit(GLOOMY, "winter, path")],
+               "city street": [_hit(BRIGHT, "city, street")]}  # fmt: skip
+    studio = Studio(monkeypatch, library)
+    studio.ideas = {"world": "a calm city", "anywhere": ["city street"],
+                    "shots": [_idea(2, "winter path")]}  # fmt: skip
+    studio.wrong = {GLOOMY}
+    (chosen,) = studio.run(MORNING)
+    assert (chosen.provider_clip_id, chosen.grade) == (str(BRIGHT), "good")
+    assert _trail(studio)[-1] == ("world", "fits")
+
+
+def _film(monkeypatch, shots: int, spare: int = 0) -> tuple[Studio, list[dict[str, object]]]:
+    names = ["alpha", "bravo", "delta", "echo", "golf", "hotel", "india", "kilo"][:shots]
+    library = {name: [_hit(10 * n, name), *[_hit(10 * n + 1, name)] * spare]
+               for n, name in enumerate(names, 1)}  # fmt: skip
+    studio = Studio(monkeypatch, library)
+    studio.ideas = {"world": "w", "shots": [_idea(n, name) for n, name in enumerate(names, 1)]}
+    return studio, [_scene(n, f"Sentence {n}.", name) for n, name in enumerate(names, 1)]
+
+
+def test_too_many_doubtful_pictures_stop_the_run_before_the_voice(monkeypatch) -> None:
+    from vp.failures import PipelineFailure
+
+    studio, scenes = _film(monkeypatch, 8)
+    studio.weak = {10, 20}  # 2 of 8: allowed, and marked
+    assert [c.grade for c in studio.run(*scenes)].count("weak") == 2
+    studio.weak = {10, 20, 30}
+    with pytest.raises(PipelineFailure, match="3 of 8 shots have no picture that fits") as stop:
+        studio.run(*scenes)
+    assert set(stop.value.detail["doubtful_scenes"]) == {"scene_1", "scene_2", "scene_3"}
+
+
+def test_a_picture_from_another_film_is_replaced(monkeypatch) -> None:
+    studio, scenes = _film(monkeypatch, 4, spare=1)
+    studio.outside = ["scene_2"]
+    chosen = studio.run(*scenes)
+    assert [c.provider_clip_id for c in chosen] == ["10", "21", "30", "40"]
+    studio.outside = ["scene_1", "scene_2", "scene_3"]  # nearly all: a misreading
+    assert [c.provider_clip_id for c in studio.run(*scenes)] == ["10", "20", "30", "40"]
+
+
+def test_an_unreadable_answer_is_asked_for_once_more(monkeypatch) -> None:
+    studio = Studio(monkeypatch, {"winter path": [_hit(BRIGHT, "winter, path")]})
+    studio.ideas = {"world": "w", "shots": [_idea(2, "winter path")]}
+    fake, broken = pixabay.stock_vision_text, []
+
+    def first_broken(ctx, *, prompt, **kwargs):
+        if _ids(prompt) and not broken:
+            broken.append(kwargs["idempotency_key"])
+            return 200, "sorry"
+        if _ids(prompt):
+            assert kwargs["idempotency_key"] == broken[0] + ":again"
+        return fake(ctx, prompt=prompt, **kwargs)
+
+    monkeypatch.setattr(pixabay, "stock_vision_text", first_broken)
+    assert studio.run(MORNING)[0].grade == "good" and broken
 
 
 @pytest.mark.parametrize("problem", ["weak", "no answer"])
