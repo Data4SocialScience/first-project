@@ -452,10 +452,22 @@ def run_once(
         assert budget is not None  # test_run_problem would have said so
         resolved.cap_minor = min(resolved.cap_minor or budget["left_minor"], budget["left_minor"])
         resolved.approver = str(budget["approved_by"])
-        resolved.presenter_minor = int(budget.get("presenter_minor") or 0)
+        # What is LEFT of the owner's one figure for the speaking person, not
+        # the figure itself: they approved it once, for all the test videos
+        # together, so an earlier video's lips job lowers what this one may use.
+        resolved.presenter_minor = int(budget.get("presenter_left_minor") or 0)
         if resolved.presenter != "off" and not resolved.presenter_minor:
-            # The presenter's step refuses to send without this figure, and only
-            # the owner may set it. Better to say so now than halfway through.
+            # The presenter's step refuses to send without a figure, and only the
+            # owner may set or raise it. Better to say so now than halfway through.
+            approved = int(budget.get("presenter_minor") or 0)
+            if approved:
+                return SessionResult(
+                    "need_cap",
+                    "No test video was started: the earlier test videos have used all "
+                    f"${approved / 100:.2f} that the owner approved for the speaking "
+                    "person. Only they can approve more, with "
+                    "`vp spend test-budget --amount <dollars> --presenter <dollars>`.",
+                )
             return SessionResult(
                 "need_cap",
                 "No test video was started: the amount the owner approved says nothing "
@@ -907,10 +919,13 @@ def _run_job(
                 share = parse_dollars(
                     answers.ask(
                         "Of that cap, how much may the speaking person use? "
-                        f"Type a USD amount, at most ${cap / 100:.2f}."
+                        f"Type a USD amount, at most ${cap / 100:.2f}. "
+                        "A 60-second video needs about $1.20, a 150-second one "
+                        "about $1.50; too small a figure is refused only after the "
+                        "voice is paid for, because only then are the seconds known."
                     )
                 )
-                if share is None or share > cap:
+                if share is None or share <= 0 or share > cap:
                     return SessionResult(
                         "need_cap",
                         "The speaking person's part of the cap was not given as a clear "

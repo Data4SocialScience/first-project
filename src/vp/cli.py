@@ -2310,7 +2310,10 @@ def spend_test_budget_cmd(
     presenter: str = typer.Option(
         "",
         "--presenter",
-        help="Of that amount, what the speaking person may use, e.g. 1.50",
+        help=(
+            "Of that amount, what the speaking person may use in all, across every "
+            "test video, e.g. 1.20 -- about what one 60-second video needs"
+        ),
     ),
 ) -> None:
     """Approve one total amount for test videos, which run without the two approvals.
@@ -2337,7 +2340,11 @@ def spend_test_budget_cmd(
         )
         typer.echo(f"Left:             ${state['left_minor'] / 100:.2f}")
         if state.get("presenter_minor"):
-            typer.echo(f"Speaking person:  ${state['presenter_minor'] / 100:.2f} of that amount")
+            typer.echo(
+                f"Speaking person:  ${state['presenter_minor'] / 100:.2f} of that amount, "
+                f"${state['presenter_spent_minor'] / 100:.2f} used, "
+                f"${state['presenter_left_minor'] / 100:.2f} left"
+            )
         word = "ran out at" if state["expired"] else "good until"
         typer.echo(f"Time:             {word} {state['expires_at']} (UTC)")
 
@@ -2381,8 +2388,10 @@ def spend_test_budget_cmd(
         )
         if presenter_minor:
             typer.echo(
-                f"Of that, ${presenter_minor / 100:.2f} may be used by the speaking person. "
-                "Their step is refused without this figure, and it is yours alone to set."
+                f"Of that, ${presenter_minor / 100:.2f} may be used by the speaking person "
+                "in all, across every test video together, not each. A 60-second video "
+                "needs about $1.20, a 150-second one about $1.50. Their step is refused "
+                "without this figure, and it is yours alone to set."
             )
         typed = typer.prompt(f"Type the amount as ${minor / 100:.2f} to approve it")
         if not spend_authorized(typed, by, minor):
@@ -2408,7 +2417,10 @@ def spend_test_budget_cmd(
         f"{written['approved_by']}, until {written['expires_at']} (UTC)."
     )
     if written["presenter_minor"]:
-        typer.echo(f"The speaking person may use ${written['presenter_minor'] / 100:.2f} of it.")
+        typer.echo(
+            f"The speaking person may use ${written['presenter_minor'] / 100:.2f} of it, "
+            "across every test video together."
+        )
     typer.echo("Test videos are marked as tests and can never be published.")
     typer.echo(spend_line())
 
