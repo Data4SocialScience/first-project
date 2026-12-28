@@ -105,7 +105,7 @@ stage. `tests/test_m1_script_styles.py` and `tests/test_m1_research.py` use reco
 Research, script, script review, evidence review, shot planning, and metadata use one text provider.
 
 ```bash
-export VP_M1_PROVIDER=ollama   # or gemini, or openai (openapi is accepted)
+export VP_M1_PROVIDER=ollama   # or gemini, openai (openapi is accepted), openrouter
 export VP_M1_MODEL=            # optional; unset uses the default below
 ```
 
@@ -113,7 +113,8 @@ export VP_M1_MODEL=            # optional; unset uses the default below
 |---|---|---|
 | ollama | `OLLAMA_API_KEY` | profile model `gemma4:31b` |
 | gemini | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` |
-| openai | `OPENAI_API_KEY` | `gpt-4o` |
+| openai | `OPENAI_API_KEY` | `gpt-4o` (OpenAI stops it on 14 January 2027) |
+| openrouter | `OPENROUTER_API_KEY` | none: `text_model` in the profile names it, and it needs a price in `estimate.py` |
 
 When `VP_M1_PROVIDER` is unset, Ollama stays selected if its key is set, including on a machine that also has Gemini or OpenAI keys. Gemini is used only when the Ollama key is absent and `GEMINI_API_KEY` is set; otherwise OpenAI. A 402 or other failure does not switch providers. Set `VP_M1_PROVIDER` and resume.
 

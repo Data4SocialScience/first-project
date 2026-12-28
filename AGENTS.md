@@ -163,7 +163,8 @@ does not start a second paid job.
   Evidence review checks every sentence, questions included; A4 then strips leftover
   unsupported clauses before fail-closed. The
   owner writes the run approval for live runs; never mint it. Text stages follow `VP_M1_PROVIDER`
-  (`ollama`, `gemini`, or `openai`; `openapi` means OpenAI). Unset keeps Ollama when `OLLAMA_API_KEY`
+  (`ollama`, `gemini`, `openai`, or `openrouter`; `openapi` means OpenAI; OpenRouter only when named,
+  with the model from the profile's `text_model`). Unset keeps Ollama when `OLLAMA_API_KEY`
   is set. Gemini and OpenAI research use that provider's search tool, then read each
   cited public https page and save that text. A page that cannot be read is not a
   verified source. A link-only citation is not saved as the excerpt.

@@ -17,6 +17,13 @@ providers:
       - "generativelanguage.googleapis.com"
     documentation: "https://ai.google.dev/gemini-api/docs"
 
+  openrouter:
+    base_url: "https://openrouter.ai/api/v1"
+    secret_env: "OPENROUTER_API_KEY"
+    allowed_hosts:
+      - "openrouter.ai"
+    documentation: "https://openrouter.ai/docs"
+
   huggingface:
     base_url: "https://router.huggingface.co/openai/v1"
     secret_env: "HF_TOKEN"
