@@ -58,18 +58,19 @@ CHECKERS = (OPENROUTER_CHECKER, "google/gemini-3.5-flash-lite")
 RATE = 16.0  # characters a second, docs/TARGETS.md
 TOLERANCE = 0.15
 IDS = {"tenant_id": "tenant_default", "job_id": "script_eval"}
+# The topic the owner chose for the test videos (28 December), in both languages.
 TOPICS: dict[str, dict[str, Any]] = {
-    "electricity_ur": {
-        "topic": "پاکستان میں بجلی کے نرخوں میں اضافہ",
-        "topic_en": "Pakistan electricity tariff increase",
+    "ai_ur": {
+        "topic": "معاشرے پر مصنوعی ذہانت کے اثرات",
+        "topic_en": "The impact of AI on society",
         "language": "ur",
-        "script_style": "news",
+        "script_style": "explainer",
         "audience_region": "Pakistan",
-        "time_sensitive": True,
+        "time_sensitive": False,
         "target_duration_s": 60,
     },
-    "tides_en": {
-        "topic": "How ocean tides work",
+    "ai_en": {
+        "topic": "The impact of AI on society",
         "language": "en",
         "script_style": "explainer",
         "audience_region": "",
@@ -178,7 +179,7 @@ WRITERS: dict[str, tuple[Callable[..., dict[str, Any]], str, int]] = {
 }
 
 
-def planted_errors(ctx: _MemoryContext, model: str) -> dict[str, Any]:
+def planted_errors(ctx: _MemoryContext, model: str) -> tuple[list[Outcome], list[str]]:
     """The new stage's checker on the 120 planted sentences, with one card for each source line."""
     checker = CountedModel(ctx, "openrouter", model)  # type: ignore[arg-type]
     outcomes: list[Outcome] = []
@@ -213,11 +214,29 @@ def planted_errors(ctx: _MemoryContext, model: str) -> dict[str, Any]:
             Outcome(s, name not in refused, refused.get(name, ""))
             for name, s in zip(items, sentences, strict=True)
         ]
+    return outcomes, unusable
+
+
+def judged(checker: str, outcomes: list[Outcome], unusable: list[str]) -> dict[str, Any]:
     result = score(outcomes)
     result.pop("model_alone")
-    result["groups_without_a_usable_reply"] = unusable
+    result["groups_without_a_usable_reply"] = sorted(set(unusable))
     result["passed"] = result["passed"] and not unusable
-    return {"checker": model, "must_catch_all": MUST_CATCH_ALL, **result}
+    return {"checker": checker, "must_catch_all": MUST_CATCH_ALL, **result}
+
+
+def both_together(answers: list[tuple[list[Outcome], list[str]]]) -> dict[str, Any]:
+    """What two checkers would let through if both had to agree. It costs nothing extra."""
+    passed_by: dict[Any, list[Outcome]] = {}
+    for outcomes, _ in answers:
+        for outcome in outcomes:
+            passed_by.setdefault(outcome.sentence, []).append(outcome)
+    together = [
+        Outcome(sentence, all(o.passed for o in found), "; ".join(o.note for o in found if o.note))
+        for sentence, found in passed_by.items()
+        if len(found) == len(answers)
+    ]
+    return judged("both must agree", together, [group for _, bad in answers for group in bad])
 
 
 def readable(scripts: dict[str, dict[str, dict[str, Any]]]) -> tuple[str, dict[str, Any]]:
@@ -281,10 +300,15 @@ def run(
             if made is not None:
                 scripts[topic][name] = made
             save()
+    answers = []
     for model in CHECKERS:
-        result = step(f"planted/{model}", 14, lambda model=model: planted_errors(ctx, model))
-        if result is not None:
-            log["checkers"].append(result)
+        answer = step(f"planted/{model}", 14, lambda model=model: planted_errors(ctx, model))
+        if answer is not None:
+            answers.append(answer)
+            log["checkers"].append(judged(model, *answer))
+        save()
+    if len(answers) == len(CHECKERS):
+        log["checkers"].append(both_together(answers))
         save()
     return log
 

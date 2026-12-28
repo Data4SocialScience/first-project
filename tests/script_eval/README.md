@@ -27,11 +27,19 @@ An unusable reply accepts nothing, is listed, and means the run has not passed. 
 2. If money is left: the same set on a model from another company, or a second run to see whether the result is stable.
 
 ## Real scripts, old way against new way (`real_scripts.py`)
-Two real topics (Urdu news, English explainer, one minute each). For each topic the pages are searched once, and three
+The topic of the owner's test videos, the impact of AI on society, in Urdu and English, one minute each. For each language the pages are searched once, and three
 scripts are written from them: the new stage with `gpt-6.2-sol`, the new stage with `gpt-6-luna`, the old stage with
-`gpt-6-luna`. Then both possible checkers of the new stage judge the 120 planted sentences. It goes through OpenRouter,
+`gpt-6-luna`. Then both possible checkers of the new stage judge the 120 planted sentences, each alone and both together. It goes through OpenRouter,
 needs an approval file for at most $1.00, and stops itself at 95 cents. `scripts.md` shows the scripts under letters;
 `key.json` says who wrote them. `uv run python -m tests.script_eval.real_scripts` is free and prints the plan.
+
+**When the new stage is good enough to write the test videos (written on 28 December, before the first paid call):**
+1. A checker passes the line above. If only both together pass it, both must agree in the stage.
+2. The new stage finishes both scripts, and its last look refuses no sentence.
+3. Read without knowing the writer, a new script is preferred to the old one in both languages. An Urdu reader judges
+   the Urdu one.
+
+If 1 fails, the stage stays off for every video that nobody reads first.
 
 ## What this smaller test cannot prove
 - Which model writes best, or how good the Urdu sounds. The planned comparison of writers is not in the budget.

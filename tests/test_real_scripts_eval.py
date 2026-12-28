@@ -69,7 +69,7 @@ def approved(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("VP_M1_PROVIDER", "openrouter")
     monkeypatch.setenv("VP_M1_MODEL", real_scripts.LUNA)
     monkeypatch.setenv("OPENROUTER_API_KEY", "or-test")
-    english = {**real_scripts.TOPICS["tides_en"], "topic": "Why a clay pot cools water"}
+    english = {**real_scripts.TOPICS["ai_en"], "topic": "Why a clay pot cools water"}
     monkeypatch.setattr(real_scripts, "TOPICS", {"pots": english})
     return tmp_path / "out"
 
@@ -81,7 +81,8 @@ def test_the_whole_comparison_runs_and_hides_who_wrote_what(approved: Path) -> N
     assert {row["written_by"] for row in key.values()} == set(real_scripts.WRITERS)
     page = (approved / "scripts.md").read_text(encoding="utf-8")
     assert not re.search(r"new_|old_|gpt|luna|sol\b", page)
-    assert [c["checker"] for c in log["checkers"]] == list(real_scripts.CHECKERS)
+    names = [c["checker"] for c in log["checkers"]]
+    assert names == [*real_scripts.CHECKERS, "both must agree"]
     assert log["cents_together"] == sum(log["cents"].values()) > 0
 
 
@@ -89,3 +90,13 @@ def test_it_stops_before_a_step_that_could_pass_the_limit(approved: Path) -> Non
     log = real_scripts.run("run_eval", approved, 40, httpx.MockTransport(_service))
     assert log["cents_together"] <= 40
     assert any(note.startswith("not started") for note in log["failed"].values())
+
+
+def test_two_checkers_together_refuse_what_either_refuses() -> None:
+    _, sentences = real_scripts.load()[0]
+    ok = [real_scripts.Outcome(s, True, "") for s in sentences]
+    strict = [real_scripts.Outcome(s, s.should_pass, "no") for s in sentences]
+    together = real_scripts.both_together([(ok, []), (strict, [])])
+    assert together["caught_share"] == 1.0
+    assert together["true_refused_share"] == 0.0
+    assert real_scripts.both_together([(ok, []), (ok, ["g1"])])["passed"] is False
