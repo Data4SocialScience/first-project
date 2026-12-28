@@ -32,6 +32,8 @@ from vp.ledger.estimate import (
 from vp.providers.http import MAX_RESPONSE_BYTES, ProviderCall, ProviderHTTPClient
 
 PROVIDER = "openrouter"
+# Who may answer, where OpenRouter's name for the maker differs from the one in the model.
+_MAKERS = {"google": "google-vertex"}
 TIMEOUT_S = 180.0
 
 # OpenRouter: "An error code unless the model started processing your request". These say that
@@ -90,8 +92,9 @@ def _reserve(model: str, input_chars: int, searches: int) -> int:
 
 def _routing(model: str) -> dict[str, Any]:
     rates = openrouter_rate(model)
+    maker = model.split("/", 1)[0]
     return {
-        "only": [model.split("/", 1)[0]],
+        "only": [_MAKERS.get(maker, maker)],
         "allow_fallbacks": False,
         "data_collection": "deny",
         "require_parameters": True,

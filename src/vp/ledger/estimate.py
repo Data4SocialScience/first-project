@@ -50,6 +50,9 @@ OPENROUTER_RATES: dict[str, dict[str, float]] = {
     "openai/gpt-6-luna": {"input_per_million": 0.10, "output_per_million": 0.50},
     "openai/gpt-6.1-terra": {"input_per_million": 1.00, "output_per_million": 5.00},
     "openai/gpt-6.2-sol": {"input_per_million": 2.00, "output_per_million": 10.00},
+    # They check what an OpenAI model wrote (new script stage).
+    "anthropic/claude-haiku-5.5": {"input_per_million": 0.10, "output_per_million": 0.50},
+    "google/gemini-3.5-flash-lite": {"input_per_million": 0.30, "output_per_million": 2.50},
 }
 OPENROUTER_CREDIT_FEE = 1.055  # OpenRouter takes 5.5% when credit is bought by card
 # As much answer as before (8,192), and room for the hidden thinking, which is paid too.

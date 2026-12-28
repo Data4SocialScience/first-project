@@ -26,6 +26,13 @@ An unusable reply accepts nothing, is listed, and means the run has not passed. 
 1. The whole set once on `gpt-4o`, today's model. Estimate 16 to 30 cents; the run stops itself at 70.
 2. If money is left: the same set on a model from another company, or a second run to see whether the result is stable.
 
+## Real scripts, old way against new way (`real_scripts.py`)
+Two real topics (Urdu news, English explainer, one minute each). For each topic the pages are searched once, and three
+scripts are written from them: the new stage with `gpt-6.2-sol`, the new stage with `gpt-6-luna`, the old stage with
+`gpt-6-luna`. Then both possible checkers of the new stage judge the 120 planted sentences. It goes through OpenRouter,
+needs an approval file for at most $1.00, and stops itself at 95 cents. `scripts.md` shows the scripts under letters;
+`key.json` says who wrote them. `uv run python -m tests.script_eval.real_scripts` is free and prints the plan.
+
 ## What this smaller test cannot prove
 - Which model writes best, or how good the Urdu sounds. The planned comparison of writers is not in the budget.
 - That whole videos finish. The 12 hidden briefs are not approved.
