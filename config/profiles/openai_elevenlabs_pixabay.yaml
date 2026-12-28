@@ -29,7 +29,7 @@ bindings:
   script_writing: { adapter: ollama_cloud_script, version: "*", model: "gpt-4o" }
   script_review: { adapter: ollama_cloud_script_review, version: "*", model: "gpt-4o" }
   shot_planning: { adapter: ollama_cloud_shot_planner, version: "*", model: "gpt-4o" }
-  edit_planning: { adapter: edit_planner, version: "*" }
+  edit_planning: { adapter: edit_planner, version: "*", model: script }   # "script": the AI director is on, with the model of the script
   planning_preview: { adapter: fake_animatic, version: "*" }
   voice: { adapter: elevenlabs_voice, version: "*", model: "eleven_v3", voice_id: "EYuRJHRGEiUhUtCLc33A" }
   avatar: { adapter: placeholder_avatar, version: "*" }
