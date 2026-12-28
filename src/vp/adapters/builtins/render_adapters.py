@@ -827,6 +827,8 @@ def _stock_licence_allowed(provider: str, licence_type: str) -> bool:
         return True
     if name == "pexels":
         return licence == "pexels license"
+    if name == "coverr":  # its credit is added to the post text by the pipeline
+        return licence == "coverr license"
     if name == "pixabay":
         return not licence or licence in {
             "pixabay content license",

@@ -6,7 +6,8 @@ further, each time for all open shots together:
 1. the next best clip for the same ideas;
 2. new ideas, written with the knowledge of what was tried and why it failed;
 3. the idea of another shot with the same words, whose clip does fit;
-4. a calm shot of the video's world, which can stand anywhere.
+4. a real photo, shown with a gentle movement;
+5. a calm shot of the video's world, which can stand anywhere.
 
 The best clip seen so far is kept. A clip that goes against its words is never used: a text card
 takes its place. The caller stops the run when too many shots are still doubtful at the end.
@@ -24,7 +25,7 @@ from vp.visuals.direct import Ask, Direction, Idea
 from vp.visuals.judge import Judgement, Line, Verdict
 
 DOUBTFUL_SHARE = 0.25  # more than this, and the pictures are not good enough for a video
-RUNGS = ("next clip", "new idea", "same words", "world")
+RUNGS = ("next clip", "new idea", "same words", "photo", "world")
 
 
 class Rank(IntEnum):
@@ -67,8 +68,15 @@ def settle(
     frames: Callable[[Any], tuple[bytes, ...]],
     find: Callable[[dict[str, Any]], Any],
     note: Callable[[dict[str, Any]], None],
+    only_wrong: bool = False,
 ) -> dict[str, Settled]:
-    """`picked` holds the first clip of every shot. `find` gives another, unused clip or None."""
+    """`picked` holds the first clip of every shot. `find` gives another, unused clip or None.
+
+    `only_wrong` is for the last look at a finished edit: a cut can put half a sentence over a
+    picture, which makes a good one look weak. So only a picture against its words is replaced,
+    by the first one that does no harm, and the look of the whole film is not asked again.
+    """
+    enough = Rank.WEAK if only_wrong else Rank.FITS
     best: dict[str, Settled] = {}
     ideas = dict(direction.ideas)
     open_scenes = {str(scene["scene_id"]): scene for scene in scenes}
@@ -77,12 +85,16 @@ def settle(
         if rung != "first":
             asked = _ask_again(rung, open_scenes, best, ideas, lines, direction, ask)
             new = {shot: clip for shot, scene in asked.items() if (clip := find(scene)) is not None}
-        for shot, one in _look(new, rung, lines, direction.world, ask, frames).items():
+        whole_film = rung == "first" and not only_wrong
+        looked = _look(new, rung, lines, direction.world, ask, frames, whole_film=whole_film)
+        for shot, one in looked.items():
             note({"scene_id": shot, "rung": rung, "verdict": one.rank.name.lower(),
                   "reason": one.reason})  # fmt: skip
             if shot not in best or one.rank > best[shot].rank:
                 best[shot] = one
-        open_scenes = {s: scene for s, scene in open_scenes.items() if best[s].rank < Rank.FITS}
+        if only_wrong and rung == "first":
+            open_scenes = {s: x for s, x in open_scenes.items() if best[s].rank is Rank.WRONG}
+        open_scenes = {s: scene for s, scene in open_scenes.items() if best[s].rank < enough}
         if not open_scenes:
             break
     return best
@@ -95,6 +107,8 @@ def _look(
     world: str,
     ask: Ask,
     frames: Callable[[Any], tuple[bytes, ...]],
+    *,
+    whole_film: bool,
 ) -> dict[str, Settled]:
     shown = {
         shot: seen
@@ -106,7 +120,7 @@ def _look(
         if shot not in verdicts or verdicts[shot].verdict is Verdict.UNCHECKED:
             verdicts |= direct.check([(shot, lines[shot], seen)], ask)
     fitting = {s: shown[s][len(shown[s]) // 2] for s in shown if _verdict(verdicts, s) == "fits"}
-    outside = direct.outsiders(fitting, world, ask) if rung == "first" else set()
+    outside = direct.outsiders(fitting, world, ask) if whole_film else set()
     found: dict[str, Settled] = {}
     for shot, clip in clips.items():
         if clip.media_kind == "card":
@@ -140,6 +154,12 @@ def _ask_again(
     """The open shots with the question for this rung. A shot without one is left out."""
     if rung == "next clip":
         return dict(open_scenes)
+    if rung == "photo":
+        return {
+            shot: (directed_scene(scene, ideas[shot], lines[shot], direction.world)
+                   if shot in ideas else scene) | {"photo_only": True}
+            for shot, scene in open_scenes.items()
+        }  # fmt: skip
     found: dict[str, Idea] = {}
     if rung == "new idea":
         tried = {

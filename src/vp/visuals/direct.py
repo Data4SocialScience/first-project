@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from vp.visual_story import proper_noun_tokens
@@ -40,7 +40,9 @@ _DIRECT = (
     '- "see": one sentence. What the viewer should see at these words, with its light and mood. '
     "If the words name a thing or an action, show exactly that, being done where possible: the "
     "process tells more than an object standing still. If the words are abstract, show a person "
-    "in that very situation.\n"
+    "in that very situation. Every video on a well-known subject shows the same few symbols (for "
+    "artificial intelligence: a glowing brain, a robot hand, floating code). Leave them out; show "
+    "the real people, work and places that the words touch.\n"
     '- "wrong": what a keyword search would bring that does not fit: a related but different '
     "thing or action, the opposite light, weather, season or mood, anything unpleasant.\n"
     '- "searches": three DIFFERENT pictures that would each fit, best first. Each is one or two '
@@ -160,6 +162,19 @@ def _ideas(payload: dict[str, Any], scenes: Sequence[dict[str, Any]]) -> dict[st
             _searches(row.get("searches"), sentences[shot]),
         )
     return found
+
+
+def as_data(direction: Direction) -> dict[str, Any]:
+    """For the saved result, so that the last look knows the world and the ideas."""
+    return asdict(direction)
+
+
+def from_data(data: dict[str, Any]) -> Direction:
+    ideas = {
+        str(shot): Idea(str(row["see"]), str(row["wrong"]), tuple(row["searches"]))
+        for shot, row in (data.get("ideas") or {}).items()
+    }
+    return Direction(str(data.get("world") or ""), ideas, tuple(data.get("anywhere") or ()))
 
 
 def rethink(
