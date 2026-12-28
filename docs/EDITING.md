@@ -61,6 +61,15 @@ The planner also gets the changes of the client's last three approved videos and
 cuts differently, also when the text is the same. The finished file is compared
 with the same videos: what was approved after the timeline was built does not count.
 
+## Music (`vp/adapters/builtins/music_library.py`), not switched on yet
+
+The adapter `music_library` takes a track from the folder in `VP_MUSIC_DIR`. Its
+`tracks.json` names title, author, licence, source, SHA-256 and moods of every track.
+Only public domain (CC0) is accepted, and only the exact file whose licence was
+checked. A track is repeated with soft joins or cut to the length of the video, brought
+to one loudness and faded out; the mix lowers it under the voice. Nothing is
+downloaded by the program. A profile switches it on: `music: {adapter: music_library}`.
+
 ## Rhythm of the finished file (`vp/media/rhythm.py`, revision `rhythm-v1`)
 
 The technical check measures what the viewer sees change in the rendered file.

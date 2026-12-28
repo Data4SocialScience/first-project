@@ -23,6 +23,7 @@ from vp.adapters.builtins.media_adapters import (
     PlaceholderAvatar,
     SrtCaptions,
 )
+from vp.adapters.builtins.music_library import MusicLibrary
 from vp.adapters.builtins.render_adapters import (
     DryRunPublisher,
     EditQCChecker,
@@ -67,6 +68,7 @@ BUILTIN_ADAPTERS: dict[str, type[Any]] = {
     "fake_captions": FakeCaptions,
     "srt_captions": SrtCaptions,
     "fake_music": FakeMusic,
+    "music_library": MusicLibrary,
     "fake_sfx": FakeSfx,
     "fake_edit_planner": FakeEditPlanner,
     "edit_planner": EditPlanner,
