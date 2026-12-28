@@ -30,21 +30,37 @@ At most 40 seconds each, by the configured speaking speed with 5% margin, and al
 
 A part is made **once more, never more than once**, when it is silent, cut off, distorted, has a silence of more than 2.5 s, or lasts less than half or more than twice the expected time. If the second take is faulty too, the run stops and names the part and the fault. The limits are far outside three real narrations, which show no fault.
 
-It cannot hear a wrong word. That needs a speech recogniser, which is not built yet.
-
 A retake is a new paid call with its own key and its own budget check.
 
 The price booked for a call counts the spoken text, which is what the provider bills. The forecast before a run (`ledger/estimate.py`) counts neither text: it is the target length times 16 characters. On three real scripts the spoken text is at most 1.1% longer than the script. A text full of figures can be about twice as long.
 
-## 4. Joining
+## 4. Listening (`listen.py`)
+
+A speech recogniser writes down what it hears in each part, and fixed rules set that beside the words that were sent. It is not told the script, because it would then hear what it expects.
+
+| Heard | Result |
+|---|---|
+| About two words or more are skipped, and no time is left for them | Fault: one retake, then the run stops |
+| About two words or more are added or repeated, and the recogniser is sure | Fault |
+| Less than half of the text can be understood | Fault |
+| A smaller difference, or words that were spoken but not recognised | Doubt: saved with its time under `listened`, no retake |
+
+- Spelling is no difference: Arabic and Urdu letter forms, joined or separate words, figures or number words.
+- It cannot judge a wrong vowel, a name it does not know, or whether the voice is pleasant.
+- The limits come from made-up errors in one English and one Urdu text. **They are not measured on real recordings yet.**
+- When the listener is missing or fails, the paid recording is kept and `listened` says `done: false` and why.
+
+It runs as a separate program without our keys and needs no network. Install it once per computer with `scripts/get_voice_listener.py`. The voice step takes the nearest `models/listener` folder above the repository; `VP_VOICE_LISTENER` names another folder or `off`. Tests always run with `off`.
+
+## 5. Joining
 
 Real recordings end with their last word, so two parts would run together. The join gets silence until there are 0.45 s from speech to speech (the longer pauses in real narrations are about 0.3 to 0.7 s). Parts that differ by more than 1 dB from the middle part are brought to its loudness, by at most 4 dB. The final loudness stays with the edit.
 
-## 5. Never paid twice
+## 6. Never paid twice
 
 The key of a call holds the exact words, the voice, the model and the take, not the place in the script. After a restart every part is reused. After a change in one sentence, every part whose words stayed the same is reused. A whole script that was sent before parts existed is found under its old key: it is reused, and with an unknown outcome it is not sent again in parts.
 
-## 6. The word-time file
+## 7. The word-time file
 
 | Field | Holds |
 |---|---|
@@ -53,3 +69,4 @@ The key of a call holds the exact words, the voice, the model and the take, not 
 | `pauses` | Real pauses of 0.12 s or more, measured in the sound |
 | `parts` | Start and end of every part |
 | `retakes` | Which part was made again, and why |
+| `listened` | Whether every part was listened to, the lowest share of the text that was heard, and the doubts with their times |

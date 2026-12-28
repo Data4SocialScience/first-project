@@ -93,6 +93,7 @@ number (`tests/test_speaking_speed.py`). The voice and its model are the `voice`
 prepares speech for any provider: `spoken.py` writes numbers, dates and money out while captions
 keep the script's words, `parts.py` cuts at sentence ends into parts of at most 40 s, `sound.py`
 finds clear faults and joins the parts (docs/VOICE.md). A faulty part is made once more, never twice.
+`listen.py` finds skipped and added words when the listener is installed; tests run without it.
 Test fakes for speech need an audible tone, because silence is a fault. Stock vision uses
 `VP_M1_PROVIDER`, so an OpenAI profile does not call Ollama. Voice stays
 ElevenLabs and asks for `wav_24000`, so the saved narration is WAV. English captions use bundled Noto Sans at 64px or below. Urdu captions keep the style-profile face. A number card uses the brief canvas, so 9:16 is 1080x1920, and an English figure uses Noto Sans. A 9:16 search prefers a portrait Pixabay file when one is present. Crash and ruins tags stay out unless the subject names them. A long-form one-prompt brief sets `render_short: false`. The script writes 4-6 `visuals` per line as search hints, never spoken, and the plan keeps at least three `alternates` per shot. A shot with no footage tries its alternates (free tag probe first), then one text call that picks a subject only from tags real clips carry, then Openverse, then a card. Stock searches Pixabay and, when `PEXELS_API_KEY` is set, Pexels too; Pexels ids are `pexels:<id>`. Coverr (`providers/coverr.py`, `COVERR_API_KEY`) is built but off: see the rules at the top of that file before setting `ENABLED`. Approval 2 shows a replaced subject. Rehearsal stays on `deny` and does not select a text provider. It does
@@ -186,6 +187,11 @@ does not start a second paid job.
 - Task 15 uses short concrete stock subjects, strict tag relevance, and one exact
   subject-phrase fallback before narration; do not replace these with curated IDs.
 - Task 16 adds sentence-level visual intents via `config/style_guides/visual_news.md`.
+- Picture direction (`src/vp/visuals/direct.py`, called by the Pixabay stock step) sets one world and mood
+  for the video, gives three ideas per shot, compares clips on the spoken words. `src/vp/visuals/settle.py`
+  then looks further for every doubtful shot by itself; it never shows a clip against its words, and stops
+  the run before the voice when more than a quarter of the shots stay doubtful.
+  `VP_PICTURE_DIRECTION=off` turns it off; the test suite does so, except `tests/test_picture_direction.py`.
   A candidate is reviewed against the spoken sentence, not against the plan's
   `context` word, so `IN CONTEXT february` can no longer score an obvious cable
   shot as irrelevant. Strict visual selection prefers subject score >=8 at the

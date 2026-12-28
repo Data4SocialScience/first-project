@@ -25,6 +25,7 @@ from vp.providers.config import get_provider_config
 from vp.providers.http import ProviderHTTPClient as _DefaultProviderHTTPClient
 from vp.providers.secrets import resolve_secret
 from vp.visual_story import validate_picture
+from vp.visuals.direct import compare_prompt
 
 ProviderHTTPClient = _DefaultProviderHTTPClient
 
@@ -134,6 +135,8 @@ def _scene_queries(scene: dict[str, Any]) -> list[str]:
         seen.add(key)
         queries.append(text)
 
+    for idea in scene.get("searches") or ():
+        add(idea)
     add(scene.get("main_subject"))
     for query in scene.get("visual_queries") or ():
         add(query)
@@ -163,6 +166,8 @@ def _search_url(base_url: str, query: str, aspect_ratio: str) -> str:
 
 
 def _review_prompt(scene: dict[str, Any], candidate_ids: list[str]) -> str:
+    if scene.get("see"):  # picture direction is on: the same question as for clips
+        return compare_prompt(scene, candidate_ids)
     sentence = scene.get("sentence") or scene.get("main_subject") or ""
     subject = scene.get("main_subject") or ""
     exclude = scene.get("exclude_terms", [])
@@ -217,6 +222,12 @@ def _parse_reviews(raw_content: Any, candidate_ids: list[str]) -> dict[str, dict
             raise ValueError("Openverse vision review entry is not an object")
         payload = dict(entry)
         review_id = payload.pop("id", None)
+        if (
+            payload.get("against_words") is True
+            or payload.get("setting_ok") is False
+            or payload.get("mood_ok") is False
+        ):
+            payload["obviously_else"] = True
         review = validate_picture(payload)
         if review_id is None:
             if len(entries) == 1:
