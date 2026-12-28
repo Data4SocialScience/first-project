@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from vp.contracts.base import ArtifactRef
-from vp.contracts.capabilities import StockSearchRequest
+from vp.contracts.capabilities import StockCandidate, StockSearchRequest, StockSearchResult
 from vp.providers import openverse, pixabay
 from vp.visuals import direct
 from vp.visuals.judge import Line
@@ -81,6 +81,9 @@ class Studio:
         self.outside: list[str] = []
         self.calls: list[tuple[str, str]] = []
         self.searched: list[str] = []
+        self.looked_at: list[tuple[float, float, str]] = []
+        self.photos: list[int] = []
+        self.photo_scenes: list[dict[str, object]] = []
         self.ctx = Context()
         studio = self
 
@@ -108,10 +111,23 @@ class Studio:
         monkeypatch.setattr(pixabay, "stock_video_has_motion", lambda data: True)
         monkeypatch.setattr(pixabay, "_SEARCH_CACHE", {})
         monkeypatch.setattr(pixabay, "_REQUEST_TIMESTAMPS", [])
-        monkeypatch.setattr(
-            pixabay, "_shown_frames", lambda data, kind, duration: (data, data, data)
-        )
-        monkeypatch.setattr(openverse, "find_openverse_candidate", lambda *a, **k: None)
+        monkeypatch.setattr(pixabay, "_shown_frames", studio.frames)
+        monkeypatch.setattr(openverse, "find_openverse_candidate", studio.photo)
+
+    def frames(self, data, kind, to_s, from_s=0.0, aspect_ratio=""):
+        self.looked_at.append((from_s, to_s, aspect_ratio))
+        return (data, data, data)
+
+    def photo(self, request, ctx, scene, **kwargs):
+        if not self.photos:
+            return None
+        self.photo_scenes.append(scene)
+        number = self.photos.pop(0)
+        art = ctx.write_artifact(f"video-{number}".encode(), media_type="image/jpeg")
+        return StockCandidate(clip=art, provider="openverse", licence_type="CC0",
+                              attribution_required=False, retrieval_date="2026-12-28",
+                              duration_s=6, provider_clip_id=str(number), media_kind="photo",
+                              scene_id=str(scene["scene_id"]), grade="good")  # fmt: skip
 
     def answer(self, prompt: str, images: list[str]) -> tuple[int, str]:
         if "You are the picture editor" in prompt:
@@ -253,6 +269,115 @@ def test_a_calm_shot_of_the_world_is_the_last_answer(monkeypatch) -> None:
     (chosen,) = studio.run(MORNING)
     assert (chosen.provider_clip_id, chosen.grade) == (str(BRIGHT), "good")
     assert _trail(studio)[-1] == ("world", "fits")
+
+
+def test_a_photo_comes_after_every_clip_and_before_a_calm_shot(monkeypatch) -> None:
+    library = {"winter path": [_hit(GLOOMY, "winter, path")],
+               "city street": [_hit(BRIGHT, "city, street")]}  # fmt: skip
+    studio = Studio(monkeypatch, library)
+    studio.ideas = {"world": "a calm city", "anywhere": ["city street"],
+                    "shots": [_idea(2, "winter path")]}  # fmt: skip
+    studio.wrong, studio.photos = {GLOOMY}, [77]
+    (chosen,) = studio.run(MORNING)
+    assert (chosen.provider, chosen.media_kind, chosen.grade) == ("openverse", "photo", "good")
+    assert _trail(studio) == [("first", "wrong"), ("photo", "fits")]
+    assert studio.photo_scenes[0]["searches"] == ("winter path",)
+
+
+def test_a_clip_that_fits_wins_over_a_better_photo(monkeypatch) -> None:
+    studio = Studio(monkeypatch, {})
+    studio.ideas = {"world": "w", "shots": [_idea(2, "winter path")]}
+    studio.review = lambda clip: _review(clip, 8 if clip == "50" else 6 if clip == "51" else 7)
+    clip = _hit(51, "winter, path")
+    photo = {"id": 50, "tags": "winter, path", "largeImageURL": "https://cdn.pixabay.com/video-50",
+             "webformatURL": "https://cdn.pixabay.com/thumb-50.jpg"}  # fmt: skip
+    pages = {"videos1": [clip], "videos2": [_hit(52, "winter, path")], "photos1": [photo]}
+
+    class Client:
+        def __init__(self, **kwargs) -> None: ...
+
+        def request_json(self, method, url, **kwargs):
+            kind = "videos" if "/videos/" in url else "photos"
+            page = parse_qs(urlsplit(url).query)["page"][0]
+            return {"hits": pages.get(kind + page, [])}, None
+
+        def request(self, method, url, **kwargs):
+            return SimpleNamespace(status=200, body=url.encode())
+
+    monkeypatch.setattr(pixabay, "ProviderHTTPClient", Client)
+    (chosen,) = studio.run(MORNING)
+    assert (chosen.media_kind, chosen.provider_clip_id) == ("video", "52")
+
+
+def _last_look(studio: Studio, monkeypatch, shots: list[tuple[dict, int, str]]):
+    """The cut is done: for every shot its scene, its clip and the words heard over it."""
+    rows = {}
+    for scene, number, words in shots:
+        name = str(scene["scene_id"])
+        art = studio.ctx.write_artifact(f"video-{number}".encode(), media_type="video/mp4")
+        clip = StockCandidate(clip=art, provider="pixabay", licence_type="x", duration_s=12,
+                              attribution_required=False, retrieval_date="x", grade="good",
+                              provider_clip_id=str(number), scene_id=name)  # fmt: skip
+        rows[name] = {"words": words, "before": "b", "after": "a", "from_s": 2.0, "to_s": 5.0,
+                      "length_s": 3.5, "clip": clip.model_dump(mode="json")}  # fmt: skip
+    direction = direct.as_data(
+        direct.Direction("a bright home", {"scene_1": direct.Idea("pouring", "", ("kettle",))})
+    )
+    result = pixabay.PixabayStock(studio.ctx).execute(
+        StockSearchRequest(
+            tenant_id="tenant_default", job_id="picture_direction", queries=("x",),
+            aspect_ratio="9:16", scenes=[scene for scene, _, _ in shots],
+            representation_rules={"excluded_pixabay_ids": [str(n) for _, n, _ in shots]},
+            params={"last_look": {"direction": direction, "shots": rows}},
+        )
+    )  # fmt: skip
+    return StockSearchResult.model_validate(result)
+
+
+def test_the_last_look_replaces_only_what_goes_against_the_spoken_words(monkeypatch) -> None:
+    studio = Studio(monkeypatch, {"kettle": [_hit(MUG, "kettle"), _hit(POUR, "kettle")]})
+    studio.wrong, studio.weak = {MUG}, {GLOOMY}
+    result = _last_look(
+        studio, monkeypatch, [(COFFEE, MUG, "pour it slowly"), (MORNING, GLOOMY, "and wakes")]
+    )
+    (better,) = result.candidates
+    assert (better.scene_id, better.provider_clip_id, better.grade) == ("scene_1", "4", "good")
+    assert [a.artifact_id for a in result.artifacts] == [better.clip.artifact_id]
+    # No new direction, no question about the whole film, and the exact words of the cut.
+    assert not {"direct", "film", "rethink"} & set(_names(studio.calls))
+    assert "pour it slowly" in dict(studio.calls)["judge"]
+    # First the seconds in the cut, then the first seconds of the new clip, as long as the shot.
+    assert studio.looked_at == [(2.0, 5.0, "9:16"), (2.0, 5.0, "9:16"), (0.0, 3.5, "9:16")]
+    (checks,) = result.metrics
+    assert [(r["scene_id"], r["verdict"]) for r in checks.detail["rows"]] == [
+        ("scene_1", "wrong"), ("scene_2", "weak"), ("scene_1", "fits")]  # fmt: skip
+
+
+def test_the_last_look_takes_a_card_when_nothing_else_is_left(monkeypatch) -> None:
+    studio = Studio(monkeypatch, {})
+    studio.wrong = {MUG}
+    (better,) = _last_look(studio, monkeypatch, [(COFFEE, MUG, "pour it")]).candidates
+    assert (better.media_kind, better.grade) == ("card", "card")
+
+
+def test_a_last_look_without_answers_changes_nothing(monkeypatch) -> None:
+    studio = Studio(monkeypatch, {"kettle": [_hit(POUR, "kettle")]})
+    studio.check_breaks = True
+    assert _last_look(studio, monkeypatch, [(COFFEE, MUG, "pour it")]).candidates == ()
+
+
+def test_the_ideas_are_saved_for_the_last_look(monkeypatch) -> None:
+    studio = Studio(monkeypatch, {"winter path": [_hit(BRIGHT, "winter, path")]})
+    studio.ideas = {"world": "w", "anywhere": ["city"], "shots": [_idea(2, "winter path")]}
+    result = pixabay.PixabayStock(studio.ctx).execute(
+        StockSearchRequest(tenant_id="tenant_default", job_id="picture_direction",
+                           queries=("x",), aspect_ratio="16:9", scenes=[MORNING])
+    )  # fmt: skip
+    saved = StockSearchResult.model_validate(result).model_dump(mode="json")["metrics"]
+    direction = direct.from_data(next(m["detail"] for m in saved if m["code"] == "picture_direction"))
+    assert direction == direct.Direction(
+        "w", {"scene_2": direct.Idea("idea 2", "gloom", ("winter path",))}, ("city",)
+    )
 
 
 def _film(monkeypatch, shots: int, spare: int = 0) -> tuple[Studio, list[dict[str, object]]]:
@@ -406,7 +531,7 @@ def test_many_requests_wait_instead_of_stopping(monkeypatch) -> None:
 
 
 def test_the_checked_pictures_come_from_the_file_itself(tmp_path) -> None:
-    from vp.media.ffmpeg import run_ffmpeg
+    from vp.media.ffmpeg import ffprobe, run_ffmpeg
 
     film, photo = tmp_path / "a.mp4", tmp_path / "a.jpg"
     run_ffmpeg(["-f", "lavfi", "-i", "testsrc=s=320x180:d=2", str(film)])
@@ -414,4 +539,9 @@ def test_the_checked_pictures_come_from_the_file_itself(tmp_path) -> None:
     frames = pixabay._shown_frames(film.read_bytes(), "video", 2.0)
     assert len(set(frames)) == 3 and all(f.startswith(b"\xff\xd8") for f in frames)
     assert len(pixabay._shown_frames(photo.read_bytes(), "photo", 6.0)) == 1
+    # A wide clip in a tall video: only the middle is seen, so only the middle is judged.
+    tall = pixabay._shown_frames(film.read_bytes(), "video", 2.0, 1.0, "9:16")
+    (tmp_path / "tall.jpg").write_bytes(tall[0])
+    shown = ffprobe(tmp_path / "tall.jpg")
+    assert abs(shown.width / shown.height - 9 / 16) < 0.01
     assert pixabay._shown_frames(b"broken", "video", 5.0) == ()

@@ -191,7 +191,11 @@ does not start a second paid job.
   for the video, gives three ideas per shot, compares clips on the spoken words. `src/vp/visuals/settle.py`
   then looks further for every doubtful shot by itself; it never shows a clip against its words, and stops
   the run before the voice when more than a quarter of the shots stay doubtful.
-  `VP_PICTURE_DIRECTION=off` turns it off; the test suite does so, except `tests/test_picture_direction.py`.
+  After the cut `_last_look` in `pipeline.py` checks each library picture against the words now spoken
+  over it and exchanges only what goes against them. `src/vp/visuals/shown.py` keeps the clips of the
+  client's last videos out of a new one.
+  `VP_PICTURE_DIRECTION=off` turns it off; the test suite does so, except
+  `tests/test_picture_direction.py` and `tests/test_last_look.py`.
   A candidate is reviewed against the spoken sentence, not against the plan's
   `context` word, so `IN CONTEXT february` can no longer score an obvious cable
   shot as irrelevant. Strict visual selection prefers subject score >=8 at the
