@@ -88,9 +88,13 @@ their own yes after the script or the preview is shown. The driver shells out to
 `vp run` is started with `VP_NETWORK_POLICY=allow_listed`. The registered profile
 names the text provider and model. An English script is budgeted at
 `english_chars_per_second` (16) and an Urdu one at `urdu_chars_per_second` (16, from real
-narrations). The voice and its model are the `voice` binding of the profile. Stock vision uses
+narrations). The voice and its model are the `voice` binding of the profile. `src/vp/voice/`
+prepares speech for any provider: `spoken.py` writes numbers, dates and money out while captions
+keep the script's words, `parts.py` cuts at sentence ends into parts of at most 40 s, `sound.py`
+finds clear faults and joins the parts (docs/VOICE.md). A faulty part is made once more, never twice.
+Test fakes for speech need an audible tone, because silence is a fault. Stock vision uses
 `VP_M1_PROVIDER`, so an OpenAI profile does not call Ollama. Voice stays
-ElevenLabs and asks for `wav_24000`, so the saved narration is WAV. English captions use bundled Noto Sans at 64px or below. Urdu captions keep the style-profile face. A number card uses the brief canvas, so 9:16 is 1080x1920, and an English figure uses Noto Sans. A 9:16 search prefers a portrait Pixabay file when one is present. Crash and ruins tags stay out unless the subject names them. A long-form one-prompt brief sets `render_short: false`. The script writes 4-6 `visuals` per line as search hints, never spoken, and the plan keeps at least three `alternates` per shot. A shot with no footage tries its alternates (free tag probe first), then one text call that picks a subject only from tags real clips carry, then Openverse, then a card. Stock searches Pixabay and, when `PEXELS_API_KEY` is set, Pexels too; Pexels ids are `pexels:<id>`. Approval 2 shows a replaced subject. Rehearsal stays on `deny` and does not select a text provider. It does
+ElevenLabs and asks for `wav_24000`, so the saved narration is WAV. English captions use bundled Noto Sans at 64px or below. Urdu captions keep the style-profile face. A number card uses the brief canvas, so 9:16 is 1080x1920, and an English figure uses Noto Sans. A 9:16 search prefers a portrait Pixabay file when one is present. Crash and ruins tags stay out unless the subject names them. A long-form one-prompt brief sets `render_short: false`. The script writes 4-6 `visuals` per line as search hints, never spoken, and the plan keeps at least three `alternates` per shot. A shot with no footage tries its alternates (free tag probe first), then one text call that picks a subject only from tags real clips carry, then Openverse, then a card. Stock searches Pixabay and, when `PEXELS_API_KEY` is set, Pexels too; Pexels ids are `pexels:<id>`. Coverr (`providers/coverr.py`, `COVERR_API_KEY`) is built but off: see the rules at the top of that file before setting `ENABLED`. Approval 2 shows a replaced subject. Rehearsal stays on `deny` and does not select a text provider. It does
 not pass `--auto-approve`. It writes `run_approvals/<job>.json` only after the
 brief yes and a typed cap such as `$2.00`. A name or yes does not authorize the
 cap. `$2` does not match `$2.00`. A quote, backtick, or full stop around `yes`
@@ -128,6 +132,8 @@ does not start a second paid job.
   News and explainer do not start the script unless two independent sources remain
   (same publisher domain or the same wire body counts as one; a time-sensitive brief
   also needs a confirmed date). The failure message is `not enough sourced material`.
+  A claim id is never proof: evidence review compares every spoken sentence with the
+  saved sources, and code checks the quote and the numbers in its reply.
   The script is written from those claim ids and the saved excerpts, aimed at 90
   percent of the existing character cap, with one shorten if it is still over. A
   spoken number or link that is not in those excerpts is removed before that repair,
@@ -156,7 +162,7 @@ does not start a second paid job.
   exceed `VP_TEXT_STAGE_TIMEOUT_S` (default 180). Marketing evidence review does not
   search the web. Per-stage spend, including a stage that then failed, is in
   `spend-stages.json` and on the session screen when a run stops.
-  Evidence review marks questions as opinion without a model call; A4 then strips leftover
+  Evidence review checks every sentence, questions included; A4 then strips leftover
   unsupported clauses before fail-closed. The
   owner writes the run approval for live runs; never mint it. Text stages follow `VP_M1_PROVIDER`
   (`ollama`, `gemini`, or `openai`; `openapi` means OpenAI). Unset keeps Ollama when `OLLAMA_API_KEY`

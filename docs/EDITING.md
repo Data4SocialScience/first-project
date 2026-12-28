@@ -109,6 +109,17 @@ paid. `tests/test_every_style_passes_its_own_check.py` plans narrations of 30 to
   different tracks and are joined by the renderer into one xfade chain.
 - A client clip with a timecode starts at exactly that second. If it does not
   fit before the end of the video, the run stops for human review.
+- A client's own clip that fills the picture may be any length (owner, 28 Dec 2026).
+  Its seconds are left out of the rhythm check, as if they were cut from the film;
+  the picture before it and after it is judged as strictly as ever. A small window
+  beside our picture counts as before. The planner knows the clips and cuts around
+  them; planner, compiler and check share `vp/client_clips.py`. When client clips
+  fill more than half of the video, approval 2 shows a note. Known limit: some of our
+  own pictures stay unseen under a long clip (3 to 4 of 15 under 20 s), because their
+  number is fixed before the cut. That costs nothing with free stock footage; it
+  matters once made pictures or a presenter are paid for there.
+- A client's clip always lies above our own footage, also when our next cut starts
+  under it.
 - A client clip without an end time plays 3 s, or to its own end if that comes first.
   Its length and sound are read from the file; a file that cannot be read stops the run.
 - `captions.style` chooses the caption look. `box_word`, `pop_word` and `calm_plate` are

@@ -173,6 +173,7 @@ def test_ollama_cloud_evidence_review_checks_sources_and_records_dates(tmp_path:
                 "source_ids": ["src_1234"],
                 "source": "https://example.org/oil-news",
                 "publication_date": "2026-10-10",
+                "quote": "Crude oil rose 3% on Friday because of the conflict in the Middle East",
                 "note": "Verified by Reuters coverage",
             },
             {
@@ -215,6 +216,7 @@ def test_ollama_cloud_evidence_review_checks_sources_and_records_dates(tmp_path:
                 "title": "Middle East Oil Prices Rise",
                 "publisher": "Reuters",
                 "content_sha256": "abc123sha",
+                "content": "Crude oil rose 3% on Friday because of the conflict in the Middle East.",
             }
         ]
     }

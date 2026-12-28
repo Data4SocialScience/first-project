@@ -850,6 +850,13 @@ def stock_video_has_motion(data: bytes) -> bool:
             return False
 
 
+def _coverr_http_client(ctx: AdapterRunContext) -> Any:
+    from vp.providers import coverr as coverr_mod
+
+    run_id = ctx.extra.get("run_id") or getattr(ctx.stage_ctx, "run_id", None) or ctx.job_id
+    return coverr_mod.coverr_client(run_id, transport=ctx.extra.get("http_transport"))
+
+
 def _pexels_http_client(ctx: AdapterRunContext) -> Any:
     from vp.providers import pexels as pexels_mod
 
@@ -871,11 +878,16 @@ class PixabayStock:
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
+        from vp.providers import coverr as coverr_mod
+
         cfg = get_provider_config("pixabay")
         hosts = cfg.allowed_hosts
         if pexels_api_key():
             pexels_hosts = get_provider_config("pexels").allowed_hosts
             hosts = tuple(dict.fromkeys((*hosts, *pexels_hosts)))
+        if coverr_mod.coverr_api_key():
+            coverr_hosts = get_provider_config("coverr").allowed_hosts
+            hosts = tuple(dict.fromkeys((*hosts, *coverr_hosts)))
         return AdapterManifest(
             adapter_id=cls.adapter_id,
             version=cls.version,
@@ -1183,6 +1195,7 @@ class PixabayStock:
         scenes: list[dict[str, Any]],
     ) -> dict[str, Any]:
         from vp.hashing import canonical_hash
+        from vp.providers import coverr as coverr_mod
         from vp.visual_story import hard_tag_match, require
 
         used: set[tuple[str, str]] = set()
@@ -1203,9 +1216,20 @@ class PixabayStock:
             except Exception as exc:
                 _logger.warning("pexels.client_failed", error=str(exc))
                 pexels_key = None
+        coverr_key = coverr_mod.coverr_api_key()
+        # Clients of the libraries searched beside Pixabay, by provider name.
+        library_http: dict[str, Any] = {
+            "pexels": pexels_http,
+            "coverr": _coverr_http_client(ctx) if coverr_key else None,
+        }
 
         def search(
-            query: str, kind: str, page: int, *, editors_choice: bool = False
+            query: str,
+            kind: str,
+            page: int,
+            *,
+            editors_choice: bool = False,
+            first_query: bool = False,
         ) -> list[dict[str, Any]]:
             video_editors = editors_choice and kind == "video"
             cache_id = (
@@ -1214,6 +1238,16 @@ class PixabayStock:
             )
             if pexels_key:
                 cache_id = f"{cache_id}:px=1"
+            # Coverr has videos only and allows 50 requests an hour: one per shot.
+            ask_coverr = bool(
+                coverr_key
+                and first_query
+                and kind == "video"
+                and page == 1
+                and not editors_choice
+            )
+            if ask_coverr:
+                cache_id = f"{cache_id}:cv={aspect}"
             cached = _SEARCH_CACHE.get(cache_id)
             now = time.monotonic()
             if cached and now - cached[0] < _CACHE_TTL_S:
@@ -1241,6 +1275,17 @@ class PixabayStock:
                     raise
                 except Exception as exc:
                     _logger.warning("pexels.search_failed", kind=kind, error=str(exc))
+            if ask_coverr:
+                try:
+                    hits.extend(
+                        coverr_mod.search_coverr(
+                            library_http["coverr"], coverr_key, query[:100], aspect
+                        )
+                    )
+                except PipelineFailure:
+                    raise
+                except Exception as exc:
+                    _logger.warning("coverr.search_failed", error=str(exc))
             _SEARCH_CACHE[cache_id] = (now, hits)
             return hits
 
@@ -1258,9 +1303,10 @@ class PixabayStock:
                 clip_id = str(hit.get("id") or "")
                 if not clip_id or clip_id in by_id:
                     continue
-                is_pexels = hit.get("provider") == "pexels"
+                library = str(hit.get("provider") or "")
+                other_library = library in library_http
                 thumb: Any
-                if is_pexels:
+                if other_library:
                     thumb = str(hit.get("thumbnail") or "")
                 else:
                     variant = (
@@ -1273,17 +1319,19 @@ class PixabayStock:
                     )
                 if not thumb:
                     continue
-                if is_pexels:
-                    if pexels_http is None:
+                if other_library:
+                    if library_http[library] is None:
                         continue
                     try:
-                        preview = pexels_http.request(
-                            "GET", thumb, estimated_minor=0, provider_id="pexels"
+                        preview = library_http[library].request(
+                            "GET", thumb, estimated_minor=0, provider_id=library
                         )
                     except PipelineFailure:
                         raise
                     except Exception as exc:
-                        _logger.warning("pexels.preview_failed", clip_id=clip_id, error=str(exc))
+                        _logger.warning(
+                            f"{library}.preview_failed", clip_id=clip_id, error=str(exc)
+                        )
                         continue
                 else:
                     _check_rate_limit()
@@ -1332,9 +1380,15 @@ class PixabayStock:
             ordered: list[tuple[dict[str, Any], str]] = []
             for editors_choice in editor_passes:
                 query_hits: list[list[dict[str, Any]]] = []
-                for query in scene["visual_queries"]:
+                for number, query in enumerate(scene["visual_queries"]):
                     hits: list[dict[str, Any]] = []
-                    for hit in search(query, kind, page, editors_choice=editors_choice):
+                    for hit in search(
+                        query,
+                        kind,
+                        page,
+                        editors_choice=editors_choice,
+                        first_query=number == 0,
+                    ):
                         key_id = (kind, str(hit.get("id")))
                         if (
                             key_id in used
@@ -1449,9 +1503,10 @@ class PixabayStock:
             def accept(
                 hit: dict[str, Any], kind: str, review: dict[str, Any], scene: dict[str, Any]
             ) -> StockCandidate | None:
-                is_pexels = hit.get("provider") == "pexels"
+                library = str(hit.get("provider") or "")
+                other_library = library in library_http
                 url: Any
-                if is_pexels:
+                if other_library:
                     url = str(hit.get("download_url") or "")
                 else:
                     variant = (
@@ -1464,16 +1519,18 @@ class PixabayStock:
                     )
                 if not url:
                     return None
-                if is_pexels:
-                    if pexels_http is None:
+                if other_library:
+                    if library_http[library] is None:
                         return None
                     try:
-                        download = _download_media(pexels_http, url, provider_id="pexels")
+                        download = _download_media(
+                            library_http[library], url, provider_id=library
+                        )
                     except PipelineFailure:
                         raise
                     except Exception as exc:
                         _logger.warning(
-                            "pexels.download_failed",
+                            f"{library}.download_failed",
                             clip_id=str(hit.get("id") or ""),
                             error=str(exc),
                         )
@@ -1501,10 +1558,12 @@ class PixabayStock:
                 )
                 art_ref = cast(ArtifactRef, art)
                 extra: dict[str, Any] = {}
-                if is_pexels:
-                    licence = pexels_licence()
-                    provider = "pexels"
-                    licence_type = str(licence.get("licence_type") or "Pexels License")
+                if other_library:
+                    licence = (
+                        coverr_mod.coverr_licence() if library == "coverr" else pexels_licence()
+                    )
+                    provider = library
+                    licence_type = str(licence["licence_type"])
                     attribution_required = bool(licence.get("attribution_required", False))
                     raw_duration = float(hit.get("duration") or 0)
                     duration_s = 6.0 if kind != "video" or raw_duration <= 0 else raw_duration

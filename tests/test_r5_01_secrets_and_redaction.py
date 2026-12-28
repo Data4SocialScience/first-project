@@ -30,6 +30,7 @@ def test_allowed_secret_env_vars():
         "ELEVENLABS_API_KEY",
         "PIXABAY_API_KEY",
         "PEXELS_API_KEY",
+        "COVERR_API_KEY",
         "OPENAI_API_KEY",
         "OPENROUTER_API_KEY",
         "GEMINI_API_KEY",
