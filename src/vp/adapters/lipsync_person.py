@@ -8,7 +8,8 @@
 
 The person is set up and approved once, before any video (`lipsync_presenters`).
 Nothing is paid unless the owner's spend file of this run names an amount for the
-presenter, and nothing is uploaded without the person's recorded permission.
+presenter, and nothing is uploaded without the person's recorded permission. In a
+video marked as a test the owner's word is enough; it is never recorded as signed.
 """
 
 from __future__ import annotations
@@ -32,8 +33,10 @@ from vp.adapters.manifest import AdapterManifest, LicenceInfo, NetworkPolicy, Pr
 from vp.contracts.base import ArtifactRef, Capability
 from vp.contracts.capabilities import AvatarRequest, AvatarResult
 from vp.db.models import RightsRecordRow
+from vp.domain.lipsync_rights import CONSENT_BY_WORD
 from vp.failures import FailureType, PipelineFailure
 from vp.ids import new_id
+from vp.ledger import shared
 from vp.ledger.service import LedgerService
 from vp.media.ffmpeg import ffprobe, growing_limit_s, run_ffmpeg
 from vp.providers.http import paid_expiry_error, run_approval
@@ -41,6 +44,8 @@ from vp.providers.http import paid_expiry_error, run_approval
 ADAPTER_ID = "presenter_person"
 AMOUNT = "presenter_max_minor"  # in the owner's spend file: cents the presenter may use
 PURPOSE = "own-videos"
+TEST_PURPOSE = "test-video"  # a video marked as a test, never publishable
+OWNER_WORD = "presenter-owner-word-1"  # the engine's record of the owner's word
 MODELS = {"tbdub": "KlingTeam/X-Dub", "latentsync": "ByteDance/LatentSync-1.6"}
 ENDED = {"COMPLETED", "FAILED", "ERROR", "CANCELED", "CANCELLED", "EXPIRED", "DELETED"}
 ASK_EVERY_S = 20.0
@@ -129,6 +134,7 @@ class Person:
     settings: dict[str, Any]
     presenter: Presenter
     engine: Engine
+    test: bool = False  # the pipeline marks such a run before anything else is asked
 
     @classmethod
     def of(cls, brief: dict[str, Any]) -> Person:
@@ -145,7 +151,8 @@ class Person:
         if settings["model"] not in MODELS:
             raise _stop(f"the lips model is one of {sorted(MODELS)}")
         presenter = Presenter(settings["library"], str(wanted.get("presenter", "")))
-        return cls(settings, presenter, Engine(settings["engine"], settings["python"]))
+        engine = Engine(settings["engine"], settings["python"])
+        return cls(settings, presenter, engine, test=brief.get("test_run") is True)
 
     def check(self, route: str, voice_id: str) -> dict[str, Any]:
         """Free, before anything is paid: the look, the permissions and the engine."""
@@ -157,8 +164,9 @@ class Person:
                 f"from a {record['route']}"
             )
         self.presenter.ready()
-        for consent in self._signed(record, voice_id):
-            if consent.get("commercial_use") is not True:
+        found, by_word = self._permissions(record, voice_id)
+        for consent in found:
+            if not by_word and consent.get("commercial_use") is not True:
                 raise _stop(
                     "a signed permission does not cover commercial use", FailureType.POLICY_BLOCKED
                 )
@@ -176,15 +184,24 @@ class Person:
     def carry_over_rights(self, session: Any, tenant_id: str, voice_id: str) -> None:
         """The final rights check reads this job's database, and that starts empty.
 
-        Nothing is decided here: the rows repeat the signed papers and the licence
-        check, which `check` has just asked for.
+        Nothing is decided here: the rows repeat the permissions and the licence check,
+        which `check` has just asked for. The owner's word is never written as cleared.
         """
         record = self.presenter.read()
-        signed, licence = self._signed(record, voice_id), self.settings["model_licence"]
-        ends = [str(c["ends_on"]) for c in signed if c.get("ends_on")]
+        found, by_word = self._permissions(record, voice_id)
+        licence = self.settings["model_licence"]
+        ends = [str(c["ends_on"]) for c in found if c.get("ends_on")]
+        evidence = "; ".join(
+            f"{c.get('said_by')}, {c.get('said_on')}: {c.get('owner_said')}"
+            if by_word
+            else str(c.get("evidence_path", ""))
+            for c in found
+        )[:500]
         rows = (
-            ("face", "presenter:" + record["source_sha256"], "granted", "signed permission",
-             "; ".join(str(c.get("evidence_path", "")) for c in signed), min(ends, default=None)),
+            ("face", "presenter:" + record["source_sha256"],
+             CONSENT_BY_WORD if by_word else "granted",
+             "owner's word, private test only, nothing signed" if by_word else "signed permission",
+             evidence, min(ends, default=None)),
             ("ai_output", MODELS[self.settings["model"]], "not_applicable", licence["licence"],
              f"{licence['evidence']} (checked by {licence['checked_by']})", None),
         )  # fmt: skip
@@ -202,7 +219,7 @@ class Person:
                         kind=kind,
                         subject=subject,
                         consent=consent,
-                        commercial_use_cleared=True,
+                        commercial_use_cleared=consent != CONSENT_BY_WORD,
                         synthetic_fixture=False,
                         evidence_ref=evidence,
                         valid_until=until,
@@ -211,22 +228,39 @@ class Person:
                 )
         session.flush()
 
-    def _signed(self, record: dict[str, Any], voice_id: str) -> list[dict[str, Any]]:
-        """Signed permissions that cover this person and this voice in new videos."""
+    def _permissions(
+        self, record: dict[str, Any], voice_id: str
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """The permissions for this person and voice, and whether they are only the owner's word.
+
+        Signed papers open every video. Without them the owner's word opens a video that is
+        marked as a test and can never be published (owner's decision 19, 28 December 2026).
+        """
+        try:
+            return self._covering(record, voice_id, by_word=False), False
+        except PipelineFailure:
+            if not self.test:
+                raise
+        return self._covering(record, voice_id, by_word=True), True
+
+    def _covering(
+        self, record: dict[str, Any], voice_id: str, *, by_word: bool
+    ) -> list[dict[str, Any]]:
         origin = set(record.get("made_from") or [record["source_sha256"]])
-        signed, faces, voices = [], set(), set()
+        found, faces, voices = [], set(), set()
         for path in sorted((self.presenter.folder / "consents").glob("*.json")):
             consent = json.loads(path.read_text(encoding="utf-8"))
-            if consent.get("status") != "CONFIRMED" or consent.get("covers_new_videos") is not True:
+            if not _usable(consent, by_word=by_word):
                 continue
-            signed.append(consent)
-            if consent.get("covers_face") is True:
+            found.append(consent)
+            if by_word or consent.get("covers_face") is True:
                 faces |= {f["sha256"].lower() for f in consent["files"] if f["kind"] == "face"}
-            if consent.get("covers_voice") is True:
+            if by_word or consent.get("covers_voice") is True:
                 voices |= set(consent.get("voice_ids") or ())
         if not origin <= faces:
+            needed = "owner's word or signed permission" if by_word else "signed permission"
             raise _stop(
-                f"no signed permission to show {self.presenter.id} in new videos",
+                f"no {needed} to show {self.presenter.id} in new videos",
                 FailureType.POLICY_BLOCKED,
             )
         if not voice_id or voice_id not in voices:
@@ -234,28 +268,46 @@ class Person:
                 f"no recorded permission to send voice {voice_id or '(unknown)'} to the lips job",
                 FailureType.POLICY_BLOCKED,
             )
-        return signed
+        return found
 
-    def consents_for(self, plan: Path, voice_id: str) -> list[str]:
-        """The signed records, each with this job's clips cut from what it covers.
+    def consents_for(self, plan: Path, voice_id: str) -> tuple[list[str], str]:
+        """The records, each with this job's clips cut from what it covers, and the purpose.
 
         The engine checks them again: status, purpose, place, dates and the signed paper.
         """
         record = self.presenter.read()
         origin = set(record.get("made_from") or [record["source_sha256"]])
         items = json.loads(plan.read_text(encoding="utf-8"))["items"]
+        found, by_word = self._permissions(record, voice_id)
+        sound = {"kind": "computer_voice", "voice": voice_id} if by_word else {"kind": "voice"}
         written = []
-        for number, consent in enumerate(self._signed(record, voice_id)):
+        for number, consent in enumerate(found):
             files = list(consent["files"])
             named = {f["sha256"].lower() for f in files if f["kind"] == "face"}
-            if consent.get("covers_face") is True and origin & named:
+            if (by_word or consent.get("covers_face") is True) and origin & named:
                 files += [{"kind": "face", "sha256": i["video"]["sha256"]} for i in items]
-            if consent.get("covers_voice") is True and voice_id in (consent.get("voice_ids") or ()):
-                files += [{"kind": "voice", "sha256": i["audio"]["sha256"]} for i in items]
+            covers_voice = by_word or consent.get("covers_voice") is True
+            if covers_voice and voice_id in (consent.get("voice_ids") or ()):
+                files += [{**sound, "sha256": i["audio"]["sha256"]} for i in items]
             target = plan.with_name(f"consent-{number}.json")
             target.write_text(json.dumps({**consent, "files": files}, indent=2), encoding="utf-8")
             written.append(str(target))
-        return written
+        return written, TEST_PURPOSE if by_word else PURPOSE
+
+
+def _usable(consent: dict[str, Any], *, by_word: bool) -> bool:
+    """A record counts only as what it is: a signed paper, or the owner's word for tests."""
+    if consent.get("covers_new_videos") is not True:
+        return False
+    if consent.get("schema") != OWNER_WORD:
+        return not by_word and consent.get("status") == "CONFIRMED"
+    return (
+        by_word
+        and consent.get("status") == "OWNER_SAID_YES"
+        and consent.get("person_agreed") is True
+        and consent.get("signed_paper") is False
+        and TEST_PURPOSE in (consent.get("purposes") or ())
+    )
 
 
 def presenter_amount(run_id: str) -> dict[str, Any]:
@@ -509,7 +561,9 @@ class PresenterPerson:
             request if isinstance(request, AvatarRequest) else AvatarRequest.model_validate(request)
         )
         p = req.params
-        person = Person.of({"lipsync": p["lipsync"]})
+        # The mark in the shared spend record decides, not what the brief says.
+        test_run = shared.is_test_run(req.job_id)
+        person = Person.of({"lipsync": p["lipsync"], "test_run": test_run})
         voice_id = str(p.get("voice_id") or "")
         record = person.check(str(p["route"]), voice_id)
         canvas = (int(record["base"]["canvas"][0]), int(record["base"]["canvas"][1]))
@@ -547,14 +601,15 @@ class PresenterPerson:
                 )
         clips: list[tuple[int, int, Path]] = []
         for plan in plans:
+            consents, purpose = person.consents_for(Path(plan["plan"]), voice_id)
             job = RunPresenterJob(
                 person.engine,
                 plan["plan"],
                 account=person.settings["account"],
                 bucket=person.settings["bucket"],
                 state=state,
-                consents=person.consents_for(Path(plan["plan"]), voice_id),
-                purpose=PURPOSE,
+                consents=consents,
+                purpose=purpose,
                 run_id=req.job_id,
                 ledger=ledger,
                 tenant_id=req.tenant_id,

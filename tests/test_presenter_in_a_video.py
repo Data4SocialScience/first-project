@@ -28,7 +28,8 @@ from vp.adapters.lipsync_presenters import Presenter
 from vp.adapters.registry import AdapterRegistry
 from vp.approvals import decide, latest
 from vp.contracts.capabilities import AvatarRequest
-from vp.db.models import ArtifactRow, Job, LedgerEntry
+from vp.db.models import ArtifactRow, Job, LedgerEntry, RightsRecordRow
+from vp.domain.lipsync_rights import real_lipsync_components
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import canonical_hash, sha256_hex
 from vp.ledger import shared
@@ -335,6 +336,81 @@ def test_no_signed_permission_no_video(tmp_path: Path, allowed: Path, consent: A
     with pytest.raises(PipelineFailure, match="permission") as stop:
         person.check("footage", VOICE)
     assert stop.value.failure_type is FailureType.POLICY_BLOCKED
+
+
+def by_word(**changes: Any) -> dict[str, Any]:
+    """The owner's word instead of a signed paper, for `set_up`."""
+    return {
+        "schema": "presenter-owner-word-1",
+        "status": "OWNER_SAID_YES",
+        "person_agreed": True,
+        "signed_paper": False,
+        "owner_said": "run the test",
+        "said_by": "Test Person",
+        "said_on": "2026-12-28",
+        "purposes": ["test-video"],
+        **changes,
+    }
+
+
+def test_the_owners_word_opens_only_a_video_marked_as_a_test(
+    tmp_path: Path, allowed: Path, session: Any
+) -> None:
+    lipsync = set_up(tmp_path, **by_word())
+    for brief in ({}, {"test_run": False}, {"test_run": "yes"}):
+        with pytest.raises(PipelineFailure, match="no signed permission"):
+            Person.of({"lipsync": lipsync, **brief}).check("footage", VOICE)
+
+    person = Person.of({"lipsync": lipsync, "test_run": True})
+    record = person.check("footage", VOICE)
+    with pytest.raises(PipelineFailure, match="voice"):
+        person.check("footage", "another voice")
+    plan = tmp_path / "plan.json"
+    clip = {"video": {"sha256": "1" * 64}, "audio": {"sha256": "2" * 64}}
+    plan.write_text(json.dumps({"items": [clip]}))
+    (written,), purpose = person.consents_for(plan, VOICE)
+    sent = json.loads(Path(written).read_text())
+    assert purpose == "test-video" and sent["signed_paper"] is False
+    assert {"kind": "computer_voice", "voice": VOICE, "sha256": "2" * 64} in sent["files"]
+
+    # In the books it is the owner's word, never a cleared or signed permission.
+    person.carry_over_rights(session, "t", VOICE)
+    rows = session.query(RightsRecordRow).all()
+    face, model = real_lipsync_components("t", record["source_sha256"], rows, "KlingTeam/X-Dub")
+    assert (face["consent"], face["commercial_use_cleared"]) == ("owner_word", False)
+    assert "nothing signed" in face["licence_type"] and "run the test" in face["evidence_ref"]
+    assert model["commercial_use_cleared"] is True
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"status": "WAITING_FOR_THE_OWNER"},
+        {"status": "CONFIRMED"},
+        {"person_agreed": None},
+        {"signed_paper": True},
+        {"purposes": ["lips-test"]},
+        {"covers_new_videos": None},
+    ],
+)
+def test_an_incomplete_word_opens_nothing(tmp_path: Path, allowed: Path, changes: Any) -> None:
+    lipsync = set_up(tmp_path, **by_word(**changes))
+    with pytest.raises(PipelineFailure, match="permission"):
+        Person.of({"lipsync": lipsync, "test_run": True}).check("footage", VOICE)
+
+
+def test_the_job_itself_asks_the_spend_record_for_the_mark(
+    make: Any, allowed: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paper = tmp_path / "people" / "aisha" / "consents" / "aisha.json"
+    paper.write_text(json.dumps(json.loads(paper.read_text()) | by_word()))
+    spend_file(allowed, "job")
+    with pytest.raises(PipelineFailure, match="no signed permission"):
+        make()
+    assert FakeEngine.sent == [] and _total() == 0
+    monkeypatch.setattr(shared, "is_test_run", lambda job_id: job_id == "job")
+    make()
+    assert len(FakeEngine.sent) == 1
 
 
 def test_both_routes_are_the_same_after_the_set_up(tmp_path: Path, allowed: Path) -> None:
