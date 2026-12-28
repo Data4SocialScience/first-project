@@ -56,8 +56,8 @@ Put a short visual style guide in `config/style_guides/visual_news.md` and load 
 
 FFmpeg only renders what the edit plan specifies, so these rules go in the planner:
 
-1. **Each beat is a short sequence:** establishing **wide** shot, then **medium**, then **close** detail. Match it to the script's fact → meaning → consequence. For example: tanker in the strait (wide), price board (medium), petrol pump nozzle (close).
-2. **Shot length by size:** wide 4–6 s, medium 3–4 s, close 2–3 s, within the style limits.
+1. **Each beat is a short sequence of different pictures**, in any order of size, matched to the script's fact → meaning → consequence. For example: tanker in the strait, price board, petrol pump nozzle. *(The owner dropped the fixed wide → medium → close order on 27 Dec 2026, because it made every video feel the same.)*
+2. **Shot length follows the content,** inside the style limits: a quick opening, then quick and calm stretches. The finished file is measured for this; see "Rhythm" in `docs/EDITING.md`.
 3. **No two consecutive shots of the same subject at the same shot size,** which looks like a jump cut.
 4. **Cuts land on pauses or stressed words** from the narration timings. A number card appears exactly when its number is spoken.
 5. **Section changes** (from the outline) get the existing short crossfade. Everything else is a hard cut.
@@ -77,7 +77,7 @@ The full suite passes from a fresh clone, and one real run on the Hormuz and pet
 
 - **no repeated clip IDs;**
 - every shot's subject matching its sentence;
-- each beat following the wide → medium → close order;
+- every rhythm measurement of the finished file passing;
 
 and the owner approves it at both gates.
 

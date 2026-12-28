@@ -44,7 +44,12 @@ GEMINI_RATES: dict[str, dict[str, float]] = {
 }
 GEMINI_SEARCH_PER_THOUSAND_USD = 14.0
 
+# $0.30 per 1,000 characters. The list price for eleven_v3 is lower ($0.08 on
+# 26 Dec 2026), but the price of the owner's own plan is not confirmed, so the higher
+# one stays: a booked price must never be lower than what is really paid.
 ELEVENLABS_RATE_PER_CHAR = 0.00030
+# Characters a second of real narration (docs/TARGETS.md), Urdu and English.
+VOICE_CHARS_PER_SECOND = 16.0
 ELEVENLABS_STARTER_MONTHLY_USD = 5.00
 ELEVENLABS_STARTER_INCLUDED_CHARS = 30_000
 
@@ -117,6 +122,11 @@ def _ceil_cents(dollars: float) -> int:
     if dollars <= 0:
         return 0
     return max(1, math.ceil(dollars * 100 - 1e-9))
+
+
+def elevenlabs_minor(characters: int) -> int:
+    """Cents for a voice call, never rounded down."""
+    return _ceil_cents(characters * ELEVENLABS_RATE_PER_CHAR)
 
 
 def openai_rate(model: str) -> dict[str, float]:
@@ -335,8 +345,8 @@ def estimate_run_cost(
     # 6. Voice (Urdu TTS)
     voice_binding = bindings.get("voice", {})
     voice_model = voice_binding.get("model") or "eleven_v3"
-    urdu_chars = round(duration_s * 14.0)
-    voice_rate_card = round(urdu_chars * ELEVENLABS_RATE_PER_CHAR, 2)
+    urdu_chars = round(duration_s * VOICE_CHARS_PER_SECOND)
+    voice_rate_card = elevenlabs_minor(urdu_chars) / 100
     new_cumulative_chars = cumulative_chars_used_previously + urdu_chars
     if new_cumulative_chars <= ELEVENLABS_STARTER_INCLUDED_CHARS:
         voice_marginal = 0.00
@@ -347,7 +357,7 @@ def estimate_run_cost(
         )
     else:
         overage = new_cumulative_chars - ELEVENLABS_STARTER_INCLUDED_CHARS
-        voice_marginal = round(overage * ELEVENLABS_RATE_PER_CHAR, 2)
+        voice_marginal = elevenlabs_minor(overage) / 100
         voice_covered = False
         voice_notes = f"Starter allowance exceeded by {overage:,} chars"
 

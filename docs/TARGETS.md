@@ -61,6 +61,8 @@ The resolved target configuration is frozen, hashed, and stored alongside the jo
 | `max_repairs_per_scene` | count | 2 | Generation Lifecycle | Max repair attempts before fallback/review. |
 | `loudness_lufs` | LUFS | -14.0 | Audio / Technical QC | Target integrated loudness per EBU R128. |
 | `true_peak_dbtp` | dBTP | -1.0 | Audio / Technical QC | Maximum true peak level. |
+| `urdu_chars_per_second` | characters/sec | 16.0 | Script, Narration check | Speed used to size an Urdu script. Four real narrations (262 s) measured 15.5, 15.9, 15.9 and 16.1. |
+| `english_chars_per_second` | characters/sec | 16.0 | Script, Narration check | Speed used to size an English script. One real narration measured 17.0. |
 | `retention_master_days` | days | 90 | Retention Service | Lifecycle retention for master renders. |
 | `retention_proxy_days` | days | 14 | Retention Service | Lifecycle retention for proxies & intermediates. |
 | `retention_failed_days` | days | 30 | Retention Service | Lifecycle retention for failed attempt artifacts. |
@@ -89,6 +91,14 @@ Windows account on the computer counts against the same $4.00 and the same kill
 switch. Making the record writable by a second Windows account is one
 administrator command, which `vp spend init` prints. While the record is
 missing, damaged, locked or unwritable, no paid call is made.
+
+Money counts on the UTC day a call is **sent**, not the day it was reserved. A
+reservation that waited overnight — for the kill switch, for an approval, or
+because the computer stopped between writing the record and saving the job
+database — is moved onto today when it is sent, and has to fit today's limit;
+passing it turns the kill switch on, exactly as a reservation does. A row whose
+outcome was already recorded (`RECONCILING`, `SETTLED`) is never moved: a call
+did go out for it, and its money belongs to the day it went out on.
 
 A reservation that was refused before anything was sent is given back to the day
 by itself, and `vp spend release <entry> --by <name> --reason <why>` gives back

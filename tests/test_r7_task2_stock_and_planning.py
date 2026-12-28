@@ -51,6 +51,11 @@ class _Session:
         m.scalar_one_or_none.return_value = None
         return m
 
+    def scalars(self, stmt: object) -> object:
+        """An empty database: the client has no earlier videos."""
+        from types import SimpleNamespace
+        return SimpleNamespace(all=list, first=lambda: None)
+
     def get(self, model: type, pk: str) -> object | None:
         return self._objs.get((model, pk))
 
@@ -268,6 +273,7 @@ def test_timeline_compilation_uses_distinct_clips_with_different_inpoints(tmp_pa
                 "tenant_id": "tenant_t1",
                 "assets": assets,
                 "media_meta": media_meta,
+                "narration_duration_s": 1.0,
             },
         )
     )

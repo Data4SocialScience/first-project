@@ -50,6 +50,14 @@ _AUDIENCE = re.compile(r"\baudience\s+([^,.$]{1,60})", re.IGNORECASE)
 _APPROVER = re.compile(r"\b(?:approver|i am)\s+([A-Za-z][\w.' -]{0,40})", re.IGNORECASE)
 _PRESENTER = re.compile(r"\bpresenter\s+(off|footage|photo)\b", re.IGNORECASE)
 _PRESENTER_CHOICES = frozenset({"off", "footage", "photo"})
+# `_brief_yaml` cannot hand over the person's video or photo yet. Remove this refusal
+# only together with the change that connects the presenter to this session.
+_PRESENTER_NOT_CONNECTED = (
+    "A presenter (footage or photo) is not connected to the one-prompt start yet. The video "
+    "would be made without the person, so it was not started. Use presenter off, in the "
+    "prompt or in the owner profile. If these words belong to the topic itself, start the "
+    "prompt with: presenter off |"
+)
 _SCRIPT_STYLE = re.compile(r"\b(news|explainer|marketing)\b", re.IGNORECASE)
 _DOLLARS = re.compile(r"\$(\d+(?:\.\d{1,2})?)")
 _CENTS = re.compile(r"\b(\d+)\s*cents\b", re.IGNORECASE)
@@ -390,6 +398,8 @@ def run_once(
     rejected = _profile_problem(resolved.stack_profile)
     if rejected:
         return SessionResult("stopped", rejected)
+    if _presenter_would_be_lost(resolved, prompt):
+        return SessionResult("stopped", _PRESENTER_NOT_CONNECTED)
     if not isinstance(answers, StdinAnswers) and _real_runner(runner):
         if resolved.offline:
             raise InjectedAnswersError("Scripted answers cannot run the real vp command.")
@@ -453,6 +463,10 @@ def run_once(
             last.commands = list(calls)
             if not last.correction:
                 break
+            if _presenter_would_be_lost(resolved, last.correction):
+                last.status, last.message = "stopped", _PRESENTER_NOT_CONNECTED
+                last.correction = ""
+                return finish(last)
             print(
                 f"\n'{last.correction}' is not yes. It was added to the topic.\n"
                 "The brief is shown again. Type no to stop.\n",
@@ -529,9 +543,8 @@ def run_once(
         topic = f"{topic} Leave out these claims: {'; '.join(statements)}"
 
 
-# A news style's tight pacing leaves gaps in the narration lengths it can cut
-# (task15_news: only 40-44s or 50-55s for 4-5 beats). task16_news is the same
-# look with 2-6s shots, so any narration over 36s fits.
+# Both news styles use 2-6s shots, so narration length does not decide between
+# them. task16_news adds gentle zooms (punch-in); task15_news has none.
 _DEFAULT_MARKETING_STYLE = "task16_news"
 
 
@@ -1118,6 +1131,8 @@ def _confirm_text(
         if text_provider and text_model:
             model_line = f"Text model: {text_provider} ({text_model})\n"
         mode = f"Profile: {resolved.stack_profile}\n{model_line}Cap: ${dollars} ({cap} cents)\n"
+    paid = not resolved.offline and _entrypoint(resolved.stack_profile) == "run"
+    choices = "off (footage and photo are not connected yet)" if paid else "off, footage, or photo"
     return (
         f"Topic: {topic}\n"
         f"Language: {resolved.language}\n"
@@ -1129,7 +1144,7 @@ def _confirm_text(
         f"{_offer_lines(resolved)}"
         f"{mode}"
         f"Presenter: {resolved.presenter}\n"
-        "Options: off, footage, or photo\n"
+        f"Options: {choices}\n"
         f"From your sentence: {', '.join(resolved.sentence_overrides) or 'none'}\n"
         f"Network: {network}\n"
         f"Approver: {resolved.approver}\n"
@@ -1703,6 +1718,21 @@ def _master_path(report: Mapping[str, object]) -> str:
         return ""
     master = outputs.get("master")
     return master if isinstance(master, str) else ""
+
+
+def _presenter_would_be_lost(resolved: _Resolved, words: str) -> bool:
+    """True when a person is asked for in a paid run, which cannot show one yet.
+
+    Outside the words before " | " a presenter request is read as topic text and
+    ignored, so it counts here too, unless the prompt says `presenter off` there.
+    """
+    if resolved.offline or _entrypoint(resolved.stack_profile) != "run":
+        return False
+    if resolved.presenter != "off":
+        return True
+    if "presenter off" in resolved.sentence_overrides:
+        return False
+    return any(match.group(1).lower() != "off" for match in _PRESENTER.finditer(words))
 
 
 def _entrypoint(stack_profile: str) -> str:

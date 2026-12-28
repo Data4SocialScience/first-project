@@ -29,7 +29,7 @@ def test_english_script_budget_is_longer_than_the_urdu_rate() -> None:
 
 def test_targets_keep_separate_english_and_urdu_rates() -> None:
     resolved = resolve_targets(load_targets_document(ROOT_TARGETS), fmt="long_form")
-    assert resolved.urdu_chars_per_second == 12.0
+    assert resolved.urdu_chars_per_second == 16.0
     assert resolved.english_chars_per_second == 16.0
 
 

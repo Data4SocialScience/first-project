@@ -21,15 +21,20 @@ frozen timeline version.
 | Cross-dissolve | overlap pair by `duration` on alternating video tracks + `Transition(kind="cross_dissolve")` | grouped `xfade=transition=fade` chain |
 | Dip to colour | as above, kind `dip_to_color` | `xfade=transition=fadeblack` |
 | Slide / zoom | kinds `slide` / `zoom` | `xfade=transition=slideleft` / `zoomin` |
-| Punch-in on emphasis | emphasis points (M3+: compiler emits per-scene zoom windows) | `zoompan` segment |
+| Zoom / jump closer in one shot | `transforms` keyframes on ONE clip (two keys at the same time = hard jump); never the same clip used twice | `perspective` with sub-pixel sampling, up to 1.5x overscan so large footage stays sharp |
+| Speed | `speed` on a video clip; a clip a little too short for its place plays down to 0.75x instead of leaving a gap | `setpts` |
+| Several clips side by side | `window` (group, index, count) on 2 to 5 clips; the first on V1, the others on W1 to W4 | the renderer owns the layout: side by side in 16:9, stacked in 9:16, the first clip fills the picture until the others slide in; behind them stands a blurred, darker copy of it |
+| Rotation, opacity curves, freeze frames | schema only | refused with `RenderPlanError`, never skipped |
 | Pan-and-zoom on stills | `StillClip(pan_zoom=True)` | `zoompan` slow push |
 | PiP / full-frame cutaway | pinned insert `treatment.placement` | V2 overlays above V1 by cascade order |
 | Blur-fill (aspect mismatch) | `treatment.fit="blur_fill"` / `CropFit` | `gblur` background + centred foreground |
 | Karaoke captions | `CaptionClip(words=…)` from narration timings | libass `\k` tags, explicit `fontsdir`, RTL via HarfBuzz/FriBidi |
-| Music ducking + fades | `AudioClip(duck_under_speech, fades)` | per-clip volume automation + `afade`, `amix`, `loudnorm` |
+| Music ducking + fades | `AudioClip(duck_under_speech, fades)` | `sidechaincompress` keyed by the levelled voice (about 12 dB under speech, back in pauses), `afade`, `amix`, `loudnorm` |
 | Colour look | `ColorMetadata.look` (style profile) | normalization chain (M3+ LUT hook) |
 | Derived 9:16 | separate timeline version (own crops/layout) | same renderer, vertical preset (540×960) |
-| Chapter cards / end screen | `GraphicsClip` | overlay (asset PNG; animated variants M3+) |
+| Text on screen: openings, number, list, chapter | `GraphicsClip(spec=GraphicSpec(...))` | drawn by Chrome or Edge as a transparent film, laid over the video |
+| Captions `box_word`, `pop_word`, `calm_plate` | `CaptionClip(animation=...)` | same way; `word_highlight` stays with libass |
+| Graphics with a ready picture | `GraphicsClip(artifact=...)` | refused with `RenderPlanError`, never skipped |
 
 ## Golden edit
 
@@ -42,10 +47,87 @@ karaoke captions. It must render in both 16:9 (960×540 proxy / 1920×1080
 master) and the derived 9:16 version; Urdu must be verifiable in final
 pixels (font: `config/fonts/NotoNastaliqUrdu-VF.ttf`, OFL).
 
+## Free pace and recipes (`vp/recipes.py`)
+
+For videos cut from planned beats the planner chooses length and treatment per
+shot, inside the style's shortest and longest shot. The opening is quick, a
+picture starts with its own sentence, cuts sit on words or pauses, and quick and
+calm stretches follow each other. A shot is `full`, `jump_closer` (one clip that
+steps closer on a word) or part of `windows_2` to `windows_5`. The choice comes
+from the narration itself: the same input always gives the same edit. The style
+limits the jump with `pacing.punch_in_max_zoom`; below 1.2 there is none.
+
+The planner also gets the changes of the client's last three approved videos and
+cuts differently, also when the text is the same. The finished file is compared
+with the same videos: what was approved after the timeline was built does not count.
+
+## Rhythm of the finished file (`vp/media/rhythm.py`, revision `rhythm-v1`)
+
+The technical check measures what the viewer sees change in the rendered file.
+This replaced the fixed "wide, medium, close" order (owner, 27 Dec 2026).
+
+| Check | Passes when |
+|---|---|
+| `opening_change` | the picture changes within 3.5 s |
+| `longest_unchanged` | nothing stays unchanged longer than 8 s |
+| `pace_changes` | the slowest three shots last at least 1.75 times the quickest three (from 9 shots) |
+| `unlike_recent_videos` | fewer than 80% of the changes in the first 20 s match an earlier video; compared with the client's last three approved videos |
+
+All four December 2026 videos fail the first and third check.
+
+The planner takes its limits from this check and aims a little inside them, so a
+picture is never planned longer than 7.5 s, whatever the style says. A style must
+leave room for a changing pace: `min_shot_s` at most 2.8 and `max_shot_s` at least
+2.1 times as long. Any other style is refused when it is loaded, before anything is
+paid. `tests/test_every_style_passes_its_own_check.py` plans narrations of 30 to
+180 s in every shipped style.
+
+## Text on screen (`vp/media/graphics.py`)
+
+- **Openings:** `hook_pop`, `hook_slam`, `hook_band`, `hook_rise`. **Others:**
+  `number` (counts to the figure as written), `list` (2 to 4 items), `chapter`.
+- A scene asks for text with `graphics: [{"template": ..., "text": ..., "at_s": ...,
+  "hold_s": ...}]`. The words come from the script; the editor adds none.
+- Limits per text: 6 words in English, 5 in Urdu; two lines in 16:9, three in
+  9:16. Longer text, or two texts at once, stops for human review.
+- Urdu is always animated as whole words, because its letters join.
+- The placement follows the shape of the video, so 16:9 and 9:16 use the same clip.
+- Only bundled fonts, and the browser gets no network. Without Chrome or Edge the
+  render stops with a clear message (`VP_BROWSER` can name another browser).
+
 ## Rules
 
+- A video with a lip-synced presenter runs at 25 pictures per second, whatever the
+  target says, so each presenter picture is shown exactly once. All other videos,
+  and the offline template presenter, keep the target's rate.
+- The voice is heard to its end. The compiler refuses to work without the length of
+  the recording. The technical check always compares sound and picture length, and
+  looks up the last half second of the recording in the finished sound, so music
+  that plays on cannot hide a voice that stopped (`vp/media/voice_check.py`). At
+  most 1 s may follow the voice, unless a client clip with its own sound does.
 - Same-track video overlap is invalid; dissolve pairs overlap across
   different tracks and are joined by the renderer into one xfade chain.
+- A client clip with a timecode starts at exactly that second. If it does not
+  fit before the end of the video, the run stops for human review.
+- A client's own clip that fills the picture may be any length (owner, 28 Dec 2026).
+  Its seconds are left out of the rhythm check, as if they were cut from the film;
+  the picture before it and after it is judged as strictly as ever. A small window
+  beside our picture counts as before. The planner knows the clips and cuts around
+  them; planner, compiler and check share `vp/client_clips.py`. When client clips
+  fill more than half of the video, approval 2 shows a note.
+- A client's clip always lies above our own footage, also when our next cut starts
+  under it.
+- A client clip without an end time plays 3 s, or to its own end if that comes first.
+  Its length and sound are read from the file; a file that cannot be read stops the run.
+- `captions.style` chooses the caption look. `box_word`, `pop_word` and `calm_plate` are
+  drawn by the browser; `word_highlight` is burned in by FFmpeg. Size and place of the
+  drawn looks belong to the look, not to the style. The news styles use the looks from
+  the owner's blind test: `task15_news` has `calm_plate` and `task16_news` has `box_word`
+  in 16:9, both have `pop_word` in 9:16.
+- Before footage and voice are paid, the pipeline refuses a saved job whose style can
+  never pass the rhythm check. A voice that comes back without a length stops the run.
+- Words without a length (a voice service sometimes returns these) get a short
+  place of their own in captions and subtitles; other word times never change.
 - Pinned inserts are never dropped, moved or covered; review edits that
   would touch them are refused (HTTP 409).
 - Every human edit or OTIO import creates a NEW immutable timeline version

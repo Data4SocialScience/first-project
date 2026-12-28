@@ -1,0 +1,34 @@
+# Planted errors: how good is the fact check?
+
+`planted_errors.yaml` holds 120 sentences about 12 invented pages, half Urdu and half English. 60 are true and 60
+are false in one planted way: number, name, date, a dropped "not", too strong, invented promise, wider group,
+cause, or an added detail.
+
+| Command | Cost |
+|---|---|
+| `uv run python -m tests.script_eval.fact_check_eval` | free: prints size and estimated cost |
+| the same with `--paid --run-id ID --out FILE` | paid: needs the owner's approval file and the shared spend record |
+
+The paid run uses the pipeline's own evidence review, so it tests what really runs, and every call counts in the
+shared spend record.
+
+**Pass line:** every wrong number and name is caught, at least 95% of all false sentences are caught, and at most
+10% of the true ones are refused.
+
+**The model and the code are reported apart.** `caught_share` is what the whole check catches. `model_alone` is
+what the model said before code overruled it, so a miss by the model stays visible even when code repairs it.
+The free tests use replies written by hand. They cannot show whether `gpt-4o` catches false sentences; only
+the paid run can.
+
+An unusable reply accepts nothing, is listed, and means the run has not passed. The result is saved after every group.
+
+## The test for at most $1.00
+1. The whole set once on `gpt-4o`, today's model. Estimate 16 to 30 cents; the run stops itself at 70.
+2. If money is left: the same set on a model from another company, or a second run to see whether the result is stable.
+
+## What this smaller test cannot prove
+- Which model writes best, or how good the Urdu sounds. The planned comparison of writers is not in the budget.
+- That whole videos finish. The 12 hidden briefs are not approved.
+- That long, messy pages work as well. These pages are short; real ones have up to 12,000 characters each.
+- Small differences. With 60 false sentences, one miss is almost 2 points, and one run says little about luck.
+- That the Urdu is natural. An AI model wrote it, and a native reader has not checked it yet.

@@ -100,10 +100,15 @@ def test_presenter_off_conflicts_with_lipsync_request():
     assert any("conflicts" in e for e in check.errors)
 
 
-def test_lipsync_request_without_a_presenter_field_stays_valid_for_existing_briefs():
-    check = validate_brief(_brief(lipsync={"mode": "x"}))
-    assert check.ok
-    assert check.presenter == "off"
+@pytest.mark.parametrize("blank", [{}, {"presenter": None}])
+def test_lipsync_request_without_a_presenter_field_is_refused(blank):
+    """This used to stay valid for older briefs. Since 10 Dec 2026 (26d7ff7) the shot
+    plan adds the person only for an explicit footage or photo presenter, so such a
+    brief made a finished video without the person, and nothing said so."""
+    check = validate_brief(_brief(lipsync={"mode": "x"}, **blank))
+    assert not check.ok
+    assert any("without the person" in e for e in check.errors)
+    assert validate_brief(_brief()).ok  # no lipsync and no presenter: unchanged
 
 
 def test_presenter_without_lipsync_request_only_warns():

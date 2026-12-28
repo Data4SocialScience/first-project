@@ -221,6 +221,35 @@ def test_voice_preserves_provider_timings(ctx: AdapterRunContext) -> None:
     assert res["artifacts"][0]["media_type"] == "audio/wav"
 
 
+def test_voice_cost_shown_is_the_rate_card_price(ctx: AdapterRunContext) -> None:
+    """The cost shown for the voice must agree with what the spend record books.
+
+    350 characters are worth 10.5 cents, so the honest figure is 11. The copy of
+    the price this adapter used to carry rounded to the nearest cent and showed
+    10, which made a video look cheaper than it was.
+    """
+    from vp.ledger.estimate import elevenlabs_minor
+
+    spoken = "a" * 350
+    voice = ExampleElevenLabsVoice(ctx)
+    text_art = ctx.write_artifact(
+        json.dumps({"segments": [{"text": spoken}]}).encode("utf-8"),
+        media_type="application/json",
+        adapter_id="test",
+        adapter_version="0",
+    )
+    res = voice.execute(
+        VoiceRequest(
+            tenant_id=TENANT,
+            job_id="job_m4",
+            text_ref=_as_ref_dict(ctx, text_art["artifact_id"]),
+            language="en",
+        )
+    )
+    assert f"characters={len(spoken)}" in res["cost"].evidence
+    assert res["cost"].amount_minor == elevenlabs_minor(len(spoken)) == 11
+
+
 def test_stock_download_with_licence_records(ctx: AdapterRunContext) -> None:
     stock = ExampleStockProvider(ctx)
     res = stock.execute(

@@ -46,6 +46,8 @@ def test_r11_e2e_repaired_script_and_resumed_failed_stage(tmp_path: Path, monkey
         "language": "ur",
         "format": "long_form",
         "target_duration_s": 150.0,
+        # The sample scripts have the length that fits 12 characters a second.
+        "target_overrides": {"urdu_chars_per_second": 12.0},
         "style": "fast_explainer",
         "profile": "ollama_cloud_elevenlabs_pixabay",
     }
