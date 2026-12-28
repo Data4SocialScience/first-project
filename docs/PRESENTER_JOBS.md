@@ -12,7 +12,8 @@ Status 27 Dec 2026: built and tested offline. Never run on a GPU. Not connected 
 2. **Per video:** `plan_video(...)` cuts all appearances and writes one plan per paid job (at most
    180 s of speech, each appearance at most 60 s, longer ones cut at a real pause). Each clip has up
    to 12 pictures extra on both sides, and the plan gives `face_area` for captions and zooms.
-3. **Paid job** (`vp.adapters.lipsync_jobs`): `check`, `start`, `status`, `fetch`, `settle`.
+3. **Paid job** (`vp.adapters.lipsync_jobs`): `check`, `start`, `status`, `fetch`, `settle`,
+   and `not-sent` after a stop just before sending.
 4. Parts that a stopped job did not deliver: `plan_again(...)`, once, with a new approval.
 
 ## Before a paid job starts, all of this must be true
@@ -38,5 +39,15 @@ If it cannot be found, it stops with `UNKNOWN_OUTCOME`: look at the Hugging Face
 job certainly never existed, the engine command `close-unsent` records who saw that, then `settle`.
 A job that was counted but not sent can start again, and then counts on that day, or be given back:
 `vp spend release presenter:<plan fingerprint> --by NAME --reason WHY`.
+
+If `vp spend release` says the job is SUBMITTED although the program stopped before sending, run
+
+```powershell
+uv run python -m vp.adapters.lipsync_jobs not-sent PLAN.json --config CONFIG.json
+```
+
+It is free. It refuses when the engine's mark exists, when the job is on the Hugging Face jobs page,
+or when it cannot look there. Otherwise it closes the way for this upload, corrects the spend record,
+and prints the `vp spend release` command. A later `start` prepares and counts the job again.
 
 `CONFIG.json` (keep it out of git): `{"engine": FOLDER, "python": ITS_PYTHON, "account": NAME, "bucket": NAME, "state": FOLDER}`

@@ -1,0 +1,366 @@
+"""From a client's request and saved pages to a checked script.
+
+Order: facts, opening, writing, check, repair, reading aloud, check. The stage calls no
+search and holds no key; it gets saved pages and two models.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from vp.domain.timeline import MAX_SCREEN_WORDS
+from vp.failures import FailureType, PipelineFailure
+from vp.scripting import prompts
+from vp.scripting.cards import client_cards, world_cards
+from vp.scripting.check import ask_json, check_all, check_items, names, rows, show_cards
+from vp.scripting.length import cut_to_length, settle_presenter, spoken_seconds
+from vp.scripting.models import (
+    FactCard,
+    FinishedScript,
+    Opening,
+    Page,
+    Plan,
+    Refusal,
+    ScriptBrief,
+    Sentence,
+    TextModel,
+    Verdict,
+)
+from vp.source_gate import sourced_material_failure
+
+REPAIR_ROUNDS = 2
+SHORT_NOTICE = 0.85
+
+
+def research_size(target_seconds: float) -> tuple[int, int, int]:
+    """Questions, pages and characters per page. A short video pays for less research."""
+    if target_seconds <= 75:
+        return 3, 4, 5_000
+    if target_seconds <= 150:
+        return 5, 6, 8_000
+    return 8, 8, 12_000
+
+
+def understand(brief: ScriptBrief, planner: TextModel) -> Plan:
+    count, _, _ = research_size(brief.target_seconds)
+    data = ask_json(
+        planner,
+        "understand",
+        prompts.UNDERSTAND.format(count=count),
+        f"Request: {brief.request}\nType: {brief.style}\nLanguage: {brief.language}\n"
+        f"Seconds: {brief.target_seconds:g}\nAudience given: {brief.audience or 'not given'}\n"
+        f"Client facts: {json.dumps(brief.client_facts, ensure_ascii=False)}",
+    )
+    questions = names(data.get("questions"))[:count]
+    if not questions:
+        raise PipelineFailure(
+            FailureType.INTEGRITY_FAILED, "The plan holds no research question", {}
+        )
+    return Plan(
+        audience=brief.audience or str(data.get("audience") or ""),
+        promise=str(data.get("promise") or ""),
+        tone=str(data.get("tone") or ""),
+        questions=questions,
+        assumptions=names(data.get("assumptions")),
+    )
+
+
+def collect_cards(
+    brief: ScriptBrief, plan: Plan, pages: Sequence[Page], reader: TextModel
+) -> list[FactCard]:
+    """Client cards from the client only, world cards from pages with a quote that is there."""
+    own = client_cards(brief.client_facts)
+    if brief.style == "marketing" and not own:
+        raise PipelineFailure(
+            FailureType.POLICY_BLOCKED,
+            "Tell us at least one fact about your product, for example what it does or costs.",
+            {"style": brief.style},
+        )
+    failure = sourced_material_failure(
+        [
+            {
+                "identifier": p.identifier,
+                "url": p.url,
+                "content": p.text,
+                "publication_date": p.publication_date,
+            }
+            for p in pages
+        ],
+        script_style=brief.style,
+        time_sensitive=brief.time_sensitive,
+    )
+    if failure:
+        raise PipelineFailure(
+            FailureType.POLICY_BLOCKED,
+            "We found fewer than two independent sources for this topic. "
+            "Try a broader topic, or add your own facts.",
+            {"style": brief.style, "pages": len(pages), "cause": failure},
+        )
+    if not pages:
+        return own
+    questions, page_limit, char_limit = research_size(brief.target_seconds)
+    used = [p.model_copy(update={"text": p.text[:char_limit]}) for p in pages[:page_limit]]
+    data = ask_json(
+        reader,
+        "cards",
+        prompts.CARDS.format(count=questions * 4),
+        "Questions:\n"
+        + "\n".join(plan.questions)
+        + "\n\n"
+        + "\n\n".join(f"[{p.identifier}] {p.title}\n{p.text}" for p in used),
+    )
+    world = world_cards(rows(data, "cards"), used)
+    if brief.style != "marketing" and len({card.source_id for card in world}) < 2:
+        raise PipelineFailure(
+            FailureType.POLICY_BLOCKED,
+            "The sources hold too few facts that we can prove. Try a broader topic.",
+            {"cards": len(world)},
+        )
+    return own + world
+
+
+def _opening(
+    brief: ScriptBrief,
+    plan: Plan,
+    cards: Sequence[FactCard],
+    writer: TextModel,
+    checker: TextModel,
+) -> Opening:
+    context = (
+        f"Audience: {plan.audience}\nPromise: {plan.promise}\nTone: {plan.tone}\n"
+        f"Cards:\n{show_cards(cards)}"
+    )
+    language = prompts.LANGUAGE[brief.language]
+    found = ask_json(writer, "openings", prompts.OPENINGS.format(language=language), context)
+    openings = [
+        Opening(**{key: str(row.get(key) or "") for key in Opening.model_fields})
+        for row in rows(found, "openings")
+        if row.get("title") and row.get("spoken_line")
+    ]
+    if not openings:
+        raise PipelineFailure(FailureType.INTEGRITY_FAILED, "No usable opening was written", {})
+    if len(openings) == 1:
+        return openings[0]
+    listing = "\n".join(
+        f"{n}. {o.title} | {o.spoken_line} | {o.first_picture} | {o.screen_text}"
+        for n, o in enumerate(openings, start=1)
+    )
+    picked = ask_json(checker, "pick", prompts.PICK.format(), f"{context}\n\nOpenings:\n{listing}")
+    choice = picked.get("choice")
+    return openings[choice - 1 if isinstance(choice, int) and 0 < choice <= len(openings) else 0]
+
+
+def _sentences(data: Mapping[str, Any]) -> list[Sentence]:
+    out: list[Sentence] = []
+    for row in rows(data, "sentences"):
+        text = " ".join(str(row.get("text") or "").split())
+        if not text:
+            continue
+        importance = row.get("importance")
+        out.append(
+            Sentence(
+                sentence_id=f"s{len(out) + 1:02d}",
+                text=text,
+                cards=names(row.get("cards")),
+                importance=min(max(importance, 1), 5) if isinstance(importance, int) else 3,
+                tone=str(row.get("tone") or ""),
+                stress=tuple(word for word in names(row.get("stress")) if word in text),
+                on_camera=bool(row.get("on_camera")),
+            )
+        )
+    if not out:
+        raise PipelineFailure(FailureType.INTEGRITY_FAILED, "The script holds no sentence", {})
+    return out
+
+
+def _with_text(sentence: Sentence, text: str, cards: tuple[str, ...] | None = None) -> Sentence:
+    return sentence.model_copy(
+        update={
+            "text": text,
+            "cards": sentence.cards if cards is None else cards,
+            "stress": tuple(word for word in sentence.stress if word in text),
+        }
+    )
+
+
+class _Draft:
+    """The script while it changes: title, screen text and sentences share one check."""
+
+    def __init__(self, opening: Opening, sentences: list[Sentence]) -> None:
+        self.extra = {"title": opening.title, "screen": opening.screen_text}
+        self.sentences = sentences
+        self.verdicts: tuple[Verdict, ...] = ()
+
+    def items(self) -> dict[str, str]:
+        extra = {key: text for key, text in self.extra.items() if text}
+        return extra | {s.sentence_id: s.text for s in self.sentences}
+
+    def replace(self, item_id: str, text: str, cards: tuple[str, ...] | None = None) -> None:
+        text = " ".join(text.split())
+        if item_id in self.extra:
+            self.extra[item_id] = text
+        elif not text:
+            self.sentences = [s for s in self.sentences if s.sentence_id != item_id]
+        else:
+            self.sentences = [
+                _with_text(s, text, cards) if s.sentence_id == item_id else s
+                for s in self.sentences
+            ]
+
+
+def write_script(
+    brief: ScriptBrief,
+    plan: Plan,
+    pages: Sequence[Page],
+    *,
+    reader: TextModel,
+    writer: TextModel,
+    checker: TextModel,
+) -> FinishedScript:
+    """Write, check and repair. A sentence that no quote supports never leaves this function."""
+    if writer.company.strip().lower() == checker.company.strip().lower():
+        raise PipelineFailure(
+            FailureType.POLICY_BLOCKED,
+            "The writer and the checker must come from different companies",
+            {"company": writer.company},
+        )
+    cards = collect_cards(brief, plan, pages, reader)
+    opening = _opening(brief, plan, cards, writer, checker)
+    language = prompts.LANGUAGE[brief.language]
+    material = f"Cards:\n{show_cards(cards)}"
+    written = ask_json(
+        writer,
+        "write",
+        prompts.WRITE.format(
+            chars=round(brief.target_seconds * brief.chars_per_second),
+            style=prompts.STYLE[brief.style],
+            language=language,
+            presenter=prompts.PRESENTER[brief.presenter],
+        ),
+        f"Request: {brief.request}\nAudience: {plan.audience}\nPromise: {plan.promise}\n"
+        f"Tone: {plan.tone}\nOpening: {opening.model_dump_json()}\n"
+        f"Call to action: {brief.call_to_action or 'none'}\n{material}",
+    )
+    left_out = ""
+    if len(opening.screen_text.split()) > MAX_SCREEN_WORDS[brief.language]:
+        left_out = opening.screen_text
+        opening = opening.model_copy(update={"screen_text": ""})
+    draft = _Draft(opening, _sentences(written))
+
+    def refused() -> list[Refusal]:
+        # Cut first, so the text that was checked is exactly the text that is kept.
+        draft.sentences = cut_to_length(
+            draft.sentences,
+            target_seconds=brief.target_seconds,
+            chars_per_second=brief.chars_per_second,
+        )
+        found, draft.verdicts = check_all(
+            draft.items(), cards, checker, call_to_action=brief.call_to_action
+        )
+        return found
+
+    removed: list[Refusal] = []
+    failing = refused()
+    for _ in range(REPAIR_ROUNDS):
+        if not failing:
+            break
+        fixes = ask_json(
+            writer,
+            "repair",
+            prompts.REPAIR.format(language=language),
+            f"{material}\n\nScript:\n{json.dumps(draft.items(), ensure_ascii=False)}\n\n"
+            "Refused:\n" + "\n".join(f"[{r.item_id}] {r.reason}" for r in failing),
+        )
+        asked = {r.item_id: r for r in failing}
+        for row in rows(fixes, "items"):
+            item_id = str(row.get("id") or "")
+            if item_id not in asked:
+                continue
+            if not row.get("text"):
+                removed.append(asked[item_id])
+            draft.replace(item_id, str(row.get("text") or ""), names(row.get("cards")))
+        failing = refused()
+    if failing:
+        for item in failing:
+            removed.append(item)
+            draft.replace(item.item_id, "")
+        failing = refused() if draft.sentences else []
+    if failing or not draft.sentences:
+        raise PipelineFailure(
+            FailureType.POLICY_BLOCKED,
+            "We could not write a script that the sources fully support. Try a broader topic.",
+            {"refused": [r.model_dump() for r in failing or removed]},
+        )
+
+    _read_aloud(draft, cards, language, brief, writer, checker)
+    sentences = settle_presenter(
+        draft.sentences,
+        presenter=brief.presenter,
+        chars_per_second=brief.chars_per_second,
+    )
+    seconds = spoken_seconds(sentences, brief.chars_per_second)
+    messages = [f"We assumed: {text}" for text in plan.assumptions]
+    if left_out:
+        messages.append(f"The bold opening text was too long to read and is left out: {left_out}")
+    if seconds < brief.target_seconds * SHORT_NOTICE:
+        messages.append(
+            f"There is good material for about {seconds:.0f} seconds, "
+            f"not {brief.target_seconds:.0f}. The video is shorter instead of padded."
+        )
+    return FinishedScript(
+        title=draft.extra["title"],
+        screen_text=draft.extra["screen"],
+        first_picture=opening.first_picture,
+        sentences=tuple(sentences),
+        cards=tuple(cards),
+        seconds=round(seconds, 1),
+        messages=tuple(messages),
+        removed=tuple(removed),
+        verdicts=draft.verdicts,
+    )
+
+
+def _read_aloud(
+    draft: _Draft,
+    cards: Sequence[FactCard],
+    language: str,
+    brief: ScriptBrief,
+    writer: TextModel,
+    checker: TextModel,
+) -> None:
+    """Polish the sound. The whole script is checked again; if anything fails, the polish goes."""
+    before = {s.sentence_id: s for s in draft.sentences}
+    data = ask_json(
+        writer,
+        "read_aloud",
+        prompts.READ_ALOUD.format(language=language),
+        json.dumps({s.sentence_id: s.text for s in draft.sentences}, ensure_ascii=False),
+    )
+    changed = set()
+    for row in rows(data, "items"):
+        item_id, text = str(row.get("id") or ""), str(row.get("text") or "")
+        if item_id in before and text.strip() and text.strip() != before[item_id].text:
+            draft.replace(item_id, text)
+            changed.add(item_id)
+    if not changed:
+        return
+    failing, verdicts = check_all(
+        draft.items(), cards, checker, call_to_action=brief.call_to_action
+    )
+    if failing:
+        # The version before this edit was checked as a whole, so that is what we keep.
+        draft.sentences = list(before.values())
+    else:
+        draft.verdicts = verdicts
+
+
+def check_supplied_text(text: str, cards: Sequence[FactCard], checker: TextModel) -> list[Refusal]:
+    """The client's own finished text. It is reported on and never changed here."""
+    from vp.source_gate import spoken_pieces
+
+    pieces = spoken_pieces({"text": text})
+    return check_items(
+        {f"s{n:02d}": piece["text"] for n, piece in enumerate(pieces, start=1)}, cards, checker
+    )

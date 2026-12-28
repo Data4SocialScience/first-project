@@ -7,7 +7,7 @@ language: ur
 audience_region: Pakistan
 format: long_form
 target_duration_s: 90
-# openai_elevenlabs_pixabay uses gpt-4o. This name keeps the Ollama text path.
+# openai_elevenlabs_pixabay uses an OpenAI model through OpenRouter. This name keeps the Ollama text path.
 stack_profile: ollama_cloud_elevenlabs_pixabay
 script_style: news
 style: task15_news

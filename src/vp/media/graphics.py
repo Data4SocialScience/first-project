@@ -307,7 +307,7 @@ def _graphic(clip: GraphicsClip, t: float, tall: bool) -> str:
             shift = (1 - p) * (70 if face == "ur" else -70)
             css = _style(opacity=f"{p:.3f}", transform=f"translateX({shift:.1f}px)")
             rows.append(
-                f'<div class="row" style="{css}"><b class="dot">{i + 1}</b>'
+                f'<div class="row" style="{css}">'
                 f'<div class="fit item" data-lines="1">{_words(item, spec.accent)}</div></div>'
             )
         head = f'<div class="fit head" data-lines="1">{_words(spec.text, spec.accent)}</div>'
@@ -370,10 +370,11 @@ _CSS = """
 .num{font-family:latin;font-size:300px;line-height:1;color:YELLOW;letter-spacing:-.03em;
  text-shadow:0 .03em .1em #000a}.tall .num{font-size:270px}
 .en .label{font-size:72px;line-height:1.25;margin-top:20px}.ur .label{font-size:74px;line-height:2}
-.list{background:#0b0d12c9;border-radius:28px;padding:26px 54px;min-width:44%;max-width:88%}.list .fit{text-align:start;width:auto;flex:1}
-.list .head{font-size:84px;margin-bottom:22px;color:YELLOW}.row{display:flex;align-items:center;gap:34px}
-.en .row{margin:22px 0}.item{font-size:74px}.ur .list{line-height:1.9}
-.dot{font:700 48px/84px latin;width:84px;height:84px;border-radius:50%;background:RED;text-align:center;flex:none}
+.list{display:flex;flex-direction:column;align-items:flex-start;gap:20px;max-width:90%}
+.list .fit{text-align:start;width:auto;white-space:nowrap}
+.list .head{font-size:64px;color:YELLOW;margin-bottom:6px;text-shadow:0 .04em .14em #000c}
+.row{background:#0b0d12e6;border-inline-start:16px solid RED;border-radius:6px;padding:16px 48px 16px 40px;box-shadow:0 10px 30px #0007}
+.item{font-size:84px;line-height:1.25}.tall .item{font-size:72px}.ur .item{line-height:1.9}.ur .row{padding:0 40px 8px 48px}
 .chapter{position:absolute;bottom:0;inset-inline-start:0;display:flex;align-items:stretch;
  background:#0b0d12e0;max-width:100%}
 .chapter b{background:RED;font:700 62px/1 latin;padding:0 34px;display:flex;align-items:center}

@@ -109,9 +109,17 @@ class FakeEditPlanner:
         available_stock = params.get("available_stock_clips")
         allow_stock_reuse = bool(params.get("allow_stock_reuse", False))
         visual_story = bool(params.get("visual_story"))
+        direction: dict[str, Any] = {}
         if visual_story:
             from vp.visual_story import story_plan
-            scenes_in = story_plan(scenes_in, params)
+            if wanted := params.get("director"):  # off unless the pipeline asks for it
+                from vp.director import direct, text_ask
+
+                language = (params.get("captions") or {}).get("language", "en")
+                ask = text_ask(ctx, wanted["model"])
+                scenes_in, direction = direct(scenes_in, {**params, "language": language}, ask)
+            else:
+                scenes_in = story_plan(scenes_in, params)
         if available_stock is not None and scenes_in and not visual_story:
             required = max(
                 len(scenes_in),
@@ -202,6 +210,7 @@ class FakeEditPlanner:
 
         plan = {
             "visual_story": visual_story,
+            **({"direction": direction} if direction else {}),
             "reuse_override": allow_stock_reuse and not visual_story,
             "scenes": scenes,
             "require_unique_stock": available_stock is not None and not allow_stock_reuse,

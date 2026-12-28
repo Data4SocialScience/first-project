@@ -299,6 +299,7 @@ _DEFAULT_TEXT_MODELS = {
     "openai": "gpt-4o",
     "gemini": "gemini-3.5-flash-lite",
     "ollama": "gemma4:31b",
+    "openrouter": "unset",  # its model is always named
 }
 
 

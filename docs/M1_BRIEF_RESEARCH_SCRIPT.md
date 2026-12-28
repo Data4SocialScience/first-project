@@ -94,6 +94,37 @@ Known limits: code knows a promise only by the words in `_PROMISES` (`src/vp/sou
 Urdu) and cannot read an address spelled in Urdu letters; both are then left to the model. The model's own
 judgement is not measured yet.
 
+## New script stage (switched off)
+
+`src/vp/scripting/` will replace the script stage above (owner decision, 27 Dec 2026). It runs only when the
+operator sets `VP_SCRIPT_STAGE=new`. Unset or `old` keeps the stage above. A brief cannot switch it on, and a
+supplied recording always takes its own path.
+
+It needs `VP_M1_PROVIDER=openai` or `gemini` and the keys of **both**: one company writes, the other checks.
+`VP_M1_MODEL` must be unset, because it names one model for every company.
+
+1. `script_stage_plan`: audience, promise and 3 to 8 research questions from the client's full request. The normal
+   research stage searches for exactly these questions.
+2. `script_stage`: fact cards with exact quotes (a card whose quote is not on the page is dropped), three openings,
+   the whole script as speech, a check of title, opening text and every sentence by the other company, at most two
+   repair rounds, and a read-aloud edit that is undone if anything in it fails the check.
+3. `script_stage_evidence`: no model. Every exact sentence needs its own verdict, and every quote must be on the saved
+   page. Anything else stops the run.
+4. The editorial review and approval 1 stay as they are.
+
+At most 13 model calls and one search, plus one repeat for each reply that is not JSON.
+
+Too long: the least important sentences go. Too little material: the video gets shorter. Approval 1 compares the
+script with the length that was asked, so a person sees this before the voice is paid. The voice may then be up to 15% shorter than the script promises, and never more than 15% longer than
+what was asked. Fewer than two independent sources still stops a news or explainer job. Up to 5 minutes.
+
+The checked opening text goes to the editor as a graphic on the first scene (at most 6 words in English, 5 in Urdu).
+Without Chrome or Edge it is left out, with a warning. Numbers, lists and chapter labels are not sent yet.
+
+Tests use saved pages and replies written by hand. No real model has run it yet.
+
+`strict_checks: false` relaxes only length checks. A sentence the fact check refused always stops the run.
+
 ## Offline proof
 
 `tests/test_m1_offline_approval1.py` runs `examples/m1/{news_urdu,explainer_english,marketing_english}.yaml`
@@ -105,7 +136,7 @@ stage. `tests/test_m1_script_styles.py` and `tests/test_m1_research.py` use reco
 Research, script, script review, evidence review, shot planning, and metadata use one text provider.
 
 ```bash
-export VP_M1_PROVIDER=ollama   # or gemini, or openai (openapi is accepted)
+export VP_M1_PROVIDER=ollama   # or gemini, openai (openapi is accepted), openrouter
 export VP_M1_MODEL=            # optional; unset uses the default below
 ```
 
@@ -113,7 +144,8 @@ export VP_M1_MODEL=            # optional; unset uses the default below
 |---|---|---|
 | ollama | `OLLAMA_API_KEY` | profile model `gemma4:31b` |
 | gemini | `GEMINI_API_KEY` | `gemini-3.5-flash-lite` |
-| openai | `OPENAI_API_KEY` | `gpt-4o` |
+| openai | `OPENAI_API_KEY` | `gpt-4o` (OpenAI stops it on 14 January 2027) |
+| openrouter | `OPENROUTER_API_KEY` | none: `text_model` in the profile names it, and it needs a price in `estimate.py` |
 
 When `VP_M1_PROVIDER` is unset, Ollama stays selected if its key is set, including on a machine that also has Gemini or OpenAI keys. Gemini is used only when the Ollama key is absent and `GEMINI_API_KEY` is set; otherwise OpenAI. A 402 or other failure does not switch providers. Set `VP_M1_PROVIDER` and resume.
 
