@@ -109,6 +109,9 @@ class _Resolved:
     cap_minor: int | None
     approver: str
     offline: bool = False
+    # A 16:9 video can also be cut as a vertical version for Shorts and Reels.
+    # Off unless the owner profile asks for it, so no run changes by itself.
+    vertical_extra: bool = False
     # Only the gitignored owner profile can make this "owner"; never a prompt.
     approver_is_owner: bool = False
     sentence_overrides: tuple[str, ...] = ()
@@ -587,6 +590,14 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
         fmt = "shorts" if format_match.group(1).lower().startswith("short") else "long_form"
         noted.append(f"format {fmt}")
 
+    # A vertical cut beside the 16:9 film, for Shorts and Reels. Only the owner
+    # profile asks for it -- "vertical_version: true", or "render_short: true",
+    # the name the brief itself uses -- and only a 16:9 film can have one, since
+    # a shorts run is vertical already.
+    vertical_extra = fmt == "long_form" and (
+        _as_bool(profile.get("vertical_version")) or _as_bool(profile.get("render_short"))
+    )
+
     duration = _float(profile.get("target_duration_s"), 90.0)
     duration_match = _DURATION.search(lead)
     if duration_match:
@@ -673,6 +684,7 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
             approver=approver,
             approver_is_owner=_text(profile.get("approver_role"), "") == "owner",
             offline=offline,
+            vertical_extra=vertical_extra,
             sentence_overrides=tuple(noted),
             offer_facts=offer_facts,
             cta=cta,
@@ -1076,7 +1088,7 @@ def _brief_yaml(resolved: _Resolved, topic: str) -> str:
         "strict_checks": True,
     }
     if resolved.format == "long_form":
-        data["render_short"] = False
+        data["render_short"] = resolved.vertical_extra
     if resolved.script_style:
         data["script_style"] = resolved.script_style
     if resolved.audience_region:
@@ -1114,6 +1126,15 @@ def _offer_lines(resolved: _Resolved) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _vertical_line(resolved: _Resolved) -> str:
+    """What the person is told about the vertical cut, before they accept."""
+    if resolved.format != "long_form":
+        return ""
+    if resolved.vertical_extra:
+        return "Vertical extra: yes, a 9:16 cut as well\n"
+    return "Vertical extra: off\n"
+
+
 def _confirm_text(
     resolved: _Resolved,
     topic: str,
@@ -1138,7 +1159,7 @@ def _confirm_text(
         f"Language: {resolved.language}\n"
         f"Format: {resolved.format}\n"
         f"Length: {resolved.duration_s:g}s\n"
-        f"{'Vertical extra: off\n' if resolved.format == 'long_form' else ''}"
+        f"{_vertical_line(resolved)}"
         f"Script style: {resolved.script_style or 'unset'}\n"
         f"Visual style: {resolved.style}\n"
         f"{_offer_lines(resolved)}"
