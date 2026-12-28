@@ -16,6 +16,7 @@ from vp.providers.ollama import (
 from vp.providers.openai import OpenAILLMResearch, OpenAILLMScript
 from vp.providers.pixabay import PixabayStock
 from vp.providers.youtube import YouTubePrivatePublisher
+from vp.scripting.adapters import SCRIPT_STAGE_ADAPTERS
 
 PROVIDER_ADAPTERS: dict[str, type[Any]] = {
     "ollama_cloud_research": OllamaCloudResearch,
@@ -29,6 +30,8 @@ PROVIDER_ADAPTERS: dict[str, type[Any]] = {
     "openai_research": OpenAILLMResearch,
     "openai_script": OpenAILLMScript,
     "youtube_private": YouTubePrivatePublisher,
+    # Registered, but used only when VP_SCRIPT_STAGE=new.
+    **SCRIPT_STAGE_ADAPTERS,
 }
 
 __all__ = [
