@@ -15,6 +15,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
+from vp.client_clips import Span, joined, timeline_spans
 from vp.media.ffmpeg import run_ffmpeg
 
 METRIC_REVISION = "rhythm-v1"
@@ -60,7 +61,7 @@ class Rhythm:
 
     @property
     def changes_per_minute(self) -> float:
-        return round(60.0 * len(self.changes_s) / self.duration_s, 1)
+        return round(60.0 * len(self.changes_s) / self.duration_s, 1) if self.duration_s else 0.0
 
     @property
     def pace_range(self) -> float:
@@ -141,8 +142,26 @@ def rhythm_of(moments_s: Iterable[float], duration_s: float) -> Rhythm:
     return Rhythm(round(duration_s, 3), tuple(round(t, 3) for t in changes))
 
 
+def without_client(changes_s: Iterable[float], duration_s: float, client: Iterable[Span]) -> Rhythm:
+    """Our own part of the video, as if the client's seconds were cut out of the film.
+
+    The moment a client's clip comes or goes stays one change. What we show before
+    and after it is judged by itself, as strictly as in a video without a client clip.
+    """
+    spans = joined((max(0.0, a), min(duration_s, b)) for a, b in client if b > 0 and a < duration_s)
+    if not spans:
+        return rhythm_of(changes_s, duration_s)
+
+    def own_clock(t: float) -> float:
+        return t - sum(min(b, t) - a for a, b in spans if a < t)
+
+    moments = [t for t in changes_s if not any(a < t < b for a, b in spans)]
+    moments += [a for a, _ in spans]
+    return rhythm_of(map(own_clock, moments), max(0.0, own_clock(duration_s)))
+
+
 def timeline_rhythm(timeline: Mapping[str, Any]) -> Rhythm:
-    """The changes a finished edit was built with, read from its stored timeline."""
+    """Our own changes in a finished edit, read from its stored timeline."""
     moments: list[float] = []
     for clip in timeline.get("video_clips", ()):
         if clip.get("is_pinned_insert"):
@@ -156,7 +175,8 @@ def timeline_rhythm(timeline: Mapping[str, Any]) -> Rhythm:
             for a, b in pairwise(keys)
             if a["t_s"] == b["t_s"] and a.get("scale", 1.0) != b.get("scale", 1.0)
         ]
-    return rhythm_of(moments, float(timeline.get("duration_s") or 0.0))
+    duration = float(timeline.get("duration_s") or 0.0)
+    return without_client(moments, duration, timeline_spans(timeline))
 
 
 def measure_rhythm(path: Path, duration_s: float, *, timeout_s: float = 600.0) -> Rhythm:

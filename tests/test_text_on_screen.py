@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -21,10 +22,13 @@ from vp.domain.timeline import (
     Timeline,
     VideoClip,
 )
-from vp.media.ffmpeg import run_ffmpeg
+from vp.media.ffmpeg import FFmpegError, encode_raw_frames, growing_limit_s, run_ffmpeg
 from vp.media.graphics import (
     CAPTION_TEMPLATES,
     GraphicsError,
+    _Box,
+    _film,
+    _grown,
     draw_text_layers,
     find_browser,
     needs_browser,
@@ -256,3 +260,92 @@ def test_text_is_in_the_finished_picture_at_its_time(
     assert white(1.2, *caption) > 60
     assert white(2.6, *title) == 0  # the opening left at 2.0 s
     assert white(2.6, *caption) == 0  # the last word ended at 1.95 s
+
+
+@pytest.mark.parametrize(
+    ("word", "face", "grown"),
+    [
+        ("save", "en", 1.1),
+        ("Pakistan", "en", 1.1),
+        ("telecommunications", "en", 1.025),
+        ("انٹرنیشنل", "ur", 1.1),
+        ("ہیڈکوارٹرز", "ur", 1.1),
+    ],
+)
+def test_only_a_long_english_word_grows_less(word: str, face: str, grown: float) -> None:
+    # At 1.1 "telecommunications" covered the space to the word before it.
+    assert _grown(word, face, 1.1) == pytest.approx(grown)
+
+
+@needs_chrome
+def test_every_frame_shows_the_planned_picture_also_when_one_returns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Three pictures fit on a sheet, so red returns long after its sheet was used.
+    monkeypatch.setattr("vp.media.graphics._fits", lambda side, scale: 3 if side == 64 else 1)
+    colours = ["ff0000", "00ff00", "0000ff", "ffff00", "ff00ff", "00ffff", "ffffff"]
+    shown = [0, 1, 2, 3, 4, 0, 5, 1, 6, 0]
+    starts = [0.5, 0.533, 0.61, 0.7, 0.95, 1.017, 1.2, 1.283, 1.6, 1.71]
+    cells = [f'<div style="position:absolute;inset:0;background:#{c}"></div>' for c in colours]
+    layer = _film(
+        [(at, cells[n]) for at, n in zip(starts, shown, strict=True)],
+        2.0, _Box(0, 0, 64, 32), 1.0, 30.0, find_browser(), FONTS, tmp_path, "film",
+    )  # fmt: skip
+    raw = tmp_path / "film.raw"
+    run_ffmpeg(
+        ["-i", str(layer.path), "-vf", "crop=2:2:30:14,scale=1:1", "-pix_fmt", "rgb24",
+         "-f", "rawvideo", str(raw)]
+    )  # fmt: skip
+    pixels = raw.read_bytes()
+    seen = [pixels[n : n + 3].hex() for n in range(0, len(pixels), 3)]
+    frames = [round(at * 30) for at in starts]
+    planned = [
+        colours[shown[max(k for k, f in enumerate(frames) if f <= n)]] for n in range(15, 60)
+    ]
+    assert seen == planned
+
+
+def test_an_error_while_drawing_ends_at_once_and_is_not_hidden(tmp_path: Path) -> None:
+    def frames() -> Any:
+        yield b"\0" * 64
+        raise OSError("the sheet cannot be read")
+
+    args = ["-f", "rawvideo", "-pix_fmt", "argb", "-video_size", "4x4", "-framerate", "30", "-i", "-"]
+    started = time.monotonic()
+    with pytest.raises(OSError, match="the sheet cannot be read"):
+        encode_raw_frames(frames(), [*args, str(tmp_path / "a.mov")], timeout_s=60)
+    with pytest.raises(FFmpegError, match="failed"):
+        encode_raw_frames([b"\0" * 64] * 5, [*args, "-c:v", "nothing", "b.mov"], timeout_s=60)
+    assert time.monotonic() - started < 20
+
+
+@pytest.mark.parametrize(
+    ("film_s", "limit_s"), [(30.0, 900.0), (225.0, 900.0), (480.0, 1920.0), (1200.0, 4800.0)]
+)
+def test_the_limit_for_the_caption_film_grows_with_its_length(
+    film_s: float, limit_s: float, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given: list[float] = []
+    monkeypatch.setattr(graphics, "_draw_sheet", lambda *args: tmp_path / "sheet.png")
+    monkeypatch.setattr(
+        graphics, "encode_raw_frames", lambda frames, args, timeout_s: given.append(timeout_s)
+    )
+    states = [(0.0, "<p>one</p>"), (film_s / 2, "<p>two</p>")]
+    _film(states, film_s, _Box(0, 0, 64, 32), 1.0, 30.0, tmp_path, FONTS, tmp_path, "film")
+    assert given == [pytest.approx(limit_s)]
+
+
+def test_the_checks_over_the_whole_film_never_get_less_time_than_before() -> None:
+    assert growing_limit_s(60.0, 1.0, 300.0) == 300.0
+    assert growing_limit_s(1200.0, 1.0, 300.0) == 1200.0
+
+
+def test_a_stuck_program_is_still_stopped(tmp_path: Path) -> None:
+    def stuck() -> Any:
+        yield b"\0" * 64
+        time.sleep(3)
+        yield b"\0" * 64
+
+    args = ["-f", "rawvideo", "-pix_fmt", "argb", "-video_size", "4x4", "-framerate", "30", "-i", "-"]
+    with pytest.raises(FFmpegError, match="timed out after 1"):
+        encode_raw_frames(stuck(), [*args, str(tmp_path / "a.mov")], timeout_s=1.0)

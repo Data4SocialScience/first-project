@@ -2085,6 +2085,7 @@ class OfflinePipeline:
                     if fmt == "long_form"
                     else targets.gen_footage_max_short_s,
                     "owner_inserts": owner_inserts,
+                    "insert_meta": insert_meta,
                     "captions": {
                         "mode": "sidecar" if fmt == "long_form" else "burned",
                         "language": language,

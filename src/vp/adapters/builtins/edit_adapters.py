@@ -16,6 +16,7 @@ from typing import Any, Literal
 from vp.adapters.builtins.text_adapters import LIC_MIT, _need_ctx, _result
 from vp.adapters.context import AdapterRunContext
 from vp.adapters.manifest import AdapterManifest
+from vp.client_clips import place_inserts
 from vp.contracts.base import ArtifactRef, Capability
 from vp.domain.timeline import (
     Anchor,
@@ -26,7 +27,6 @@ from vp.domain.timeline import (
     CropFit,
     GraphicsClip,
     GraphicSpec,
-    InsertTreatment,
     PinnedInsert,
     SceneAnchor,
     ScriptSegmentAnchor,
@@ -248,33 +248,6 @@ class EditPlanner(FakeEditPlanner):
             licences=LIC_MIT,  # type: ignore[arg-type]
             synthetic_output=False,
         )
-
-
-def _find_insert_anchor_scene(
-    insert: dict[str, Any],
-    scenes: list[dict[str, Any]],
-    segment_index: dict[str, int],
-    narration_frozen: bool,
-) -> dict[str, Any] | None:
-    """Resolve an insert anchor to its scene. Unresolvable → None (conflict)."""
-    anchor = insert.get("anchor", {})
-    kind = anchor.get("kind")
-    if kind == "script_segment":
-        idx = segment_index.get(anchor.get("segment_id", ""))
-        return scenes[min(idx, len(scenes) - 1)] if idx is not None and scenes else None
-    if kind == "scene":
-        return next((s for s in scenes if s["scene_id"] == anchor.get("scene_id")), None)
-    if kind == "semantic":
-        if not anchor.get("confirmed_by_human"):
-            return None
-        return scenes[0] if scenes else None
-    if kind == "timecode":
-        if not (anchor.get("narration_frozen") or narration_frozen):
-            return None
-        t_s = float(anchor.get("t_s", 0.0))
-        started = [s for s in scenes if float(s.get("timeline_start_s", 0.0)) <= t_s + 1e-6]
-        return started[-1] if started else (scenes[0] if scenes else None)
-    return None
 
 
 def _anchor_model(anchor: dict[str, Any]) -> Anchor:
@@ -666,107 +639,58 @@ class EditPlanCompiler:
         # --- pinned inserts (§5.8): realized on the inserts track; the
         # renderer layers V2 over V1, so a full-frame insert covers the base
         # scene for its window (a cutaway) while never being covered itself.
-        conflicts: list[str] = []
-        segment_index: dict[str, int] = {}
-        for i, scene in enumerate(scenes):
-            for seg in scene["script_segment_ids"]:
-                segment_index.setdefault(seg, i)
-        by_scene: dict[str, list[dict[str, Any]]] = {}
-        for insert in plan.get("owner_inserts", []):
-            resolved = _find_insert_anchor_scene(
-                insert, scenes, segment_index, narration_frozen=True
-            )
-            if resolved is None:
+        placed, conflicts = place_inserts(scenes, plan.get("owner_inserts", []), media_meta)
+        timeline_end = float(p.get("total_duration_s") or prev_end)
+        for place in placed:
+            insert_id, media = place.insert["insert_id"], place.insert["media"]
+            treatment = place.treatment
+            if place.exact and place.end_s > timeline_end + 0.05:
                 conflicts.append(
-                    f"insert {insert.get('insert_id')}: anchor cannot be resolved "
-                    "(blocked for human review)"
+                    f"insert {insert_id}: {place.start_s:g}-{place.end_s:g}s does not fit in a "
+                    f"video of {timeline_end:g}s (blocked for human review)"
                 )
                 continue
-            by_scene.setdefault(resolved["scene_id"], []).append(insert)
-
-        for scene_id, inserts in by_scene.items():
-            scene = next(s for s in scenes if s["scene_id"] == scene_id)
-            next_free = float(scene.get("timeline_start_s", 0.0))
-            for insert in inserts:
-                insert_id = insert["insert_id"]
-                anchor = insert.get("anchor", {})
-                exact = anchor.get("kind") == "timecode"
-                # A client's second is exact; other anchors follow one another.
-                start = float(anchor.get("t_s", 0.0)) if exact else next_free
-                media = insert.get("media") or {}
-                aid = media.get("artifact_id")
-                if not aid:
-                    conflicts.append(f"insert {insert_id}: no media artifact")
-                    continue
-                treatment = InsertTreatment(**(insert.get("treatment") or {}))
-                meta = media_meta.get(aid, {})
-                if meta.get("kind") == "photo" or media["media_type"] == "image/png":
-                    dur = float(treatment.hold_s or 2.5)
-                    insert_clip: StillClip | VideoClip = StillClip(
-                        clip_id=f"ins_{insert_id}",
-                        track_id="V2",
-                        artifact=_as_ref(media),
-                        source_in_s=0.0,
-                        source_out_s=dur,
-                        timeline_start_s=start,
-                        pan_zoom=treatment.photo_animation != "none",
-                        crop_fit=CropFit(mode=_fit_mode(treatment.fit)),
-                        is_pinned_insert=True,
-                        insert_id=insert_id,
-                    )
-                else:
-                    trim_in = float(treatment.trim_in_s or 0.0)
-                    clip_end = float(meta.get("duration_s") or trim_in + 3.0)
-                    trim_out = float(treatment.trim_out_s or 0.0) or min(clip_end, trim_in + 3.0)
-                    if trim_out <= trim_in:
-                        conflicts.append(f"insert {insert_id}: starts after the end of its clip")
-                        continue
-                    dur = trim_out - trim_in
-                    insert_clip = VideoClip(
-                        clip_id=f"ins_{insert_id}",
-                        track_id="V2",
-                        artifact=_as_ref(media),
-                        source_in_s=trim_in,
-                        source_out_s=trim_out,
-                        timeline_start_s=start,
-                        crop_fit=CropFit(mode=_fit_mode(treatment.fit)),
-                        is_pinned_insert=True,
-                        insert_id=insert_id,
-                    )
-                    if treatment.audio != "mute" and meta.get("has_audio") is not False:
-                        gain = 0.0 if treatment.audio in ("use_own", "clip_audio") else -12.0
-                        audio_clips.append(
-                            AudioClip(
-                                clip_id=f"aud_ins_{insert_id}",
-                                track_id="A4",
-                                artifact=_as_ref(media),
-                                source_in_s=trim_in,
-                                source_out_s=trim_out,
-                                timeline_start_s=start,
-                                kind="audio",
-                                gain_db=gain,
-                            )
+            common = dict(
+                clip_id=f"ins_{insert_id}",
+                track_id="V2",
+                artifact=_as_ref(media),
+                source_in_s=place.source_in_s,
+                source_out_s=place.source_out_s,
+                timeline_start_s=place.start_s,
+                crop_fit=CropFit(mode=_fit_mode(treatment.fit)),
+                is_pinned_insert=True,
+                insert_id=insert_id,
+            )
+            insert_clip: StillClip | VideoClip
+            if place.photo:
+                insert_clip = StillClip(pan_zoom=treatment.photo_animation != "none", **common)
+            else:
+                insert_clip = VideoClip(**common)
+                has_audio = media_meta.get(media["artifact_id"], {}).get("has_audio")
+                if treatment.audio != "mute" and has_audio is not False:
+                    gain = 0.0 if treatment.audio in ("use_own", "clip_audio") else -12.0
+                    audio_clips.append(
+                        AudioClip(
+                            clip_id=f"aud_ins_{insert_id}",
+                            track_id="A4",
+                            artifact=_as_ref(media),
+                            source_in_s=place.source_in_s,
+                            source_out_s=place.source_out_s,
+                            timeline_start_s=place.start_s,
+                            kind="audio",
+                            gain_db=gain,
                         )
-                end = start + dur
-                timeline_end = float(p.get("total_duration_s") or prev_end)
-                if exact and end > timeline_end + 0.05:
-                    conflicts.append(
-                        f"insert {insert_id}: {start:g}-{end:g}s does not fit in a video of "
-                        f"{timeline_end:g}s (blocked for human review)"
                     )
-                    continue
-                if not exact:
-                    next_free = end
-                video_clips.append(insert_clip)
-                pinned.append(
-                    PinnedInsert(
-                        insert_id=insert_id,
-                        anchor=_anchor_model(insert.get("anchor", {})),
-                        media=_as_ref(media),
-                        treatment=treatment,
-                        realized_clip_id=insert_clip.clip_id,
-                    )
+            video_clips.append(insert_clip)
+            pinned.append(
+                PinnedInsert(
+                    insert_id=insert_id,
+                    anchor=_anchor_model(place.insert.get("anchor", {})),
+                    media=_as_ref(media),
+                    treatment=treatment,
+                    realized_clip_id=insert_clip.clip_id,
                 )
+            )
 
         graphics_clips = _graphics_clips(
             scenes,

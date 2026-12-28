@@ -20,9 +20,10 @@ from vp.adapters.builtins.media_adapters import _ext_for
 from vp.adapters.builtins.text_adapters import LIC_MIT, _need_ctx, _result
 from vp.adapters.context import AdapterRunContext
 from vp.adapters.manifest import AdapterManifest, NetworkPolicy
+from vp.client_clips import timeline_spans
 from vp.contracts.base import Capability
 from vp.domain.timeline import Timeline
-from vp.media.ffmpeg import ffprobe, run_ffmpeg
+from vp.media.ffmpeg import ffprobe, growing_limit_s, run_ffmpeg
 from vp.media.graphics import GraphicsError, draw_text_layers
 from vp.media.renderer import (
     RenderPlanError,
@@ -31,14 +32,14 @@ from vp.media.renderer import (
     execute_plan,
     probe_or_raise,
 )
-from vp.media.rhythm import METRIC_REVISION, measure_rhythm, rhythm_checks
+from vp.media.rhythm import METRIC_REVISION, measure_rhythm, rhythm_checks, without_client
 from vp.media.voice_check import voice_to_the_end
 
 
 def _time_limit_s(duration_s: float, drawn_text: bool) -> float:
-    """When a render counts as hung. Laying drawn text over the picture takes longer."""
-    # Measured on the shared PC at full load: 165 s of video took up to 559 s with
-    # captions alone, so four times the length would be too close.
+    """When a render counts as hung. News videos (drawn text) get more."""
+    # Measured on the shared PC at full load: 165 s of video took up to 559 s,
+    # so four times the length is close. The text itself adds next to nothing here.
     limit = max(600.0, float(duration_s) * 4.0) * (2.0 if drawn_text else 1.0)
     return min(5400.0, limit)
 
@@ -401,7 +402,7 @@ class FFMpegTechnicalQC:
                     "null",
                     "-",
                 ],
-                timeout_s=300,
+                timeout_s=growing_limit_s(probe.duration_s, 1.0, 300.0),
                 full_stderr=True,
             )
             blacks = re.findall(r"black_start:\s*\S+", scan)
@@ -456,14 +457,28 @@ class FFMpegTechnicalQC:
             rhythm = None
             if _is_visual_story(timeline):
                 # What the viewer sees change, from the pixels of this file.
-                rhythm = measure_rhythm(p, probe.duration_s)
+                assert timeline is not None
+                limit = growing_limit_s(probe.duration_s, 1.0, 600.0)
+                seen = measure_rhythm(p, probe.duration_s, timeout_s=limit)
+                # A client's own clip may be as long as the client wants; only our part counts.
+                client = timeline_spans(timeline.model_dump(mode="json"))
+                rhythm = without_client(seen.changes_s, seen.duration_s, client)
+                filled = sum(b - a for a, b in client)
+                if filled > probe.duration_s / 2:
+                    check(
+                        "client_clips",
+                        True,
+                        f"the client's own clips fill {filled:.0f} of {probe.duration_s:.0f}s; "
+                        "their seconds are not part of the rhythm check",
+                        warning=True,
+                    )
                 recent = (request.params or {}).get("recent_changes_s", ())
                 for name, passed, message in rhythm_checks(rhythm, recent):
                     check(name, passed, message)
 
             loud = run_ffmpeg(
                 ["-loglevel", "info", "-i", str(p), "-af", "ebur128=peak=true", "-f", "null", "-"],
-                timeout_s=300,
+                timeout_s=growing_limit_s(probe.duration_s, 1.0, 300.0),
                 full_stderr=True,
             )
             lufs: float | None = None
