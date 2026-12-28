@@ -16,6 +16,19 @@ The proven route in `LIPSYNC_INTEGRATION.md` keeps working beside it (`avatar: l
    and `not-sent` after a stop just before sending.
 4. Parts that a stopped job did not deliver: `plan_again(...)`, once, with a new approval.
 
+## Prepare a person (free, on this PC)
+
+```powershell
+uv run python -m vp.adapters.lipsync_presenters video NAME --settings SETTINGS.json --video RECORDING.mp4
+```
+
+It prints problems, the clip to `watch` and its fingerprint (`seen`). The owner watches the clip and
+says yes; then: `approve NAME --settings SETTINGS.json --by "THEIR NAME" --seen FINGERPRINT`.
+
+From a photo: `photo NAME --photo P --movement M` checks both and plans one paid job for
+`lipsync_jobs`. After it, `photo-result NAME --clip CLIP --photo P --movement M` prepares the person;
+then the same look and `approve`.
+
 ## Inside `vp run` (`avatar: presenter_person` in the profile)
 
 The brief says who speaks: `presenter: footage` (or `photo`) and

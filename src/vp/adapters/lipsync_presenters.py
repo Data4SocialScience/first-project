@@ -12,10 +12,12 @@ Nothing here uploads or spends; `lipsync_jobs` does, with its own rules.
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
 import re
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -330,3 +332,66 @@ def plan_photo(
         "made_from": [sha256_hex(Path(p).read_bytes()) for p in (photo, movement)],
         "warnings": [*picture["warnings"], *motion["warnings"]],
     }
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Prepare a person once. Everything here is free and stays on this PC."""
+    parser = argparse.ArgumentParser(prog="python -m vp.adapters.lipsync_presenters")
+    commands = parser.add_subparsers(dest="command", required=True)
+    video = commands.add_parser("video", help="prepare a person from their own recording")
+    video.add_argument("--video", required=True)
+    photo = commands.add_parser("photo", help="check a photo and plan the job that moves it")
+    moved = commands.add_parser("photo-result", help="prepare the person from the finished job")
+    moved.add_argument("--clip", required=True, help="the moving clip that the job made")
+    for command in (photo, moved):
+        command.add_argument("--photo", required=True)
+        command.add_argument("--movement", required=True, help="the recorded head movement")
+    look = commands.add_parser("approve", help="a person has watched the clip and says yes")
+    look.add_argument("--by", required=True, help="name of the person who watched it")
+    look.add_argument("--seen", required=True, help="fingerprint of the clip that was watched")
+    for command in (video, photo, moved, look):
+        command.add_argument("name", help="short name, such as aisha")
+        command.add_argument("--settings", required=True)
+    a = parser.parse_args(argv)
+    try:
+        settings = json.loads(Path(a.settings).read_text(encoding="utf-8"))
+        presenter = Presenter(settings["library"], a.name)
+        if a.command == "approve":
+            print(json.dumps(presenter.approve(by=a.by, seen_sha256=a.seen)["approved"], indent=2))
+            return 0
+        engine = Engine(settings["engine"], settings["python"])
+        engine.check()
+        if a.command == "photo":
+            hourly = float(settings.get("hourly_usd", 2.5))
+            answer = plan_photo(
+                engine, a.photo, a.movement, presenter.folder / "photo", hourly_usd=hourly
+            )
+            print(json.dumps(answer, indent=2))
+            return 0
+        if a.command == "photo-result":
+            files = [sha256_hex(Path(p).read_bytes()) for p in (a.photo, a.movement)]
+            record = presenter.set_up(engine, a.clip, route="photo", made_from=files)
+        else:
+            record = presenter.set_up(engine, a.video, route="video")
+    except (PipelineFailure, OSError, KeyError, ValueError) as exc:
+        print(f"STOPPED: {exc}", file=sys.stderr)
+        return 1
+    base = record["base"]
+    print(
+        json.dumps(
+            {
+                "watch": base["base"],
+                "seen": base["base_sha256"],
+                "problems": record["problems"],
+                "warnings": record["warnings"],
+                "approved": record["approved"],
+                "source_sha256": record["source_sha256"],
+            },
+            indent=2,
+        )
+    )
+    return 1 if record["problems"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
