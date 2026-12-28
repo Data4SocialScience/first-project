@@ -73,14 +73,21 @@ class Presenter:
             raise PipelineFailure(FailureType.INTEGRITY_FAILED, "unknown presenter record")
         return data
 
-    def set_up(self, engine: Engine, video: Path | str, *, route: str) -> dict[str, Any]:
+    def set_up(
+        self, engine: Engine, video: Path | str, *, route: str, made_from: Sequence[str] = ()
+    ) -> dict[str, Any]:
         """Check the person's video (or the moving photo) and keep the base clip.
+
+        `made_from`, for a photo: the fingerprints of the photo and the head movement.
+        The people in them must have signed; the moving clip itself is new.
 
         A new set-up always needs a new look; the old base clip stays, so older
         videos can still be repeated.
         """
         if route not in ("video", "photo"):
             raise _stop("route is 'video' or 'photo'")
+        if (route == "photo") != bool(made_from):
+            raise _stop("a photo presenter needs the fingerprints it was made from; a video none")
         video = Path(video).resolve()
         source = sha256_hex(video.read_bytes())
         if self.path.exists():
@@ -96,6 +103,7 @@ class Presenter:
             "route": route,
             "base": {**base, "canvas": made["canvas"]},
             "source_sha256": source,
+            "made_from": [x.lower() for x in made_from],
             "face_area": made["face_area"],
             "problems": made["problems"],
             "warnings": made["warnings"],
@@ -319,5 +327,6 @@ def plan_photo(
     return {
         "plan": str(folder / "plan.json"),
         "highest_cost_cents": limits["highest_cost_cents"],
+        "made_from": [sha256_hex(Path(p).read_bytes()) for p in (photo, movement)],
         "warnings": [*picture["warnings"], *motion["warnings"]],
     }

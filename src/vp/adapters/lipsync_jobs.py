@@ -219,6 +219,9 @@ class PaidPresenterJob:
         self.approval_id = f"presenter_{self.identity[:24]}"
         self.key = f"presenter:{self.identity}"
         self.folder = self.state / self.identity
+        # A job of a whole video is counted under that video's ledger entry.
+        counted = self.folder / "counted_as.json"
+        self.entry_key = json.loads(counted.read_text())["key"] if counted.exists() else self.key
 
     def _ask(self, command: str, *more: str | Path) -> dict[str, Any]:
         return self.engine.need(command, self.plan, *self.where, *more)
@@ -252,22 +255,11 @@ class PaidPresenterJob:
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED, "sending a face or voice away is switched off"
             )
-        approval = run_approval(self.approval_id)
-        if approval is None or any(
-            approval.get(k) != v or type(approval.get(k)) is not type(v)
-            for k, v in needed["approval_needed"].items()
-        ):
-            raise PipelineFailure(
-                FailureType.POLICY_BLOCKED,
-                f"the owner's approval for exactly this job is missing: {needed}",
-            )
-        if problem := paid_expiry_error(approval) or _name_problem(approval["approved_by"]):
-            raise PipelineFailure(FailureType.POLICY_BLOCKED, problem)
+        approval = self._approval(needed)
         self._no_kill_switch()
         amount, cap = int(needed["highest_cost_cents"]), configured_daily_cap_minor()
         today = shared.status(cap, cap)
-        counted = any(row["entry_key"] == self.key for row in today["reserved_unsent"])
-        if not counted and amount > today["left_minor"]:
+        if not self._counted(today) and amount > today["left_minor"]:
             # Say so before the upload, and without stopping everyone else's work.
             raise PipelineFailure(
                 FailureType.BUDGET_BLOCKED,
@@ -289,13 +281,7 @@ class PaidPresenterJob:
         self._ask("prepare", *self.allowed, "--permit", permit)
 
         # From here on the money counts, whatever happens next.
-        shared.reserve(
-            entry_key=self.key,
-            job_id=self.approval_id,
-            provider_id=PROVIDER,
-            amount_minor=amount,
-            daily_cap_minor=cap,
-        )
+        self._count(amount, cap)
         consume_run_approval(self.approval_id, by_run_id=self.approval_id)
         if not (run_approval(self.approval_id) or {}).get("consumed"):
             raise PipelineFailure(
@@ -304,7 +290,7 @@ class PaidPresenterJob:
         self._no_kill_switch()
         # Fails loudly: then nothing is sent. Without the engine's mark nothing has left
         # this PC, so the money counts (and must fit) on the day it is really sent.
-        shared.mark_submitted(self.key, daily_cap_minor=cap, sending_now=not self._sent())
+        shared.mark_submitted(self.entry_key, daily_cap_minor=cap, sending_now=not self._sent())
         answer = self.engine.run("submit", self.plan, *self.where)
         if answer["ok"]:
             return {"job_id": answer["job_id"], "highest_cost_cents": amount}
@@ -313,18 +299,45 @@ class PaidPresenterJob:
             # `not_sent` can write that, and it fails loudly if it cannot: a row
             # still saying sent keeps counting, and `release` refuses it.
             shared.not_sent(
-                self.key, reason=f"engine refused: {redact_text(str(answer.get('error')))}"
+                self.entry_key, reason=f"engine refused: {redact_text(str(answer.get('error')))}"
             )
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED,
                 f"not sent: {redact_text(str(answer.get('error')))}. The amount stays counted. "
-                f"Start it again, or give it back: `vp spend release {self.key}`.",
+                f"Start it again, or give it back: `vp spend release {self.entry_key}`.",
             )
-        shared.update(self.key, "RECONCILING")
+        shared.update(self.entry_key, "RECONCILING")
         raise PipelineFailure(
             FailureType.UNKNOWN_OUTCOME,
             f"the job may be running: {redact_text(str(answer.get('error')))}. It is not sent "
             "again. Look at the Hugging Face jobs and billing pages.",
+        )
+
+    def _approval(self, needed: dict[str, Any]) -> dict[str, Any]:
+        """The owner's approval for exactly this job, or a refusal."""
+        approval = run_approval(self.approval_id)
+        if approval is None or any(
+            approval.get(k) != v or type(approval.get(k)) is not type(v)
+            for k, v in needed["approval_needed"].items()
+        ):
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                f"the owner's approval for exactly this job is missing: {needed}",
+            )
+        if problem := paid_expiry_error(approval) or _name_problem(approval["approved_by"]):
+            raise PipelineFailure(FailureType.POLICY_BLOCKED, problem)
+        return approval
+
+    def _counted(self, today: dict[str, Any]) -> bool:
+        return any(row["entry_key"] == self.entry_key for row in today["reserved_unsent"])
+
+    def _count(self, amount: int, cap: int) -> None:
+        shared.reserve(
+            entry_key=self.entry_key,
+            job_id=self.approval_id,
+            provider_id=PROVIDER,
+            amount_minor=amount,
+            daily_cap_minor=cap,
         )
 
     def not_sent(self) -> dict[str, Any]:
@@ -347,11 +360,11 @@ class PaidPresenterJob:
                     "Look at the Hugging Face jobs and billing pages.",
                 )
             shared.not_sent(
-                self.key, reason="no mark of the engine and no such job at Hugging Face"
+                self.entry_key, reason="no mark of the engine and no such job at Hugging Face"
             )
         return {
             "sent": False,
-            "give_back": f"vp spend release {self.key} --by NAME --reason WHY",
+            "give_back": f"vp spend release {self.entry_key} --by NAME --reason WHY",
         }
 
     def _sent(self) -> bool:
@@ -381,6 +394,11 @@ class PaidPresenterJob:
 
     def settle(self, *, charged_cents: int, by: str, evidence: str) -> dict[str, Any]:
         """Replace the highest cost by what the billing page shows."""
+        if self.entry_key != self.key:
+            raise PipelineFailure(
+                FailureType.USER_INPUT,
+                f"this job belongs to a video: `vp ledger settle JOB {self.entry_key} ...`",
+            )
         if problem := _name_problem(by):
             raise PipelineFailure(FailureType.USER_INPUT, problem)
         if charged_cents < 0 or not evidence.strip():

@@ -7,12 +7,15 @@ from typing import Any
 
 
 def real_lipsync_components(
-    tenant_id: str, source_sha256: str, records: Sequence[Any]
+    tenant_id: str,
+    source_sha256: str,
+    records: Sequence[Any],
+    model: str = "ByteDance/LatentSync-1.6",
 ) -> list[dict[str, Any]]:
     components: list[dict[str, Any]] = []
     for kind, subject in (
         ("face", "presenter:" + source_sha256),
-        ("ai_output", "ByteDance/LatentSync-1.6"),
+        ("ai_output", model),
     ):
         matches = [
             r

@@ -130,7 +130,7 @@ def validate_profile(
         )
         if is_prod_profile and not is_cap_not_used and not fixture_rehearsal:
             disclosed_avatar = (
-                chosen.adapter_id == "lipsync_avatar"
+                chosen.adapter_id in ("lipsync_avatar", "presenter_person")
                 and capability == Capability.AVATAR
                 and doc.synthetic_disclosure
                 and chosen.manifest.provider is not None

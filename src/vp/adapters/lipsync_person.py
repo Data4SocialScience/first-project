@@ -1,0 +1,527 @@
+"""The speaking person inside `vp run`, for both routes (own video or photo).
+
+1. `show_the_person` marks the scenes that show the person, after the shot plan.
+2. The edit plan puts those scenes on the clock.
+3. `PresenterPerson` makes lips only for those seconds, in one paid job for the
+   whole video, and returns one picture track as long as the video. The seconds
+   where the person is hidden are black and never paid.
+
+The person is set up and approved once, before any video (`lipsync_presenters`).
+Nothing is paid unless the owner's spend file of this run names an amount for the
+presenter, and nothing is uploaded without the person's recorded permission.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from itertools import pairwise
+from pathlib import Path
+from typing import Any
+
+from vp.adapters.context import AdapterRunContext
+from vp.adapters.lipsync_jobs import PROVIDER, Engine, PaidPresenterJob, _name_problem
+from vp.adapters.lipsync_presenters import FPS, Appearance, Presenter, plan_video
+from vp.adapters.manifest import AdapterManifest, LicenceInfo, NetworkPolicy, ProviderIdentity
+from vp.contracts.base import ArtifactRef, Capability
+from vp.contracts.capabilities import AvatarRequest, AvatarResult
+from vp.failures import FailureType, PipelineFailure
+from vp.ledger.service import LedgerService
+from vp.media.ffmpeg import ffprobe, growing_limit_s, run_ffmpeg
+from vp.providers.http import paid_expiry_error, run_approval
+
+ADAPTER_ID = "presenter_person"
+AMOUNT = "presenter_max_minor"  # in the owner's spend file: cents the presenter may use
+PURPOSE = "own-videos"
+MODELS = {"tbdub": "KlingTeam/X-Dub", "latentsync": "ByteDance/LatentSync-1.6"}
+ENDED = {"COMPLETED", "FAILED", "ERROR", "CANCELED", "CANCELLED", "EXPIRED", "DELETED"}
+ASK_EVERY_S = 20.0
+WAIT_IN_LINE_S = 45 * 60.0
+
+
+def _stop(message: str, kind: FailureType = FailureType.USER_INPUT) -> PipelineFailure:
+    return PipelineFailure(kind, message)
+
+
+# --- which scenes show the person -------------------------------------------------
+
+
+def show_the_person(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The person opens each thought and says the last words; footage fills the rest.
+
+    Two scenes with the person never touch, because the cut between them would not
+    be visible. Medium shots are left out: the edit may drop those. Every scene
+    keeps its search words.
+    """
+    beats: dict[Any, list[int]] = {}
+    for index, scene in enumerate(scenes):
+        key = scene.get("beat_id") or tuple(scene.get("script_segment_ids") or (index,))
+        beats.setdefault(key, []).append(index)
+
+    def stays(index: int) -> bool:
+        return scenes[index].get("shot_size") != "medium"
+
+    chosen: list[int] = []
+    for number, members in enumerate(beats.values()):
+        free = [
+            i
+            for i in members
+            if stays(i)
+            and not scenes[i].get("card_kind")
+            and scenes[i].get("visual_source", "stock") == "stock"
+        ]
+        if number and number == len(beats) - 1:
+            free.reverse()
+        for i in free[:1]:
+            if not chosen or any(stays(k) for k in range(chosen[-1] + 1, i)):
+                chosen.append(i)
+    return [
+        {**scene, "visual_source": "avatar"} if i in chosen else scene
+        for i, scene in enumerate(scenes)
+    ]
+
+
+def appearances_in(edit_plan: dict[str, Any], voice_s: float) -> list[dict[str, Any]]:
+    """The seconds in which the edit shows the person, while the voice speaks."""
+    if not edit_plan.get("visual_story"):
+        raise _stop("the edit plan has no exact seconds for the person", FailureType.NOT_SUPPORTED)
+    last = math.floor(voice_s * FPS + 1e-6) / FPS
+    shown = [
+        (float(s["timeline_start_s"]), float(s["timeline_start_s"]) + float(s["target_duration_s"]))
+        for s in edit_plan["scenes"]
+        if s["source_policy"]["primary"] == "avatar"
+    ]
+    return [
+        {"id": f"a{number}", "start_s": start, "end_s": min(end, last)}
+        for number, (start, end) in enumerate(sorted(shown), 1)
+        if min(end, last) - start > 1 / FPS
+    ]
+
+
+def whole_talk(words: list[dict[str, Any]], voice_s: float) -> list[dict[str, Any]]:
+    """Split screen shows the person all the time; a long talk is cut at real pauses."""
+    pauses = [
+        (float(a["end_s"]) + float(b["start_s"])) / 2
+        for a, b in pairwise(words)
+        if float(b["start_s"]) - float(a["end_s"]) >= 0.12
+    ]
+    last = math.floor(voice_s * FPS + 1e-6) / FPS
+    return [{"id": "a1", "start_s": 0.0, "end_s": last, "pauses_s": pauses}]
+
+
+# --- the person of this brief -----------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Person:
+    """`lipsync: {settings: FILE, presenter: NAME}` of a brief, read and checked."""
+
+    settings: dict[str, Any]
+    presenter: Presenter
+    engine: Engine
+
+    @classmethod
+    def of(cls, brief: dict[str, Any]) -> Person:
+        wanted = brief.get("lipsync")
+        if not isinstance(wanted, dict) or not wanted.get("settings"):
+            raise _stop("the brief needs lipsync: {settings: FILE, presenter: NAME}")
+        try:
+            settings = json.loads(Path(wanted["settings"]).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise _stop("the presenter settings file cannot be read") from exc
+        needed = {"engine", "python", "account", "bucket", "state", "library", "model"}
+        if not isinstance(settings, dict) or (missing := needed - settings.keys()):
+            raise _stop(f"the presenter settings lack: {sorted(missing) if settings else 'all'}")
+        if settings["model"] not in MODELS:
+            raise _stop(f"the lips model is one of {sorted(MODELS)}")
+        presenter = Presenter(settings["library"], str(wanted.get("presenter", "")))
+        return cls(settings, presenter, Engine(settings["engine"], settings["python"]))
+
+    def check(self, route: str, voice_id: str) -> dict[str, Any]:
+        """Free, before anything is paid: the look, the permissions and the engine."""
+        record = self.presenter.read()
+        wanted = {"footage": "video", "photo": "photo"}.get(route)
+        if wanted != record["route"]:
+            raise _stop(
+                f"the brief says presenter {route!r}, but {self.presenter.id} was made "
+                f"from a {record['route']}"
+            )
+        self.presenter.ready()
+        self._signed(record, voice_id)
+        self.engine.check()
+        return record
+
+    def _signed(self, record: dict[str, Any], voice_id: str) -> list[dict[str, Any]]:
+        """Signed permissions that cover this person and this voice in new videos."""
+        origin = set(record.get("made_from") or [record["source_sha256"]])
+        signed, faces, voices = [], set(), set()
+        for path in sorted((self.presenter.folder / "consents").glob("*.json")):
+            consent = json.loads(path.read_text(encoding="utf-8"))
+            if consent.get("status") != "CONFIRMED" or consent.get("covers_new_videos") is not True:
+                continue
+            signed.append(consent)
+            if consent.get("covers_face") is True:
+                faces |= {f["sha256"].lower() for f in consent["files"] if f["kind"] == "face"}
+            if consent.get("covers_voice") is True:
+                voices |= set(consent.get("voice_ids") or ())
+        if not origin <= faces:
+            raise _stop(
+                f"no signed permission to show {self.presenter.id} in new videos",
+                FailureType.POLICY_BLOCKED,
+            )
+        if not voice_id or voice_id not in voices:
+            raise _stop(
+                f"no recorded permission to send voice {voice_id or '(unknown)'} to the lips job",
+                FailureType.POLICY_BLOCKED,
+            )
+        return signed
+
+    def consents_for(self, plan: Path, voice_id: str) -> list[str]:
+        """The signed records, each with this job's clips cut from what it covers.
+
+        The engine checks them again: status, purpose, place, dates and the signed paper.
+        """
+        record = self.presenter.read()
+        origin = set(record.get("made_from") or [record["source_sha256"]])
+        items = json.loads(plan.read_text(encoding="utf-8"))["items"]
+        written = []
+        for number, consent in enumerate(self._signed(record, voice_id)):
+            files = list(consent["files"])
+            named = {f["sha256"].lower() for f in files if f["kind"] == "face"}
+            if consent.get("covers_face") is True and origin & named:
+                files += [{"kind": "face", "sha256": i["video"]["sha256"]} for i in items]
+            if consent.get("covers_voice") is True and voice_id in (consent.get("voice_ids") or ()):
+                files += [{"kind": "voice", "sha256": i["audio"]["sha256"]} for i in items]
+            target = plan.with_name(f"consent-{number}.json")
+            target.write_text(json.dumps({**consent, "files": files}, indent=2), encoding="utf-8")
+            written.append(str(target))
+        return written
+
+
+def presenter_amount(run_id: str) -> dict[str, Any]:
+    """The owner's spend file of this run, when it names an amount for the presenter."""
+    approval = run_approval(run_id, for_run=run_id)
+    if approval is None:
+        raise _stop(f"no valid spend file for run {run_id}", FailureType.POLICY_BLOCKED)
+    amount = approval.get(AMOUNT)
+    if type(amount) is not int or amount <= 0 or approval["currency"] != "USD":
+        raise _stop(
+            f"the owner's spend file names no amount for the presenter ({AMOUNT}, in cents)",
+            FailureType.POLICY_BLOCKED,
+        )
+    if problem := paid_expiry_error(approval) or _name_problem(approval["approved_by"]):
+        raise _stop(problem, FailureType.POLICY_BLOCKED)
+    return approval
+
+
+# --- one paid job, counted in the books of this video -------------------------------
+
+
+class RunPresenterJob(PaidPresenterJob):
+    """The same job and the same never-send-twice rules as `lipsync_jobs`.
+
+    Two things differ: the approval is the owner's spend file of the whole run, and
+    the amount is counted under this video's own ledger entry.
+    """
+
+    def __init__(self, *args: Any, run_id: str, ledger: LedgerService, tenant_id: str, **kw: Any):
+        super().__init__(*args, **kw)
+        self.run_id, self.ledger, self.tenant_id = run_id, ledger, tenant_id
+        self.approval_id = run_id
+
+    def _approval(self, needed: dict[str, Any]) -> dict[str, Any]:
+        approval = presenter_amount(self.run_id)
+        used = dict(approval.get("presenter_jobs") or {})
+        cents = int(needed["highest_cost_cents"])
+        others = sum(v for k, v in used.items() if k != self.identity)
+        if others + cents > approval[AMOUNT]:
+            raise _stop(
+                f"the presenter needs up to {others + cents} cents; the owner allowed "
+                f"{approval[AMOUNT]}",
+                FailureType.BUDGET_BLOCKED,
+            )
+        spent = int(approval.get("spent_minor", 0))
+        if self.identity not in used and spent + cents > approval["max_budget_minor"]:
+            raise _stop(
+                f"this run may spend {approval['max_budget_minor']} cents in total; {spent} are "
+                f"used and the presenter needs up to {cents}",
+                FailureType.BUDGET_BLOCKED,
+            )
+        return {**approval, "max_budget_minor": cents}
+
+    def _count(self, amount: int, cap: int) -> None:
+        entry = self.ledger.estimate(
+            tenant_id=self.tenant_id,
+            job_id=self.run_id,
+            provider_id=PROVIDER,
+            estimated_minor=amount,
+            currency="USD",
+            idempotency_key=self.key,
+            stage="avatar",
+        )
+        if entry.state == "ESTIMATED":
+            self.ledger.reserve(entry.id)
+        self._note_in_spend_file(amount)
+        if entry.state == "RESERVED":
+            self.ledger.submit(entry.id)
+        if entry.state != "SUBMITTED":
+            raise _stop(
+                f"this job is {entry.state} in the ledger although it was never sent",
+                FailureType.INTEGRITY_FAILED,
+            )
+        self.entry_key = entry.id
+        (self.folder / "counted_as.json").write_text(json.dumps({"key": entry.id}))
+        # Saved before anything leaves. The shared record is written once more by
+        # `start` under the same key, which counts nothing twice.
+        self.ledger.session.commit()
+        super()._count(amount, cap)
+
+    def _counted(self, today: dict[str, Any]) -> bool:
+        return self.identity in (presenter_amount(self.run_id).get("presenter_jobs") or {})
+
+    def _note_in_spend_file(self, amount: int) -> None:
+        """So the later calls of this run see what the presenter already uses."""
+        folder = Path(os.environ.get("VP_RUN_APPROVALS_DIR") or "run_approvals")
+        path = folder / f"{self.run_id}.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        jobs = dict(data.get("presenter_jobs") or {})
+        if self.identity in jobs:
+            return
+        jobs[self.identity] = amount
+        data |= {"presenter_jobs": jobs, "spent_minor": int(data.get("spent_minor", 0)) + amount}
+        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    def _unknown_cost(self) -> None:
+        """Sent: the highest cost keeps counting until a person reads the billing page."""
+        self.ledger.session.expire_all()
+        entry = self.ledger.estimate(
+            tenant_id=self.tenant_id,
+            job_id=self.run_id,
+            provider_id=PROVIDER,
+            estimated_minor=0,
+            currency="USD",
+            idempotency_key=self.key,
+        )
+        if entry.state == "SUBMITTED":
+            self.ledger.mark_unknown(
+                entry.id, f"presenter job {self.identity}; read the billing page, then settle"
+            )
+            self.ledger.session.commit()
+
+    def make(
+        self, *, sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.time
+    ) -> dict[str, Any]:
+        """Send once, wait for the end, bring the clips back. Safe to call again."""
+        try:
+            self.start()
+        finally:
+            if self._sent():
+                self._unknown_cost()
+        limits = json.loads(self.plan.read_text(encoding="utf-8"))["limits"]
+        give_up = clock() + limits["minutes"] * 60 + WAIT_IN_LINE_S
+        while True:
+            try:
+                state = str(self.status().get("state"))
+            except PipelineFailure:  # no answer this time; the job itself runs on
+                state = "NO_ANSWER"
+            if state in ENDED:
+                return self.fetch()
+            if clock() > give_up:
+                raise _stop(
+                    f"the presenter job has not ended (last answer: {state}). It is not sent "
+                    "again. Resume this video later; it then only fetches the clips.",
+                    FailureType.UNKNOWN_OUTCOME,
+                )
+            sleep(ASK_EVERY_S)
+
+
+# --- the picture track --------------------------------------------------------------
+
+
+def join_track(
+    clips: Iterable[tuple[int, int, Path]], total_s: float, canvas: tuple[int, int], target: Path
+) -> int:
+    """Clips at their own pictures, black between them; returns the number of pictures."""
+    total = math.ceil(total_s * FPS - 1e-6)
+    width, height = canvas
+    same = "format=yuv420p,setsar=1,setpts=PTS-STARTPTS"
+    inputs: list[str] = []
+    parts: list[str] = []
+    at = 0
+
+    def black(frames: int) -> None:
+        if frames > 0:
+            parts.append(f"color=c=black:s={width}x{height}:r={FPS},trim=end_frame={frames},{same}")
+
+    rows = sorted(clips)
+    for number, (start, frames, path) in enumerate(rows):
+        if start < at or start + frames > total:
+            raise _stop("the person's clips overlap or run too long", FailureType.INTEGRITY_FAILED)
+        black(start - at)
+        inputs += ["-i", str(path)]
+        hold = total - start - frames if number == len(rows) - 1 else 0
+        # After the last word the last picture stays, so the end is never black.
+        stay = f",tpad=stop_mode=clone:stop={hold}" if hold else ""
+        parts.append(f"[{number}:v]fps={FPS},trim=end_frame={frames},{same}{stay}")
+        at = start + frames + hold
+    black(total - at)
+    graph = ";".join(f"{part}[p{i}]" for i, part in enumerate(parts))
+    graph += ";" + "".join(f"[p{i}]" for i in range(len(parts))) + f"concat=n={len(parts)}[v]"
+    run_ffmpeg(
+        [*inputs, "-filter_complex", graph, "-map", "[v]", "-r", str(FPS), "-c:v", "libx264",
+         "-preset", "fast", "-crf", "12", "-pix_fmt", "yuv420p", str(target)],
+        timeout_s=growing_limit_s(total_s, 10.0, 900.0),
+    )  # fmt: skip
+    found = ffprobe(target)
+    if (found.width, found.height) != canvas or abs(found.duration_s - total / FPS) > 0.5 / FPS:
+        raise _stop("the person's track has a wrong size or length", FailureType.INTEGRITY_FAILED)
+    return total
+
+
+class PresenterPerson:
+    adapter_id = ADAPTER_ID
+    version = "1.0.0"
+
+    def __init__(self, ctx: AdapterRunContext | None = None) -> None:
+        self.ctx = ctx
+
+    @classmethod
+    def manifest(cls) -> AdapterManifest:
+        return AdapterManifest(
+            adapter_id=cls.adapter_id,
+            version=cls.version,
+            capability=Capability.AVATAR,
+            supported_contract_versions=("1",),
+            retry={"max_attempts": 1},
+            timeout_s=10800,
+            languages=("ur", "en"),
+            aspect_ratios=("16:9", "9:16"),
+            codecs=("h264",),
+            output_formats=("video/mp4",),
+            synthetic_output=True,
+            licences=LicenceInfo(
+                code="project", weights="UNKNOWN", commercial_use_status="not_cleared"
+            ),
+            network=NetworkPolicy(
+                allowed_hosts=("huggingface.co",),
+                redirect_policy="https_only",
+                owner_media_leaves_machine=True,
+                data_retention="Private storage; no automatic deletion yet",
+            ),
+            provider=ProviderIdentity(
+                provider_id=PROVIDER, model_id="presenter-jobs", revision_resolution="pinned"
+            ),
+            cost_estimation={"idempotency_supported": True, "method": "time limit of the job"},
+            limitations="Needs a presenter that was set up, approved and signed for.",
+        )
+
+    def execute(self, request: Any) -> dict[str, Any]:
+        if self.ctx is None:
+            raise _stop("Adapter context required", FailureType.INTEGRITY_FAILED)
+        ctx = self.ctx
+        req = (
+            request if isinstance(request, AvatarRequest) else AvatarRequest.model_validate(request)
+        )
+        p = req.params
+        person = Person.of({"lipsync": p["lipsync"]})
+        voice_id = str(p.get("voice_id") or "")
+        record = person.check(str(p["route"]), voice_id)
+        canvas = (int(record["base"]["canvas"][0]), int(record["base"]["canvas"][1]))
+        if (canvas[0] > canvas[1]) != (req.aspect_ratio == "16:9"):
+            raise _stop("the person was recorded for the other video shape (wide or tall)")
+        ledger = LedgerService.for_job(req.job_id)
+        if ledger is None:
+            raise _stop("this run has no ledger", FailureType.BUDGET_BLOCKED)
+
+        state = Path(person.settings["state"]).resolve()
+        voice = state / "voices" / f"{req.narration_ref.sha256}.audio"
+        voice.parent.mkdir(parents=True, exist_ok=True)
+        if not voice.exists():
+            voice.write_bytes(ctx.read_bytes(req.narration_ref.artifact_id))
+        plans = plan_video(
+            person.engine,
+            person.presenter,
+            req.job_id,
+            voice,
+            float(p["voice_s"]),
+            [Appearance(**row) for row in p["appearances"]],
+            state / "plans",
+            model=person.settings["model"],
+            hourly_usd=float(person.settings.get("hourly_usd", 2.5)),
+        )
+        # All or nothing: never pay for the first job when the second has no money.
+        # Clips of jobs that were sent are fetched even when the spend file has ended.
+        if any(not (state / p["identity"] / "invoked.json").exists() for p in plans):
+            needed = sum(int(plan["highest_cost_cents"]) for plan in plans)
+            allowed = presenter_amount(req.job_id)[AMOUNT]
+            if needed > allowed:
+                raise _stop(
+                    f"the presenter needs up to {needed} cents; the owner allowed {allowed}",
+                    FailureType.BUDGET_BLOCKED,
+                )
+        clips: list[tuple[int, int, Path]] = []
+        for plan in plans:
+            job = RunPresenterJob(
+                person.engine,
+                plan["plan"],
+                account=person.settings["account"],
+                bucket=person.settings["bucket"],
+                state=state,
+                consents=person.consents_for(Path(plan["plan"]), voice_id),
+                purpose=PURPOSE,
+                run_id=req.job_id,
+                ledger=ledger,
+                tenant_id=req.tenant_id,
+            )
+            made = job.make()
+            if made["missing"]:
+                raise _stop(
+                    f"the presenter job did not deliver {made['missing']}. It is not sent again. "
+                    "Use `plan_again` for these parts, or make the video without the person.",
+                    FailureType.FATAL,
+                )
+            where = {row["id"]: row for row in plan["appearances"]}
+            clips += [
+                (where[d["id"]]["voice_start"], int(d["frames"]), Path(d["video"]))
+                for d in made["done"]
+            ]
+        track = state / "tracks" / f"{req.job_id}.mp4"
+        track.parent.mkdir(parents=True, exist_ok=True)
+        join_track(clips, req.duration_s, canvas, track)
+        parents = (req.narration_ref.artifact_id, req.timing_map_ref.artifact_id)
+        video = ArtifactRef.model_validate(
+            ctx.write_artifact(
+                track.read_bytes(),
+                media_type="video/mp4",
+                parent_ids=parents,
+                adapter_id=self.adapter_id,
+                adapter_version=self.version,
+                exact_params={
+                    "presenter": person.presenter.id,
+                    "route": record["route"],
+                    "source_sha256": record["source_sha256"],
+                    "model": MODELS[person.settings["model"]],
+                    "jobs": [plan["identity"] for plan in plans],
+                    "simulated_backend": False,
+                },
+            )
+        )
+        track.unlink()
+        return AvatarResult(
+            request_id="req_" + str(plans[0]["identity"])[:20],
+            adapter_id=self.adapter_id,
+            adapter_version=self.version,
+            artifacts=(video,),
+            video=video,
+            returned_audio=req.narration_ref,
+            native_width=canvas[0],
+            native_height=canvas[1],
+            native_fps=float(FPS),
+            codec="h264",
+            licence_status="not_cleared",
+            watermark="unknown",
+        ).model_dump(mode="json")
