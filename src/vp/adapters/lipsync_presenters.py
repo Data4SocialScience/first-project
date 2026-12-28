@@ -336,6 +336,8 @@ def plan_photo(
 
 def main(argv: list[str] | None = None) -> int:
     """Prepare a person once. Everything here is free and stays on this PC."""
+    from vp.adapters.lipsync_person import fills_vertical
+
     parser = argparse.ArgumentParser(prog="python -m vp.adapters.lipsync_presenters")
     commands = parser.add_subparsers(dest="command", required=True)
     video = commands.add_parser("video", help="prepare a person from their own recording")
@@ -384,6 +386,8 @@ def main(argv: list[str] | None = None) -> int:
                 "seen": base["base_sha256"],
                 "problems": record["problems"],
                 "warnings": record["warnings"],
+                "face_area": record["face_area"],
+                "fills_vertical": fills_vertical(record["face_area"], tuple(base["canvas"])),
                 "approved": record["approved"],
                 "source_sha256": record["source_sha256"],
             },

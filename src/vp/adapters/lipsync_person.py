@@ -45,6 +45,8 @@ MODELS = {"tbdub": "KlingTeam/X-Dub", "latentsync": "ByteDance/LatentSync-1.6"}
 ENDED = {"COMPLETED", "FAILED", "ERROR", "CANCELED", "CANCELLED", "EXPIRED", "DELETED"}
 ASK_EVERY_S = 20.0
 WAIT_IN_LINE_S = 45 * 60.0
+CLOSEST = 1.47  # the largest step closer of `recipes.JUMP_SCALES`, at its end
+CAPTIONS_FROM = 0.6  # share of the height; no caption look of a vertical video starts higher
 
 
 def _stop(message: str, kind: FailureType = FailureType.USER_INPUT) -> PipelineFailure:
@@ -405,11 +407,18 @@ class RunPresenterJob(PaidPresenterJob):
 
 
 def fills_vertical(face_area: list[int] | None, canvas: tuple[int, int]) -> bool:
-    """Whether the middle of a wide picture, cut to 9:16, keeps the whole face."""
+    """Whether the middle of a wide picture, cut to 9:16, keeps the whole face.
+
+    The mouth, about four fifths down the face, must also stay above the captions,
+    even after the largest step closer (`_jump_closer` with `keep_head`).
+    """
     if not face_area:
         return False
+    left, top, right, bottom = face_area
     middle, half = canvas[0] / 2, canvas[1] * 9 / 16 / 2
-    return face_area[0] >= middle - 0.9 * half and face_area[2] <= middle + 0.9 * half
+    mouth = (top + 0.8 * (bottom - top)) / canvas[1]
+    lowest = 0.5 + (mouth - 0.5) * CLOSEST + 0.25 * (CLOSEST - 1)
+    return left >= middle - 0.9 * half and right <= middle + 0.9 * half and lowest <= CAPTIONS_FROM
 
 
 # --- the picture track --------------------------------------------------------------

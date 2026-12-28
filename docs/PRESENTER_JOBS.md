@@ -44,8 +44,9 @@ The brief says who speaks: `presenter: footage` (or `photo`) and
    on the finished file stops a video in which black would show. Split screen
    (`portrait_presenter_top`) needs the whole talk.
 4. A scene with the person may step closer once; the head stays in the picture. In the vertical
-   version the person fills the picture when their face is in the middle of the recording; otherwise
-   they stay small on a blurred ground. So record the person in the middle.
+   version the person fills the picture when their face is in the middle of the recording and the
+   mouth is in the upper half; otherwise they stay small on a blurred ground. The set-up command
+   says which (`fills_vertical`).
 5. A job that was sent is never sent again; a resumed video only fetches its clips.
 
 `SETTINGS.json` has the fields of `CONFIG.json` below and also `library` (folder of the presenters),
