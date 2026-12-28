@@ -20,20 +20,24 @@ import shutil
 import subprocess
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from vp.domain.timeline import CaptionClip, GraphicsClip, Timeline
 from vp.failures import FailureType, PipelineFailure
-from vp.media.ffmpeg import run_ffmpeg
+from vp.media.ffmpeg import encode_raw_frames, growing_limit_s, run_ffmpeg
 
 if TYPE_CHECKING:
     from vp.profiles.style_profile import StyleProfile
 
 CAPTION_TEMPLATES = ("box_word", "pop_word", "calm_plate")
 BROWSER_TIMEOUT_S = 60.0
+SHEETS_AT_ONCE = 3
+# The film is written while its sheets are drawn. 1200 s in 9:16 took 718 s on the busy PC.
+FILM_LIMIT_PER_S = 4.0
 MAX_SHEET_PX = 7800  # browsers stop drawing above 8192 on some graphics cards
 RED, YELLOW = "#E3262E", "#FFD21F"
 _FONTS = {
@@ -411,8 +415,8 @@ def _run_browser(command: list[str], sheet: Path) -> bool:
 
 def _draw_sheet(
     browser: Path, cells: Sequence[str], box: _Box, scale: float, fonts: Path, work: Path, name: str
-) -> list[Path]:
-    """One browser start draws many states; FFmpeg cuts them into pictures."""
+) -> Path:
+    """One browser start draws many states onto one sheet."""
     faces = "".join(
         f"@font-face{{font-family:{family};src:url('{(fonts / file).resolve().as_uri()}');"
         f"font-weight:{weight}}}"
@@ -448,27 +452,22 @@ def _draw_sheet(
             break
     else:
         raise GraphicsError(f"The browser drew no text picture in {BROWSER_TIMEOUT_S:g} s, twice")
-    w, h = _scaled(box.w, scale), _scaled(box.h, scale)
-    outs = [work / f"{name}_{n}.png" for n in range(len(cells))]
-    split = f"[0:v]split={len(cells)}" + "".join(f"[s{n}]" for n in range(len(cells)))
-    crops = ";".join(
-        f"[s{n}]crop={w}:{h}:{n % columns * w}:{n // columns * h}[o{n}]" for n in range(len(cells))
-    )
-    args = ["-i", str(sheet), "-filter_complex", f"{split};{crops}"]
-    for n, out in enumerate(outs):
-        args += [
-            "-map",
-            f"[o{n}]",
-            "-frames:v",
-            "1",
-            "-pix_fmt",
-            "rgba",
-            "-compression_level",
-            "1",
-            str(out),
-        ]
-    run_ffmpeg(args, timeout_s=120)
-    return outs
+    return sheet
+
+
+def _cut_sheet(sheet: Path, count: int, columns: int, w: int, h: int) -> list[bytes]:
+    """The pictures of one sheet as raw ARGB, without a file for each of them."""
+    sheet_w = int.from_bytes(sheet.read_bytes()[16:20], "big")  # from the PNG header
+    raw = sheet.with_suffix(".raw")
+    run_ffmpeg(["-i", str(sheet), "-f", "rawvideo", "-pix_fmt", "argb", str(raw)], timeout_s=120)
+    pixels = memoryview(raw.read_bytes())
+    raw.unlink()
+    pictures = []
+    for n in range(count):
+        corner = (n // columns * h * sheet_w + n % columns * w) * 4
+        rows = range(corner, corner + h * sheet_w * 4, sheet_w * 4)
+        pictures.append(b"".join(pixels[at : at + w * 4] for at in rows))
+    return pictures
 
 
 def _fits(side: int, scale: float) -> int:
@@ -492,27 +491,52 @@ def _film(
         at_frame[min(last - 1, max(first, round(time_s * fps)))] = cell
     different = list(dict.fromkeys(at_frame.values()))
     per_sheet = _fits(box.w, scale) * _fits(box.h, scale)
-    pictures: dict[str, Path] = {}
-    for n in range(0, len(different), per_sheet):
-        part = different[n : n + per_sheet]
-        drawn = _draw_sheet(browser, part, box, scale, fonts, work, f"{name}_{n}")
-        pictures.update(zip(part, drawn, strict=True))
+    parts = [different[n : n + per_sheet] for n in range(0, len(different), per_sheet)]
+
+    w, h = _scaled(box.w, scale), _scaled(box.h, scale)
+
+    def draw(number: int) -> Path:
+        return _draw_sheet(browser, parts[number], box, scale, fonts, work, f"{name}_{number}")
+
+    def cut(number: int) -> list[bytes]:
+        columns = min(len(parts[number]), _fits(box.w, scale))
+        return _cut_sheet(sheets[number].result(), len(parts[number]), columns, w, h)
+
     order = sorted(at_frame)
-    lines = ["ffconcat version 1.0"]
-    for frame, following in zip(order, [*order[1:], last], strict=True):
-        lines += [
-            f"file '{pictures[at_frame[frame]].name}'",
-            f"duration {(following - frame) / fps:.6f}",
-        ]
-    lines.append(f"file '{pictures[at_frame[order[-1]]].name}'")
-    listing = work / f"{name}.ffconcat"
-    listing.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    last_use = {at_frame[frame]: frame for frame in order}
+
+    def frames() -> Iterator[bytes]:
+        """Every picture as long as it is seen; the next sheet is read ahead, no more."""
+        ready: dict[str, bytes] = {}
+        opened = 0
+        coming = reader.submit(cut, 0)
+        for frame, following in zip(order, [*order[1:], last], strict=True):
+            cell = at_frame[frame]
+            while cell not in ready:
+                ready.update(zip(parts[opened], coming.result(), strict=True))
+                opened += 1
+                if opened < len(parts):
+                    coming = reader.submit(cut, opened)
+            for _ in range(following - frame):
+                yield ready[cell]
+            if last_use[cell] == frame:
+                del ready[cell]
+
     film = work / f"{name}.mov"
-    run_ffmpeg(
-        ["-f", "concat", "-safe", "0", "-i", str(listing), "-fps_mode", "cfr", "-r", f"{fps:g}",
-         "-frames:v", str(last - first), "-c:v", "qtrle", "-pix_fmt", "argb", str(film)],
-        timeout_s=300,
-    )  # fmt: skip
+    # Saving one large picture keeps one processor core busy, so a few run side by side,
+    # and the film is written while the later sheets are still being drawn.
+    painters, reader = ThreadPoolExecutor(SHEETS_AT_ONCE), ThreadPoolExecutor(1)
+    try:
+        sheets = [painters.submit(draw, number) for number in range(len(parts))]
+        encode_raw_frames(
+            frames(),
+            ["-f", "rawvideo", "-pix_fmt", "argb", "-video_size", f"{w}x{h}", "-framerate", f"{fps:g}",
+             "-i", "-", "-c:v", "qtrle", "-pix_fmt", "argb", str(film)],
+            timeout_s=growing_limit_s((last - first) / fps, FILM_LIMIT_PER_S, 900.0),
+        )  # fmt: skip
+    finally:
+        painters.shutdown(cancel_futures=True)
+        reader.shutdown(cancel_futures=True)
     return TextLayer(film, _scaled(box.x, scale), _scaled(box.y, scale), first / fps, last / fps)
 
 
