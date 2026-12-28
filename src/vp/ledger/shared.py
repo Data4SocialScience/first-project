@@ -120,12 +120,26 @@ _TEST_BUDGET_SCHEMA = (
     # cost, and the presenter step refuses to send without it.
     "presenter_minor INTEGER NOT NULL DEFAULT 0, "
     # The same mark as `counted_before_minor`, for the person's own figure.
-    "presenter_before_minor INTEGER NOT NULL DEFAULT 0)"
+    "presenter_before_minor INTEGER NOT NULL DEFAULT 0, "
+    # Which chat message the yes came from; 0 when the owner typed it.
+    "chat_yes_id INTEGER NOT NULL DEFAULT 0)"
 )
 _TEST_BUDGET_COLUMNS = (
     "ALTER TABLE test_budget ADD COLUMN counted_before_minor INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE test_budget ADD COLUMN presenter_minor INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE test_budget ADD COLUMN presenter_before_minor INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE test_budget ADD COLUMN chat_yes_id INTEGER NOT NULL DEFAULT 0",
+)
+# Every yes that came from the chat, in the owner's words. Never changed and
+# never deleted, so one message cannot be used twice.
+_CHAT_YES_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS test_chat_yes ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+    "said_at TEXT NOT NULL UNIQUE, "
+    "words TEXT NOT NULL, "
+    "recorded_by TEXT NOT NULL, "
+    "recorded_at TEXT NOT NULL, "
+    "amount_minor INTEGER NOT NULL)"
 )
 _TEST_RUNS_SCHEMA = (
     "CREATE TABLE IF NOT EXISTS test_runs ("
@@ -134,6 +148,13 @@ _TEST_RUNS_SCHEMA = (
     "registered_at TEXT NOT NULL)"
 )
 TEST_BUDGET_HOURS = 24
+# The owner's decision 19 (28 Dec 2026): in the test phase these words in a
+# lead's chat are the yes. The limits did not change: what one video may cost,
+# and this total for all test videos ever.
+CHAT_YES_WORDS = "run the test"
+CHAT_YES_TOTAL_MINOR = 1000
+CHAT_YES_APPROVER = "the owner, in the chat"
+_CLOCK_SLACK = timedelta(minutes=2)
 # Who spends the owner's figure for the speaking person: every lips job goes
 # through this provider, and nothing else uses it.
 PRESENTER_PROVIDERS: tuple[str, ...] = ("huggingface_jobs",)
@@ -812,14 +833,15 @@ def approve_test_budget(
                 stamp = now.isoformat(timespec="seconds")
                 conn.execute(
                     "INSERT INTO test_budget (id, amount_minor, approved_by, approved_at, "
-                    "expires_at, counted_before_minor, presenter_minor, presenter_before_minor) "
-                    "VALUES (1, ?, ?, ?, ?, ?, ?, ?) "
+                    "expires_at, counted_before_minor, presenter_minor, presenter_before_minor, "
+                    "chat_yes_id) VALUES (1, ?, ?, ?, ?, ?, ?, ?, 0) "
                     "ON CONFLICT(id) DO UPDATE SET amount_minor = excluded.amount_minor, "
                     "approved_by = excluded.approved_by, approved_at = excluded.approved_at, "
                     "expires_at = excluded.expires_at, "
                     "counted_before_minor = excluded.counted_before_minor, "
                     "presenter_minor = excluded.presenter_minor, "
-                    "presenter_before_minor = excluded.presenter_before_minor",
+                    "presenter_before_minor = excluded.presenter_before_minor, "
+                    "chat_yes_id = 0",
                     (
                         amount_minor,
                         by.strip(),
@@ -855,6 +877,126 @@ def approve_test_budget(
     }
 
 
+def _chat_time(said_at: str, now: datetime) -> datetime:
+    """When the owner wrote it, checked. A yes is used the day it is given."""
+    try:
+        said = datetime.fromisoformat(said_at.strip())
+    except ValueError:
+        raise ValueError(
+            "the time of the owner's message is not clear; write it like 2026-12-28T21:40:00+05:00"
+        ) from None
+    if said.tzinfo is None:
+        raise ValueError("the time of the owner's message needs its time zone, for example +05:00")
+    said = said.astimezone(UTC)
+    if said > now + _CLOCK_SLACK:
+        raise ValueError("the owner's message cannot be from the future")
+    if said <= now - timedelta(hours=TEST_BUDGET_HOURS):
+        raise ValueError(f"the owner's message is older than {TEST_BUDGET_HOURS} hours; ask again")
+    return said
+
+
+def record_chat_yes(
+    *, amount_minor: int, words: str, said_at: str, recorded_by: str, video_cap_minor: int
+) -> dict[str, Any]:
+    """Write down the owner's "run the test" from a chat, as exactly that.
+
+    A lead calls this, so the record never claims that the owner typed the
+    amount or gave a name: it keeps their words, when they wrote them and who
+    wrote it down. This code cannot see the chat. It takes the lead's word for
+    the message, which is why it is narrower than the owner's own command: at
+    most one video's limit, inside the total for all test videos, for 24 hours
+    from the message, once for each message, and never in place of an amount
+    that still has enough room or that sets money aside for a speaking person.
+    """
+    quoted = " ".join(words.split())
+    if CHAT_YES_WORDS not in quoted.lower():
+        raise ValueError(f'the owner\'s words must be given as written, with "{CHAT_YES_WORDS}"')
+    if not recorded_by.strip():
+        raise ValueError("say who wrote the owner's yes down")
+    if amount_minor <= 0:
+        raise ValueError("the approved amount must be more than nothing")
+    if amount_minor > video_cap_minor:
+        raise ValueError(
+            f"a yes from the chat covers at most ${video_cap_minor / 100:.2f}, the limit for one "
+            "video; the owner approves more themself, in a terminal"
+        )
+    now = datetime.now(UTC)
+    said = _chat_time(said_at, now)
+    until = (said + timedelta(hours=TEST_BUDGET_HOURS)).isoformat(timespec="seconds")
+    stamp = now.isoformat(timespec="seconds")
+    try:
+        with closing(_connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                _test_tables(conn)
+                conn.execute(_CHAT_YES_SCHEMA)
+                row = conn.execute(
+                    "SELECT amount_minor, expires_at, counted_before_minor, presenter_minor, "
+                    "presenter_before_minor FROM test_budget WHERE id = 1"
+                ).fetchone()
+                if row is not None and stamp <= str(row[1]):
+                    left = int(row[0]) - _test_spent(conn, int(row[2]))
+                    person = int(row[3]) - _test_spent(conn, int(row[4]), presenter_only=True)
+                    if left >= amount_minor:
+                        raise ValueError(
+                            f"${left / 100:.2f} is already approved and still good; "
+                            "start the test video on that"
+                        )
+                    if left > 0 and person > 0:
+                        raise ValueError(
+                            "the amount in force sets money aside for the speaking person; "
+                            "only the owner replaces it, in a terminal"
+                        )
+                used = _test_spent(conn)
+                if used + amount_minor > CHAT_YES_TOTAL_MINOR:
+                    raise ValueError(
+                        f"all test videos together may use ${CHAT_YES_TOTAL_MINOR / 100:.2f}, and "
+                        f"${used / 100:.2f} is used; ${amount_minor / 100:.2f} more does not fit"
+                    )
+                try:
+                    yes_id = conn.execute(
+                        "INSERT INTO test_chat_yes "
+                        "(said_at, words, recorded_by, recorded_at, amount_minor) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        (
+                            said.isoformat(timespec="seconds"),
+                            words.strip(),
+                            recorded_by.strip(),
+                            stamp,
+                            amount_minor,
+                        ),
+                    ).lastrowid
+                except sqlite3.IntegrityError:
+                    raise ValueError(
+                        "this message was already used for a test; ask the owner again"
+                    ) from None
+                conn.execute(
+                    "INSERT OR REPLACE INTO test_budget (id, amount_minor, approved_by, "
+                    "approved_at, expires_at, counted_before_minor, presenter_minor, "
+                    "presenter_before_minor, chat_yes_id) VALUES (1, ?, ?, ?, ?, ?, 0, ?, ?)",
+                    (
+                        amount_minor,
+                        CHAT_YES_APPROVER,
+                        stamp,
+                        until,
+                        used,
+                        _test_spent(conn, presenter_only=True),
+                        yes_id,
+                    ),
+                )
+                # Carried over for the reason given in `approve_test_budget`.
+                conn.execute("UPDATE test_runs SET approved_at = ?", (stamp,))
+                conn.execute("COMMIT")
+            except (sqlite3.Error, ValueError):
+                conn.execute("ROLLBACK")
+                raise
+    except sqlite3.OperationalError as exc:
+        raise _unavailable(f"locked or unwritable: {exc}") from exc
+    state = test_budget()
+    assert state is not None  # it was written a moment ago
+    return state
+
+
 def test_budget() -> dict[str, Any] | None:
     """The approved amount, what the test videos have used of it, and what is left.
 
@@ -876,13 +1018,23 @@ def test_budget() -> dict[str, Any] | None:
             presenter_before = (
                 "presenter_before_minor" if "presenter_before_minor" in columns else "0"
             )
+            chat_column = "chat_yes_id" if "chat_yes_id" in columns else "0"
             row = conn.execute(
                 "SELECT amount_minor, approved_by, approved_at, expires_at, "
-                f"{before_column}, {presenter_column}, {presenter_before} "
+                f"{before_column}, {presenter_column}, {presenter_before}, {chat_column} "
                 "FROM test_budget WHERE id = 1"
             ).fetchone()
             if row is None:
                 return None
+            chat = None
+            if int(row[7]):
+                said = conn.execute(
+                    "SELECT words, said_at, recorded_by FROM test_chat_yes WHERE id = ?",
+                    (int(row[7]),),
+                ).fetchone()
+                if said is None:
+                    return None  # a yes whose words are gone is no yes
+                chat = dict(zip(("words", "said_at", "recorded_by"), said, strict=True))
             spent = _test_spent(conn, int(row[4]))
             presenter_spent = _test_spent(conn, int(row[6]), presenter_only=True)
             runs = 0
@@ -906,6 +1058,7 @@ def test_budget() -> dict[str, Any] | None:
         # presenter step, so two videos with a person cannot each have it whole.
         "presenter_left_minor": max(0, int(row[5]) - presenter_spent),
         "test_runs": runs,
+        "chat": chat,  # the owner's message, or None when they typed the amount
     }
 
 

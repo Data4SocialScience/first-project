@@ -7,7 +7,8 @@ still require a separate yes after the script or the preview is on screen.
 
 The one exception, the owner's decision of 28 December: a test video. Its
 owner profile says ``test_run: true``, the owner has approved one total amount
-for test videos in advance (``vp spend test-budget``), and then the session
+for test videos in advance (``vp spend test-budget``) or said "run the test" in
+a lead's chat, which that command writes down as such, and then the session
 asks nothing at all and passes ``--auto-approve``. Such a video is marked as a
 test and can never be published. The pipeline and the shared spend record check
 that again, so the flag by itself decides nothing.
@@ -129,6 +130,9 @@ class _Resolved:
     # figure: from the amount they approved for test videos, or typed by them
     # for a real one. Never worked out here.
     presenter_minor: int = 0
+    # The owner's "run the test" when it came from the chat. Read from the spend
+    # record only, never from the sentence or the settings file.
+    chat_yes: Mapping[str, str] | None = None
     # A test video: it runs through without waiting at approval 1 and 2, against
     # the one total amount the owner approved beforehand. Never publishable.
     test_run: bool = False
@@ -457,6 +461,7 @@ def run_once(
         assert budget is not None  # test_run_problem would have said so
         resolved.cap_minor = min(resolved.cap_minor or budget["left_minor"], budget["left_minor"])
         resolved.approver = str(budget["approved_by"])
+        resolved.chat_yes = budget["chat"]
         # What is LEFT of the owner's one figure for the speaking person, not
         # the figure itself: they approved it once, for all the test videos
         # together, so an earlier video's lips job lowers what this one may use.
@@ -900,7 +905,7 @@ def _run_job(
             file=sys.stdout,
             flush=True,
         )
-        confirmed_with = "test-budget"
+        confirmed_with = "test-budget-chat" if resolved.chat_yes else "test-budget"
     else:
         confirm = answers.ask(shown_brief)
         if not exact_yes(confirm):
@@ -1018,6 +1023,7 @@ def _run_job(
             text_provider=env.get("VP_M1_PROVIDER", ""),
             text_model=env.get("VP_M1_MODEL", ""),
             confirmed_with=confirmed_with,
+            chat=resolved.chat_yes,
             presenter_minor=min(resolved.presenter_minor, cap),
             expires_at=_test_budget_expiry() if unattended else "",
         )
@@ -1226,6 +1232,7 @@ def _write_spend_file(
     confirmed_with: str,
     presenter_minor: int = 0,
     expires_at: str = "",
+    chat: Mapping[str, str] | None = None,
 ) -> Path:
     """The run's own spend file. `expires_at` overrides the usual three hours.
 
@@ -1247,11 +1254,13 @@ def _write_spend_file(
         "text_provider": text_provider,
         "text_model": text_model,
         "confirmed_with": confirmed_with,
-        "tty": True,
+        "tty": chat is None,  # a yes from the chat was not typed in a terminal
         "created_at": _stamp(now),
         "expires_at": expires_at or _stamp(now + _SPEND_TTL),
         "consumed": False,
     }
+    if chat is not None:
+        payload["owner_message"] = dict(chat)
     if presenter_minor:
         # The presenter step refuses to send without this figure (see
         # docs/PRESENTER_JOBS.md, "Inside vp run").

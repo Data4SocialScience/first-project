@@ -514,8 +514,8 @@ def test_an_ordinary_video_still_asks_for_both(tmp_path: Any) -> None:
     assert vp.calls == [], "nothing was started without the yes"
 
 
-def test_only_a_person_at_the_keyboard_can_approve_the_amount() -> None:
-    """A script, a session or another agent must not be able to set the amount."""
+def test_only_a_person_at_the_keyboard_can_approve_in_their_own_name() -> None:
+    """A lead may write down a yes from the chat, but never as the owner's typing."""
     from typer.testing import CliRunner
 
     from vp.cli import app
