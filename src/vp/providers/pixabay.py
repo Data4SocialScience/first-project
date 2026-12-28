@@ -44,7 +44,7 @@ from vp.providers.http import MAX_RESPONSE_BYTES, ProviderHTTPClient
 from vp.providers.secrets import resolve_secret
 from vp.visuals import direct as picture_direct
 from vp.visuals.frames import shot_frames
-from vp.visuals.judge import Verdict
+from vp.visuals.settle import Rank, directed_scene, settle, too_doubtful
 
 _logger = get_logger("vp.providers.pixabay")
 
@@ -184,8 +184,6 @@ _FLOOR_VISUAL_SCORE: int = 6
 _STRONG_VISUAL_SCORE: int = 9
 # Only related to the words. Better than a text card, and always marked as weak.
 _HARMLESS_VISUAL_SCORE: int = 4
-# A clip that the checker finds wrong is replaced at most this often.
-_MAX_REPLACEMENTS: int = 2
 # The longest part of a clip that the checker looks at.
 _SHOWN_SECONDS: float = 7.0
 
@@ -1273,8 +1271,23 @@ class PixabayStock:
                 raise ValueError(f"the picture model answered HTTP {status}")
             return content
 
+        def ask_softly(prompt: str, pictures: Any, name: str) -> str:
+            """For the checks: no answer counts as "not checked" and never stops the search."""
+            try:
+                return ask_pictures(prompt, pictures, name)
+            except ValueError as exc:
+                _logger.warning("stock.picture_question_failed", question=name, error=str(exc))
+                return ""
+
+        direction = picture_direct.Direction("", {})
         if directed:
-            scenes = self._directed_scenes(scenes, spoken_lines, ask_pictures)
+            direction = self._direction(scenes, ask_pictures)
+            scenes = [
+                directed_scene(scene, direction.ideas[shot], spoken_lines[shot], direction.world)
+                if (shot := str(scene["scene_id"])) in direction.ideas
+                else scene
+                for scene in scenes
+            ]
 
         used: set[tuple[str, str]] = set()
         used_owner: set[str] = set()
@@ -1418,24 +1431,33 @@ class PixabayStock:
             if not ids:
                 return [], False, {}
             prompt = _scene_vision_prompt(scene, ids)
-            status, content = stock_vision_text(
-                ctx,
-                prompt=prompt,
-                images=images,
-                idempotency_key="visual16:"
-                + canonical_hash({"prompt": prompt, "ids": ids, "images": images}),
-            )
-            require(
-                status == 200,
-                "Strict visual review unavailable; cannot verify subject/context",
-            )
-            try:
-                ranked, legacy = _parse_scene_reviews(content, ids, directed=bool(scene.get("see")))
-            except (ValueError, KeyError, TypeError) as exc:
-                raise PipelineFailure(
-                    FailureType.INTEGRITY_FAILED, "Invalid strict visual review"
-                ) from exc
-            return ranked, legacy, by_id
+            asked = canonical_hash({"prompt": prompt, "ids": ids, "images": images})
+            # One unreadable answer must not end a run that nobody watches: ask once more, then
+            # go on without these clips. The older way stops, as before.
+            for again in ("", ":again") if directed else ("",):
+                status, content = stock_vision_text(
+                    ctx,
+                    prompt=prompt,
+                    images=images,
+                    idempotency_key=f"visual16:{asked}{again}",
+                    **({"max_tokens": 1500} if directed else {}),
+                )
+                require(
+                    status == 200,
+                    "Strict visual review unavailable; cannot verify subject/context",
+                )
+                try:
+                    ranked, legacy = _parse_scene_reviews(
+                        content, ids, directed=bool(scene.get("see"))
+                    )
+                    return ranked, legacy, by_id
+                except (ValueError, KeyError, TypeError) as exc:
+                    if not directed:
+                        raise PipelineFailure(
+                            FailureType.INTEGRITY_FAILED, "Invalid strict visual review"
+                        ) from exc
+                    _logger.warning("stock.review_unreadable", scene_id=scene.get("scene_id"))
+            return [], False, {}
 
         def load_stage(
             scene: dict[str, Any],
@@ -1870,7 +1892,7 @@ class PixabayStock:
             _logger.info("stock.ladder_grounded", **metric)
             return chosen
 
-        def find_stock(scene: dict[str, Any], attempt: int = 0) -> StockCandidate | None:
+        def find_stock(scene: dict[str, Any]) -> StockCandidate | None:
             grade: str | None = None
             selected = select_scene(scene)
             if selected is None:
@@ -1917,10 +1939,7 @@ class PixabayStock:
                                 ctx,
                                 prompt=grounding_prompt([ask]),
                                 images=[],
-                                idempotency_key=(
-                                    f"stock_ground:{ctx.job_id}:{scene['scene_id']}"
-                                    + (f":{attempt}" if attempt else "")
-                                ),
+                                idempotency_key=(f"stock_ground:{ctx.job_id}:{scene['scene_id']}"),
                             )
                             if status == 200:
                                 grounded = parse_grounding(content, [ask]).get(
@@ -1992,13 +2011,23 @@ class PixabayStock:
             else:
                 picked[shot] = candidate
         if directed and not misses:
-            self._replace_wrong(
+            # A number or map card quotes the script. It is wanted and not a stopgap.
+            quoted = {
+                str(scene["scene_id"])
+                for scene in scenes
+                if scene.get("card_kind") in ("map", "number")
+                and picked[str(scene["scene_id"])].media_kind == "card"
+            }
+            self._settle_pictures(
+                request,
                 ctx,
-                [scene for scene in scenes if str(scene["scene_id"]) not in owned],
+                [s for s in scenes if str(s["scene_id"]) not in owned | quoted],
                 picked,
-                spoken_lines,
-                ask_pictures,
-                find_stock,
+                len(scenes),
+                lines=spoken_lines,
+                direction=direction,
+                ask=ask_softly,
+                find=select_scene,
             )
         for scene in scenes:
             chosen = picked.get(str(scene["scene_id"]))
@@ -2031,101 +2060,59 @@ class PixabayStock:
         )
 
     @staticmethod
-    def _directed_scenes(
-        scenes: Any, lines: dict[str, Any], ask_pictures: Any
-    ) -> list[dict[str, Any]]:
-        """Every shot with its picture idea. Without an answer a shot keeps its planned subject."""
+    def _direction(scenes: Any, ask_pictures: Any) -> picture_direct.Direction:
+        """The world and the ideas. Without an answer every shot keeps its planned subject."""
         direction = picture_direct.Direction("", {})
         try:
             direction = picture_direct.direct(scenes, ask_pictures)
         except PipelineFailure:
             raise
-        except Exception as exc:
+        except ValueError as exc:
             _logger.warning("stock.direction_failed", error=str(exc))
         _logger.info(
             "stock.direction", world=direction.world, shots=len(scenes), ideas=len(direction.ideas)
         )
-        found = []
-        for scene in scenes:
-            idea = direction.ideas.get(str(scene["scene_id"]))
-            extra: dict[str, Any] = {}
-            if idea is not None:
-                extra = {
-                    "line": lines[str(scene["scene_id"])],
-                    "world": direction.world,
-                    "see": idea.see,
-                    "wrong": idea.wrong,
-                    "searches": idea.searches,
-                }
-            found.append({**scene, **extra})
-        return found
+        return direction
 
-    @staticmethod
-    def _replace_wrong(
+    def _settle_pictures(
+        self,
+        request: Any,
         ctx: AdapterRunContext,
         scenes: list[dict[str, Any]],
         picked: dict[str, StockCandidate],
-        lines: dict[str, Any],
-        ask_pictures: Any,
-        find_stock: Any,
+        shots: int,
+        **parts: Any,
     ) -> None:
-        """Look at the seconds that will be shown. What is wrong is replaced, at most twice.
+        """Look at every chosen clip and settle the doubtful ones without a person."""
 
-        The checker can only take a clip away or mark it. What it could not check, finds weak,
-        or still finds wrong at the end is graded weak, so that the person sees it at approval 2.
-        """
-        waiting = [s for s in scenes if picked[str(s["scene_id"])].media_kind != "card"]
-        for attempt in range(_MAX_REPLACEMENTS + 1):
-            shown = []
-            for scene in waiting:
-                shot = str(scene["scene_id"])
-                clip = picked[shot]
-                frames = (
-                    _shown_frames(
-                        ctx.read_bytes(clip.clip.artifact_id),
-                        clip.media_kind,
-                        float(clip.duration_s or 0),
-                    )
-                    if clip.clip is not None
-                    else ()
-                )
-                if frames:
-                    shown.append((shot, lines[shot], frames))
-            verdicts: dict[str, Any] = {}
-            try:
-                verdicts = picture_direct.check(shown, ask_pictures)
-            except PipelineFailure:
-                raise
-            except Exception as exc:
-                _logger.warning("stock.check_failed", error=str(exc))
-            again = []
-            for scene in waiting:
-                shot = str(scene["scene_id"])
-                found = verdicts.get(shot)
-                verdict = str(found.verdict) if found else str(Verdict.UNCHECKED)
-                _logger.info(
-                    "stock.checked",
-                    scene_id=shot,
-                    clip_id=picked[shot].provider_clip_id,
-                    verdict=verdict,
-                    reason=found.reason if found else "",
-                    attempt=attempt,
-                )
-                ctx.extra.setdefault("stock_picture_checks", []).append(
-                    {"scene_id": shot, "verdict": verdict, "attempt": attempt}
-                )
-                if verdict == Verdict.FITS:
-                    continue
-                if verdict == Verdict.WRONG and attempt < _MAX_REPLACEMENTS:
-                    other = find_stock(scene, attempt + 1)
-                    if other is not None and other.media_kind != "card":
-                        picked[shot] = other
-                        again.append(scene)
-                        continue
-                picked[shot] = picked[shot].model_copy(update={"grade": "weak"})
-            waiting = again
-            if not waiting:
-                return
+        def frames(clip: StockCandidate) -> tuple[bytes, ...]:
+            if clip.clip is None:
+                return ()
+            data = ctx.read_bytes(clip.clip.artifact_id)
+            return _shown_frames(data, clip.media_kind, float(clip.duration_s or 0))
+
+        def note(row: dict[str, Any]) -> None:
+            _logger.info("stock.checked", **row)
+            ctx.extra.setdefault("stock_picture_checks", []).append(row)
+
+        settled = settle(scenes, picked, frames=frames, note=note, **parts)
+        by_id = {str(scene["scene_id"]): scene for scene in scenes}
+        for shot, found in settled.items():
+            clip = found.clip
+            if found.rank is Rank.WRONG:  # a picture against the words is never shown
+                clip = self._title_card(request, ctx, by_id[shot])
+            grade = {Rank.FITS: "good", Rank.WRONG: "card", Rank.CARD: "card"}.get(
+                found.rank, "weak"
+            )
+            picked[shot] = clip.model_copy(update={"grade": grade})
+        if too_doubtful(list(settled.values()), shots):
+            doubtful = {s: f.reason for s, f in settled.items() if f.rank < Rank.FITS}
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                f"{len(doubtful)} of {shots} shots have no picture that fits; "
+                "stopping before the voice is paid",
+                {"doubtful_scenes": doubtful},
+            )
 
     def _title_card(
         self, request: Any, ctx: AdapterRunContext, scene: dict[str, Any]
