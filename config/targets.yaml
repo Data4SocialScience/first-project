@@ -51,10 +51,13 @@ defaults:
   retention_failed_days: 30
   object_store_cap_gb: 25.0
   min_free_disk_gb: 8.0
-  # Four real Urdu narrations (262 s) measured 15.5, 15.9, 15.9 and 16.1 characters a second.
+  # These speeds belong to the voice in the stack profiles: measure again when it changes.
+  # Amjid on eleven_v4 spoke 271 characters of short sentences in 20.56 s, 13.2 a second.
+  # Real scripts have longer sentences and fewer pauses; that gives 13.2 to 13.9.
+  # The voice before it measured 15.5 to 16.1.
   # The earlier 12.0 came from art_9aaf11e2ff6a, which is the offline test tone, not a voice.
-  urdu_chars_per_second: 16.0
-  english_chars_per_second: 16.0 # One real English narration measured 17.0
+  urdu_chars_per_second: 13.5
+  english_chars_per_second: 16.0 # The voice before Amjid measured 17.0; Amjid's English is not measured
   spoken_duration_tolerance_pct: 0.15 # ±15% tolerance for spoken duration vs target duration
   latin_script_allowlist: ["OPEC", "WTI", "IMF", "UN", "NATO", "AI", "US", "USD", "GDP"]
 

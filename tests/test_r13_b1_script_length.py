@@ -132,11 +132,11 @@ def test_spoken_duration_tolerance_in_targets_configuration() -> None:
     cfg_path = Path(__file__).resolve().parents[1] / "config" / "targets.yaml"
     doc = load_targets_document(cfg_path)
     assert doc.defaults.get("spoken_duration_tolerance_pct") == 0.15
-    assert doc.defaults.get("urdu_chars_per_second") == 16.0
+    assert doc.defaults.get("urdu_chars_per_second") == 13.5
 
     resolved = resolve_targets(doc, fmt="long_form")
     assert resolved.spoken_duration_tolerance_pct == 0.15
-    assert resolved.urdu_chars_per_second == 16.0
+    assert resolved.urdu_chars_per_second == 13.5
 
 
 def test_real_1151_character_script_rejected_for_150s_target(

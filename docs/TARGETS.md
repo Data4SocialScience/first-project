@@ -19,7 +19,7 @@ measured from the intended narration voice can be set for that job:
 
 ```yaml
 target_overrides:
-  urdu_chars_per_second: 16.0
+  urdu_chars_per_second: 13.5
 ```
 
 The resolved rate is passed to script generation and used again after narration.
@@ -61,8 +61,8 @@ The resolved target configuration is frozen, hashed, and stored alongside the jo
 | `max_repairs_per_scene` | count | 2 | Generation Lifecycle | Max repair attempts before fallback/review. |
 | `loudness_lufs` | LUFS | -14.0 | Audio / Technical QC | Target integrated loudness per EBU R128. |
 | `true_peak_dbtp` | dBTP | -1.0 | Audio / Technical QC | Maximum true peak level. |
-| `urdu_chars_per_second` | characters/sec | 16.0 | Script, Narration check | Speed used to size an Urdu script. Four real narrations (262 s) measured 15.5, 15.9, 15.9 and 16.1. |
-| `english_chars_per_second` | characters/sec | 16.0 | Script, Narration check | Speed used to size an English script. One real narration measured 17.0. |
+| `urdu_chars_per_second` | characters/sec | 13.5 | Script, Narration check | Speed used to size an Urdu script. It belongs to the voice in the profiles: Amjid spoke a trial of 20.6 s at 13.2; longer sentences give up to 13.9. |
+| `english_chars_per_second` | characters/sec | 16.0 | Script, Narration check | Speed used to size an English script. The voice before Amjid measured 17.0; Amjid's English is not measured. |
 | `retention_master_days` | days | 90 | Retention Service | Lifecycle retention for master renders. |
 | `retention_proxy_days` | days | 14 | Retention Service | Lifecycle retention for proxies & intermediates. |
 | `retention_failed_days` | days | 30 | Retention Service | Lifecycle retention for failed attempt artifacts. |

@@ -13,6 +13,7 @@ from vp.ledger.estimate import (
     estimate_run_cost,
 )
 from vp.profiles.stack_profile import load_stack_profile
+from vp.profiles.targets import load_targets_document, resolve_targets
 
 AMJID = "vH5LP38dcYJ3CIbC2rKX"
 PROFILES = {
@@ -33,6 +34,13 @@ def test_the_profile_speaks_with_the_chosen_voice(name: str) -> None:
     # Amjid is a professional voice, trained for the v4 models only.
     assert (voice.voice_id, voice.model) == (AMJID, "eleven_v4")
     assert resolve_voice_model(voice.model) == "eleven_v4"
+
+
+def test_the_planned_speed_was_measured_with_the_chosen_voice() -> None:
+    """A new voice needs a new measurement: the wrong speed stops a video after paying it."""
+    doc = load_targets_document(Path(__file__).parents[1] / "config" / "targets.yaml")
+    urdu = resolve_targets(doc, fmt="long_form").urdu_chars_per_second
+    assert (AMJID, urdu) == ("vH5LP38dcYJ3CIbC2rKX", 13.5)
 
 
 @pytest.mark.parametrize("name", PROFILES)

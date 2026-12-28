@@ -73,7 +73,8 @@ ELEVENLABS_LIST_USD_PER_1000_CHARS = {"eleven_v3": 0.08, "eleven_v4": 0.08}
 # but the price of the owner's own plan is not confirmed, so the higher one stays: a
 # booked price must never be lower than what is really paid.
 ELEVENLABS_RATE_PER_CHAR = 0.00030
-# Characters a second of real narration (docs/TARGETS.md), Urdu and English.
+# Characters a second, only to price a narration: the faster of Urdu and English in
+# config/targets.yaml, so the estimate is never too low.
 VOICE_CHARS_PER_SECOND = 16.0
 ELEVENLABS_STARTER_MONTHLY_USD = 5.00
 ELEVENLABS_STARTER_INCLUDED_CHARS = 30_000
