@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Does the picture fit the words?</title>
+<style>
+  :root { --bg:#f5f6f4; --card:#fff; --ink:#1b211d; --soft:#5c665f; --line:#d5dad6; --yes:#1f7a4a; --no:#b3392c; --mark:#fff0b8; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--ink); font:18px/1.5 "Segoe UI",system-ui,sans-serif }
+  main { max-width:860px; margin:0 auto; padding:16px 16px 40px }
+  h1 { font-size:28px; line-height:1.25; margin:24px 0 12px }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px }
+  .top { display:flex; justify-content:space-between; gap:12px; color:var(--soft); font-size:16px; margin-bottom:8px }
+  .bar { height:6px; background:var(--line); border-radius:3px; margin-bottom:14px }
+  .bar div { height:100%; background:var(--yes); border-radius:3px }
+  video { width:100%; max-height:50vh; display:block; border-radius:8px; background:#000; aspect-ratio:16/9 }
+  .label { font-size:15px; color:var(--soft); margin:14px 0 2px }
+  .words { font-size:22px; line-height:1.45; margin:0 0 16px; color:var(--soft) }
+  .words b { color:var(--ink); background:var(--mark); font-weight:600; padding:1px 4px; border-radius:4px; box-decoration-break:clone; -webkit-box-decoration-break:clone }
+  .row { display:flex; gap:12px; flex-wrap:wrap }
+  button { font:inherit; font-weight:600; padding:12px 18px; border-radius:8px; border:2px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer }
+  button:focus-visible, textarea:focus-visible { outline:3px solid #2b6cb0; outline-offset:2px }
+  .answer { flex:1; min-width:150px }
+  .answer.yes { border-color:var(--yes); color:var(--yes) } .answer.no { border-color:var(--no); color:var(--no) }
+  .answer.yes.on { background:var(--yes); color:#fff } .answer.no.on { background:var(--no); color:#fff }
+  .answer.unsure.on { background:var(--soft); border-color:var(--soft); color:#fff }
+  .main { background:var(--ink); color:#fff; border-color:var(--ink) }
+  button:disabled { opacity:.4; cursor:default }
+  .mine { margin:16px 0 0; padding:12px 14px; border-radius:8px; background:var(--bg) }
+  .mine p { margin:0 0 8px }
+  textarea { width:100%; font:inherit; font-size:16px; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink) }
+  .nav { justify-content:space-between; margin-top:16px }
+  #result { height:170px; margin:12px 0; font-family:Consolas,monospace; font-size:14px }
+  li { margin-bottom:6px }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+const SHOTS = /*SHOTS*/[];
+const KEY = "visual-labels-v1:" + SHOTS.map(s => s.id).join("");
+let state = { at: -1, answers: {}, notes: {} };
+try { state = JSON.parse(localStorage.getItem(KEY)) || state; } catch (e) { /* works without memory */ }
+const app = document.getElementById("app");
+const TEXT = { yes: "Fits", no: "Does not fit", unsure: "Not sure" };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /* keep going */ } };
+const esc = t => t.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const done = () => SHOTS.filter(s => state.answers[s.id]).length;
+function go(i) { state.at = i; save(); draw(); window.scrollTo(0, 0); }
+
+function start() {
+  app.innerHTML = `<h1>Does the picture fit the words?</h1>
+    <div class="card">
+    <p>You will see ${SHOTS.length} short clips from our own videos. Under each clip are the words that are spoken at that moment, marked in yellow.</p>
+    <p><b>Ask yourself:</b> would a normal viewer find this picture right for these words?</p>
+    <ul>
+      <li><b>Fits:</b> it shows the thing, or it clearly belongs to the idea.</li>
+      <li><b>Does not fit:</b> it shows something wrong, or it has no connection to the words.</li>
+      <li><b>Not sure:</b> you really cannot decide.</li>
+    </ul>
+    <p>After your answer you see what the Visuals lead had chosen. Please keep your own opinion; your answer counts.</p>
+    <p>It takes about 10 minutes. You can stop and come back: open the same page again in the same browser.</p>
+    <button class="main" id="go">${done() ? "Continue" : "Start"}</button></div>`;
+  document.getElementById("go").onclick = () => {
+    const open = SHOTS.findIndex(s => !state.answers[s.id]);
+    go(open < 0 ? SHOTS.length : open);
+  };
+}
+
+function shot(i) {
+  const s = SHOTS[i], a = state.answers[s.id];
+  app.innerHTML = `<div class="top"><span>Video: ${esc(s.title)}</span><span>${i + 1} of ${SHOTS.length}</span></div>
+    <div class="bar"><div style="width:${100 * done() / SHOTS.length}%"></div></div>
+    <div class="card">
+    <video src="${s.clip}" autoplay loop muted playsinline></video>
+    <div class="label">Spoken while you see this clip:</div>
+    <p class="words">${esc(s.before)} <b>${esc(s.words)}</b> ${esc(s.after)}</p>
+    <div class="row">${Object.keys(TEXT).map(k => `<button class="answer ${k} ${a === k ? "on" : ""}" data-a="${k}" aria-pressed="${a === k}">${TEXT[k]}</button>`).join("")}</div>
+    <div id="mine"></div>
+    <div class="row nav"><button id="back">Back</button><button class="main" id="next" ${a ? "" : "disabled"}>${i + 1 < SHOTS.length ? "Next" : "Finish"}</button></div>
+    </div>`;
+  app.querySelectorAll(".answer").forEach(b => b.onclick = () => { state.answers[s.id] = b.dataset.a; save(); choose(i); });
+  document.getElementById("back").onclick = () => go(i - 1);
+  document.getElementById("next").onclick = () => go(i + 1);
+  if (a) choose(i);
+}
+
+function choose(i) {
+  const s = SHOTS[i], a = state.answers[s.id];
+  app.querySelectorAll(".answer").forEach(b => { b.classList.toggle("on", b.dataset.a === a); b.setAttribute("aria-pressed", b.dataset.a === a); });
+  app.querySelector(".bar div").style.width = 100 * done() / SHOTS.length + "%";
+  document.getElementById("next").disabled = false;
+  const same = a === s.lead;
+  document.getElementById("mine").innerHTML = `<div class="mine"><p>The lead chose: <b>${TEXT[s.lead]}</b>${same ? ". You agree." : "."} ${esc(s.why || "")}</p>
+    <textarea id="note" rows="2" aria-label="Your reason" placeholder="${same ? "Anything to add? (you can leave this empty)" : "Why do you see it differently? A few words help. (you can leave this empty)"}">${esc(state.notes[s.id] || "")}</textarea></div>`;
+  document.getElementById("note").oninput = e => { state.notes[s.id] = e.target.value; save(); };
+}
+
+function finish() {
+  const open = SHOTS.filter(s => !state.answers[s.id]);
+  const lines = SHOTS.map(s => `${s.id}=${state.answers[s.id] || "open"}${(state.notes[s.id] || "").trim() ? "  # " + state.notes[s.id].trim().replace(/\s+/g, " ") : ""}`);
+  const text = `Picture labels, ${done()} of ${SHOTS.length} answered\n` + lines.join("\n");
+  const differ = SHOTS.filter(s => state.answers[s.id] && state.answers[s.id] !== s.lead).length;
+  app.innerHTML = `<h1>${open.length ? "Almost done" : "Thank you, all done"}</h1><div class="card">
+    <p>${open.length ? `${open.length} clips have no answer yet.` : `You answered all ${SHOTS.length} clips and saw ${differ} of them differently from the lead.`}</p>
+    <p><b>Last step:</b> press the button, then paste the text into the chat with the Visuals lead and send it.</p>
+    <button class="main" id="copy">Copy my answers</button> <span id="ok" role="status"></span>
+    <textarea id="result" readonly aria-label="Your answers">${esc(text)}</textarea>
+    <div class="row nav"><button id="back">${open.length ? "Go to the open clips" : "Look at the clips again"}</button></div></div>`;
+  document.getElementById("copy").onclick = async () => {
+    const box = document.getElementById("result"); box.focus(); box.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    if (!ok) { try { await navigator.clipboard.writeText(text); ok = true; } catch (e) { ok = false; } }
+    document.getElementById("ok").textContent = ok ? "Copied. Now paste it into the chat." : "The text is marked. Press Ctrl+C, then paste it into the chat.";
+  };
+  document.getElementById("back").onclick = () => go(open.length ? SHOTS.indexOf(open[0]) : 0);
+}
+
+function draw() { state.at < 0 ? start() : state.at >= SHOTS.length ? finish() : shot(state.at); }
+state.at = -1; draw();
+</script>
+</body>
+</html>

@@ -7,7 +7,13 @@ language: ur
 audience_region: Pakistan
 format: long_form
 target_duration_s: 90
-# openai_elevenlabs_pixabay uses gpt-4o. This name keeps the Ollama text path.
+# openai_elevenlabs_pixabay uses an OpenAI model through OpenRouter. This name keeps the Ollama text path.
+# A vertical 9:16 cut as well as the 16:9 film, for Shorts and Reels. Only a
+# long_form run can have one; a shorts run is vertical already. It buys nothing
+# extra from a provider -- the same narration and pictures are cut again -- but
+# it does add render time. "render_short: true" means the same thing: that is
+# the name the brief itself uses.
+vertical_version: false
 stack_profile: ollama_cloud_elevenlabs_pixabay
 script_style: news
 style: task15_news

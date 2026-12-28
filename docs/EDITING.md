@@ -61,6 +61,21 @@ The planner also gets the changes of the client's last three approved videos and
 cuts differently, also when the text is the same. The finished file is compared
 with the same videos: what was approved after the timeline was built does not count.
 
+## The AI director (`vp/director.py`), switched off
+
+When the request to the edit planner carries `director: {"model": ...}`, one AI call
+chooses pace and treatment for every sentence, and lists of names to show while they
+are spoken. The pipeline does not send it yet. The director only picks from the menu:
+
+- Words on screen must be spoken there, word for word. A quote is refused when its
+  sentence holds a denial, a doubt, a source or a limit that the quote leaves out.
+  Numbers and statements wait for the fact check to mark every sentence.
+- The plan is measured with the rhythm check before anything is rendered. If its pace
+  does not pass, all pace wishes are dropped.
+- An unusable answer is asked for once more. After that, or when a call fails or
+  nobody knows whether it was paid, today's automatic edit is used, and `direction`
+  in the plan says why. A spending limit stops the run.
+
 ## Rhythm of the finished file (`vp/media/rhythm.py`, revision `rhythm-v1`)
 
 The technical check measures what the viewer sees change in the rendered file.
