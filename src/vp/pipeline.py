@@ -1017,29 +1017,39 @@ class OfflinePipeline:
                     "no order and no number, or a short question."
                     f"{length_repair_note}"
                 )
-                script_res = self._run(
-                    C("script"),
-                    request=ScriptWritingRequest(
-                        tenant_id=tenant_id,
-                        job_id=job.id,
-                        brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
-                        research_ref=writer_sources,
-                        strict_checks=strict_checks,
-                        params={
-                            **script_params,
-                            "repair_instruction": repair_msg,
-                            "repair_instructions": repair_msg,
-                            "unsupported_claims": [
-                                {
-                                    "claim_id": getattr(c, "claim_id", ""),
-                                    "statement": getattr(c, "statement", ""),
-                                }
-                                for c in still_unsupported
-                            ],
-                        },
-                    ),
-                    result_type=ScriptWritingResult,
-                )
+                # A repair that nobody can use costs the refused sentences, not the run.
+                try:
+                    script_res = self._run(
+                        C("script"),
+                        request=ScriptWritingRequest(
+                            tenant_id=tenant_id,
+                            job_id=job.id,
+                            brief_ref=_as_ref(
+                                self.store.ref_dict(brief_res.artifacts[0].artifact_id)
+                            ),
+                            research_ref=writer_sources,
+                            strict_checks=strict_checks,
+                            params={
+                                **script_params,
+                                "repair_instruction": repair_msg,
+                                "repair_instructions": repair_msg,
+                                "unsupported_claims": [
+                                    {
+                                        "claim_id": getattr(c, "claim_id", ""),
+                                        "statement": getattr(c, "statement", ""),
+                                    }
+                                    for c in still_unsupported
+                                ],
+                            },
+                        ),
+                        result_type=ScriptWritingResult,
+                    )
+                except PipelineFailure as exc:
+                    if exc.failure_type != FailureType.INTEGRITY_FAILED:
+                        raise
+                    _emit(
+                        "script_repair", f"not usable, the refused sentences are cut: {exc.message}"
+                    )
                 for w in getattr(script_res, "warnings", ()) or ():
                     if w not in pipeline_relaxed_warnings:
                         pipeline_relaxed_warnings.append(w)

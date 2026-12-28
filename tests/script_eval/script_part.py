@@ -35,10 +35,10 @@ PROFILE, STYLE = "openai_elevenlabs_pixabay", "task15_news"  # as in the first t
 TOPIC = "the impact of AI on society"
 
 
-def the_brief(language: str) -> dict[str, Any]:
+def the_brief(language: str, topic: str = TOPIC) -> dict[str, Any]:
     """The brief of the first test video, but as an ordinary job: it waits at approval 1."""
     return {
-        "topic": TOPIC,
+        "topic": topic,
         "language": language,
         "format": "long_form",
         "target_duration_s": 60.0,
@@ -85,21 +85,25 @@ def _when(file: Path) -> tuple[int, str]:
     return file.stat().st_mtime_ns, file.name
 
 
-def run(run_id: str, out: Path, language: str, profile_name: str = PROFILE) -> dict[str, Any]:
+def run(
+    run_id: str, out: Path, language: str, profile_name: str = PROFILE, topic: str = TOPIC
+) -> dict[str, Any]:
     from vp.ledger import shared
 
     out.mkdir(parents=True, exist_ok=False)
     _apply_job_text_profile(profile_name)
     registry = AdapterRegistry()
-    for cls in (*BUILTIN_ADAPTERS.values(), *PROVIDER_ADAPTERS.values()):
-        registry.register(cls.manifest(), cls)
+    registry.discover_entry_points()  # the same steps as `vp run`
+    for name, cls in {**BUILTIN_ADAPTERS, **PROVIDER_ADAPTERS}.items():
+        if name not in registry._by_id:
+            registry.register(cls.manifest(), cls)
     store = FilesystemObjectStore(out / "objects")
     engine = make_engine(f"sqlite:///{(out / 'job.db').as_posix()}")
     Base.metadata.create_all(engine)
     config = ROOT / "config"
     profile = load_stack_profile(config / "profiles" / f"{profile_name}.yaml")
     before = shared.status(400, 300)["total_minor"]
-    log: dict[str, Any] = {"run_id": run_id, "language": language}
+    log: dict[str, Any] = {"run_id": run_id, "language": language, "topic": topic}
     try:
         with session_scope(engine) as session:
             session.add(
@@ -108,7 +112,7 @@ def run(run_id: str, out: Path, language: str, profile_name: str = PROFILE) -> d
         with session_scope(engine) as session:
             paths = PipelinePaths(work_dir=out, font_dir=config / "fonts")
             report = OfflinePipeline(session, registry, store, paths).run(
-                brief=the_brief(language),
+                brief=the_brief(language, topic),
                 owner_inserts=[],
                 style=load_style_profile(config / "style_profiles" / f"{STYLE}.yaml"),
                 auto_approve=False,
@@ -135,15 +139,16 @@ def main() -> int:
     parser.add_argument("--paid", action="store_true", help="really call the models")
     parser.add_argument("--run-id", default="", help="name of the approval file")
     parser.add_argument("--language", choices=("ur", "en"), default="ur")
+    parser.add_argument("--topic", default=TOPIC)
     parser.add_argument("--out", type=Path, help="a new folder outside the repository")
     args = parser.parse_args()
     if not args.paid:
-        print(json.dumps(the_brief(args.language), ensure_ascii=False, indent=2))
+        print(json.dumps(the_brief(args.language, args.topic), ensure_ascii=False, indent=2))
         print("Research, script, fact check, editor. No voice, no pictures. Nothing was sent.")
         return 0
     if not args.run_id or args.out is None:
         parser.error("--paid needs --run-id and --out")
-    log = run(args.run_id, args.out, args.language)
+    log = run(args.run_id, args.out, args.language, topic=args.topic)
     print(json.dumps(log, ensure_ascii=True, indent=2))
     return 0 if log["result"] == "waiting_approval" else 1
 

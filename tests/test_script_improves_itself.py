@@ -230,6 +230,14 @@ def test_a_repair_that_makes_it_worse_is_thrown_away(
     assert run.spoken() == run.checked[-1][1] == text_of(GOOD[:14])
 
 
+def test_a_repair_that_nobody_can_use_costs_one_sentence_and_not_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = _Edited(tmp_path, [[*DRAFT, bad(1)]], fails={2: FailureType.INTEGRITY_FAILED})
+    assert run.go(monkeypatch).status == "waiting_approval"
+    assert run.spoken() == run.checked[-1][1] == text_of(DRAFT)
+
+
 def test_the_second_search_knows_the_topic_and_its_useless_pages_stay_with_the_fact_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
