@@ -109,6 +109,7 @@ def test_r11_e2e_repaired_script_and_resumed_failed_stage(tmp_path: Path, monkey
                         "source": "https://example.com/solar_pk",
                         "publication_date": "2026-01-01",
                         "note": f"Verified factual claim {cid}",
+                        "quote": "Pakistan is expanding its solar power capacity rapidly.",
                     }
                     for cid in found_claims
                 ]
