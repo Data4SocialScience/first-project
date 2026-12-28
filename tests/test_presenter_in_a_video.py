@@ -15,6 +15,7 @@ from vp.adapters.builtins import BUILTIN_ADAPTERS
 from vp.adapters.context import AdapterRunContext, StageContext
 from vp.adapters.lipsync_jobs import Engine
 from vp.adapters.lipsync_person import (
+    CLOSEST,
     Person,
     PresenterPerson,
     appearances_in,
@@ -37,6 +38,7 @@ from vp.pipeline import OfflinePipeline, PipelinePaths
 from vp.profiles.stack_profile import load_stack_profile, validate_profile
 from vp.profiles.style_profile import load_style_profile
 from vp.profiles.targets import ResolvedTargets
+from vp.recipes import JUMP_SCALES
 from vp.storage import ArtifactStore, FilesystemObjectStore
 
 VOICE = "computer-voice"
@@ -72,7 +74,7 @@ class FakeEngine(Engine):
                 (folder / name).write_bytes(name.encode() + plan.read_bytes())
                 made |= {name: str(folder / name)}
                 made |= {f"{name}_sha256": sha256_hex((folder / name).read_bytes())}
-            return {"ok": True, **made, "warnings": [], "face_area": [260, 60, 380, 220]}
+            return {"ok": True, **made, "warnings": [], "face_area": [260, 30, 380, 160]}
         if command == "cut":
             rows = json.loads(plan.read_text())["appearances"]
             return {
@@ -591,7 +593,9 @@ def test_a_whole_video_with_the_speaking_person(
 
 def test_the_person_fills_a_vertical_picture_only_when_the_face_stays_in_it() -> None:
     wide = (1920, 1080)
-    assert fills_vertical([760, 100, 1160, 650], wide)
+    assert fills_vertical([760, 100, 1160, 600], wide)
+    assert not fills_vertical([760, 250, 1160, 750], wide), "the captions would reach the mouth"
+    assert max(JUMP_SCALES) + 0.05 == pytest.approx(CLOSEST)
     assert not fills_vertical([300, 100, 700, 650], wide)
     assert not fills_vertical(None, wide)
 
