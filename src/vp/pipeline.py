@@ -87,7 +87,12 @@ from vp.hashing import canonical_hash, sha256_hex
 from vp.ids import TENANT_ID, new_id
 from vp.ledger.service import LedgerService
 from vp.media.ffmpeg import FFmpegError, ffprobe
-from vp.media.graphics import CAPTION_TEMPLATES, require_caption_browser
+from vp.media.graphics import (
+    CAPTION_TEMPLATES,
+    GraphicsError,
+    find_browser,
+    require_caption_browser,
+)
 from vp.media.rhythm import timeline_rhythm
 from vp.observability import bind_correlation_id, get_logger
 from vp.profiles.stack_profile import (
@@ -105,6 +110,13 @@ from vp.profiles.targets import (
 )
 from vp.recipes import pacing_problem
 from vp.script_styles import load_script_style_guide
+from vp.scripting.adapters import (
+    EVIDENCE,
+    PLAN,
+    SCRIPT,
+    SCRIPT_STAGE_ADAPTERS,
+    new_stage_is_on,
+)
 from vp.stages import StageContext, StageRunner, _emit
 from vp.storage import ArtifactStore, ObjectStore
 
@@ -222,6 +234,7 @@ class PipelineReport:
 
 # A new video must not open like one of the client's last approved videos.
 RECENT_VIDEOS = 3
+_OPENING_LOOKS = ("hook_pop", "hook_slam", "hook_band", "hook_rise")
 _AVATAR_PRESENTERS = frozenset({"photo", "footage"})
 # These never read `allowed_visual_sources`: every scene they plan is stock footage.
 # Take a planner off this list in the change that teaches it to plan the person.
@@ -517,6 +530,9 @@ class OfflinePipeline:
         assert norm_brief is not None, "brief normalization produced no brief"
         language = str(norm_brief.language.value)
         report.language = language
+        brief_ref = _as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id))
+        # The new script stage is off unless the operator sets VP_SCRIPT_STAGE=new.
+        new_script = not supplied and new_stage_is_on()
 
         # 2. research (format policy: pass time_sensitive and claim_bearing) ---
         is_time_sensitive = bool(
@@ -537,6 +553,31 @@ class OfflinePipeline:
         for key in ("script_style", "topic_en", "offer_facts"):
             if brief.get(key):
                 format_policy[key] = brief[key]
+        questions: tuple[str, ...] = ()
+        stage_params: dict[str, Any] = {}
+        if new_script:
+            from vp.providers.ollama import chars_per_second_for
+
+            stage_params = {
+                # The saved brief keeps only 80 characters of what the client asked for.
+                "request": str(brief.get("topic") or ""),
+                "chars_per_second": chars_per_second_for(targets, language),
+                "time_sensitive": is_time_sensitive,
+            }
+            plan_ref = self._run(
+                C("script_plan"),
+                request=BriefNormalizationRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    raw_brief_ref=brief_ref,
+                    params=stage_params,
+                ),
+                result_type=BriefNormalizationResult,
+                adapter_id=PLAN,
+            ).artifacts[0]
+            plan = json.loads(self.store.get_bytes(plan_ref.artifact_id).decode("utf-8"))
+            questions = tuple(plan["questions"])
+            stage_params["plan_artifact_id"] = plan_ref.artifact_id
         research_res = self._run(
             C("research"),
             request=ResearchRequest(
@@ -544,6 +585,7 @@ class OfflinePipeline:
                 job_id=job.id,
                 topic=str(brief.get("topic", "topic")),
                 format_policy=format_policy,
+                queries=questions,
             ),
             result_type=ResearchResult,
         )
@@ -636,9 +678,23 @@ class OfflinePipeline:
                 adapter_id="supplied_script" if supplied else None,
             )
 
-        script_res = _run_script(script_params)
+        if new_script:
+            script_res = self._run(
+                C("script_stage"),
+                request=ScriptWritingRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    brief_ref=brief_ref,
+                    research_ref=research_art,
+                    params=stage_params,
+                ),
+                result_type=ScriptWritingResult,
+                adapter_id=SCRIPT,
+            )
+        else:
+            script_res = _run_script(script_params)
         cap = int(script_params.get("spoken_char_cap") or 0)
-        if cap and not supplied:
+        if cap and not supplied and not new_script:
             script_bytes = self.store.get_bytes(script_res.artifacts[0].artifact_id)
             script_payload = json.loads(script_bytes.decode("utf-8")) if script_bytes else {}
             spoken_chars = sum(
@@ -673,8 +729,18 @@ class OfflinePipeline:
                 allow_search=evidence_allows_search,
             ),
             result_type=EvidenceReviewResult,
+            adapter_id=EVIDENCE if new_script else None,
         )
         evidence_art = evidence_res.artifacts[0]
+        if new_script:
+            # The stage has repaired what it could. What fails here is a fault, not a draft.
+            if risks := list(evidence_res.unresolved_risks):
+                raise PipelineFailure(
+                    FailureType.POLICY_BLOCKED,
+                    f"EVIDENCE_UNVERIFIED: {'; '.join(risks)}",
+                    {"code": "EVIDENCE_UNVERIFIED", "unresolved_risks": risks},
+                )
+            brief, brief_ref = self._promise_length(job, brief, brief_ref, script_ref)
 
         # A recording cannot follow an automatically rewritten script.
         if supplied and any(
@@ -998,62 +1064,46 @@ class OfflinePipeline:
                             in ("unsupported", "conflicting")
                         ]
                     if final_unsupported:
-                        claims_list = [
-                            getattr(c, "statement", "") or getattr(c, "claim_id", "")
-                            for c in final_unsupported
-                        ]
-                        claims_str = "; ".join(claims_list)
-                        ev_warn = (
-                            f"Evidence review check: {len(final_unsupported)} unsupported "
-                            f"or conflicting claim(s) remain (§A4): {claims_str}"
+                        # A refused sentence always stops the run; strict_checks is about length.
+                        claim_rows = []
+                        for claim in final_unsupported:
+                            status = (
+                                getattr(
+                                    getattr(claim, "status", None),
+                                    "value",
+                                    getattr(claim, "status", ""),
+                                )
+                                or ""
+                            )
+                            claim_rows.append(
+                                {
+                                    "claim_id": getattr(claim, "claim_id", ""),
+                                    "statement": getattr(claim, "statement", ""),
+                                    "status": str(status).lower(),
+                                    "note": getattr(claim, "note", ""),
+                                }
+                            )
+                        evidence_report = {
+                            "code": "EVIDENCE_UNVERIFIED",
+                            "unsupported_count": sum(
+                                1 for row in claim_rows if row["status"] == "unsupported"
+                            ),
+                            "conflicting_count": sum(
+                                1 for row in claim_rows if row["status"] == "conflicting"
+                            ),
+                            "repair_attempt": 2,
+                            "claims": claim_rows,
+                        }
+                        (self.paths.work_dir / "evidence-claims.json").write_text(
+                            json.dumps(evidence_report, indent=2, ensure_ascii=False) + "\n",
+                            encoding="utf-8",
                         )
-                        if strict_checks:
-                            claim_rows = []
-                            for claim in final_unsupported:
-                                status = (
-                                    getattr(
-                                        getattr(claim, "status", None),
-                                        "value",
-                                        getattr(claim, "status", ""),
-                                    )
-                                    or ""
-                                )
-                                claim_rows.append(
-                                    {
-                                        "claim_id": getattr(claim, "claim_id", ""),
-                                        "statement": getattr(claim, "statement", ""),
-                                        "status": str(status).lower(),
-                                        "note": getattr(claim, "note", ""),
-                                    }
-                                )
-                            evidence_report = {
-                                "code": "EVIDENCE_UNVERIFIED",
-                                "unsupported_count": sum(
-                                    1 for row in claim_rows if row["status"] == "unsupported"
-                                ),
-                                "conflicting_count": sum(
-                                    1 for row in claim_rows if row["status"] == "conflicting"
-                                ),
-                                "repair_attempt": 2,
-                                "claims": claim_rows,
-                            }
-                            (self.paths.work_dir / "evidence-claims.json").write_text(
-                                json.dumps(evidence_report, indent=2, ensure_ascii=False) + "\n",
-                                encoding="utf-8",
-                            )
-                            raise PipelineFailure(
-                                FailureType.POLICY_BLOCKED,
-                                "EVIDENCE_UNVERIFIED: evidence review failed closed after the "
-                                f"repair round ({len(final_unsupported)} unsupported or conflicting).",
-                                evidence_report,
-                            )
-                        else:
-                            _logger.warning(
-                                "pipeline.strict_checks_relaxed",
-                                check="evidence_review",
-                                warning=ev_warn,
-                            )
-                            pipeline_relaxed_warnings.append(ev_warn)
+                        raise PipelineFailure(
+                            FailureType.POLICY_BLOCKED,
+                            "EVIDENCE_UNVERIFIED: evidence review failed closed after the "
+                            f"repair round ({len(final_unsupported)} unsupported or conflicting).",
+                            evidence_report,
+                        )
 
         review_res = self._run(
             C("script_review"),
@@ -1068,26 +1118,17 @@ class OfflinePipeline:
         )
         if not review_res.approved:
             reasons = list(getattr(review_res, "reasons", ()) or getattr(review_res, "issues", ()))
-            if not strict_checks and all(
-                "unsupported" in r.lower() or "conflicting" in r.lower() for r in reasons
-            ):
-                _logger.warning(
-                    "pipeline.strict_checks_relaxed", check="script_review", reasons=reasons
-                )
-                for r in reasons:
-                    pipeline_relaxed_warnings.append(f"Editorial script review check: {r}")
-            else:
-                reasons_str = "; ".join(reasons)
-                raise PipelineFailure(
-                    FailureType.POLICY_BLOCKED,
-                    f"Editorial script review rejected script before approval 1: {reasons_str}",
-                    {
-                        "stage": "script_review",
-                        "verdict": getattr(review_res, "verdict", "reject"),
-                        "reasons": reasons,
-                        "script_sha256": getattr(review_res, "script_sha256", ""),
-                    },
-                )
+            reasons_str = "; ".join(reasons)
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                f"Editorial script review rejected script before approval 1: {reasons_str}",
+                {
+                    "stage": "script_review",
+                    "verdict": getattr(review_res, "verdict", "reject"),
+                    "reasons": reasons,
+                    "script_sha256": getattr(review_res, "script_sha256", ""),
+                },
+            )
 
         # 4. shot plan ----------------------------------------------------------
         shot_params: dict[str, Any] = {
@@ -1115,7 +1156,7 @@ class OfflinePipeline:
                 tenant_id=tenant_id,
                 job_id=job.id,
                 script_ref=script_ref,
-                brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
+                brief_ref=brief_ref,
                 params=shot_params,
             ),
             result_type=ShotPlanningResult,
@@ -1359,6 +1400,10 @@ class OfflinePipeline:
             ],
             "unresolved_risks": list(getattr(evidence_res, "unresolved_risks", ())),
         }
+        if new_script:
+            approval1_bundle["title"] = script_data["title"]
+            approval1_bundle["opening_text"] = script_data["opening_text"]
+            approval1_bundle["promised_duration_s"] = brief["promised_duration_s"]
         for w in pipeline_relaxed_warnings:
             if w not in report.warnings:
                 report.warnings.append(w)
@@ -1535,6 +1580,10 @@ class OfflinePipeline:
 
         ledger = LedgerService(self.session, targets, job_id=job.id)
         topic = str(brief.get("topic", "topic"))
+        # A shorter script: from here on the job uses the length the script promised.
+        asked_duration_s = brief.get("target_duration_s")
+        if promised := brief.get("promised_duration_s"):
+            brief = {**brief, "target_duration_s": promised}
 
         import json
 
@@ -1771,7 +1820,8 @@ class OfflinePipeline:
         )
         tol_pct = float(getattr(targets, "spoken_duration_tolerance_pct", 0.15))
         min_dur = target_duration_s * (1.0 - tol_pct)
-        max_dur = target_duration_s * (1.0 + tol_pct)
+        # A shorter script lowers only the lower limit. A slow voice may still fill the asked length.
+        max_dur = float(asked_duration_s or target_duration_s) * (1.0 + tol_pct)
         from vp.providers.ollama import chars_per_second_for
 
         configured_cps = chars_per_second_for(targets, language)
@@ -2051,6 +2101,8 @@ class OfflinePipeline:
             result_type=EditPlanningResult,
         )
         edit_plan_ref = _as_ref(self.store.ref_dict(plan_res.artifacts[0].artifact_id))
+        if opening_text := str(script_dict.get("opening_text") or ""):
+            edit_plan_ref = self._with_opening_text(job, report, edit_plan_ref, opening_text)
         timeline_version, parent_version = _next_timeline_revision(self.session, job.id)
 
         timeline_res = self._run(
@@ -3215,8 +3267,9 @@ class OfflinePipeline:
         adapter_id: str | None = None,
     ) -> Any:
         self._current_stage = stage_ctx.stage
-        if adapter_id in {"supplied_script", "supplied_voice"} and request.params.get(
-            "supplied_narration"
+        if adapter_id in SCRIPT_STAGE_ADAPTERS or (
+            adapter_id in {"supplied_script", "supplied_voice"}
+            and request.params.get("supplied_narration")
         ):
             # Explicit supplied inputs must never fall back to paid generation.
             candidates, max_repairs = [adapter_id], 0
@@ -3250,6 +3303,58 @@ class OfflinePipeline:
             raise last_error
         assert self._last_result is not None
         return self._last_result
+
+    def _promise_length(
+        self, job: Job, brief: dict[str, Any], brief_ref: ArtifactRef, script_ref: ArtifactRef
+    ) -> tuple[dict[str, Any], ArtifactRef]:
+        """Save the length the script really has next to the length that was asked.
+
+        Approval 1 compares the script with what was asked, so a person sees that the video
+        gets shorter before the voice is paid. The shot plan and the steps after approval
+        use the promised length, which is never longer than the asked one.
+        """
+        script = json.loads(self.store.get_bytes(script_ref.artifact_id).decode("utf-8"))
+        saved = json.loads(self.store.get_bytes(brief_ref.artifact_id).decode("utf-8"))
+        asked = float(saved["target_duration_s"])
+        promised = min(asked, float(script["spoken_seconds"]))
+        row = self.store.put(
+            tenant_id=job.tenant_id,
+            job_id=job.id,
+            data=json.dumps(
+                {**saved, "target_duration_s": promised}, ensure_ascii=False, indent=2
+            ).encode("utf-8"),
+            media_type="application/json",
+            adapter_id="script_stage",
+            adapter_version="1.0.0",
+            exact_params={"asked_s": asked, "promised_s": promised},
+        )
+        brief = {**brief, "target_duration_s": asked, "promised_duration_s": promised}
+        return brief, _as_ref(self.store.ref_dict(row.artifact_id))
+
+    def _with_opening_text(
+        self, job: Job, report: PipelineReport, edit_plan_ref: ArtifactRef, text: str
+    ) -> ArtifactRef:
+        """Ask the editor to show the script's checked opening text over the first picture."""
+        try:
+            find_browser()
+        except GraphicsError as exc:
+            report.warnings.append(f"The bold opening text {text!r} is left out: {exc}")
+            return edit_plan_ref
+        plan = json.loads(self.store.get_bytes(edit_plan_ref.artifact_id).decode("utf-8"))
+        # The text itself decides the look: the same script always gives the same video.
+        look = _OPENING_LOOKS[int(sha256_hex(text.encode("utf-8")), 16) % len(_OPENING_LOOKS)]
+        first = plan["scenes"][0]
+        first["graphics"] = [{"template": look, "text": text}, *(first.get("graphics") or [])]
+        row = self.store.put(
+            tenant_id=job.tenant_id,
+            job_id=job.id,
+            data=json.dumps(plan, ensure_ascii=False, indent=2).encode("utf-8"),
+            media_type="application/json",
+            adapter_id="script_stage",
+            adapter_version="1.0.0",
+            exact_params={"opening_text": text, "template": look},
+        )
+        return _as_ref(self.store.ref_dict(row.artifact_id))
 
     def _recent_changes(self, job: Job, *, planned: bool = False) -> list[list[float]]:
         """When the picture changes in the client's last approved videos.
