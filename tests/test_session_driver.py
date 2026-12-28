@@ -439,6 +439,7 @@ def test_offline_profile_uses_fixtures_and_strips_paid_keys(tmp_path: Path) -> N
             "OPENAI_API_KEY": "sk-test",
             "ELEVENLABS_API_KEY": "voice",
             "PIXABAY_API_KEY": "stock",
+            "OPENROUTER_API_KEY": "router",
         },
     )
     argv = seen["argv"]
@@ -454,6 +455,7 @@ def test_offline_profile_uses_fixtures_and_strips_paid_keys(tmp_path: Path) -> N
     assert "OPENAI_API_KEY" not in env
     assert "ELEVENLABS_API_KEY" not in env
     assert "PIXABAY_API_KEY" not in env
+    assert "OPENROUTER_API_KEY" not in env
     assert result.status == "failed"
     assert "stopped before any fixture stage" in result.message
     assert list((tmp_path / "work").glob("run_approvals/*.json")) == []

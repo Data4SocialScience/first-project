@@ -161,6 +161,9 @@ _PAID_ENV = (
     "PIXABAY_API_KEY",
     "OLLAMA_API_KEY",
     "GEMINI_API_KEY",
+    # Asked for by the Script lead, for the OpenRouter route they are building
+    # (PR 82). Dropping a key that is not there yet changes nothing.
+    "OPENROUTER_API_KEY",
 )
 
 
