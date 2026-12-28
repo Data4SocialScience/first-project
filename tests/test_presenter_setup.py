@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from vp.adapters import lipsync_presenters
 from vp.adapters.lipsync_jobs import Engine
 from vp.adapters.lipsync_presenters import (
     Appearance,
@@ -229,3 +230,38 @@ def test_photo_route_plans_one_job_or_says_why_not(tmp_path: Path, video: Path) 
     engine.problems = ["No face was found."]
     with pytest.raises(PipelineFailure, match="No face"):
         plan_photo(engine, tmp_path / "p.jpg", video, tmp_path / "photo", hourly_usd=2.5)
+
+
+def test_a_person_is_prepared_and_looked_at_by_command(
+    tmp_path: Path, video: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    fake = FakeEngine()
+    monkeypatch.setattr(fake, "check", lambda: None)
+    monkeypatch.setattr(lipsync_presenters, "Engine", lambda *_: fake)
+    settings = tmp_path / "settings.json"
+    settings.write_text(
+        json.dumps({"library": str(tmp_path / "people"), "engine": "e", "python": "p"})
+    )
+
+    def run(command: str, *more: str) -> tuple[int, str]:
+        code = lipsync_presenters.main([command, "aisha", "--settings", str(settings), *more])
+        return code, capsys.readouterr().out
+
+    code, out = run("video", "--video", str(video))
+    shown = json.loads(out)
+    assert code == 0 and Path(shown["watch"]).is_file() and shown["approved"] is None
+    assert run("approve", "--by", "Test Person", "--seen", "0" * 64)[0] == 1
+    assert run("approve", "--by", "Test Person", "--seen", shown["seen"])[0] == 0
+    person = Presenter(tmp_path / "people", "aisha")
+    assert person.ready()["frames"] == 1000
+
+    photo = ("--photo", str(video), "--movement", str(video))
+    code, out = run("photo", *photo)
+    assert code == 0 and json.loads(out)["highest_cost_cents"] == 90
+    clip = tmp_path / "moved.mp4"
+    clip.write_bytes(b"moved")
+    assert run("photo-result", "--clip", str(clip), *photo)[0] == 0
+    assert person.read()["made_from"] == [sha256_hex(b"video")] * 2
+    fake.problems = ["The face is too small."]
+    clip.write_bytes(b"another")
+    assert run("photo-result", "--clip", str(clip), *photo)[0] == 1
