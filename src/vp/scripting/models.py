@@ -1,0 +1,108 @@
+"""What goes into the new script stage and what comes out."""
+
+from __future__ import annotations
+
+from typing import Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class TextModel(Protocol):
+    """One paid text model. The caller owns keys, prices and the spend record."""
+
+    company: str
+
+    def ask(self, step: str, system: str, user: str) -> str: ...
+
+
+class _Frozen(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+
+class ScriptBrief(_Frozen):
+    request: str = Field(min_length=3)
+    style: Literal["news", "explainer", "marketing"]
+    language: Literal["en", "ur"]
+    target_seconds: float = Field(gt=0)
+    # Measured speed of the chosen voice. There is no default on purpose.
+    chars_per_second: float = Field(gt=0)
+    audience: str = ""
+    client_facts: tuple[str, ...] = ()
+    call_to_action: str = ""
+    presenter: Literal["none", "video", "photo"] = "none"
+    time_sensitive: bool = False
+
+
+class Page(_Frozen):
+    """One saved web page, already read by the research stage."""
+
+    identifier: str
+    url: str
+    title: str = ""
+    text: str
+    publication_date: str | None = None
+
+
+class FactCard(_Frozen):
+    card_id: str
+    kind: Literal["client", "world"]
+    fact: str
+    quote: str
+    source_id: str
+    date: str | None = None
+
+
+class Plan(_Frozen):
+    audience: str
+    promise: str
+    tone: str
+    questions: tuple[str, ...]
+    assumptions: tuple[str, ...] = ()
+
+
+class Opening(_Frozen):
+    title: str
+    spoken_line: str
+    first_picture: str
+    screen_text: str = ""
+    shape: str = ""
+
+
+class Sentence(_Frozen):
+    sentence_id: str
+    text: str
+    cards: tuple[str, ...] = ()
+    importance: int = Field(default=3, ge=1, le=5)
+    tone: str = ""
+    stress: tuple[str, ...] = ()
+    on_camera: bool = False
+
+
+class Refusal(_Frozen):
+    item_id: str
+    text: str
+    reason: str
+
+
+class Verdict(_Frozen):
+    """The checker's word on one exact text. A changed text needs a new verdict."""
+
+    item_id: str
+    text: str
+    status: Literal["supported", "no_fact"]
+    cards: tuple[str, ...] = ()
+    about_client: bool = False
+
+
+class FinishedScript(_Frozen):
+    title: str
+    screen_text: str
+    first_picture: str
+    sentences: tuple[Sentence, ...]
+    cards: tuple[FactCard, ...]
+    seconds: float
+    # Plain words for the client, for example why the video is shorter than asked.
+    messages: tuple[str, ...] = ()
+    removed: tuple[Refusal, ...] = ()
+    # One per sentence, plus "title" and "screen" when they are not empty.
+    verdicts: tuple[Verdict, ...] = ()
