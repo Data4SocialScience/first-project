@@ -2307,6 +2307,11 @@ def spend_test_budget_cmd(
     amount: str = typer.Option("", "--amount", help="One total amount in USD, e.g. 5.00"),
     by: str = typer.Option("", "--by", help="The owner's own name (required)"),
     hours: int = typer.Option(24, "--hours", help="How long this yes lasts"),
+    presenter: str = typer.Option(
+        "",
+        "--presenter",
+        help="Of that amount, what the speaking person may use, e.g. 1.50",
+    ),
 ) -> None:
     """Approve one total amount for test videos, which run without the two approvals.
 
@@ -2331,6 +2336,8 @@ def spend_test_budget_cmd(
             f"Used by tests:    ${state['spent_minor'] / 100:.2f} in {state['test_runs']} runs"
         )
         typer.echo(f"Left:             ${state['left_minor'] / 100:.2f}")
+        if state.get("presenter_minor"):
+            typer.echo(f"Speaking person:  ${state['presenter_minor'] / 100:.2f} of that amount")
         word = "ran out at" if state["expired"] else "good until"
         typer.echo(f"Time:             {word} {state['expires_at']} (UTC)")
 
@@ -2352,15 +2359,38 @@ def spend_test_budget_cmd(
                 err=True,
             )
             raise typer.Exit(2) from None
+        presenter_minor = 0
+        if presenter.strip():
+            presenter_minor = parse_dollars(presenter) or 0
+            if presenter_minor <= 0:
+                typer.echo(
+                    "The speaking person's part is not a clear USD figure, for example 1.50",
+                    err=True,
+                )
+                raise typer.Exit(1) from None
+            if presenter_minor > minor:
+                typer.echo(
+                    f"The speaking person's part (${presenter_minor / 100:.2f}) is more than "
+                    f"the whole amount (${minor / 100:.2f}).",
+                    err=True,
+                )
+                raise typer.Exit(1) from None
         typer.echo(
             f"${minor / 100:.2f} for test videos, which run without the two approvals and "
             f"can never be published, approved by {by.strip() or '(no name)'}, for {hours} hours."
         )
+        if presenter_minor:
+            typer.echo(
+                f"Of that, ${presenter_minor / 100:.2f} may be used by the speaking person. "
+                "Their step is refused without this figure, and it is yours alone to set."
+            )
         typed = typer.prompt(f"Type the amount as ${minor / 100:.2f} to approve it")
         if not spend_authorized(typed, by, minor):
             typer.echo("Not approved: the amount was not typed back.", err=True)
             raise typer.Exit(1) from None
-        written = shared.approve_test_budget(amount_minor=minor, by=by, hours=hours)
+        written = shared.approve_test_budget(
+            amount_minor=minor, by=by, hours=hours, presenter_minor=presenter_minor
+        )
     except ValueError as exc:
         typer.echo(f"Not approved: {exc}", err=True)
         raise typer.Exit(1) from None
@@ -2377,6 +2407,8 @@ def spend_test_budget_cmd(
         f"Approved ${written['amount_minor'] / 100:.2f} for test videos, by "
         f"{written['approved_by']}, until {written['expires_at']} (UTC)."
     )
+    if written["presenter_minor"]:
+        typer.echo(f"The speaking person may use ${written['presenter_minor'] / 100:.2f} of it.")
     typer.echo("Test videos are marked as tests and can never be published.")
     typer.echo(spend_line())
 
