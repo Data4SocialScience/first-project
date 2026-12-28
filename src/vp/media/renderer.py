@@ -252,11 +252,11 @@ def build_render_plan(
     video_filters: list[str] = []
 
     # --- visuals ------------------------------------------------------------
-    # Overlay order: earlier clips first; at equal starts the base track (V1)
-    # is layered below the inserts track (V2) so an insert is never covered.
+    # Overlay order: earlier clips first, and a client's own clips above all of ours.
+    # Sorted by start alone, our next cut would cover the rest of the client's clip.
     ordered = sorted(
         timeline.video_clips,
-        key=lambda c: (c.timeline_start_s, c.track_id, c.clip_id),
+        key=lambda c: (c.is_pinned_insert, c.timeline_start_s, c.track_id, c.clip_id),
     )
 
     # Transition links (§5.13): dissolve-family transitions join consecutive
