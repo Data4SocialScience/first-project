@@ -107,6 +107,7 @@ def test_full_frame_insert_does_not_bleed_base_video(tmp_path: Path, fit_mode: s
         "timeline_id": "tl_test",
         "job_id": "job_r3_05",
         "tenant_id": TENANT,
+        "narration_duration_s": 3.0,
     }
     compiler.execute(req)
     timeline = Timeline.model_validate_json(written_data["timeline"].decode("utf-8"))

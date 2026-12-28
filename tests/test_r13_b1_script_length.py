@@ -56,6 +56,11 @@ RAW_1151_URDU_TEXT = (
 VALID_1800_URDU_TEXT = (RAW_1151_URDU_TEXT * 2)[:1800]
 
 
+# The sample scripts below have the length that fits 12 characters a second, so these
+# tests set that speed themselves. The real speed is in config/targets.yaml.
+SAMPLE_SPEED = {"urdu_chars_per_second": 12.0}
+
+
 def _make_ctx(
     tmp_path: Path,
     run_id: str,
@@ -127,11 +132,11 @@ def test_spoken_duration_tolerance_in_targets_configuration() -> None:
     cfg_path = Path(__file__).resolve().parents[1] / "config" / "targets.yaml"
     doc = load_targets_document(cfg_path)
     assert doc.defaults.get("spoken_duration_tolerance_pct") == 0.15
-    assert doc.defaults.get("urdu_chars_per_second") == 12.0
+    assert doc.defaults.get("urdu_chars_per_second") == 16.0
 
     resolved = resolve_targets(doc, fmt="long_form")
     assert resolved.spoken_duration_tolerance_pct == 0.15
-    assert resolved.urdu_chars_per_second == 12.0
+    assert resolved.urdu_chars_per_second == 16.0
 
 
 def test_real_1151_character_script_rejected_for_150s_target(
@@ -238,6 +243,7 @@ def test_real_1151_character_script_rejected_for_150s_target(
 
     adapter = OllamaCloudScript(ctx)
     req = ScriptWritingRequest(
+        params=SAMPLE_SPEED,
         tenant_id="tenant_test",
         job_id="job_test",
         brief_ref=brief_art,
@@ -353,6 +359,7 @@ def test_short_script_succeeds_when_repaired_to_valid_character_length(
 
     adapter = OllamaCloudScript(ctx)
     req = ScriptWritingRequest(
+        params=SAMPLE_SPEED,
         tenant_id="tenant_test",
         job_id="job_test",
         brief_ref=brief_art,
@@ -428,6 +435,7 @@ def test_declared_duration_is_information_only(
 
     adapter = OllamaCloudScript(ctx)
     req = ScriptWritingRequest(
+        params=SAMPLE_SPEED,
         tenant_id="tenant_test",
         job_id="job_test",
         brief_ref=brief_art,
@@ -514,6 +522,7 @@ def test_repair_turn_does_not_repeat_the_outline_call(
             brief_ref=brief_art,
             research_ref=research_art,
             params={
+                **SAMPLE_SPEED,
                 "script_style": "marketing",
                 "repair_instruction": "Edit the current script; do not start from scratch.",
             },
@@ -920,6 +929,7 @@ def test_four_characters_over_max_is_trimmed_without_a_repair_call(
     )
     res = OllamaCloudScript(ctx).execute(
         ScriptWritingRequest(
+            params=SAMPLE_SPEED,
             tenant_id="tenant_test",
             job_id="job_test",
             brief_ref=brief_art,
@@ -1065,6 +1075,7 @@ def test_an_english_script_that_ends_mid_sentence_does_not_start_a_repair(
     with pytest.raises(PipelineFailure) as exc_info:
         OllamaCloudScript(ctx).execute(
             ScriptWritingRequest(
+                params=SAMPLE_SPEED,
                 tenant_id="tenant_test",
                 job_id="job_test",
                 brief_ref=brief_art,
@@ -1124,6 +1135,7 @@ def test_length_repair_rejects_a_new_place_the_sources_do_not_name(
     with pytest.raises(PipelineFailure) as exc_info:
         OllamaCloudScript(ctx).execute(
             ScriptWritingRequest(
+                params=SAMPLE_SPEED,
                 tenant_id="tenant_test",
                 job_id="job_test",
                 brief_ref=brief_art,
@@ -1197,7 +1209,7 @@ def test_a_region_line_under_the_window_gets_one_grounded_length_repair(
             job_id="job_test",
             brief_ref=brief_art,
             research_ref=research_art,
-            params={"repair_instruction": "Keep the sourced sentences."},
+            params={**SAMPLE_SPEED, "repair_instruction": "Keep the sourced sentences."},
         )
     )
     assert result is not None
@@ -1267,7 +1279,7 @@ def test_a_region_line_brought_back_by_the_repair_still_fails(
                 job_id="job_test",
                 brief_ref=brief_art,
                 research_ref=research_art,
-                params={"repair_instruction": "Keep the sourced sentences."},
+                params={**SAMPLE_SPEED, "repair_instruction": "Keep the sourced sentences."},
             )
         )
     assert "Length repair added a claim that is not in the saved sources" in str(exc_info.value)

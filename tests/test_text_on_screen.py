@@ -1,0 +1,274 @@
+"""Drawn text: captions, openings, numbers, lists and chapters."""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from tests.test_editing_repairs import MemoryContext, _ref
+
+import vp.media.graphics as graphics
+from vp.adapters.builtins.edit_adapters import EditPlanCompiler
+from vp.contracts.capabilities import TimelineBuildingRequest
+from vp.domain.timeline import (
+    CaptionClip,
+    CaptionWord,
+    GraphicsClip,
+    GraphicSpec,
+    Timeline,
+    VideoClip,
+)
+from vp.media.ffmpeg import run_ffmpeg
+from vp.media.graphics import (
+    CAPTION_TEMPLATES,
+    GraphicsError,
+    _grown,
+    draw_text_layers,
+    find_browser,
+    needs_browser,
+)
+from vp.media.renderer import RenderPlanError, build_render_plan, execute_plan
+
+FONTS = Path(__file__).parents[1] / "config" / "fonts"
+
+
+def _browser_missing() -> bool:
+    try:
+        find_browser()
+    except GraphicsError:
+        return True
+    return False
+
+
+needs_chrome = pytest.mark.skipif(_browser_missing(), reason="no Chrome or Edge on this machine")
+
+
+def _phrase(language: str, animation: str, start: float = 0.5) -> CaptionClip:
+    text = "تیل کی قیمتیں" if language == "ur" else "oil prices rise"
+    words = tuple(
+        CaptionWord(word=w, start_s=start + i * 0.5, end_s=start + i * 0.5 + 0.45)
+        for i, w in enumerate(text.split())
+    )
+    return CaptionClip(
+        clip_id="c0", track_id="C1", language=language, text=text, words=words,
+        animation=animation, timeline_start_s=words[0].start_s, timeline_end_s=words[-1].end_s,
+    )  # fmt: skip
+
+
+def _timeline(size: tuple[int, int], **parts: Any) -> Timeline:
+    return Timeline(
+        timeline_id="tl", job_id="job", tenant_id="t1", width=size[0], height=size[1],
+        aspect_ratio="16:9" if size[0] > size[1] else "9:16", duration_s=3, fps=10,
+        tracks=(
+            {"track_id": "V1", "kind": "video"}, {"track_id": "C1", "kind": "caption"},
+            {"track_id": "G1", "kind": "graphics"},
+        ),  # type: ignore[arg-type]
+        video_clips=(
+            VideoClip(
+                clip_id="v", track_id="V1", artifact=_ref("bg", "video/mp4"), source_in_s=0,
+                source_out_s=3, timeline_start_s=0,
+            ),
+        ),
+        **parts,
+    )  # fmt: skip
+
+
+def _hook(text: str = "Why now?", **spec: Any) -> GraphicsClip:
+    return GraphicsClip(
+        clip_id="g", track_id="G1", graphic_kind="hook",
+        spec=GraphicSpec(**{"template": "hook_slam", "text": text, **spec}),
+        timeline_start_s=0, timeline_end_s=2,
+    )  # fmt: skip
+
+
+# --- limits -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"template": "hook_pop", "text": "one two three four five six seven"},
+        {"template": "hook_pop", "language": "ur", "text": "ایک دو تین چار پانچ چھ"},
+        {"template": "hook_pop"},
+        {"template": "number", "text": "per barrel"},
+        {"template": "list", "items": ("only one",)},
+        {"template": "list", "items": ("one", "two"), "item_times_s": (0.2,)},
+    ],
+)
+def test_unreadable_or_incomplete_text_is_refused(spec: dict[str, Any]) -> None:
+    with pytest.raises(ValueError):
+        GraphicSpec(**spec)
+
+
+def test_plain_captions_need_no_browser() -> None:
+    assert not needs_browser(
+        _timeline((640, 360), caption_clips=(_phrase("en", "word_highlight"),))
+    )
+    assert needs_browser(_timeline((640, 360), graphics_clips=(_hook(),)))
+
+
+def test_a_missing_browser_stops_with_a_clear_message(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("VP_BROWSER", str(tmp_path / "nothing.exe"))
+    with pytest.raises(GraphicsError, match="VP_BROWSER"):
+        draw_text_layers(
+            _timeline((640, 360), graphics_clips=(_hook(),)),
+            width=640, height=360, fonts=FONTS, work=tmp_path,
+        )  # fmt: skip
+
+
+def test_text_that_was_not_drawn_stops_the_render(tmp_path: Path) -> None:
+    media = tmp_path / "bg.mp4"
+    media.write_bytes(b"x")
+    with pytest.raises(RenderPlanError, match="no text layers"):
+        build_render_plan(
+            _timeline((640, 360), graphics_clips=(_hook(),)), {"bg": media}, tmp_path / "o.mp4"
+        )
+
+
+def test_a_word_is_never_cut_apart_and_markup_is_text() -> None:
+    drawn = graphics._words("تیل <b>مہنگا</b>", ("تیل",))
+    assert ">تیل</span>" in drawn and "<b>" not in drawn
+
+
+def test_numbers_count_up_to_exactly_what_was_written() -> None:
+    assert graphics._count_up("$2,345.60", 1.0) == "$2,345.60"
+    assert graphics._count_up("$2,000.00", 0.5) == "$1,000.00"
+    assert graphics._count_up("38%", 0.5) == "19%"
+
+
+def test_a_picture_the_browser_still_writes_is_waited_for(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sheet = tmp_path / "sheet.png"
+    sheet.write_bytes(b"picture....IEND\xaeB`\x82")
+    real, calls = Path.read_bytes, []
+
+    def locked_twice(self: Path) -> bytes:
+        calls.append(self)
+        if len(calls) < 3:
+            raise PermissionError(13, "Permission denied")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", locked_twice)
+    wait = [sys.executable, "-c", "import time; time.sleep(20)"]
+    assert graphics._run_browser(wait, sheet)
+    assert len(calls) >= 3
+
+
+# --- from the script to the timeline ------------------------------------------
+
+
+def _compile(graphics_wanted: list[dict[str, Any]], **params: Any) -> Timeline:
+    ctx = MemoryContext()
+    plan = {
+        "scenes": [
+            {
+                "scene_id": "s1", "script_segment_ids": ["a"], "timeline_start_s": 0.0,
+                "target_duration_s": 3.0, "source_policy": {"primary": "stock"},
+                "graphics": graphics_wanted,
+            }
+        ],
+        "audio": {}, "owner_inserts": [],
+    }  # fmt: skip
+    ref = ctx.write_artifact(json.dumps(plan).encode())
+    built = EditPlanCompiler(ctx).execute(  # type: ignore[arg-type]
+        TimelineBuildingRequest(
+            tenant_id="t1", job_id="job", edit_plan_ref=ref, style_profile_hash="h",
+            format="long_form",
+            params={
+                "assets": {"stock_clips": [_ref("bg", "video/mp4").model_dump(mode="json")]},
+                "media_meta": {"bg": {"duration_s": 9.0}}, "timeline_id": "tl", "job_id": "job",
+                "tenant_id": "t1", "total_duration_s": 3.0, "width": 640, "height": 360, **params,
+            },
+        )
+    )  # fmt: skip
+    return Timeline.model_validate(json.loads(ctx.data[built["artifacts"][0].artifact_id]))
+
+
+def test_text_appears_only_when_the_script_asks_for_it() -> None:
+    assert _compile([]).graphics_clips == ()
+    clip = _compile(
+        [{"template": "hook_pop", "text": "تیل مہنگا کیوں؟", "hold_s": 2.0}], language="ur"
+    ).graphics_clips[0]
+    assert clip.spec is not None and clip.spec.language == "ur"
+    assert (clip.timeline_start_s, clip.timeline_end_s) == (0.0, 2.0)
+
+
+def test_too_much_text_or_two_texts_at_once_go_to_a_human() -> None:
+    with pytest.raises(ValueError, match="more than 6 words"):
+        _compile([{"template": "hook_pop", "text": "a b c d e f g"}])
+    with pytest.raises(ValueError, match="on screen together"):
+        _compile([{"template": "hook_pop", "text": "a"}, {"template": "hook_pop", "text": "b"}])
+
+
+def test_the_style_can_choose_the_caption_look() -> None:
+    words = [{"word": w, "start_s": i * 0.5, "end_s": i * 0.5 + 0.4} for i, w in enumerate("abc")]
+    clips = _compile([], captions_burned=True, word_timings=words, caption_style="pop_word")
+    assert {c.animation for c in clips.caption_clips} == {"pop_word"}
+
+
+# --- real pixels ----------------------------------------------------------------
+
+
+@needs_chrome
+@pytest.mark.parametrize(("size", "language"), [((640, 360), "en"), ((360, 640), "ur")])
+def test_text_is_in_the_finished_picture_at_its_time(
+    tmp_path: Path, size: tuple[int, int], language: str
+) -> None:
+    background = tmp_path / "bg.mp4"
+    run_ffmpeg(
+        ["-f", "lavfi", "-i", f"color=0x204060:s={size[0]}x{size[1]}:r=10:d=3", "-pix_fmt",
+         "yuv420p", str(background)],
+        timeout_s=60,
+    )  # fmt: skip
+    text = "تیل مہنگا کیوں؟" if language == "ur" else "Why now?"
+    timeline = _timeline(
+        size,
+        graphics_clips=(_hook(text, language=language, accent=(text.split()[1],)),),
+        caption_clips=(_phrase(language, CAPTION_TEMPLATES[0]),),
+    )
+    layers = draw_text_layers(timeline, width=size[0], height=size[1], fonts=FONTS, work=tmp_path)
+    assert len(layers) == 2
+    out = tmp_path / "out.mp4"
+    execute_plan(
+        build_render_plan(
+            timeline, {"bg": background}, out, preset="master", font_dir=FONTS, text_layers=layers
+        )
+    )
+
+    def white(at: float, top: float, bottom: float) -> int:
+        raw = tmp_path / "frame.raw"
+        run_ffmpeg(
+            ["-ss", str(at), "-i", str(out), "-frames:v", "1", "-vf",
+             f"crop=iw:ih*{bottom - top}:0:ih*{top},scale={size[0]}:-2", "-pix_fmt", "gray",
+             "-f", "rawvideo", str(raw)],
+            timeout_s=60,
+        )  # fmt: skip
+        return sum(value > 200 for value in raw.read_bytes())
+
+    title = (0.1, 0.6) if size[1] > size[0] else (0.15, 0.62)
+    caption = (0.62, 0.88) if size[1] > size[0] else (0.68, 0.98)
+    assert white(1.2, *title) > 150
+    assert white(1.2, *caption) > 60
+    assert white(2.6, *title) == 0  # the opening left at 2.0 s
+    assert white(2.6, *caption) == 0  # the last word ended at 1.95 s
+
+
+@pytest.mark.parametrize(
+    ("word", "face", "grown"),
+    [
+        ("save", "en", 1.1),
+        ("Pakistan", "en", 1.1),
+        ("telecommunications", "en", 1.025),
+        ("انٹرنیشنل", "ur", 1.1),
+        ("ہیڈکوارٹرز", "ur", 1.1),
+    ],
+)
+def test_only_a_long_english_word_grows_less(word: str, face: str, grown: float) -> None:
+    # At 1.1 "telecommunications" covered the space to the word before it.
+    assert _grown(word, face, 1.1) == pytest.approx(grown)

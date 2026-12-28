@@ -181,6 +181,7 @@ def validate_profile(
             "adapter": chosen.adapter_id,
             "version": chosen.version,
             "model": model_id,
+            "voice_id": binding.voice_id,
             "fallbacks": tuple(fallbacks),
             "max_repairs": binding.max_repairs,
             "not_used": is_cap_not_used,
