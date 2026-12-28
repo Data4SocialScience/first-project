@@ -2318,7 +2318,7 @@ def spend_test_budget_cmd(
     """
     from vp.failures import PipelineFailure
     from vp.ledger import shared
-    from vp.session_driver import parse_dollars
+    from vp.session_driver import interactive_terminal, parse_dollars, spend_authorized
 
     def _show(state: dict[str, Any] | None) -> None:
         if state is None:
@@ -2341,6 +2341,24 @@ def spend_test_budget_cmd(
         minor = parse_dollars(amount)
         if minor is None or minor <= 0:
             typer.echo("The amount is not a clear USD figure, for example 5.00", err=True)
+            raise typer.Exit(1) from None
+        # This is the owner's yes for every test video, and test videos are
+        # asked nothing afterwards. So it is given here, by the person at the
+        # keyboard, and no script, session or agent can give it: a pipe cannot
+        # type the amount back, and it is not accepted outside a terminal.
+        if not interactive_terminal(sys.stdin, sys.stdout):
+            typer.echo(
+                "Only the owner approves this amount, typed in a terminal. A pipe is not a yes.",
+                err=True,
+            )
+            raise typer.Exit(2) from None
+        typer.echo(
+            f"${minor / 100:.2f} for test videos, which run without the two approvals and "
+            f"can never be published, approved by {by.strip() or '(no name)'}, for {hours} hours."
+        )
+        typed = typer.prompt(f"Type the amount as ${minor / 100:.2f} to approve it")
+        if not spend_authorized(typed, by, minor):
+            typer.echo("Not approved: the amount was not typed back.", err=True)
             raise typer.Exit(1) from None
         written = shared.approve_test_budget(amount_minor=minor, by=by, hours=hours)
     except ValueError as exc:

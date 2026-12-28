@@ -454,3 +454,38 @@ def test_an_ordinary_video_still_asks_for_both(tmp_path: Any) -> None:
     assert asked, "it asked nothing at all"
     assert "cap" in asked[0].lower(), f"the first question was: {asked[0]}"
     assert vp.calls == [], "nothing was started without the yes"
+
+
+def test_only_a_person_at_the_keyboard_can_approve_the_amount() -> None:
+    """A script, a session or another agent must not be able to set the amount."""
+    from typer.testing import CliRunner
+
+    from vp.cli import app
+
+    shared.init(by="Test Person")
+    # CliRunner's stdin is a pipe, which is exactly what must be refused.
+    result = CliRunner().invoke(
+        app, ["spend", "test-budget", "--amount", "5.00", "--by", "Test Person"]
+    )
+    assert result.exit_code == 2
+    assert "A pipe is not a yes" in result.output
+    assert shared.test_budget() is None, "nothing was approved"
+
+
+def test_the_amount_must_be_typed_back() -> None:
+    """Typing the amount is the act; a name or a yes is not."""
+    from typer.testing import CliRunner
+
+    from vp.cli import app
+    from vp.session_driver import spend_authorized
+
+    shared.init(by="Test Person")
+    assert spend_authorized("$5.00", "Test Person", 500) is True
+    assert spend_authorized("yes", "Test Person", 500) is False
+    assert spend_authorized("Test Person", "Test Person", 500) is False
+    assert spend_authorized("$4.00", "Test Person", 500) is False
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["spend", "test-budget"])  # showing it asks nothing
+    assert result.exit_code == 0
+    assert "No amount is approved" in result.output
