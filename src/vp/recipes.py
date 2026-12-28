@@ -9,6 +9,7 @@ gives the same edit and two different texts do not share a rhythm.
 
 from __future__ import annotations
 
+import itertools
 import math
 import random
 import re
@@ -46,6 +47,7 @@ MIN_WINDOW_S = 1.0  # seconds a group needs per window, so each can be seen
 WINDOWS_OPEN_AT = 0.42  # share of the slot in which the first clip is alone
 JUMP_SCALES = (1.28, 1.35, 1.42)
 MIN_JUMP = 1.2  # a smaller step looks like a mistake, not like a closer picture
+NEAR_SENTENCE_S = 12.0  # a picture this far from its sentence would be wrong anyway
 _TRIES = 40
 _MOST_TRIES = 5 * _TRIES
 WANTED_PACE = {"quick": (0.5, 0.7), "normal": (0.9, 1.1), "calm": (1.6, 2.1)}
@@ -197,44 +199,101 @@ def _cut(
     wanted_starts: dict[int, float],
     forced: dict[int, float],
     pull: float,
+    near_s: float = math.inf,
 ) -> list[Unit] | None:
-    """Cheapest set of cuts: near the wanted length, in a pause, with the sentence."""
+    """Cheapest set of cuts: near the wanted length, in a pause, with the sentence.
+
+    `near_s` keeps every cut that close to its own sentence, so a long film is not
+    searched from end to end for each picture.
+    """
     scale = total_s / sum(u.weight for u in units)
-    times = sorted(quality)
-    best: dict[float, tuple[float, tuple[float, ...]]] = {0.0: (0.0, ())}
-    rest_lo = [sum(b[0] for b in bounds[i + 1 :]) for i in range(len(units))]
-    rest_hi = [sum(b[1] for b in bounds[i + 1 :]) for i in range(len(units))]
+    moments = sorted({0.0, total_s, *quality, *forced.values()})
+    number = {at: n for n, at in enumerate(moments)}
+    extras = [quality.get(at, 0.0) for at in moments]
+    offered = [number[at] for at in sorted(quality)]
+    # For every moment: where the starts of a shot ending there begin, and the shots' lengths
+    # (as logarithms). Worked out once, because every shot asks for them again.
+    earliest, latest = max(0.0, min(b[0] for b in bounds)), max(b[1] for b in bounds)
+    firsts: list[int] = []
+    logs: list[list[float]] = []
+    for end in moments:
+        first = bisect_left(moments, end - latest - 1e-6)
+        last = bisect_right(moments, end - earliest + 1e-6)
+        firsts.append(first)
+        logs.append([math.log(max(end - at, 0.05)) for at in moments[first:last]])
+
+    unreached = math.inf
+    costs = [unreached] * len(moments)
+    costs[0] = 0.0
+    # Which start was best for each end, one table per shot; the path is read back at the end.
+    # Copying the whole path at every step made a 20-minute film take minutes to plan.
+    came_from: list[dict[int, int]] = []
+    rest_lo = rest_hi = 0.0
+    rest: list[tuple[float, float]] = []
+    for low, high in reversed(bounds):
+        rest.append((rest_lo, rest_hi))
+        rest_lo, rest_hi = rest_lo + low, rest_hi + high
+    rest.reverse()
     for i, unit in enumerate(units):
         lo, hi = bounds[i]
-        target = min(hi, max(lo, unit.weight * scale))
+        target = math.log(min(hi, max(lo, unit.weight * scale)))
         if i == len(units) - 1:
-            ends = [total_s]
+            ends = [number[total_s]]
         elif units[i + 1].first in forced:
-            ends = [forced[units[i + 1].first]]
+            ends = [number[forced[units[i + 1].first]]]
         else:
-            ends = times
+            ends = offered
         sentence = wanted_starts.get(units[i + 1].first) if i + 1 < len(units) else None
-        reached: dict[float, tuple[float, tuple[float, ...]]] = {}
-        before = sorted(best)
-        for end in ends:
-            if not rest_lo[i] - 1e-6 <= total_s - end <= rest_hi[i] + 1e-6:
+        early, late = _around_its_sentence(units, i + 1, wanted_starts, near_s)
+        reached = [unreached] * len(moments)
+        came: dict[int, int] = {}
+        early = max(early, total_s - rest[i][1] - 1e-6)  # the rest must still fit
+        late = min(late, total_s - rest[i][0] + 1e-6)
+        possible = bisect_left(moments, early), bisect_right(moments, late)
+        for n in ends[bisect_left(ends, possible[0]) : bisect_left(ends, possible[1])]:
+            end = moments[n]
+            a = bisect_left(moments, end - hi - 1e-6)
+            b = bisect_right(moments, end - lo + 1e-6)
+            before = costs[a:b]
+            if not before or min(before) == unreached:
                 continue
-            extra = quality.get(end, 0.0)
+            lengths = logs[n][a - firsts[n] : b - firsts[n]]
+            values = [
+                cost + 4.0 * (length - target) ** 2
+                for cost, length in zip(before, lengths, strict=True)
+            ]
+            value = min(values)
+            came[n] = a + values.index(value)
             if sentence is not None:
-                extra += pull * min(8.0, 2.0 * abs(end - sentence))
-            nearest = bisect_right(before, end - lo + 1e-6)
-            for start in before[bisect_left(before, end - hi - 1e-6) : nearest]:
-                cost, path = best[start]
-                length = end - start
-                value = cost + extra + 4.0 * math.log(max(length, 0.05) / target) ** 2
-                if end not in reached or value < reached[end][0]:
-                    reached[end] = (value, (*path, end))
-        best = reached
-        if not best:
+                value += pull * min(8.0, 2.0 * abs(end - sentence))
+            reached[n] = value + extras[n]
+        if not came:
             return None
-    path = best[total_s][1]
-    starts = (0.0, *path[:-1])
-    return [replace(u, start_s=s, end_s=e) for u, s, e in zip(units, starts, path, strict=True)]
+        costs = reached
+        came_from.append(came)
+    path = [number[total_s]]
+    for came in reversed(came_from):
+        path.append(came[path[-1]])
+    path.reverse()
+    return [
+        replace(u, start_s=moments[s], end_s=moments[e])
+        for u, (s, e) in zip(units, itertools.pairwise(path), strict=True)
+    ]
+
+
+def _around_its_sentence(
+    units: list[Unit], index: int, wanted_starts: dict[int, float], near_s: float
+) -> tuple[float, float]:
+    """The part of the film where shot `index` may start: around its own and the next sentence."""
+    if math.isinf(near_s) or index >= len(units):
+        return -math.inf, math.inf
+    shot = units[index].first
+    before = max((k for k in wanted_starts if k <= shot), default=None)
+    after = min((k for k in wanted_starts if k >= shot), default=None)
+    return (
+        -math.inf if before is None else wanted_starts[before] - near_s,
+        math.inf if after is None else wanted_starts[after] + near_s,
+    )
 
 
 def planned_rhythm(
@@ -374,7 +433,9 @@ def plan_edit(
         # Sentences of even length would give an even pace. When that happens, a
         # picture may start a little before or after its sentence.
         pull = 1.0 if not strong else 0.4 if attempt < 26 else 0.1
-        cut = _cut(units, bounds, total, quality, sentences, forced, pull)
+        cut = _cut(units, bounds, total, quality, sentences, forced, pull, NEAR_SENTENCE_S)
+        if cut is None:  # a voice that leaves no legal cut there: look everywhere
+            cut = _cut(units, bounds, total, quality, sentences, forced, pull)
         if cut is None:
             continue
         jumps = _jumps(cut, scenes, sorted(quality), rng) if allow_recipes and may_jump else {}
