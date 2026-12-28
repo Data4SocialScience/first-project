@@ -147,7 +147,9 @@ def test_decide_has_no_default_role(session) -> None:
         decided_by="owner",
         approver_role=AUTOMATIC_TEST,
     )
-    assert auto.decided_by == "automatic (offline test)"  # never "owner"
+    # Renamed from "automatic (offline test)": a marked test video is a real,
+    # paid run that nobody approved, and the name has to be true for both.
+    assert auto.decided_by == "automatic (test run)"  # never "owner"
     assert "AUTOMATIC TEST" in describe(auto)
     with pytest.raises(ApprovalError, match="can only reject"):
         decide(

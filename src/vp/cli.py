@@ -1241,7 +1241,7 @@ def resume_job(
         "paid job. Recorded as an automatic test approval, never the owner's.",
     ),
     by: str = typer.Option(
-        "", "--by", help="Not used: automatic approvals are recorded as 'automatic (offline test)'"
+        "", "--by", help="Not used: automatic approvals are recorded as 'automatic (test run)'"
     ),
     retry_edit: bool = typer.Option(
         False,
@@ -1437,7 +1437,7 @@ def run_job(
         help="Approve gates automatically. Offline jobs only; refused on a real or paid job.",
     ),
     by: str = typer.Option(
-        "", "--by", help="Not used: automatic approvals are recorded as 'automatic (offline test)'"
+        "", "--by", help="Not used: automatic approvals are recorded as 'automatic (test run)'"
     ),
 ) -> None:
     """Create and run a real production job from a UTF-8 YAML brief file (§4, NF05, Task 5)."""
@@ -2302,6 +2302,67 @@ def spend_init_cmd(
     typer.echo(spend_line())
 
 
+@spend_app.command("test-budget")
+def spend_test_budget_cmd(
+    amount: str = typer.Option("", "--amount", help="One total amount in USD, e.g. 5.00"),
+    by: str = typer.Option("", "--by", help="The owner's own name (required)"),
+    hours: int = typer.Option(24, "--hours", help="How long this yes lasts"),
+) -> None:
+    """Approve one total amount for test videos, which run without the two approvals.
+
+    Test videos are marked as tests and can never be published. This amount is
+    the owner's yes for all of them together: when it is used up, or when it
+    runs out of time, no further test video starts. The day's limit and the kill
+    switch go on applying on top of it. Without `--amount` it only shows what is
+    approved now.
+    """
+    from vp.failures import PipelineFailure
+    from vp.ledger import shared
+    from vp.session_driver import parse_dollars
+
+    def _show(state: dict[str, Any] | None) -> None:
+        if state is None:
+            typer.echo("No amount is approved for test videos.")
+            return
+        typer.echo(
+            f"Approved:         ${state['amount_minor'] / 100:.2f} by {state['approved_by']}"
+        )
+        typer.echo(
+            f"Used by tests:    ${state['spent_minor'] / 100:.2f} in {state['test_runs']} runs"
+        )
+        typer.echo(f"Left:             ${state['left_minor'] / 100:.2f}")
+        word = "ran out at" if state["expired"] else "good until"
+        typer.echo(f"Time:             {word} {state['expires_at']} (UTC)")
+
+    try:
+        if not amount.strip():
+            _show(shared.test_budget())
+            raise typer.Exit(0)
+        minor = parse_dollars(amount)
+        if minor is None or minor <= 0:
+            typer.echo("The amount is not a clear USD figure, for example 5.00", err=True)
+            raise typer.Exit(1) from None
+        written = shared.approve_test_budget(amount_minor=minor, by=by, hours=hours)
+    except ValueError as exc:
+        typer.echo(f"Not approved: {exc}", err=True)
+        raise typer.Exit(1) from None
+    except PipelineFailure as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    if written["replaced"]:
+        gone = written["replaced"]
+        typer.echo(
+            f"Replaced the earlier ${gone['amount_minor'] / 100:.2f} approved by "
+            f"{gone['by']}; its test runs no longer count against this one."
+        )
+    typer.echo(
+        f"Approved ${written['amount_minor'] / 100:.2f} for test videos, by "
+        f"{written['approved_by']}, until {written['expires_at']} (UTC)."
+    )
+    typer.echo("Test videos are marked as tests and can never be published.")
+    typer.echo(spend_line())
+
+
 @spend_app.command("status")
 def spend_status_cmd() -> None:
     """Today's spend across all sessions, what is left, and the kill switch."""
@@ -2327,6 +2388,13 @@ def spend_status_cmd() -> None:
         )
     else:
         typer.echo("Kill switch:      off")
+    budget = shared.test_budget()
+    if budget is not None and not budget["expired"]:
+        typer.echo(
+            f"Test videos:      ${budget['left_minor'] / 100:.2f} left of the "
+            f"${budget['amount_minor'] / 100:.2f} {budget['approved_by']} approved, "
+            f"until {budget['expires_at']} (UTC)"
+        )
     typer.echo(f"Record:           {s['path']}  (one record for the whole computer)")
     if s.get("write_problem"):
         typer.echo(f"Cannot write:     {s['write_problem']}")

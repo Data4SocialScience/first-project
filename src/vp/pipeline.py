@@ -433,6 +433,17 @@ class OfflinePipeline:
         self.session.flush()
         report.job_id = job.id
 
+        # A test video (the owner's decision of 28 Dec): it runs through without
+        # waiting at approval 1 and 2, so it is written into the shared spend
+        # record against the one total amount the owner approved beforehand.
+        # That record is the mark -- nothing else lets a job skip an approval --
+        # and `register_test_run` refuses when no approved amount is left.
+        if bool(brief.get("test_run")):
+            from vp.ledger import shared as shared_spend
+
+            shared_spend.register_test_run(job.id)
+            auto_approve = True
+
         bind_correlation_id(job.id)
         logger = get_logger("vp.pipeline")
         logger.info("pipeline.job_started", job_id=job.id, tenant_id=tenant_id, format=fmt)
@@ -1422,7 +1433,7 @@ class OfflinePipeline:
                 decision="approved",
                 decided_by=approver,
                 approver_role=AUTOMATIC_TEST,
-                notes="approval1 approved automatically (offline test)",
+                notes=f"approval1 approved automatically ({_automatic_note(self.session, job)})",
                 bundle_hash=apr1.required_config_hash,
             )
             require_approved(
@@ -2845,7 +2856,7 @@ class OfflinePipeline:
                 decision="approved",
                 decided_by=approver,
                 approver_role=AUTOMATIC_TEST,
-                notes="approval2 approved automatically (offline test)",
+                notes=f"approval2 approved automatically ({_automatic_note(self.session, job)})",
                 bundle_hash=apr2.required_config_hash,
             )
             require_approved(
@@ -3674,10 +3685,34 @@ class OfflinePipeline:
 _REAL_STACK_PREFIXES = ("ollama_cloud", "openai", "self_hosted", "baseline_external")
 
 
+def _automatic_note(session: Session, job: Job) -> str:
+    """What to write in the approval record instead of a person's name."""
+    from vp.ledger import shared as shared_spend
+
+    del session
+    if shared_spend.is_test_run(job.id):
+        return "test video, never publishable"
+    return "offline test"
+
+
 def _refuse_auto_approve_on_real_job(session: Session, job: Job) -> None:
-    """Automatic approval exists for offline tests only (ACCEPTANCE A3)."""
+    """Automatic approval exists for offline tests and marked test videos (A3).
+
+    A test video is the owner's decision of 28 Dec: it runs through without
+    waiting at approval 1 and 2, it is marked as a test, it can never be
+    published -- `require_owner_approvals_for_publish` sees only an automatic
+    approval -- and it spends only from the one total amount the owner approved
+    beforehand. The mark is the entry in the shared spend record, which the
+    record itself refuses to make without that amount, so this cannot be turned
+    on by a brief, a prompt or a profile. Everything else is refused as before,
+    and a real video still waits for a named person at both approvals.
+    """
     from vp.db.models import LedgerEntry
+    from vp.ledger import shared as shared_spend
     from vp.providers.http import network_policy
+
+    if shared_spend.is_test_run(job.id):
+        return
 
     reasons = []
     if network_policy() != "deny":

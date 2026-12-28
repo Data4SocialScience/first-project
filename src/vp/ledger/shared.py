@@ -30,7 +30,7 @@ from __future__ import annotations
 import sqlite3
 import sys
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -98,6 +98,26 @@ _RELEASE_LOG_SCHEMA = (
     "reason TEXT NOT NULL, "
     "released_at TEXT NOT NULL)"
 )
+# The one total amount the owner approves in advance for test videos, and the
+# jobs started against it. Test videos run without waiting at approval 1 and 2,
+# so the amount is the only thing standing between them and the day's limit:
+# it is checked inside the same locked transaction as every reservation.
+# Made on demand, like the release log, so an older record gains them quietly.
+_TEST_BUDGET_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS test_budget ("
+    "id INTEGER PRIMARY KEY CHECK (id = 1), "
+    "amount_minor INTEGER NOT NULL, "
+    "approved_by TEXT NOT NULL, "
+    "approved_at TEXT NOT NULL, "
+    "expires_at TEXT NOT NULL)"
+)
+_TEST_RUNS_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS test_runs ("
+    "job_id TEXT PRIMARY KEY, "
+    "approved_at TEXT NOT NULL, "
+    "registered_at TEXT NOT NULL)"
+)
+TEST_BUDGET_HOURS = 24
 
 
 def path() -> Path:
@@ -254,6 +274,17 @@ def reserve(
                 # been sent for it. Counting it again goes through the same cap
                 # check as a new one, so the day can never be oversold.
                 total = _total(conn, day)
+                # A test video has no person waiting at the approvals, so the
+                # amount the owner approved in advance is what holds it back.
+                # Checked before the day's limit, because running out of test
+                # money must not turn the kill switch on for everybody else.
+                if shortfall := _test_room_problem(conn, job_id, amount_minor):
+                    conn.execute("COMMIT")
+                    raise PipelineFailure(
+                        FailureType.BUDGET_BLOCKED,
+                        f"no paid call is made: {shortfall}.",
+                        {"job_id": job_id, "entry_key": entry_key},
+                    )
                 if total + amount_minor > daily_cap_minor:
                     _set_kill(
                         conn,
@@ -615,6 +646,216 @@ def release(entry_key: str, *, by: str, reason: str) -> dict[str, Any]:
                 raise
     except sqlite3.OperationalError as exc:
         raise _unavailable(f"locked or unwritable: {exc}") from exc
+
+
+def _test_room_problem(conn: sqlite3.Connection, job_id: str, amount_minor: int) -> str:
+    """Why this reservation does not fit the owner's approved test amount.
+
+    Runs on the caller's open connection, inside its transaction, so the check
+    and the reservation cannot be separated by another session. Empty for a job
+    that is not a test video: ordinary runs are untouched by this.
+    """
+    conn.execute(_TEST_RUNS_SCHEMA)
+    conn.execute(_TEST_BUDGET_SCHEMA)
+    known = conn.execute("SELECT 1 FROM test_runs WHERE job_id = ?", (job_id,)).fetchone()
+    if known is None:
+        return ""
+    row = conn.execute("SELECT amount_minor, expires_at FROM test_budget WHERE id = 1").fetchone()
+    if row is None:
+        return "the amount approved for test videos is gone from the record"
+    amount, expires_at = int(row[0]), str(row[1])
+    if _now() > expires_at:
+        return f"the amount approved for test videos ran out at {expires_at} (UTC)"
+    spent = _test_spent(conn)
+    if spent + amount_minor > amount:
+        return (
+            f"test videos have {amount - spent} cents left of the {amount} the owner "
+            f"approved, and this call needs {amount_minor}"
+        )
+    return ""
+
+
+def _test_spent(conn: sqlite3.Connection) -> int:
+    """What the jobs started against the approved amount have really counted.
+
+    Summed over the states that count, across days, exactly as the day's own
+    total is: a sum, never a running balance, so giving a reservation back
+    lowers it again and nothing is counted twice.
+    """
+    conn.execute(_TEST_RUNS_SCHEMA)
+    placeholders = ",".join("?" for _ in COUNTED_STATES)
+    row = conn.execute(
+        "SELECT COALESCE(SUM(amount_minor), 0) FROM spend "
+        f"WHERE state IN ({placeholders}) "
+        "AND job_id IN (SELECT job_id FROM test_runs)",
+        COUNTED_STATES,
+    ).fetchone()
+    return int(row[0] or 0)
+
+
+def approve_test_budget(
+    *, amount_minor: int, by: str, hours: int = TEST_BUDGET_HOURS
+) -> dict[str, Any]:
+    """The owner approves one total amount for test videos. Returns what was written.
+
+    Test videos do not wait at approval 1 and 2, so this amount is the owner's
+    yes for all of them together. It replaces any earlier one, and it runs out
+    by itself: after `hours` no further test run starts, whatever is left.
+
+    Only a person's own name is accepted. A role such as "owner" is not a name.
+    """
+    from vp.approvals import approver_name_problem
+
+    if amount_minor <= 0:
+        raise ValueError("the approved amount must be more than nothing")
+    if problem := approver_name_problem(by):
+        raise ValueError(problem)
+    now = datetime.now(UTC)
+    until = (now + timedelta(hours=hours)).isoformat(timespec="seconds")
+    try:
+        with closing(_connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(_TEST_BUDGET_SCHEMA)
+                conn.execute(_TEST_RUNS_SCHEMA)
+                before = conn.execute(
+                    "SELECT amount_minor, approved_by FROM test_budget WHERE id = 1"
+                ).fetchone()
+                conn.execute(
+                    "INSERT INTO test_budget (id, amount_minor, approved_by, approved_at, "
+                    "expires_at) VALUES (1, ?, ?, ?, ?) "
+                    "ON CONFLICT(id) DO UPDATE SET amount_minor = excluded.amount_minor, "
+                    "approved_by = excluded.approved_by, approved_at = excluded.approved_at, "
+                    "expires_at = excluded.expires_at",
+                    (amount_minor, by.strip(), now.isoformat(timespec="seconds"), until),
+                )
+                # The jobs of the amount that is being replaced are not counted
+                # against the new one; it is a fresh yes for a fresh amount.
+                conn.execute("DELETE FROM test_runs")
+                conn.execute("COMMIT")
+            except sqlite3.Error:
+                conn.execute("ROLLBACK")
+                raise
+    except sqlite3.OperationalError as exc:
+        raise _unavailable(f"locked or unwritable: {exc}") from exc
+    return {
+        "amount_minor": amount_minor,
+        "approved_by": by.strip(),
+        "expires_at": until,
+        "replaced": None
+        if before is None
+        else {"amount_minor": int(before[0]), "by": str(before[1])},
+    }
+
+
+def test_budget() -> dict[str, Any] | None:
+    """The approved amount, what the test videos have used of it, and what is left."""
+    try:
+        with closing(_connect()) as conn:
+            conn.execute(_TEST_BUDGET_SCHEMA)
+            row = conn.execute(
+                "SELECT amount_minor, approved_by, approved_at, expires_at FROM test_budget "
+                "WHERE id = 1"
+            ).fetchone()
+            if row is None:
+                return None
+            spent = _test_spent(conn)
+            runs = int(conn.execute("SELECT COUNT(*) FROM test_runs").fetchone()[0] or 0)
+    except sqlite3.OperationalError as exc:
+        raise _unavailable(f"locked or unwritable: {exc}") from exc
+    amount = int(row[0])
+    return {
+        "amount_minor": amount,
+        "approved_by": str(row[1]),
+        "approved_at": str(row[2]),
+        "expires_at": str(row[3]),
+        "expired": _now() > str(row[3]),
+        "spent_minor": spent,
+        "left_minor": max(0, amount - spent),
+        "test_runs": runs,
+    }
+
+
+def test_run_problem(job_id: str) -> str:
+    """Why this job may not run as a test video, in plain words. Empty when it may."""
+    state = test_budget()
+    if state is None:
+        return (
+            "no amount is approved for test videos. The owner approves one with "
+            "`vp spend test-budget --amount <dollars> --by <name>`."
+        )
+    if state["expired"]:
+        return (
+            f"the amount approved for test videos ran out at {state['expires_at']} (UTC). "
+            "The owner approves a new one."
+        )
+    if state["left_minor"] <= 0:
+        return (
+            f"the amount approved for test videos is used up: "
+            f"{state['spent_minor']} of {state['amount_minor']} cents."
+        )
+    del job_id
+    return ""
+
+
+def register_test_run(job_id: str) -> dict[str, Any]:
+    """Write down that this job is a test video, against the owner's amount.
+
+    Nothing else marks a job as a test: this record is the mark, and it is in
+    the spend record, so it survives a crash and every session sees it. A job
+    that is not written here never skips an approval.
+    """
+    if not job_id.strip():
+        raise ValueError("a test run needs the job it belongs to")
+    if problem := test_run_problem(job_id):
+        raise PipelineFailure(
+            FailureType.BUDGET_BLOCKED,
+            f"this job cannot run as a test video: {problem}",
+            {"job_id": job_id},
+        )
+    state = test_budget()
+    assert state is not None  # test_run_problem would have said so
+    try:
+        with closing(_connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(_TEST_RUNS_SCHEMA)
+                conn.execute(
+                    "INSERT OR IGNORE INTO test_runs (job_id, approved_at, registered_at) "
+                    "VALUES (?, ?, ?)",
+                    (job_id, state["approved_at"], _now()),
+                )
+                conn.execute("COMMIT")
+            except sqlite3.Error:
+                conn.execute("ROLLBACK")
+                raise
+    except sqlite3.OperationalError as exc:
+        raise _unavailable(f"locked or unwritable: {exc}") from exc
+    return {"job_id": job_id, "left_minor": state["left_minor"]}
+
+
+def is_test_run(job_id: str) -> bool:
+    """Was this job written down as a test video, under an amount still in force?
+
+    False for an amount that has run out or been used up, so a job cannot keep
+    skipping approvals after the owner's yes has expired.
+    """
+    if not job_id.strip():
+        return False
+    try:
+        with closing(_connect()) as conn:
+            conn.execute(_TEST_RUNS_SCHEMA)
+            row = conn.execute(
+                "SELECT approved_at FROM test_runs WHERE job_id = ?", (job_id,)
+            ).fetchone()
+    except sqlite3.OperationalError:
+        return False  # a record we cannot read never grants a skipped approval
+    if row is None:
+        return False
+    state = test_budget()
+    if state is None or state["expired"] or state["left_minor"] <= 0:
+        return False
+    return str(row[0]) == str(state["approved_at"])
 
 
 def kill_switch_enabled() -> bool:
