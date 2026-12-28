@@ -1268,6 +1268,74 @@ def _write_spend_file(
     return path
 
 
+def renew_test_spend_file(folder: Path, job_id: str) -> str:
+    """Let a stopped test video go on with an amount the owner approved after its start.
+
+    The spend file keeps the limit and the end time of the moment the job began, so a
+    stopped job could never use a later yes. This reads that yes from the shared spend
+    record, which only the approval command writes, and never adds anything of its own:
+    what the job has spent stays counted, the new limit is that plus what is left of the
+    amount, and the earlier limits are kept in the file. The record itself still refuses
+    every call beyond the owner's total, the video's own limit and the day's.
+
+    Returns a line for the screen, or "" when nothing was changed: no newer amount, not
+    a test video, a finished file, or a file this code cannot read for certain.
+    """
+    from vp.ledger import shared
+
+    path = folder / f"{job_id}.json"
+    budget = shared.test_budget()
+    if budget is None or budget["expired"] or budget["left_minor"] <= 0:
+        return ""
+    if not path.is_file() or not shared.is_test_run(job_id):
+        return ""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        known = _moment(data.get("amount_approved_at") or data["created_at"])
+        approved, until = _moment(budget["approved_at"]), _moment(budget["expires_at"])
+        spent, limit = data.get("spent_minor", 0), data["max_budget_minor"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return ""
+    if type(spent) is not int or type(limit) is not int or spent < 0:
+        return ""
+    if approved <= known or data.get("finished", False) or data.get("consumed_by_run") != job_id:
+        return ""
+    if not str(data.get("confirmed_with", "")).startswith("test-budget"):
+        return ""
+    if data.get("presenter_max_minor"):
+        return (
+            "A newer amount for test videos is approved, but this video shows a person, whose "
+            "part is a figure of its own. It goes on with the limit it started with."
+        )
+    chat = budget["chat"]
+    fields = ["max_budget_minor", "approved_by", "confirmed_with", "created_at", "expires_at"]
+    fields += ["amount_approved_at", "owner_message"]
+    data.setdefault("earlier_limits", []).append({k: data[k] for k in fields if k in data})
+    data.pop("owner_message", None)
+    data |= {
+        "max_budget_minor": spent + budget["left_minor"],
+        "approved_by": budget["approved_by"],
+        "confirmed_with": "test-budget-chat" if chat else "test-budget",
+        "tty": chat is None,
+        "expires_at": _stamp(until),
+        "amount_approved_at": _stamp(approved),
+    }
+    if chat:
+        data["owner_message"] = dict(chat)
+    new = path.with_suffix(".new")
+    new.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    new.replace(path)  # whole or not at all: a half-written limit would stop the job for good
+    return (
+        f"A newer amount for test videos is approved by {budget['approved_by']}. This video has "
+        f"used ${spent / 100:.2f} and may now use up to ${data['max_budget_minor'] / 100:.2f} in all."
+    )
+
+
+def _moment(text: object) -> datetime:
+    when = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
+
+
 def _brief_yaml(resolved: _Resolved, topic: str) -> str:
     data: dict[str, object] = {
         "topic": topic,
