@@ -144,35 +144,90 @@ def test_an_amount_that_has_run_out_starts_nothing_new() -> None:
         shared.register_test_run("job_test")
 
 
-def test_a_job_stops_being_a_test_when_the_yes_runs_out() -> None:
-    """Otherwise a job registered yesterday would still skip today's approvals."""
+def test_a_marked_job_stays_marked_but_cannot_spend_any_more() -> None:
+    """The mark is permanent; the money is held back in `reserve`, not here.
+
+    An earlier version let the mark die with the amount. That stopped a test
+    video which had run out of money one step before the end from ever being
+    finished, although only free work was left, and threw away what it had
+    already cost.
+    """
+    _approve(200, hours=-1)  # already past, so nothing new may start
+    shared.init(by="Test Person")
     _approve(200)
     shared.register_test_run("job_test")
-    assert shared.is_test_run("job_test") is True
-
     _approve(200, hours=-1)
-    assert shared.is_test_run("job_test") is False
+
+    assert shared.is_test_run("job_test") is True, "it is still a test video"
+    with pytest.raises(PipelineFailure, match="ran out at"):
+        _reserve("job_test", 10)
 
 
-def test_a_used_up_amount_stops_the_skipping_too() -> None:
+def test_a_used_up_amount_stops_the_spending_but_not_the_finishing() -> None:
     _approve(100)
     shared.register_test_run("job_test")
     _reserve("job_test", 100)
-    assert shared.is_test_run("job_test") is False
+
+    assert shared.is_test_run("job_test") is True, "the free work left may still finish"
+    with pytest.raises(PipelineFailure, match="0 cents left"):
+        _reserve("job_test", 10)
 
 
-def test_a_new_yes_starts_the_counting_again() -> None:
+def test_a_new_yes_is_that_much_more_and_carries_the_jobs_over() -> None:
+    """The fault the coordinator found: the jobs were forgotten, not carried over.
+
+    A test video that was running then had no total holding it back at all, and
+    one that had stopped for lack of money could never be finished.
+    """
     _approve(100)
     shared.register_test_run("job_test")
-    _reserve("job_test", 100)
+    _reserve("job_test", 100, entry_key="entry_first")
     assert shared.test_budget()["left_minor"] == 0  # type: ignore[index]
 
     written = _approve(300, by="Test Person")
     assert written["replaced"] == {"amount_minor": 100, "by": "Test Person"}
+    assert written["carried_over"] == 1
+
     state = shared.test_budget()
     assert state is not None
-    assert (state["spent_minor"], state["left_minor"], state["test_runs"]) == (0, 300, 0)
-    assert shared.is_test_run("job_test") is False, "the old job is not under the new yes"
+    assert state["spent_minor"] == 0, "the new amount is this much more"
+    assert (state["left_minor"], state["test_runs"]) == (300, 1)
+    assert shared.is_test_run("job_test") is True, "the running job is still a test video"
+    # And it is held by the new amount, not by nothing at all.
+    assert _reserve("job_test", 250, entry_key="entry_second") == 350
+    with pytest.raises(PipelineFailure, match="50 cents left"):
+        _reserve("job_test", 60, entry_key="entry_third")
+
+
+def test_a_running_test_video_is_never_let_loose_by_a_new_amount() -> None:
+    """Fault 1: between the two amounts its next calls answered to no total."""
+    _approve(200)
+    shared.register_test_run("job_running")
+    _reserve("job_running", 50, entry_key="entry_a")
+
+    _approve(100, by="Test Person")  # the owner approves again, mid-run
+
+    assert shared.is_test_run("job_running") is True
+    assert _reserve("job_running", 100, entry_key="entry_b") == 150
+    with pytest.raises(PipelineFailure, match="0 cents left"):
+        _reserve("job_running", 10, entry_key="entry_c")
+
+
+def test_a_stopped_test_video_can_be_finished_under_a_new_amount() -> None:
+    """Fault 2: what it had already cost would otherwise be thrown away."""
+    _approve(100)
+    shared.register_test_run("job_half_done")
+    _reserve("job_half_done", 100, entry_key="entry_paid")
+    with pytest.raises(PipelineFailure):
+        _reserve("job_half_done", 40, entry_key="entry_stopped")
+
+    _approve(100, by="Test Person")
+
+    assert shared.is_test_run("job_half_done") is True
+    assert _reserve("job_half_done", 40, entry_key="entry_finish") == 140
+    state = shared.test_budget()
+    assert state is not None
+    assert (state["spent_minor"], state["left_minor"]) == (40, 60)
 
 
 # --- an ordinary run is untouched --------------------------------------------------
@@ -262,8 +317,10 @@ def test_a_marked_test_video_runs_through(session: Any, monkeypatch: Any) -> Non
     _refuse_auto_approve_on_real_job(session, job)  # no error: it may run on
 
 
-def test_the_mark_dies_with_the_owners_yes(session: Any, monkeypatch: Any) -> None:
-    """A job registered under an amount that has run out waits for a person again."""
+def test_a_test_video_may_finish_its_free_work_after_the_yes_runs_out(
+    session: Any, monkeypatch: Any
+) -> None:
+    """It can never be published, so letting it finish costs nothing and saves the run."""
     from vp.pipeline import _refuse_auto_approve_on_real_job
 
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
@@ -272,8 +329,9 @@ def test_the_mark_dies_with_the_owners_yes(session: Any, monkeypatch: Any) -> No
     shared.register_test_run(job.id)
     _approve(500, hours=-1)
 
-    with pytest.raises(PipelineFailure, match="automatic approval is not allowed"):
-        _refuse_auto_approve_on_real_job(session, job)
+    _refuse_auto_approve_on_real_job(session, job)  # the render and the checks may finish
+    with pytest.raises(PipelineFailure, match="ran out at"):
+        _reserve(job.id, 10)  # but nothing more is paid for
 
 
 def test_the_approval_record_says_it_was_a_test_video(session: Any, monkeypatch: Any) -> None:
