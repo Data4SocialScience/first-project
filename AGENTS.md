@@ -74,6 +74,8 @@ owner scores or grant Approval 1 or 2.
 | Offline end-to-end demo (fixtures, no network) | `uv run vp demo offline-e2e` | m2 |
 | Run full multi-style offline evaluation pipeline | `uv run python scripts/run_eval_pipeline.py` | m5 |
 | Run evaluation harness (bench) | `uv run vp bench --help` | m6 |
+| Page on which a person judges real shots | `uv run python scripts/label_page.py --help` | — |
+| Test of the picture checker (`trial` and `run` are paid) | `uv run python scripts/visual_eval.py --help` | — |
 | One-prompt session; gates stay in the session | `uv run python scripts/vp_once.py "<topic>"` | — |
 
 `scripts/vp_once.py` reads gitignored `config/owner_profile.yaml` (copy
