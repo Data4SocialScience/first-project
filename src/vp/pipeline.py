@@ -15,6 +15,7 @@ import math
 import re
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -208,6 +209,20 @@ def pair_repaired_segments(
         if original != updated:
             changes.append({"before": original, "after": updated})
     return changes
+
+
+def _refused(result: Any) -> list[Any]:
+    """The claims this fact check did not accept."""
+    return [
+        claim
+        for claim in getattr(result, "claim_map", ()) or ()
+        if str(getattr(claim.status, "value", claim.status)).lower()
+        in ("unsupported", "conflicting")
+    ]
+
+
+def _spoken_length(segments: list[Any]) -> int:
+    return sum(len(str(seg.get("text") or "")) for seg in segments if isinstance(seg, dict))
 
 
 @dataclass
@@ -682,14 +697,14 @@ class OfflinePipeline:
             script_params["spoken_char_cap"] = max_chars
             script_params["max_spoken_chars"] = write_char_budget(max_chars)
 
-        def _run_script(params: dict[str, Any]) -> Any:
+        def _run_script(params: dict[str, Any], sources: Any = None) -> Any:
             return self._run(
                 C("script"),
                 request=ScriptWritingRequest(
                     tenant_id=tenant_id,
                     job_id=job.id,
                     brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
-                    research_ref=research_art,
+                    research_ref=sources or research_art,
                     strict_checks=strict_checks,
                     params=params,
                 ),
@@ -782,6 +797,8 @@ class OfflinePipeline:
             in ("unsupported", "conflicting")
         ]
         repaired_sentences: list[dict[str, str]] = []
+        repaired_segs: list[dict[str, Any]] = []
+        length_as_written = 0  # of the writer's repair, before anything was cut from it
         supplemental_sources: list[dict[str, Any]] = []
 
         if unsupported:
@@ -965,6 +982,7 @@ class OfflinePipeline:
                     json.loads(repaired_script_raw.decode("utf-8")) if repaired_script_raw else {}
                 )
                 repaired_segs = repaired_script_data.get("segments", [])
+                length_as_written = _spoken_length(repaired_segs)
                 cleaned_segs = drop_short_spoken_segments(repaired_segs)
                 if cleaned_segs != repaired_segs:
                     repaired_script_data = dict(repaired_script_data)
@@ -1123,6 +1141,41 @@ class OfflinePipeline:
                             f"repair round ({len(final_unsupported)} unsupported or conflicting).",
                             evidence_report,
                         )
+
+            if (
+                still_unsupported
+                and strict_checks
+                and 0 < _spoken_length(repaired_segs) < min_chars <= length_as_written
+            ):
+                # Refused sentences were cut and too little is left to say. Settle it here:
+                # the voice comes later, is paid by the character, and a recording that is
+                # too short stops the run for good.
+                script_ref, evidence_art, longer = self._lengthen_after_cutting(
+                    script_ref,
+                    repaired_segs,
+                    [str(getattr(c, "statement", "") or "") for c in still_unsupported],
+                    (min_chars, needed_chars, max_chars),
+                    write=lambda note: _run_script(
+                        {**script_params, "repair_instruction": note, "repair_instructions": note},
+                        sources=research_art,
+                    ),
+                    check=lambda ref, attempt: self._run(
+                        C("evidence"),
+                        request=EvidenceReviewRequest(
+                            tenant_id=tenant_id,
+                            job_id=job.id,
+                            claims_ref=ref,
+                            sources_ref=research_art,
+                            allow_repair=False,
+                            repair_attempt=attempt,
+                            allow_search=evidence_allows_search,
+                        ),
+                        result_type=EvidenceReviewResult,
+                    ),
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                )
+                repaired_sentences.extend(pair_repaired_segments(repaired_segs, longer))
 
         review_res = self._run(
             C("script_review"),
@@ -2613,6 +2666,75 @@ class OfflinePipeline:
                 render_shorts=render_shorts,
             )
             raise
+
+    def _lengthen_after_cutting(
+        self,
+        script_ref: ArtifactRef,
+        segments: list[dict[str, Any]],
+        refused: list[str],
+        limits: tuple[int, int, int],
+        *,
+        write: Callable[[str], Any],
+        check: Callable[[ArtifactRef, int], Any],
+        tenant_id: str,
+        job_id: str,
+    ) -> tuple[ArtifactRef, Any, list[dict[str, Any]]]:
+        """One more try at a script that became too short, or a stop before the voice is paid.
+
+        Every sentence of the result has passed the fact check in the words that will
+        be spoken: the longer text is checked whole, and if a sentence has to go again,
+        what is left is checked again. There is no second try.
+        """
+        from vp.providers.ollama import drop_unsupported_clauses, script_json_for_repair
+
+        least, needed, most = limits
+        had = _spoken_length(segments)
+        _emit("script_too_short", f"{had} characters left, {least} needed; one more try")
+        written = write(
+            f"The fact check refused sentences and they were removed. {had} characters are left, "
+            f"and the video needs {least} to {most} (target {needed}). "
+            "Edit the current script; do not start from scratch. Keep every sentence that is there. "
+            "Add only what the saved sources say in so many words, and cite the source of each new "
+            "sentence. Do not add a name, number, place or consequence that no source states. "
+            f"Never bring these back in any wording: {'; '.join(refused)}. "
+            f"Current script JSON:\n{script_json_for_repair(segments)}"
+        )
+        script_ref = _as_ref(self.store.ref_dict(written.artifacts[0].artifact_id))
+        payload = json.loads(self.store.get_bytes(script_ref.artifact_id).decode("utf-8"))
+        longer = list(payload.get("segments") or [])
+        checked = check(script_ref, 3)
+        if left := _refused(checked):
+            longer = drop_unsupported_clauses(longer, left)
+            if _spoken_length(longer) >= least:
+                row = self.store.put(
+                    tenant_id=tenant_id,
+                    job_id=job_id,
+                    data=json.dumps(
+                        {**payload, "segments": longer}, ensure_ascii=False, indent=2
+                    ).encode("utf-8"),
+                    media_type="application/json; charset=utf-8",
+                    adapter_id="offline_pipeline",
+                    adapter_version="1.0.0",
+                    exact_params={"job_id": job_id, "drop_unsupported_clauses": "lengthened"},
+                )
+                script_ref = _as_ref(self.store.ref_dict(row.artifact_id))
+                checked = check(script_ref, 4)
+        if left := _refused(checked) if _spoken_length(longer) >= least else []:
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                "EVIDENCE_UNVERIFIED: the script was too short after refused sentences were "
+                f"removed, and the longer one still has {len(left)} unsupported claim(s).",
+                {"code": "EVIDENCE_UNVERIFIED", "unsupported_count": len(left)},
+            )
+        if _spoken_length(longer) < least:
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                f"SCRIPT_TOO_SHORT: {_spoken_length(longer)} characters are left after the fact "
+                f"check, and the video needs at least {least}. One more try did not help. "
+                "The voice was not recorded and not paid.",
+                {"code": "SCRIPT_TOO_SHORT", "characters": _spoken_length(longer), "least": least},
+            )
+        return script_ref, checked.artifacts[0], longer
 
     def _record_job_failure(
         self,

@@ -463,7 +463,8 @@ def test_one_sentence_runs_a_test_video_through_with_nobody_in_between(tmp_path:
 
     assert result.status == "delivered", result.message
     started = [argv for argv in vp.calls if argv[0] == "run"]
-    assert started and "--auto-approve" in started[0]
+    # With the flag `vp run` goes on to the first paid call before the spend file exists.
+    assert started and "--auto-approve" not in started[0]
     assert all("--auto-approve" in argv for argv in vp.calls if argv[0] == "resume")
     assert not [argv for argv in vp.calls if argv[0] == "approve"], "no gate was approved by hand"
 
@@ -514,8 +515,8 @@ def test_an_ordinary_video_still_asks_for_both(tmp_path: Any) -> None:
     assert vp.calls == [], "nothing was started without the yes"
 
 
-def test_only_a_person_at_the_keyboard_can_approve_the_amount() -> None:
-    """A script, a session or another agent must not be able to set the amount."""
+def test_only_a_person_at_the_keyboard_can_approve_in_their_own_name() -> None:
+    """A lead may write down a yes from the chat, but never as the owner's typing."""
     from typer.testing import CliRunner
 
     from vp.cli import app
