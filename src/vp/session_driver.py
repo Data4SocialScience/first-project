@@ -2,9 +2,15 @@
 
 The driver fills a brief, asks the person to accept the cap and their name, then
 shells out to ``vp run`` / ``vp resume`` / ``vp approvals show`` / ``vp approve``.
-It never passes ``--auto-approve`` and it never writes a spend file before that
-acceptance. Approval 1 and Approval 2 still require a separate yes after the
-script or the preview is on screen.
+It never writes a spend file before that acceptance. Approval 1 and Approval 2
+still require a separate yes after the script or the preview is on screen.
+
+The one exception, the owner's decision of 28 December: a test video. Its
+owner profile says ``test_run: true``, the owner has approved one total amount
+for test videos in advance (``vp spend test-budget``), and then the session
+asks nothing at all and passes ``--auto-approve``. Such a video is marked as a
+test and can never be published. The pipeline and the shared spend record check
+that again, so the flag by itself decides nothing.
 """
 
 from __future__ import annotations
@@ -109,6 +115,12 @@ class _Resolved:
     cap_minor: int | None
     approver: str
     offline: bool = False
+    # A test video: it runs through without waiting at approval 1 and 2, against
+    # the one total amount the owner approved beforehand. Never publishable.
+    test_run: bool = False
+    # A 16:9 video can also be cut as a vertical version for Shorts and Reels.
+    # Off unless the owner profile asks for it, so no run changes by itself.
+    vertical_extra: bool = False
     # Only the gitignored owner profile can make this "owner"; never a prompt.
     approver_is_owner: bool = False
     sentence_overrides: tuple[str, ...] = ()
@@ -158,6 +170,9 @@ _PAID_ENV = (
     "PIXABAY_API_KEY",
     "OLLAMA_API_KEY",
     "GEMINI_API_KEY",
+    # Asked for by the Script lead, for the OpenRouter route they are building
+    # (PR 82). Dropping a key that is not there yet changes nothing.
+    "OPENROUTER_API_KEY",
 )
 
 
@@ -373,11 +388,11 @@ def run_once(
     media_dir: Path | None = None,
 ) -> SessionResult:
     """Drive one session. Missing cap or a missing yes stops before the next paid step."""
-    if isinstance(answers, StdinAnswers) and not interactive_terminal(sys.stdin, sys.stdout):
-        return SessionResult(
-            "stopped",
-            "This session only accepts answers typed in a terminal. A pipe is not a yes.",
-        )
+    # The terminal rule is checked once the brief is read, because a test video
+    # is asked nothing at all: the owner's yes for it is the amount they
+    # approved in their own terminal with `vp spend test-budget`, and there is
+    # no answer here for a pipe to fake. Everything else still needs a person.
+    typed_here = isinstance(answers, StdinAnswers)
     media_path = Path(media_dir).resolve() if media_dir is not None else None
     if "artifacts" in work_dir.parts or "artifacts" in profile_path.parts:
         return SessionResult("failed", "Refusing to use a path inside artifacts/.")
@@ -406,6 +421,28 @@ def run_once(
         raise InjectedAnswersError(
             "Scripted answers cannot start a paid run with the real vp command."
         )
+
+    unattended = resolved.test_run and not resolved.offline
+    if typed_here and not unattended and not interactive_terminal(sys.stdin, sys.stdout):
+        return SessionResult(
+            "stopped",
+            "This session only accepts answers typed in a terminal. A pipe is not a yes.",
+        )
+
+    if unattended:
+        # The owner approved one total amount for test videos in advance. The
+        # record says whether it is still good and how much is left; what is
+        # left is this run's cap, so one test video can never spend more than
+        # the owner allowed for all of them together.
+        from vp.ledger import shared
+
+        problem = shared.test_run_problem("")
+        if problem:
+            return SessionResult("need_cap", f"No test video was started: {problem}")
+        budget = shared.test_budget()
+        assert budget is not None  # test_run_problem would have said so
+        resolved.cap_minor = min(resolved.cap_minor or budget["left_minor"], budget["left_minor"])
+        resolved.approver = str(budget["approved_by"])
 
     if not resolved.offline and resolved.cap_minor is None:
         amount = parse_dollars(answers.ask("Spend cap in USD (for example 2.00)?"))
@@ -587,6 +624,19 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
         fmt = "shorts" if format_match.group(1).lower().startswith("short") else "long_form"
         noted.append(f"format {fmt}")
 
+    # A test video, the owner's decision of 28 Dec: one sentence in, finished
+    # file out, nobody in between. Only the owner profile can ask for it, and the
+    # shared spend record still refuses it without an amount approved in advance.
+    test_run = _as_bool(profile.get("test_run"))
+
+    # A vertical cut beside the 16:9 film, for Shorts and Reels. Only the owner
+    # profile asks for it -- "vertical_version: true", or "render_short: true",
+    # the name the brief itself uses -- and only a 16:9 film can have one, since
+    # a shorts run is vertical already.
+    vertical_extra = fmt == "long_form" and (
+        _as_bool(profile.get("vertical_version")) or _as_bool(profile.get("render_short"))
+    )
+
     duration = _float(profile.get("target_duration_s"), 90.0)
     duration_match = _DURATION.search(lead)
     if duration_match:
@@ -673,6 +723,8 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
             approver=approver,
             approver_is_owner=_text(profile.get("approver_role"), "") == "owner",
             offline=offline,
+            test_run=test_run,
+            vertical_extra=vertical_extra,
             sentence_overrides=tuple(noted),
             offer_facts=offer_facts,
             cta=cta,
@@ -723,6 +775,9 @@ def _run_job(
     )
     answers = _LoggingAnswers(answers, audit)
     entry = _entrypoint(resolved.stack_profile)
+    # A test video is asked nothing and waits at no approval. `run_once` has
+    # already checked with the spend record that the owner's amount allows it.
+    unattended = resolved.test_run and not resolved.offline
     if resolved.offline:
         # Fixtures only. Strip paid keys so a parent shell cannot spend them.
         env["VP_NETWORK_POLICY"] = "deny"
@@ -770,35 +825,49 @@ def _run_job(
                 )
             resolved.owner_stock_dir = str(media_dir)
             resolved.owner_stock_rights_confirmed_by = resolved.approver
-    confirm = answers.ask(
-        _confirm_text(
-            resolved,
-            topic,
-            cap,
-            env.get("VP_NETWORK_POLICY", "deny"),
-            env.get("VP_M1_PROVIDER", ""),
-            env.get("VP_M1_MODEL", ""),
-        )
+    shown_brief = _confirm_text(
+        resolved,
+        topic,
+        cap,
+        env.get("VP_NETWORK_POLICY", "deny"),
+        env.get("VP_M1_PROVIDER", ""),
+        env.get("VP_M1_MODEL", ""),
     )
-    if not exact_yes(confirm):
-        return SessionResult("stopped", "The brief was not accepted. No job was started.")
     confirmed_with = ""
-    if entry == "run":
+    if unattended:
+        # Nothing is asked. The brief is still printed, so what ran is on the
+        # screen and in the log, and the amount the owner approved is named as
+        # what authorizes it.
         assert cap is not None
-        typed = answers.ask(
-            _spend_prompt(
-                resolved,
-                cap,
-                env.get("VP_M1_PROVIDER", ""),
-                env.get("VP_M1_MODEL", ""),
-            )
+        print(shown_brief, file=sys.stdout, flush=True)
+        print(
+            f"Test video: no questions. It runs on the ${cap / 100:.2f} left of the amount "
+            f"{resolved.approver} approved for test videos. It is marked as a test and can "
+            "never be published.",
+            file=sys.stdout,
+            flush=True,
         )
-        if not spend_authorized(typed, resolved.approver, cap):
-            return SessionResult(
-                "stopped",
-                "The spend was not authorized. No job was started.",
+        confirmed_with = "test-budget"
+    else:
+        confirm = answers.ask(shown_brief)
+        if not exact_yes(confirm):
+            return SessionResult("stopped", "The brief was not accepted. No job was started.")
+        if entry == "run":
+            assert cap is not None
+            typed = answers.ask(
+                _spend_prompt(
+                    resolved,
+                    cap,
+                    env.get("VP_M1_PROVIDER", ""),
+                    env.get("VP_M1_MODEL", ""),
+                )
             )
-        confirmed_with = "cap"
+            if not spend_authorized(typed, resolved.approver, cap):
+                return SessionResult(
+                    "stopped",
+                    "The spend was not authorized. No job was started.",
+                )
+            confirmed_with = "cap"
 
     work_dir.mkdir(parents=True, exist_ok=True)
     print(f"Work folder: {work_dir.resolve()}", file=sys.stderr, flush=True)
@@ -842,7 +911,11 @@ def _run_job(
             "--work-dir",
             str(work_dir),
         ]
-    created = _vp(runner, calls, create_argv, env, audit)
+        if unattended:
+            # The pipeline refuses this for anything but a job written into the
+            # spend record as a test video, so the flag alone decides nothing.
+            create_argv.append("--auto-approve")
+    created = _vp(runner, calls, create_argv, env, audit, allow_auto=unattended)
     if created.returncode != 0:
         return SessionResult("failed", _with_stage_spend(work_dir, _failure_text(created)))
     job_match = _JOB_ID.search(created.stdout)
@@ -874,10 +947,12 @@ def _run_job(
                 job_id, spend_path, "stopped", _with_stage_spend(work_dir, spend_error)
             )
         resume_argv = ["resume", job_id, "--db-url", db_url, "--work-dir", str(work_dir)]
+        if unattended:
+            resume_argv.append("--auto-approve")
         if retry_edit:
             resume_argv.append("--retry-edit")
             retry_edit = False
-        resumed = _vp(runner, calls, resume_argv, env, audit)
+        resumed = _vp(runner, calls, resume_argv, env, audit, allow_auto=unattended)
         if resumed.returncode != 0:
             status, message = _evidence_failure(work_dir, _failure_text(resumed))
             return _with_job(job_id, spend_path, status, _with_stage_spend(work_dir, message))
@@ -1011,8 +1086,14 @@ def _vp(
     argv: list[str],
     env: Mapping[str, str],
     audit: _AuditLog | None = None,
+    *,
+    allow_auto: bool = False,
 ) -> CommandResult:
-    if "--auto-approve" in argv:
+    # Only a test video may carry --auto-approve, and only the two calls that
+    # start and continue such a run pass `allow_auto`. Every other call in this
+    # file still refuses it outright, and the pipeline refuses it again for any
+    # job that is not written into the spend record as a test video.
+    if "--auto-approve" in argv and not allow_auto:
         raise RuntimeError("session driver refuses --auto-approve")
     calls.append(list(argv))
     if runner is subprocess_runner:
@@ -1075,8 +1156,13 @@ def _brief_yaml(resolved: _Resolved, topic: str) -> str:
         "presenter": resolved.presenter,
         "strict_checks": True,
     }
+    if resolved.test_run:
+        # The pipeline writes the job into the shared spend record against the
+        # owner's approved amount and runs it through. The refusing is done
+        # there and by the record, never by this file.
+        data["test_run"] = True
     if resolved.format == "long_form":
-        data["render_short"] = False
+        data["render_short"] = resolved.vertical_extra
     if resolved.script_style:
         data["script_style"] = resolved.script_style
     if resolved.audience_region:
@@ -1114,6 +1200,15 @@ def _offer_lines(resolved: _Resolved) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _vertical_line(resolved: _Resolved) -> str:
+    """What the person is told about the vertical cut, before they accept."""
+    if resolved.format != "long_form":
+        return ""
+    if resolved.vertical_extra:
+        return "Vertical extra: yes, a 9:16 cut as well\n"
+    return "Vertical extra: off\n"
+
+
 def _confirm_text(
     resolved: _Resolved,
     topic: str,
@@ -1138,7 +1233,7 @@ def _confirm_text(
         f"Language: {resolved.language}\n"
         f"Format: {resolved.format}\n"
         f"Length: {resolved.duration_s:g}s\n"
-        f"{'Vertical extra: off\n' if resolved.format == 'long_form' else ''}"
+        f"{_vertical_line(resolved)}"
         f"Script style: {resolved.script_style or 'unset'}\n"
         f"Visual style: {resolved.style}\n"
         f"{_offer_lines(resolved)}"
