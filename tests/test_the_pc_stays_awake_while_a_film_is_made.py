@@ -18,6 +18,8 @@ def test_windows_is_asked_to_stay_awake_and_released_again() -> None:
         ask(ctypes.c_uint32(now))
         return now
 
+    # Whoever runs the tests may already ask for it; start from nothing.
+    ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint32(0x80000000))
     with awake():
         assert wish() & 1
         with awake():  # one step inside another
