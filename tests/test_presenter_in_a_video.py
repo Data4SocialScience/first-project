@@ -6,6 +6,7 @@ import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, ClassVar
 
 import pytest
@@ -26,7 +27,7 @@ from vp.adapters.lipsync_person import (
 )
 from vp.adapters.lipsync_presenters import Presenter
 from vp.adapters.registry import AdapterRegistry
-from vp.approvals import decide, latest
+from vp.approvals import decide, latest, owner_approved
 from vp.contracts.capabilities import AvatarRequest
 from vp.db.models import ArtifactRow, Job, LedgerEntry, RightsRecordRow
 from vp.domain.lipsync_rights import real_lipsync_components
@@ -682,6 +683,64 @@ def test_the_real_profile_can_show_the_person() -> None:
     profile = load_stack_profile(ROOT / "config" / "profiles" / "openai_elevenlabs_pixabay.yaml")
     avatar = validate_profile(profile, registry, production=True)["avatar"]
     assert avatar["adapter"] == "presenter_person" and not avatar.get("not_used")
+
+
+def test_a_whole_test_video_on_the_owners_word(
+    studio: Any, session: Any, tmp_path: Path, allowed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, start, _ = studio
+    shared.init(by="Test Person")
+    shared.approve_test_budget(amount_minor=300, by="Test Person", hours=2, presenter_minor=150)
+    real = shared.register_test_run
+
+    def mark(job_id: str) -> Any:  # the spend file of a run is written once its id is known
+        spend_file(allowed, job_id)
+        return real(job_id)
+
+    monkeypatch.setattr(shared, "register_test_run", mark)
+    report = start(set_up(tmp_path, **by_word()), test_run=True)
+    assert report.outputs["master"] and report.outputs["vertical"], report.errors
+    assert (len(FakeEngine.sent), _total()) == (1, 90)
+    (face,) = [c for c in report.qc["policy"]["checks"] if ":face:" in c["check"]]
+    assert face["passed"] and face["message"].startswith("PRIVATE TEST ONLY")
+    assert not owner_approved(session, report.job_id), "it can never be published"
+
+
+@pytest.mark.parametrize("record", ["marked", "real video", "missing", "unreadable"])
+def test_the_final_check_needs_the_mark_in_the_spend_record(session: Any, record: str) -> None:
+    if record != "missing":
+        shared.init(by="Test Person")
+        shared.approve_test_budget(amount_minor=100, by="Test Person")
+        shared.register_test_run("another job" if record == "real video" else "job")
+    if record == "unreadable":
+        shared.path().write_bytes(b"not a spend record" * 100)
+    elif record == "missing":
+        shared.path().unlink(missing_ok=True)
+    face = {
+        "kind": "face",
+        "subject": "presenter:" + "a" * 64,
+        "consent": "owner_word",
+        "commercial_use_cleared": False,
+        "licence_type": "owner's word, private test only, nothing signed",
+        "evidence_ref": "Test Person: run the test",
+    }
+    store = ArtifactStore(session, FilesystemObjectStore(shared.path().parent / "objects"))
+    ctx = AdapterRunContext(
+        stage_ctx=StageContext("t", "job", "policy_qc", store, {}), stage_run_id="run"
+    )
+    session.add(Job(id="job", tenant_id="t", format="long_form"))
+    session.flush()
+
+    def blocked(**changes: Any) -> bool:
+        # Even a record that also claims "cleared" stays the owner's word.
+        params = {"components": [{**face, **changes}]}
+        request = SimpleNamespace(params=params, model_dump=lambda mode: params)
+        result = BUILTIN_ADAPTERS["policy_checker"](ctx).execute(request)
+        return bool(result["overall"] != "pass")
+
+    assert blocked() is (record != "marked")
+    assert blocked(commercial_use_cleared=True) is (record != "marked")
+    assert blocked(kind="ai_output") is True, "only for the person, nothing else"
 
 
 def test_a_person_who_did_not_sign_stops_before_the_script(

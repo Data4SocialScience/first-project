@@ -22,7 +22,9 @@ from vp.adapters.context import AdapterRunContext
 from vp.adapters.manifest import AdapterManifest, NetworkPolicy
 from vp.client_clips import timeline_spans
 from vp.contracts.base import Capability
+from vp.domain.lipsync_rights import CONSENT_BY_WORD
 from vp.domain.timeline import Timeline
+from vp.ledger import shared
 from vp.media.ffmpeg import ffprobe, growing_limit_s, run_ffmpeg
 from vp.media.graphics import GraphicsError, draw_text_layers
 from vp.media.renderer import (
@@ -895,8 +897,12 @@ class PolicyChecker:
 
             # Commercial use clearance requires commercial_use_cleared=True and valid consent
             passed = cleared and (consent in ("granted", "not_applicable")) and licence_ok
+            # Nothing signed: only a job marked as a test in the shared spend record passes,
+            # and such a video can never be published. No readable record means no mark.
+            if kind == "face" and consent == CONSENT_BY_WORD:
+                passed = shared.is_test_run(ctx.job_id)
             if passed:
-                msg = ""
+                msg = "" if cleared else f"PRIVATE TEST ONLY: {licence_type}"
             elif kind == "stock_footage" and not licence_ok:
                 msg = (
                     f"BLOCKED: stock licence not cleared for provider "
