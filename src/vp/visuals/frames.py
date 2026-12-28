@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from vp.media.ffmpeg import run_ffmpeg
@@ -13,17 +14,33 @@ FRAME_WIDTH = 768
 Box = tuple[int, int, int, int]  # x, y, width, height in the source picture
 
 
+def screen_crop(aspect_ratio: str) -> str:
+    """The part of a picture that is left when it fills the screen, as an ffmpeg filter."""
+    match = re.fullmatch(r"(\d+):(\d+)", aspect_ratio.strip())
+    if not match:
+        return ""
+    w, h = match.groups()
+    return f"crop='min(iw,ih*{w}/{h})':'min(ih,iw*{h}/{w})',"
+
+
 def shot_frames(
-    video: Path, start_s: float, end_s: float, work_dir: Path, *, hide: Box | None = None
+    video: Path,
+    start_s: float,
+    end_s: float,
+    work_dir: Path,
+    *,
+    hide: Box | None = None,
+    aspect_ratio: str = "",
 ) -> tuple[bytes, ...]:
     """Three JPEG frames. `hide` blurs one box, for videos with burned-in captions.
+    `aspect_ratio` cuts them to what the viewer will see of a clip in another shape.
 
     The box is blurred and not cut off: cutting would also remove what is behind the captions.
     """
     if end_s <= start_s:
         raise ValueError(f"empty shot: {start_s} to {end_s}")
     work_dir.mkdir(parents=True, exist_ok=True)
-    scale = f"scale={FRAME_WIDTH}:-2"
+    scale = f"{screen_crop(aspect_ratio)}scale={FRAME_WIDTH}:-2"
     if hide:
         x, y, w, h = hide
         graph = (

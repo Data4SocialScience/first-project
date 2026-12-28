@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "src" / "vp"
 
 # Characters a second of real narrations (docs/TARGETS.md).
-MEASURED = [("ur", 15.5), ("ur", 15.9), ("ur", 16.1), ("en", 17.0)]
+MEASURED = [("ur", 13.2), ("ur", 13.9), ("en", 17.0)]
 
 
 URDU_SENTENCE = "یہ خبر سب کے لیے اہم ہے۔ "  # noqa: RUF001
@@ -257,5 +257,6 @@ def test_the_copies_that_remain_agree_with_the_configuration() -> None:
     built_in = ResolvedTargets()
     assert built_in.urdu_chars_per_second == configured.urdu_chars_per_second
     assert built_in.english_chars_per_second == configured.english_chars_per_second
-    assert configured.urdu_chars_per_second == VOICE_CHARS_PER_SECOND
-    assert configured.english_chars_per_second == VOICE_CHARS_PER_SECOND
+    # One figure prices both languages, so it is the faster one: more characters, never too cheap.
+    fastest = max(configured.urdu_chars_per_second, configured.english_chars_per_second)
+    assert fastest == VOICE_CHARS_PER_SECOND

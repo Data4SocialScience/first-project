@@ -33,7 +33,7 @@ from urllib.parse import quote_plus, urlencode, urlsplit, urlunsplit
 from vp.adapters.builtins.text_adapters import LIC_MIT, _need_ctx, _result
 from vp.adapters.context import AdapterRunContext
 from vp.adapters.manifest import AdapterManifest, NetworkPolicy, ProviderIdentity
-from vp.contracts.base import ArtifactRef, Capability, CostUsage
+from vp.contracts.base import ArtifactRef, Capability, CostUsage, MetricValue
 from vp.contracts.capabilities import StockCandidate
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
@@ -43,7 +43,8 @@ from vp.providers.config import get_provider_config
 from vp.providers.http import MAX_RESPONSE_BYTES, ProviderHTTPClient
 from vp.providers.secrets import resolve_secret
 from vp.visuals import direct as picture_direct
-from vp.visuals.frames import shot_frames
+from vp.visuals.frames import screen_crop, shot_frames
+from vp.visuals.judge import Line
 from vp.visuals.settle import Rank, directed_scene, settle, too_doubtful
 
 _logger = get_logger("vp.providers.pixabay")
@@ -395,17 +396,20 @@ def picture_direction_on() -> bool:
     return os.environ.get("VP_PICTURE_DIRECTION", "on").strip().lower() != "off"
 
 
-def _shown_frames(data: bytes, kind: str, duration_s: float) -> tuple[bytes, ...]:
-    """Pictures from the seconds that will be shown. A clip always starts at its first second."""
+def _shown_frames(
+    data: bytes, kind: str, to_s: float, from_s: float = 0.0, aspect_ratio: str = ""
+) -> tuple[bytes, ...]:
+    """Pictures from the seconds that will be shown, cut to the shape of the video."""
     with tempfile.TemporaryDirectory() as folder:
         source = Path(folder) / ("clip.mp4" if kind == "video" else "photo.jpg")
         source.write_bytes(data)
         try:
             if kind != "video":
-                run_ffmpeg(["-i", str(source), "-vf", "scale=768:-2", "-frames:v", "1",
+                shape = f"{screen_crop(aspect_ratio)}scale=768:-2"
+                run_ffmpeg(["-i", str(source), "-vf", shape, "-frames:v", "1",
                             "-q:v", "4", str(Path(folder) / "one.jpg")])  # fmt: skip
                 return ((Path(folder) / "one.jpg").read_bytes(),)
-            return shot_frames(source, 0.0, min(duration_s, _SHOWN_SECONDS), Path(folder))
+            return shot_frames(source, from_s, to_s, Path(folder), aspect_ratio=aspect_ratio)
         except (FFmpegError, OSError, ValueError) as exc:
             _logger.warning("stock.frames_failed", error=str(exc))
             return ()
@@ -920,6 +924,14 @@ def _pexels_http_client(ctx: AdapterRunContext) -> Any:
     return pexels_client(run_id, client_factory=factory, transport=transport)
 
 
+def _picture_direction_metric(direction: picture_direct.Direction) -> MetricValue:
+    return MetricValue(code="picture_direction", detail=picture_direct.as_data(direction))
+
+
+def _picture_checks_metric(rows: Any) -> MetricValue:
+    return MetricValue(code="picture_checks", value=len(rows), detail={"rows": list(rows)})
+
+
 class PixabayStock:
     adapter_id = "pixabay_stock"
     version = "0.2.0"
@@ -1248,7 +1260,15 @@ class PixabayStock:
         from vp.visual_story import hard_tag_match, require
 
         directed = picture_direction_on()
-        spoken_lines = picture_direct.lines_of(scenes)
+        # The last look at a finished edit: the clips are there, and the words are known exactly.
+        last_look = (request.params or {}).get("last_look")
+        if last_look:
+            spoken_lines = {
+                shot: Line(row["words"], row["before"], row["after"])
+                for shot, row in last_look["shots"].items()
+            }
+        else:
+            spoken_lines = picture_direct.lines_of(scenes)
 
         def ask_pictures(prompt: str, pictures: Any, name: str) -> str:
             images = [base64.b64encode(picture).decode("ascii") for picture in pictures]
@@ -1281,7 +1301,11 @@ class PixabayStock:
 
         direction = picture_direct.Direction("", {})
         if directed:
-            direction = self._direction(scenes, ask_pictures)
+            direction = (
+                picture_direct.from_data(last_look["direction"])
+                if last_look
+                else self._direction(scenes, ask_pictures)
+            )
             scenes = [
                 directed_scene(scene, direction.ideas[shot], spoken_lines[shot], direction.world)
                 if (shot := str(scene["scene_id"])) in direction.ideas
@@ -1580,6 +1604,8 @@ class PixabayStock:
             ]
             preferred_ids = {item[0] for item in preferred}
             attempts = preferred + [item for item in eligible if item[0] not in preferred_ids]
+            if scene.get("see"):  # a photo only when no clip fits
+                attempts.sort(key=lambda item: item[3] != "video")
             for _clip_id, hit, review, kind in attempts:
                 chosen = accept_fn(hit, kind, review, scene)
                 if chosen is not None:
@@ -1892,6 +1918,25 @@ class PixabayStock:
             _logger.info("stock.ladder_grounded", **metric)
             return chosen
 
+        def free_photo(scene: dict[str, Any]) -> StockCandidate | None:
+            from vp.providers.openverse import find_openverse_candidate
+
+            found = find_openverse_candidate(
+                request,
+                ctx,
+                scene,
+                adapter_id=self.adapter_id,
+                adapter_version=self.version,
+            )
+            if directed and found is not None:
+                photo = ("photo", str(found.provider_clip_id))
+                found = None if photo in used or photo[1] in excluded else found
+                used.add(photo)
+            return found
+
+        def find_again(scene: dict[str, Any]) -> StockCandidate | None:
+            return free_photo(scene) if scene.get("photo_only") else select_scene(scene)
+
         def find_stock(scene: dict[str, Any]) -> StockCandidate | None:
             grade: str | None = None
             selected = select_scene(scene)
@@ -1965,19 +2010,7 @@ class PixabayStock:
                             if ground_subject is not None:
                                 selected = rerun_scene_subject(scene, ground_subject, "grounding")
             if not selected:
-                from vp.providers.openverse import find_openverse_candidate
-
-                selected = find_openverse_candidate(
-                    request,
-                    ctx,
-                    scene,
-                    adapter_id=self.adapter_id,
-                    adapter_version=self.version,
-                )
-                if directed and selected is not None:
-                    photo = ("photo", str(selected.provider_clip_id))
-                    selected = None if photo in used else selected
-                    used.add(photo)
+                selected = free_photo(scene)
             if not selected:
                 # A related clip that disturbs nobody is better than a text card. It is marked.
                 rest = harmless.get(str(scene["scene_id"]), [])
@@ -1997,6 +2030,18 @@ class PixabayStock:
             if selected is None:
                 return None
             return selected.model_copy(update={"grade": selected.grade or grade})
+
+        if last_look:
+            return self._last_look(
+                request,
+                ctx,
+                scenes,
+                last_look["shots"],
+                lines=spoken_lines,
+                direction=direction,
+                ask=ask_softly,
+                find=find_again,
+            )
 
         owned: set[str] = set()
         picked: dict[str, StockCandidate] = {}
@@ -2027,7 +2072,7 @@ class PixabayStock:
                 lines=spoken_lines,
                 direction=direction,
                 ask=ask_softly,
-                find=select_scene,
+                find=find_again,
             )
         for scene in scenes:
             chosen = picked.get(str(scene["scene_id"]))
@@ -2055,6 +2100,16 @@ class PixabayStock:
                     currency="USD",
                     billing_unit="call",
                     evidence="Pixabay/local visuals",
+                ),
+                **(
+                    {
+                        "metrics": [
+                            _picture_direction_metric(direction),
+                            _picture_checks_metric(ctx.extra.get("stock_picture_checks", [])),
+                        ]
+                    }
+                    if directed
+                    else {}
                 ),
             },
         )
@@ -2089,7 +2144,8 @@ class PixabayStock:
             if clip.clip is None:
                 return ()
             data = ctx.read_bytes(clip.clip.artifact_id)
-            return _shown_frames(data, clip.media_kind, float(clip.duration_s or 0))
+            to_s = min(float(clip.duration_s or 0), _SHOWN_SECONDS)
+            return _shown_frames(data, clip.media_kind, to_s, 0.0, str(request.aspect_ratio or ""))
 
         def note(row: dict[str, Any]) -> None:
             _logger.info("stock.checked", **row)
@@ -2113,6 +2169,61 @@ class PixabayStock:
                 "stopping before the voice is paid",
                 {"doubtful_scenes": doubtful},
             )
+
+    def _last_look(
+        self,
+        request: Any,
+        ctx: AdapterRunContext,
+        scenes: list[dict[str, Any]],
+        shots: dict[str, dict[str, Any]],
+        **parts: Any,
+    ) -> dict[str, Any]:
+        """Replace what goes against the words that are really spoken over it.
+
+        The result holds only the replacements. The voice is paid by now, so nothing here stops
+        the run because of doubtful pictures.
+        """
+        picked = {shot: StockCandidate.model_validate(row["clip"]) for shot, row in shots.items()}
+
+        def frames(clip: StockCandidate) -> tuple[bytes, ...]:
+            shot = str(clip.scene_id)
+            if clip.clip is None:
+                return ()
+            from_s, to_s = 0.0, min(float(clip.duration_s or 0), shots[shot]["length_s"])
+            if clip.clip == picked[shot].clip:
+                from_s, to_s = shots[shot]["from_s"], shots[shot]["to_s"]
+            data = ctx.read_bytes(clip.clip.artifact_id)
+            return _shown_frames(
+                data, clip.media_kind, to_s, from_s, str(request.aspect_ratio or "")
+            )
+
+        rows: list[dict[str, Any]] = []
+
+        def note(row: dict[str, Any]) -> None:
+            _logger.info("stock.last_look", **row)
+            rows.append(row)
+
+        settled = settle(scenes, picked, frames=frames, note=note, only_wrong=True, **parts)
+        by_id = {str(scene["scene_id"]): scene for scene in scenes}
+        better: list[StockCandidate] = []
+        for shot, found in settled.items():
+            clip = found.clip
+            if found.rank is Rank.WRONG:
+                clip = self._title_card(request, ctx, by_id[shot])
+            if clip is None or clip.clip is None or clip.clip == picked[shot].clip:
+                continue
+            grade = "good" if found.rank is Rank.FITS else "weak"
+            better.append(
+                clip.model_copy(update={"grade": "card" if clip.media_kind == "card" else grade})
+            )
+        return _result(
+            request,
+            ctx,
+            adapter_id=self.adapter_id,
+            version=self.version,
+            artifacts=[clip["clip"] for clip in better],
+            extra={"candidates": better, "metrics": [_picture_checks_metric(rows)]},
+        )
 
     def _title_card(
         self, request: Any, ctx: AdapterRunContext, scene: dict[str, Any]

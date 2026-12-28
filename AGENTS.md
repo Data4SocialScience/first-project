@@ -87,8 +87,8 @@ their own yes after the script or the preview is shown. The driver shells out to
 `vp run`, `vp resume`, `vp approvals show`, and `vp approve`. A production
 `vp run` is started with `VP_NETWORK_POLICY=allow_listed`. The registered profile
 names the text provider and model. An English script is budgeted at
-`english_chars_per_second` (16) and an Urdu one at `urdu_chars_per_second` (16, from real
-narrations). Read it with `chars_per_second_for(targets, language)`; never write a speed as a
+`english_chars_per_second` (16) and an Urdu one at `urdu_chars_per_second` (13.5, measured with
+the voice of the profiles; measure again when the voice changes). Read it with `chars_per_second_for(targets, language)`; never write a speed as a
 number (`tests/test_speaking_speed.py`). The voice and its model are the `voice` binding of the profile. `src/vp/voice/`
 prepares speech for any provider: `spoken.py` writes numbers, dates and money out while captions
 keep the script's words, `parts.py` cuts at sentence ends into parts of at most 40 s, `sound.py`
@@ -191,7 +191,11 @@ does not start a second paid job.
   for the video, gives three ideas per shot, compares clips on the spoken words. `src/vp/visuals/settle.py`
   then looks further for every doubtful shot by itself; it never shows a clip against its words, and stops
   the run before the voice when more than a quarter of the shots stay doubtful.
-  `VP_PICTURE_DIRECTION=off` turns it off; the test suite does so, except `tests/test_picture_direction.py`.
+  After the cut `_last_look` in `pipeline.py` checks each library picture against the words now spoken
+  over it and exchanges only what goes against them. `src/vp/visuals/shown.py` keeps the clips of the
+  client's last videos out of a new one.
+  `VP_PICTURE_DIRECTION=off` turns it off; the test suite does so, except
+  `tests/test_picture_direction.py` and `tests/test_last_look.py`.
   A candidate is reviewed against the spoken sentence, not against the plan's
   `context` word, so `IN CONTEXT february` can no longer score an obvious cable
   shot as irrelevant. Strict visual selection prefers subject score >=8 at the

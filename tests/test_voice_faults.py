@@ -134,11 +134,11 @@ def _assert_usable(words: list[Any], audio_s: float) -> None:
 
 
 def test_urdu_speed_is_the_speed_of_real_recordings() -> None:
-    """Four real Urdu narrations measured 15.5, 15.9, 15.9 and 16.1 characters a second."""
+    """Amjid measured 13.2 characters a second; longer sentences give up to 13.9."""
     resolved = resolve_targets(
         load_targets_document(ROOT / "config" / "targets.yaml"), fmt="long_form"
     )
-    assert 15.5 <= resolved.urdu_chars_per_second <= 16.1
+    assert 13.2 <= resolved.urdu_chars_per_second <= 13.9
     assert ResolvedTargets().urdu_chars_per_second == resolved.urdu_chars_per_second
 
 

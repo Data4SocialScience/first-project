@@ -58,6 +58,10 @@ Permissions lie in `library/NAME/consents/*.json`, in the engine's form with the
 Write these only after reading the signed paper. For a photo, the person in the photo and the person
 whose head movement is used must both have signed.
 
+For a private test outside `vp run` (`--purpose lips-test` or `photo-test`) the owner's own sentence
+that the person agreed is enough. It is recorded as that (`presenter-owner-word-1`, `signed_paper:
+false`), never as a signature. The engine refuses it for every video of the product.
+
 The spend file `run_approvals/JOB.json` needs `presenter_max_minor`: the cents of the whole amount
 (`max_budget_minor`) that the presenter may use. Without it no presenter is made. The highest cost
 counts under the video's own ledger entry until someone settles it: `vp ledger settle JOB ENTRY ...`.

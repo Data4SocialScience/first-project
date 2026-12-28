@@ -48,8 +48,8 @@ def test_ollama_cloud_elevenlabs_pixabay_profile():
     # Voice bound to ElevenLabs with owner voice ID
     assert "voice" in bindings
     assert bindings["voice"].adapter == "elevenlabs_voice"
-    assert bindings["voice"].model == "eleven_v3"
-    assert bindings["voice"].voice_id == "EYuRJHRGEiUhUtCLc33A"
+    assert bindings["voice"].model == "eleven_v4"
+    assert bindings["voice"].voice_id == "vH5LP38dcYJ3CIbC2rKX"
 
     # Stock bound to Pixabay
     assert "stock_broll" in bindings
