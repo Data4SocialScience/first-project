@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import random
 from datetime import timedelta
 from pathlib import Path
@@ -21,6 +22,7 @@ from vp.db.base import utcnow
 from vp.db.models import Approval, Job, TimelineVersionRow
 from vp.db.session import session_scope
 from vp.failures import PipelineFailure
+from vp.gate_view import format_qc
 from vp.media.ffmpeg import run_ffmpeg
 from vp.media.rhythm import opening_likeness, rhythm_checks, timeline_rhythm
 from vp.pipeline import OfflinePipeline, PipelinePaths, PipelineReport
@@ -40,6 +42,8 @@ class Bench:
         self.setup = _make_pipeline_with_mocks(tmp_path, 60.0, 60.0, 720)
         self.requests: dict[str, Any] = {}
         self.voice_length: float | None = 60.0
+        self.bindings: dict[str, Any] = {}
+        self.report = PipelineReport(job_id="")
 
     def _run(self, ctx: Any, request: Any, result_type: Any = None, **kwargs: Any) -> Any:
         self.requests[ctx.stage] = request
@@ -56,7 +60,7 @@ class Bench:
             paths=PipelinePaths(work_dir=self.setup["work"], outputs_dir=self.setup["work"] / "x"),
         )
         pipeline._run = self._run  # type: ignore[method-assign]
-        pipeline.resolved_bindings = {}
+        pipeline.resolved_bindings = self.bindings
         pipeline.current_stack_profile = MagicMock(not_used=SWITCHED_OFF)
         return pipeline
 
@@ -67,12 +71,14 @@ class Bench:
         fmt: str = "long_form",
         inserts: Any = (),
         strict: bool = True,
+        script_style: str = "",
     ) -> None:
         with session_scope(self.setup["engine"]) as session:
             job = session.get(Job, self.setup["job_id"])
+            self.report = PipelineReport(job_id=job.id)
             self.pipeline(session)._run_step5_to_7(
                 job=job,
-                report=PipelineReport(job_id=job.id),
+                report=self.report,
                 tenant_id=TENANT,
                 profile_hashes={"style_profile": "h"},
                 script_ref=self.setup["script_ref"],
@@ -81,7 +87,12 @@ class Bench:
                 fmt=fmt,
                 style=style,
                 targets=ResolvedTargets(urdu_chars_per_second=12.0),
-                brief={"topic": "t", "target_duration_s": 60.0, "strict_checks": strict},
+                brief={
+                    "topic": "t",
+                    "target_duration_s": 60.0,
+                    "strict_checks": strict,
+                    "script_style": script_style,
+                },
                 owner_inserts=list(inserts),
                 t1=0.0,
             )
@@ -285,3 +296,63 @@ def test_the_rhythm_read_from_a_timeline_includes_windows_and_jumps() -> None:
     jumps = [c.timeline_start_s + c.transforms[1].t_s for c in timeline.video_clips if c.transforms]
     assert jumps and all(any(abs(j - t) < 0.01 for t in found.changes_s) for j in jumps)
     assert [ok for _, ok, _ in rhythm_checks(found)] == [True, True, True]
+
+
+# --- the AI director and the music -------------------------------------------------------
+
+
+def test_the_profile_switches_the_director_on_with_the_model_of_the_script(bench: Bench) -> None:
+    bench.bindings = {"script_writing": {"model": "maker/writer"}, "edit_planning": {}}
+    bench.build(StyleProfile(name="s"))
+    assert "director" not in bench.requests["edit_planning"].params
+    bench.bindings["edit_planning"] = {"model": "script"}
+    bench.build(StyleProfile(name="s"))
+    assert bench.requests["edit_planning"].params["director"] == {"model": "maker/writer"}
+
+
+@pytest.mark.parametrize(
+    ("script_style", "mood"),
+    [("news", "serious"), ("explainer", "calm"), ("marketing", "upbeat"), ("", "neutral")],
+)
+def test_the_music_fits_the_kind_of_script(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, script_style: str, mood: str
+) -> None:
+    monkeypatch.setitem(globals(), "SWITCHED_OFF", tuple(x for x in SWITCHED_OFF if x != "music"))
+    bench.build(StyleProfile(name="s"), script_style=script_style)
+    assert bench.requests["music"].style == mood
+
+
+def test_a_fallback_of_the_director_is_shown_at_the_check(bench: Bench) -> None:
+    bench.build(StyleProfile(name="s"))
+    with session_scope(bench.setup["engine"]) as session:
+        store = ArtifactStore(session, bench.setup["store"])
+        pipeline = bench.pipeline(session)
+        assert pipeline._direction(bench.report) is None
+        plan = {"direction": {"used": False, "reason": "no answer"}}
+        row = store.put(
+            tenant_id=TENANT, job_id=None, data=json.dumps(plan).encode(), media_type="application/json"
+        )  # fmt: skip
+        bench.report.artifacts["edit_plan"] = row.artifact_id
+        ref = ArtifactRef.model_validate(store.ref_dict(row.artifact_id))
+        passed = SimpleNamespace(overall="pass", checks=())
+
+        class Enough(Exception):
+            pass
+
+        def until_the_policy_check(ctx: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
+            if ctx.stage == "policy_qc":
+                raise Enough
+            return passed
+
+        pipeline._run = until_the_policy_check  # type: ignore[method-assign]
+        pipeline._render = lambda *a, **k: SimpleNamespace(artifacts=[ref])  # type: ignore[method-assign]
+        with pytest.raises(Enough):
+            pipeline._run_step8(
+                job=session.get(Job, bench.setup["job_id"]), report=bench.report, tenant_id=TENANT,
+                timeline_ref=ref, tl_hash="h", fmt="long_form", language="ur",
+                style=StyleProfile(name="s"), targets=ResolvedTargets(), total_duration=60.0,
+                assets={}, owner_inserts=[], stock_res=None, brief={}, synthetic_components=[],
+                profile_hashes={}, auto_approve=False, approver="t",
+            )  # fmt: skip
+    shown = "\n".join(format_qc(bench.report.qc))
+    assert "warning — the automatic edit was used: no answer" in shown

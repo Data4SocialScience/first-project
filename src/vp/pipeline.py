@@ -234,6 +234,7 @@ class PipelineReport:
 
 # A new video must not open like one of the client's last approved videos.
 RECENT_VIDEOS = 3
+MUSIC_MOODS = {"news": "serious", "explainer": "calm", "marketing": "upbeat"}
 _OPENING_LOOKS = ("hook_pop", "hook_slam", "hook_band", "hook_rise")
 _AVATAR_PRESENTERS = frozenset({"photo", "footage"})
 # These never read `allowed_visual_sources`: every scene they plan is stock footage.
@@ -1976,6 +1977,7 @@ class OfflinePipeline:
                     tenant_id=tenant_id,
                     job_id=job.id,
                     duration_s=narration_duration + 1.0,
+                    style=MUSIC_MOODS.get(str(brief.get("script_style") or ""), "neutral"),
                     ducking=True,
                 ),
                 result_type=MusicResult,
@@ -2046,6 +2048,10 @@ class OfflinePipeline:
             last_caption_end,
             float(getattr(targets, "spoken_duration_tolerance_pct", 0.15) or 0.15),
         )
+        # `model: script` at edit_planning switches the AI director on, with the script's model.
+        bindings = self.resolved_bindings
+        directed = bindings.get("edit_planning", {}).get("model") == "script"
+        director = {"model": bindings.get("script_writing", {}).get("model")} if directed else None
         look = (fmt == "shorts" and style.shorts_captions) or style.captions
         drawn = look.style in CAPTION_TEMPLATES
         plan_res = self._run(
@@ -2086,6 +2092,7 @@ class OfflinePipeline:
                     else targets.gen_footage_max_short_s,
                     "owner_inserts": owner_inserts,
                     "insert_meta": insert_meta,
+                    **({"director": director} if director else {}),
                     "captions": {
                         "mode": "sidecar" if fmt == "long_form" else "burned",
                         "language": language,
@@ -2103,6 +2110,7 @@ class OfflinePipeline:
         edit_plan_ref = _as_ref(self.store.ref_dict(plan_res.artifacts[0].artifact_id))
         if opening_text := str(script_dict.get("opening_text") or ""):
             edit_plan_ref = self._with_opening_text(job, report, edit_plan_ref, opening_text)
+        report.artifacts["edit_plan"] = edit_plan_ref.artifact_id
         timeline_version, parent_version = _next_timeline_revision(self.session, job.id)
 
         timeline_res = self._run(
@@ -2637,6 +2645,16 @@ class OfflinePipeline:
             result_type=QCResult,
         )
         report.qc["edit"] = _qc_summary(edit_qc)
+        direction = self._direction(report)
+        if direction and not direction["used"]:
+            report.qc["edit"]["checks"].append(
+                {
+                    "check": "ai_director",
+                    "passed": True,
+                    "warning": True,
+                    "message": f"the automatic edit was used: {direction['reason']}",
+                }
+            )
 
         job_components = self._collect_job_components(tenant_id, assets, owner_inserts, stock_res)
         if "synthetic_disclosure" in brief:
@@ -2796,6 +2814,7 @@ class OfflinePipeline:
             },
             "stock_clips": stock_clips_info,
             "visual_story": story_rows,
+            **({"direction": direction} if direction else {}),
             "no_repeated_source_ids": no_repeats,
             "stock_reuse_override": any(
                 c.get("visual_intent", {}).get("reuse_override")
@@ -3384,6 +3403,14 @@ class OfflinePipeline:
             for other in self.session.scalars(approved).all()
         ]
         return [list(timeline_rhythm(row.content_json).changes_s) for row in rows if row]
+
+    def _direction(self, report: PipelineReport) -> dict[str, Any] | None:
+        """What the AI director chose, or why the automatic edit was used; None without it."""
+        plan_id = report.artifacts.get("edit_plan")
+        if not plan_id:
+            return None
+        found = json.loads(self.store.get_bytes(plan_id).decode("utf-8")).get("direction")
+        return dict(found) if found else None
 
     def _insert_media_meta(self, insert: dict[str, Any]) -> dict[str, Any]:
         """Real length and sound of a client's clip; a photo has neither."""
