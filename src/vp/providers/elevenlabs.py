@@ -6,7 +6,8 @@ Documentation source:
   Base URL: https://api.elevenlabs.io/v1
   Endpoint: POST https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/with-timestamps
   Query output_format=wav_24000 so the bytes are WAV. The API default is MP3.
-  Supported voice model: eleven_v3 (verified to support Urdu).
+  Models with Urdu: eleven_v4 and eleven_v3. A professional voice needs a model it was
+  trained for (GET /v1/voices/{voice_id}, fine_tuning.state); eleven_v3 has none.
   The voice and the model come from the stack profile (voice_id, model).
   Voice when a request names none: EYuRJHRGEiUhUtCLc33A
 
@@ -41,6 +42,8 @@ from vp.providers.secrets import resolve_secret
 from vp.voice import listen, sound
 from vp.voice.parts import Part, ends_sentence, part_limit, split_into_parts
 
+# The first voice and model. They stay, because voice_call_key finds the oldest paid
+# recordings with them. The voice in use is the one in the stack profile.
 DEFAULT_OWNER_VOICE_ID = "EYuRJHRGEiUhUtCLc33A"
 DEFAULT_MODEL = "eleven_v3"
 # Documented with-timestamps query value. 44.1 kHz WAV needs a Pro plan;
@@ -50,7 +53,7 @@ VOICE_PCM_RATE = 24000
 
 # ElevenLabs official per-request character limit for eleven_v3:
 # Official documentation: https://elevenlabs.io/docs/api-reference/text-to-speech/convert-with-timestamps
-# The per-request character limit is 5,000 characters.
+# The per-request character limit is 5,000 characters; eleven_v4 allows more, and parts are far shorter.
 MAX_REQUEST_CHARACTERS = 5000
 
 # Shorter than this is no real time. Real recordings have words from 0.027 s up.

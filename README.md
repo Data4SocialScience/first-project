@@ -33,7 +33,7 @@ The first strict real Urdu video was delivered locally as a dry run. See [develo
 | Service or tool | Role | Plan / observed cost | Required setting |
 |---|---|---|---|
 | Ollama Cloud `gemma4:31b` | Web search/fetch, outline, script, evidence and script reviews, shot plan, thumbnail scoring, metadata | Account free/included usage; ledger records $0 and is not account-reconciled | `OLLAMA_API_KEY` |
-| ElevenLabs `eleven_v3`, voice `EYuRJHRGEiUhUtCLc33A` | Urdu narration with word timings | Paid Starter-level plan, usage-based billing off; ledger estimate about $0.08–0.09 per narration | `ELEVENLABS_API_KEY`; missing `user_read` makes preflight show FAIL although narration works |
+| ElevenLabs `eleven_v4`, voice Amjid `vH5LP38dcYJ3CIbC2rKX` | Urdu narration with word timings | Paid Starter-level plan, usage-based billing off; ledger estimate about $0.08–0.09 per narration | `ELEVENLABS_API_KEY`; missing `user_read` makes preflight show FAIL although narration works |
 | Pixabay API | Stock videos and preview thumbnails | Free; Pixabay Content License; 100 requests/minute and 24-hour query cache | `PIXABAY_API_KEY` |
 | FFmpeg / FFprobe | CPU `libx264` rendering, libass ASS karaoke captions, black/freeze/silence and loudness QC | Local content-engine stack | Local FFmpeg binaries |
 | Bundled fonts | Noto Nastaliq Urdu (default), Gulzar, Noto Naskh Arabic | OFL 1.1 | `config/fonts/` |
