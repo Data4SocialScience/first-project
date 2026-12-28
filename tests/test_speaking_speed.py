@@ -101,26 +101,21 @@ def test_without_a_given_speed_the_writer_asks_and_checks_with_the_configured_on
     def handler(request: httpx.Request) -> httpx.Response:
         messages = json.loads(request.content.decode("utf-8"))["messages"]
         asked.append(messages[1]["content"])
-        reply: dict[str, Any]
-        if messages[0]["content"].startswith("Build "):
-            points = [{"point": str(i), "source_ids": ["src_a"]} for i in range(3)]
-            reply = {"hook": "h", "key_points": points}
-        else:
-            reply = {
-                "segments": [
-                    {
-                        "segment_id": f"seg_{i}",
-                        "text": text.strip(),
-                        "target_duration_s": 10.0,
-                        "kind": kind,
-                        "source_ids": ["src_a"],
-                        "is_opinion": False,
-                    }
-                    for i, (text, kind) in enumerate(
-                        zip(texts, ("hook", "narration"), strict=True), start=1
-                    )
-                ]
-            }
+        reply: dict[str, Any] = {
+            "segments": [
+                {
+                    "segment_id": f"seg_{i}",
+                    "text": text.strip(),
+                    "target_duration_s": 10.0,
+                    "kind": kind,
+                    "source_ids": ["src_a"],
+                    "is_opinion": False,
+                }
+                for i, (text, kind) in enumerate(
+                    zip(texts, ("hook", "narration"), strict=True), start=1
+                )
+            ]
+        }
         return httpx.Response(200, json={"message": {"content": json.dumps(reply)}})
 
     ctx = make_ctx(tmp_path, "run_speed", httpx.MockTransport(handler), monkeypatch)
@@ -142,9 +137,9 @@ def test_without_a_given_speed_the_writer_asks_and_checks_with_the_configured_on
             params={"spoken_duration_tolerance_pct": 0.15},
         )
     )
-    # Outline and script only: a script measured with another speed would be asked for again.
-    assert len(asked) == 2
-    assert f"at {speed:.1f} characters/second" in asked[1]
+    # One request only: a script measured with another speed would be asked for again.
+    assert len(asked) == 1
+    assert f"at {speed:.1f} characters/second" in asked[0]
 
 
 # --- no second copy ------------------------------------------------------------
