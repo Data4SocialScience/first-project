@@ -25,8 +25,8 @@ def clean_provider_env(monkeypatch: pytest.MonkeyPatch):
 
 def test_resume_takes_the_provider_from_the_job_profile(clean_provider_env) -> None:
     _apply_job_text_profile("openai_elevenlabs_pixabay")
-    assert os.environ["VP_M1_PROVIDER"] == "openai"
-    assert os.environ["VP_M1_MODEL"] == "gpt-4o"
+    assert os.environ["VP_M1_PROVIDER"] == "openrouter"
+    assert os.environ["VP_M1_MODEL"] == "openai/gpt-6-luna"
 
 
 def test_an_explicit_provider_is_not_overridden(clean_provider_env, monkeypatch) -> None:

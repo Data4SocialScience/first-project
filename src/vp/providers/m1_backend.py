@@ -1,6 +1,7 @@
 """Choose the text provider for brief, research, and script stages.
 
-`VP_M1_PROVIDER` selects `ollama`, `gemini`, or `openai` (`openapi` is accepted).
+`VP_M1_PROVIDER` selects `ollama`, `gemini`, `openai` (`openapi` is accepted), or `openrouter`.
+OpenRouter is never picked by itself, and its model is always named (`text_model` in the profile).
 When it is unset, an Ollama key keeps the existing path so other keys on the
 same machine are not spent by accident. Gemini, then OpenAI, are used only
 when the Ollama key is absent. A failed call is never retried on another
@@ -23,17 +24,24 @@ from vp.ledger.estimate import (
     gemini_reserve_minor,
     openai_reserve_minor,
 )
+from vp.providers import openrouter
 from vp.providers.config import get_provider_config
 from vp.providers.http import ProviderCall, ProviderHTTPClient
 from vp.providers.secrets import resolve_secret
 
-PROVIDERS = ("ollama", "gemini", "openai")
+PROVIDERS = ("ollama", "gemini", "openai", "openrouter")
 _SECRET_ENV = {
     "ollama": "OLLAMA_API_KEY",
     "gemini": "GEMINI_API_KEY",
     "openai": "OPENAI_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
 }
-_CONFIG_NAME = {"ollama": "ollama_cloud", "gemini": "gemini", "openai": "openai"}
+_CONFIG_NAME = {
+    "ollama": "ollama_cloud",
+    "gemini": "gemini",
+    "openai": "openai",
+    "openrouter": "openrouter",
+}
 _DEFAULT_MODEL = {"gemini": "gemini-3.5-flash-lite", "openai": "gpt-4o"}
 
 
@@ -46,7 +54,7 @@ def resolve_m1_provider() -> str:
         if explicit not in PROVIDERS:
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED,
-                "VP_M1_PROVIDER must be ollama, gemini, or openai",
+                "VP_M1_PROVIDER must be ollama, gemini, openai, or openrouter",
                 {"value": explicit},
             )
         secret_env = _SECRET_ENV[explicit]
@@ -189,10 +197,16 @@ def chat_completion(
         url = f"{base_url}/chat/completions"
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
         estimated = _credit_reserve(provider, model, len(system) + len(user), 0)
+    elif provider == "openrouter":
+        call = openrouter.chat(
+            client, base_url, key, system, user, model, idempotency_key, json_mode=json_mode
+        )
+        _raise_for_status(provider, call, model)
+        return openai_chat_text(openrouter.checked_answer(call, model)), call
     else:
         raise PipelineFailure(
             FailureType.POLICY_BLOCKED,
-            f"chat provider {provider!r} is not gemini or openai",
+            f"chat provider {provider!r} is not gemini, openai or openrouter",
             {"provider": provider},
         )
     call = client.request(
@@ -252,10 +266,15 @@ def web_search(
         url = f"{base_url}/responses"
         headers = {"Authorization": f"Bearer {key}"}
         estimated = _credit_reserve(provider, model, len(prompt), searches)
+    elif provider == "openrouter":
+        call = openrouter.search(client, base_url, key, prompt, model, searches, idempotency_key)
+        _raise_for_status(provider, call, model)
+        text, sources = parse_openai_citations(openrouter.checked_answer(call, model))
+        return text, sources, call, model
     else:
         raise PipelineFailure(
             FailureType.POLICY_BLOCKED,
-            f"search provider {provider!r} is not gemini or openai",
+            f"search provider {provider!r} is not gemini, openai or openrouter",
             {"provider": provider},
         )
     call = client.request(

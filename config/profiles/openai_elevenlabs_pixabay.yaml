@@ -1,13 +1,15 @@
 # openai_elevenlabs_pixabay:
-# Production stack. Text stages use OpenAI gpt-4o. Voice is ElevenLabs.
+# Production stack. Text stages use an OpenAI model through OpenRouter. Voice is ElevenLabs.
 # Stock is Pixabay. Publishing stays a dry run.
 schema_version: "1"
 name: openai_elevenlabs_pixabay
 runnable: true
 production: true
-description: Production stack with OpenAI gpt-4o, ElevenLabs voice, and Pixabay stock.
-text_provider: openai
-text_model: gpt-4o
+description: Production stack with OpenAI text through OpenRouter, ElevenLabs voice, and Pixabay stock.
+text_provider: openrouter
+# The writing model, for every text step. Change only this line. Priced in estimate.py:
+# openai/gpt-6-luna (cheapest), openai/gpt-6.1-terra, openai/gpt-6.2-sol.
+text_model: &text_model openai/gpt-6-luna
 not_used:
   # Explicitly disabled capabilities that have no external provider configured.
   # The pipeline enforces fail-closed behavior and inserts NO synthetic fixture media.
@@ -23,12 +25,12 @@ not_used:
   - reframing             # Disables automated visual reframing
   - delivery_verification # Disables external delivery verification
 bindings:
-  research: { adapter: ollama_cloud_research, version: "*", model: "gpt-4o" }
-  evidence_review: { adapter: ollama_cloud_evidence_review, version: "*", model: "gpt-4o" }
+  research: { adapter: ollama_cloud_research, version: "*", model: *text_model }
+  evidence_review: { adapter: ollama_cloud_evidence_review, version: "*", model: *text_model }
   brief_normalization: { adapter: brief_normalizer, version: "*" }
-  script_writing: { adapter: ollama_cloud_script, version: "*", model: "gpt-4o" }
-  script_review: { adapter: ollama_cloud_script_review, version: "*", model: "gpt-4o" }
-  shot_planning: { adapter: ollama_cloud_shot_planner, version: "*", model: "gpt-4o" }
+  script_writing: { adapter: ollama_cloud_script, version: "*", model: *text_model }
+  script_review: { adapter: ollama_cloud_script_review, version: "*", model: *text_model }
+  shot_planning: { adapter: ollama_cloud_shot_planner, version: "*", model: *text_model }
   edit_planning: { adapter: edit_planner, version: "*" }
   planning_preview: { adapter: fake_animatic, version: "*" }
   voice: { adapter: elevenlabs_voice, version: "*", model: "eleven_v3", voice_id: "EYuRJHRGEiUhUtCLc33A" }
@@ -48,12 +50,13 @@ bindings:
   technical_qc: { adapter: ffmpeg_technical_qc, version: "*" }
   edit_qc: { adapter: edit_qc_checker, version: "*" }
   policy_qc: { adapter: policy_checker, version: "*" }
-  metadata_thumbnail: { adapter: ollama_cloud_metadata, version: "*", model: "gpt-4o" }
+  metadata_thumbnail: { adapter: ollama_cloud_metadata, version: "*", model: *text_model }
   publishing: { adapter: dry_run_publisher, version: "*" }
   delivery_verification: { adapter: fake_delivery_verification, version: "*" }
   retention: { adapter: retention_service, version: "*" }
 secret_refs:
-  openai_api_key: OPENAI_API_KEY
+  openrouter_api_key: OPENROUTER_API_KEY
+  ollama_api_key: OLLAMA_API_KEY      # the check of stock pictures
   elevenlabs_api_key: ELEVENLABS_API_KEY
   pixabay_api_key: PIXABAY_API_KEY
   pexels_api_key: PEXELS_API_KEY      # optional; leave unset to skip Pexels search
