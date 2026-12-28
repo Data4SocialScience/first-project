@@ -106,9 +106,9 @@ def _fit_filters(mode: str, w: int, h: int) -> list[str]:
 
 
 # Measured on real stock clips: 41 open at once took over 5 GB and twice the clips took
-# about three times as long. A part of 12 stays small and quick for a film of any length.
+# about three times as long. Parts of 6 were quicker than parts of 12.
 MOST_CLIPS_AT_ONCE = 20
-CLIPS_PER_PART = 12
+CLIPS_PER_PART = 6
 PARTS_AT_ONCE = 2
 DECODER_THREADS = 2  # one per processor core doubles the memory and saves little time
 SEEK_FROM_S = 10.0  # a cut that starts later in its file is not decoded from the beginning

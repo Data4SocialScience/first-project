@@ -12,9 +12,10 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -103,6 +104,30 @@ def growing_limit_s(duration_s: float, per_second: float, at_least_s: float) -> 
     return max(at_least_s, duration_s * per_second)
 
 
+@contextlib.contextmanager
+def awake() -> Iterator[None]:
+    """Ask Windows not to fall asleep while a film is being made; the screen may go dark.
+
+    A 20-minute film takes longer than Windows waits for its user. FFmpeg then stood
+    still in standby while its time limit ran out. The wish belongs to this thread and
+    ends with the work; no setting of the PC is changed. On battery Windows grants it
+    only for some minutes.
+    """
+    if sys.platform != "win32":
+        yield
+        return
+    import ctypes
+
+    keep, system_needed = 0x80000000, 0x00000001  # ES_CONTINUOUS, ES_SYSTEM_REQUIRED
+    ask = ctypes.windll.kernel32.SetThreadExecutionState
+    ask.restype = ctypes.c_uint32
+    before = ask(ctypes.c_uint32(keep | system_needed))
+    try:
+        yield
+    finally:
+        ask(ctypes.c_uint32(before or keep))
+
+
 def run_ffmpeg(
     args: list[str],
     *,
@@ -116,15 +141,16 @@ def run_ffmpeg(
         cmd.extend(["-loglevel", "error"])
     cmd.extend(["-stats", *args, "-y"])
     try:
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-            check=False,
-            encoding="utf-8",
-            errors="replace",
-        )
+        with awake():
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+                check=False,
+                encoding="utf-8",
+                errors="replace",
+            )
     except subprocess.TimeoutExpired as exc:
         raise FFmpegError(f"ffmpeg timed out after {timeout_s}s") from exc
     raw_stderr = proc.stderr or ""
@@ -136,7 +162,7 @@ def run_ffmpeg(
 
 def encode_raw_frames(frames: Iterable[bytes], args: list[str], *, timeout_s: float) -> None:
     """Run ffmpeg (args exclude the binary) and feed it raw pictures on its input."""
-    with tempfile.TemporaryFile() as errors:
+    with awake(), tempfile.TemporaryFile() as errors:
         process = subprocess.Popen(
             [ffmpeg_bin(), "-hide_banner", "-loglevel", "error", *args, "-y"],
             stdin=subprocess.PIPE,
