@@ -1,6 +1,6 @@
 """Measure speech in a WAV: pauses, loudness and clear faults. Plain Python, no model.
 
-It cannot hear a wrong word; that needs a speech recogniser. The limits are far outside
+It cannot hear a wrong word; `listen.py` does. The limits are far outside
 three real narrations (Oct 2026): pauses up to 0.71 s, 15.5 to 16.1 characters a second,
 no sample at full scale, loudness within 1 dB from start to end.
 """
