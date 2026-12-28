@@ -439,6 +439,7 @@ def test_offline_profile_uses_fixtures_and_strips_paid_keys(tmp_path: Path) -> N
             "OPENAI_API_KEY": "sk-test",
             "ELEVENLABS_API_KEY": "voice",
             "PIXABAY_API_KEY": "stock",
+            "OPENROUTER_API_KEY": "router",
         },
     )
     argv = seen["argv"]
@@ -454,6 +455,7 @@ def test_offline_profile_uses_fixtures_and_strips_paid_keys(tmp_path: Path) -> N
     assert "OPENAI_API_KEY" not in env
     assert "ELEVENLABS_API_KEY" not in env
     assert "PIXABAY_API_KEY" not in env
+    assert "OPENROUTER_API_KEY" not in env
     assert result.status == "failed"
     assert "stopped before any fixture stage" in result.message
     assert list((tmp_path / "work").glob("run_approvals/*.json")) == []
@@ -481,8 +483,8 @@ def test_production_run_uses_allow_listed_when_the_shell_denies_network(tmp_path
     assert result.status == "failed"
     assert seen["command"] == "run"
     assert seen["policy"] == "allow_listed"
-    assert seen["provider"] == "openai"
-    assert seen["model"] == "gpt-4o"
+    assert seen["provider"] == "openrouter"
+    assert seen["model"] == "openai/gpt-6-luna"
 
 
 def test_unquoted_presenter_off_is_written_as_the_word_off(tmp_path: Path) -> None:

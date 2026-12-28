@@ -26,6 +26,13 @@ def plain_cli_output(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def picture_direction_off(monkeypatch):
+    """Tests of the stock search count its model calls. tests/test_picture_direction.py turns
+    the picture direction on, as it is in a real run."""
+    monkeypatch.setenv("VP_PICTURE_DIRECTION", "off")
+
+
+@pytest.fixture(autouse=True)
 def legacy_editorial_test_planner(request, monkeypatch):
     """Older editorial fixtures exercise pre-intent responses, not visual selection.
 

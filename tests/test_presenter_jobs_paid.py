@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 import sqlite3
 import subprocess
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -29,9 +32,17 @@ class FakeEngine(Engine):
         self.sent = 0
         self.trouble = ""
         self.cost = 100
+        self.on_jobs_page: list[str] = []
 
     def check(self) -> None:
         self.calls.append("check")
+
+    @contextmanager
+    def way_closed(self, *args: str | Path) -> Iterator[dict[str, Any]]:
+        marks = [n for n in ("invoked.json", "job.json") if (self.folder / n).exists()]
+        if not marks and not self.on_jobs_page:
+            (self.folder / "uploads.json").unlink(missing_ok=True)
+        yield {"ok": True, "marks": marks, "found": self.on_jobs_page}
 
     def run(self, *args: str | Path, timeout: float = 0) -> dict[str, Any]:
         command = str(args[0])
@@ -42,7 +53,11 @@ class FakeEngine(Engine):
             if "--consent" not in args:
                 return {"ok": False, "unknown_outcome": False, "error": "NO_RECORDED_PERMISSION"}
             return {"ok": True, "highest_cost_cents": self.cost}
+        if command == "prepare":
+            (self.folder / "uploads.json").write_text("{}")
         if command == "submit" and not mark.exists():
+            if not (self.folder / "uploads.json").exists():
+                return {"ok": False, "unknown_outcome": False, "error": "PREPARE_FIRST"}
             # The money must be on the shared record before anything is sent.
             assert shared.status(400, 300)["total_minor"] >= self.cost
             if self.trouble == "power cut before":
@@ -66,7 +81,9 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setenv("VP_ALLOW_OWNER_MEDIA_EGRESS", "1")
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(tmp_path / "approvals"))
     (tmp_path / "approvals").mkdir()
-    (tmp_path / "plan.json").write_text(json.dumps({"identity": IDENTITY}))
+    (tmp_path / "plan.json").write_text(
+        json.dumps({"identity": IDENTITY, "limits": {"flavor": "a100-large"}})
+    )
     engine = FakeEngine(tmp_path / "state")
 
     def job(consents: tuple[str, ...] = ("consent.json",)) -> PaidPresenterJob:
@@ -302,6 +319,119 @@ def test_an_unsent_job_is_given_back_and_counted_again_when_it_starts(world: Any
     assert not shared.release(job().key, by="Test Person", reason="too late")["released"]
 
 
+def _stop_just_before_sending(world: Any) -> Any:
+    """The record says sent, but nothing left: `release` and `settle` both refuse."""
+    engine, job, approve = world
+    approve()
+    engine.trouble = "power cut before"
+    with pytest.raises(KeyboardInterrupt):
+        job().start()
+    engine.trouble = ""
+    assert not shared.release(job().key, by="Test Person", reason="stopped")["released"]
+    return engine, job
+
+
+def test_a_job_stopped_just_before_sending_can_be_given_back(world: Any) -> None:
+    engine, job = _stop_just_before_sending(world)
+    answer = job().not_sent()
+    assert f"vp spend release {job().key}" in answer["give_back"]
+    assert _total() == 100, "only `vp spend release` gives the money back"
+    job().not_sent()  # twice changes nothing
+    # An engine process left over from the stopped start cannot send any more.
+    assert engine.run("submit")["error"] == "PREPARE_FIRST"
+    assert shared.release(job().key, by="Test Person", reason="stopped")["released"]
+    assert (engine.sent, _total()) == (0, 0)
+    with pytest.raises(PipelineFailure, match="RELEASED"):
+        job().not_sent()
+    job().start()  # and it can still be made later, once
+    assert (engine.sent, _total()) == (1, 100)
+
+
+@pytest.mark.parametrize("trace", ["invoked.json", "jobs page"])
+def test_a_job_that_may_have_been_sent_keeps_its_money_counted(world: Any, trace: str) -> None:
+    engine, job = _stop_just_before_sending(world)
+    if trace == "jobs page":
+        engine.on_jobs_page = ["b" * 24]
+    else:
+        (engine.folder / trace).write_text("{}")
+    with pytest.raises(PipelineFailure, match="may have been sent") as stop:
+        job().not_sent()
+    assert stop.value.failure_type is FailureType.UNKNOWN_OUTCOME
+    assert not shared.release(job().key, by="Test Person", reason="x")["released"]
+    assert _total() == 100
+
+
+def test_not_sent_needs_the_folder_the_job_was_started_from(world: Any) -> None:
+    engine, job, _ = world
+    with pytest.raises(PipelineFailure, match="never started from"):
+        job().not_sent()
+    assert engine.calls == []
+
+
+STUB_RECORDS = """
+import contextlib, pathlib
+class Store:
+    def __init__(self, root, identity):
+        self.root = pathlib.Path(root) / identity
+    @contextlib.contextmanager
+    def lock(self):
+        held = self.root / "held"
+        held.write_text("")
+        try:
+            yield
+        finally:
+            held.unlink()
+"""
+STUB_HUB = """
+import json, os
+class HuggingFace:
+    def __init__(self, account, bucket):
+        assert (account, bucket) == ("tester", "private")
+    def check(self, flavor):
+        assert flavor == "a100-large" and "HF_TOKEN" not in os.environ
+        if os.environ["PAGE"] == "down":
+            raise RuntimeError("no answer from Hugging Face")
+    def find(self, identity):
+        return json.loads(os.environ["PAGE"])
+"""
+
+
+@pytest.mark.parametrize("case", ["never sent", "mark", "jobs page", "page down"])
+def test_the_engine_looks_and_closes_the_way_under_its_own_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    source = tmp_path / "src"
+    for package, name, text in (
+        ("lipsync", "records", STUB_RECORDS),
+        ("presenter_jobs", "hub", STUB_HUB),
+    ):
+        (source / package).mkdir(parents=True)
+        (source / package / "__init__.py").write_text("")
+        (source / package / f"{name}.py").write_text(text)
+    folder = tmp_path / "state" / IDENTITY
+    folder.mkdir(parents=True)
+    (folder / "uploads.json").write_text("{}")
+    if case == "mark":
+        (folder / "invoked.json").write_text("{}")
+    page = {"jobs page": '["job"]', "page down": "down"}.get(case, "[]")
+    monkeypatch.setenv("PAGE", page)
+    monkeypatch.setenv("HF_TOKEN", "x")
+    monkeypatch.setenv("PYTHONPATH", str(source))
+    look = Engine(tmp_path, sys.executable).way_closed(
+        tmp_path / "state", IDENTITY, "tester", "private", "a100-large"
+    )
+    if case == "page down":
+        with pytest.raises(PipelineFailure, match="Nothing is changed"), look:
+            pass
+    else:
+        with look as seen:
+            assert (folder / "held").exists(), "the lock is held while the record is corrected"
+        assert seen["marks"] == (["invoked.json"] if case == "mark" else [])
+        assert seen["found"] == (["job"] if case == "jobs page" else [])
+    assert not (folder / "held").exists()
+    assert (folder / "uploads.json").exists() is (case != "never sent")
+
+
 def test_nothing_is_sent_when_the_record_cannot_be_written(
     world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -329,8 +459,6 @@ def _git(folder: Path, *args: str) -> str:
 def test_only_the_pinned_unchanged_engine_may_send(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import sys
-
     root = tmp_path / "engine"
     package = root / "src" / "presenter_jobs"
     package.mkdir(parents=True)

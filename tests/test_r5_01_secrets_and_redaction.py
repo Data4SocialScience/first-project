@@ -32,6 +32,7 @@ def test_allowed_secret_env_vars():
         "PEXELS_API_KEY",
         "COVERR_API_KEY",
         "OPENAI_API_KEY",
+        "OPENROUTER_API_KEY",
         "GEMINI_API_KEY",
         "HF_TOKEN",
         "OPENVERSE_CLIENT_ID",
