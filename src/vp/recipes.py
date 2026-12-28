@@ -13,10 +13,11 @@ import math
 import random
 import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
+from vp.client_clips import Span, fixed_spans, planned_spans
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
 from vp.media.rhythm import (
@@ -27,7 +28,7 @@ from vp.media.rhythm import (
     Rhythm,
     opening_likeness,
     rhythm_checks,
-    rhythm_of,
+    without_client,
 )
 
 SECTION_FADE_S = 0.3
@@ -40,6 +41,7 @@ SHORTEST_AT_MOST_S = LATEST_OPENING_S - 0.6  # leaves room to find a word to cut
 LONGEST_SHOT_S = MAX_UNCHANGED_S - 0.5
 WANTED_PACE_RANGE = 1.2 * MIN_PACE_RANGE
 WANTED_LIKENESS = 0.85 * MAX_OPENING_LIKENESS  # to the client's last videos
+NEAR_CLIENT_S = 0.95  # closer than this, two changes are seen as one
 MIN_WINDOW_S = 1.0  # seconds a group needs per window, so each can be seen
 WINDOWS_OPEN_AT = 0.42  # share of the slot in which the first clip is alone
 JUMP_SCALES = (1.28, 1.35, 1.42)
@@ -221,14 +223,16 @@ def _cut(
     return [replace(u, start_s=s, end_s=e) for u, s, e in zip(units, starts, path, strict=True)]
 
 
-def planned_rhythm(plan: list[dict[str, Any]], total_s: float) -> Rhythm:
+def planned_rhythm(
+    plan: list[dict[str, Any]], total_s: float, client: Iterable[Span] = ()
+) -> Rhythm:
     """What the finished-file check will see of this plan."""
     moments = [
         s["timeline_start_s"] + point
         for s in plan
         for point in (0.0, *s.get("emphasis_points", ()))
     ]
-    return rhythm_of(moments, total_s)
+    return without_client(moments, total_s, client)
 
 
 def _miss(
@@ -243,11 +247,8 @@ def _miss(
     return late + even + max(0.0, alike / WANTED_LIKENESS - 1)
 
 
-def _passes(
-    plan: list[dict[str, Any]], total_s: float, recent_changes_s: Sequence[Sequence[float]]
-) -> bool:
-    checks = rhythm_checks(planned_rhythm(plan, total_s), recent_changes_s)
-    return all(passed for _, passed, _ in checks)
+def _passes(rhythm: Rhythm, recent_changes_s: Sequence[Sequence[float]]) -> bool:
+    return all(passed for _, passed, _ in rhythm_checks(rhythm, recent_changes_s))
 
 
 def _jumps(
@@ -301,6 +302,16 @@ def plan_edit(
             quality.setdefault(round(at, 3), 0.3)
             at += 0.25
 
+    # Nobody sees a cut under a client's clip, and one right beside it looks like a slip.
+    inserts = params.get("owner_inserts") or ()
+    insert_meta = params.get("insert_meta") or {}
+    for start, end in fixed_spans(scenes, inserts, insert_meta):
+        for at in quality:
+            if start < at < end:
+                quality[at] += 1.0
+            elif start - NEAR_CLIENT_S < at < end + NEAR_CLIENT_S and at not in (start, end):
+                quality[at] += 4.0
+
     # The style decides how close a picture may jump; below MIN_JUMP it never does.
     closest = float(pacing.get("punch_in_max_zoom") or max(JUMP_SCALES))
     may_jump = closest >= MIN_JUMP
@@ -350,8 +361,10 @@ def plan_edit(
         for chosen in (jumps, fewer) if strong and fewer != jumps else (jumps,):
             plan = _write(scenes, cut, chosen, sorted(quality), scales, random.Random(seed))
             # A plan that passes the finished-file check always beats one that only nearly does.
-            miss = _miss(planned_rhythm(plan, total), lo, recent)
-            if miss and not _passes(plan, total, recent):
+            client = planned_spans(plan, inserts, insert_meta)
+            rhythm = planned_rhythm(plan, total, client)
+            miss = _miss(rhythm, lo, recent)
+            if miss and not _passes(rhythm, recent):
                 miss += FAILS
             if best is None or miss < best[0] - 1e-9:
                 best = (miss, plan)
