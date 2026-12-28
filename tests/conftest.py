@@ -13,6 +13,9 @@ from vp.profiles.targets import TargetsDocument, load_targets_document, resolve_
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# The real recogniser takes minutes. A test that needs a listener brings its own.
+os.environ["VP_VOICE_LISTENER"] = "off"
+
 
 @pytest.fixture(autouse=True)
 def plain_cli_output(monkeypatch):
