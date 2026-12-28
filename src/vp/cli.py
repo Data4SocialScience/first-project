@@ -2312,7 +2312,8 @@ def spend_test_budget_cmd(
         "--presenter",
         help=(
             "Of that amount, what the speaking person may use in all, across every "
-            "test video, e.g. 1.20 -- about what one 60-second video needs"
+            "test video: about 1.20 for one 60-second video, so 2.40 for the two "
+            "planned ones. Below 0.75 no such video starts at all"
         ),
     ),
 ) -> None:
@@ -2389,9 +2390,11 @@ def spend_test_budget_cmd(
         if presenter_minor:
             typer.echo(
                 f"Of that, ${presenter_minor / 100:.2f} may be used by the speaking person "
-                "in all, across every test video together, not each. A 60-second video "
-                "needs about $1.20, a 150-second one about $1.50. Their step is refused "
-                "without this figure, and it is yours alone to set."
+                "in all, across every test video together, not each. One 60-second video "
+                "needs about $1.20, so about $2.40 covers the two planned ones; a "
+                "150-second video needs about $1.50. A video with a person does not "
+                "start at all once less than $0.75 of this is left, the shortest "
+                "appearance there is. It is yours alone to set."
             )
         typed = typer.prompt(f"Type the amount as ${minor / 100:.2f} to approve it")
         if not spend_authorized(typed, by, minor):

@@ -69,6 +69,11 @@ _DOLLARS = re.compile(r"\$(\d+(?:\.\d{1,2})?)")
 _CENTS = re.compile(r"\b(\d+)\s*cents\b", re.IGNORECASE)
 _JOB_ID = re.compile(r"Job ID:\s*(\S+)")
 _GATE = re.compile(r"vp approve \S+ (approval[12])")
+# The smallest job the presenter step can send: about twelve seconds of the
+# person, which counts 75 cents. Presenter lead measured it with the real engine.
+# Below this a run would pay for the script and the voice and then be refused at
+# the person, so it is better not to start at all.
+_PRESENTER_SMALLEST_JOB_MINOR = 75
 _OWNER_MEDIA_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".mp4", ".mov"})
 _MAX_OWNER_MEDIA_FILES = 40
 
@@ -456,23 +461,29 @@ def run_once(
         # the figure itself: they approved it once, for all the test videos
         # together, so an earlier video's lips job lowers what this one may use.
         resolved.presenter_minor = int(budget.get("presenter_left_minor") or 0)
-        if resolved.presenter != "off" and not resolved.presenter_minor:
-            # The presenter's step refuses to send without a figure, and only the
-            # owner may set or raise it. Better to say so now than halfway through.
+        if resolved.presenter != "off" and resolved.presenter_minor < _PRESENTER_SMALLEST_JOB_MINOR:
+            # The presenter's step refuses to send without enough for its
+            # smallest job, and only the owner may set or raise the figure.
+            # Better to say so now than after the script and the voice are paid
+            # for, which is what a few cents left would really mean.
             approved = int(budget.get("presenter_minor") or 0)
-            if approved:
+            how = "`vp spend test-budget --amount <dollars> --presenter <dollars>`"
+            if not approved:
                 return SessionResult(
                     "need_cap",
-                    "No test video was started: the earlier test videos have used all "
-                    f"${approved / 100:.2f} that the owner approved for the speaking "
-                    "person. Only they can approve more, with "
-                    "`vp spend test-budget --amount <dollars> --presenter <dollars>`.",
+                    "No test video was started: the amount the owner approved says nothing "
+                    f"about the speaking person. They set it with {how}.",
                 )
+            left = resolved.presenter_minor
+            used = "all" if not left else f"${(approved - left) / 100:.2f}"
             return SessionResult(
                 "need_cap",
-                "No test video was started: the amount the owner approved says nothing "
-                "about the speaking person. They set it with "
-                "`vp spend test-budget --amount <dollars> --presenter <dollars>`.",
+                f"No test video was started: the earlier test videos have used {used} of "
+                f"the ${approved / 100:.2f} the owner approved for the speaking person, "
+                f"and ${left / 100:.2f} is too little for even the shortest appearance "
+                f"(about ${_PRESENTER_SMALLEST_JOB_MINOR / 100:.2f}). Starting would pay "
+                f"for the script and the voice and then stop at the person. Only the "
+                f"owner can approve more, with {how}.",
             )
 
     if not resolved.offline and resolved.cap_minor is None:
@@ -930,6 +941,14 @@ def _run_job(
                         "need_cap",
                         "The speaking person's part of the cap was not given as a clear "
                         "amount inside the cap. No job was started.",
+                    )
+                if share < _PRESENTER_SMALLEST_JOB_MINOR:
+                    return SessionResult(
+                        "need_cap",
+                        f"${share / 100:.2f} is too little for even the shortest "
+                        f"appearance (about ${_PRESENTER_SMALLEST_JOB_MINOR / 100:.2f}): "
+                        "the run would pay for the script and the voice and then stop at "
+                        "the person. No job was started.",
                     )
                 resolved.presenter_minor = share
 

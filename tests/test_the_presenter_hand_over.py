@@ -251,19 +251,20 @@ def test_a_second_test_video_gets_only_what_the_person_has_left(tmp_path: Path) 
     so without counting it across them the person could cost twice the figure.
     """
     shared.init(by="Test Person")
-    shared.approve_test_budget(amount_minor=300, by="Test Person", presenter_minor=120)
+    # $2.40: what the two planned videos with a person really need, 60s each.
+    shared.approve_test_budget(amount_minor=300, by="Test Person", presenter_minor=240)
     shared.register_test_run("job_first_video")
     _presenter_cost("job_first_video", 84, "entry_first_lips")
 
     _, runner = _run(tmp_path, [], test_run=True)
 
     assert runner.calls and runner.calls[0][0] == "run"
-    assert _spend_file(tmp_path)["presenter_max_minor"] == 36, (
+    assert _spend_file(tmp_path)["presenter_max_minor"] == 156, (
         "the second video may use only what is left of the owner's one figure"
     )
     state = shared.test_budget()
     assert state is not None
-    assert (state["presenter_spent_minor"], state["presenter_left_minor"]) == (84, 36)
+    assert (state["presenter_spent_minor"], state["presenter_left_minor"]) == (84, 156)
 
 
 def test_a_test_video_stops_when_the_person_has_nothing_left(tmp_path: Path) -> None:
@@ -275,7 +276,7 @@ def test_a_test_video_stops_when_the_person_has_nothing_left(tmp_path: Path) -> 
     result, runner = _run(tmp_path, [], test_run=True)
 
     assert result.status == "need_cap"
-    assert "used all $1.20" in result.message
+    assert "used all of the $1.20" in result.message
     assert runner.calls == [], "a second person was started with nothing left for them"
 
 
@@ -312,3 +313,44 @@ def test_a_new_amount_measures_the_persons_part_from_that_moment(tmp_path: Path)
     state = shared.test_budget()
     assert state is not None
     assert (state["presenter_spent_minor"], state["presenter_left_minor"]) == (0, 150)
+
+
+def test_a_few_cents_left_never_starts_a_video_with_a_person(tmp_path: Path) -> None:
+    """Presenter's point: more than nothing is not more than enough.
+
+    With $1.20 approved, a first 60-second video leaves $0.15 to $0.36. That is
+    more than zero, so the run would start, pay for its script and its voice,
+    and only then be refused at the person. The shortest appearance there is
+    costs about $0.75, so below that nothing starts.
+    """
+    shared.init(by="Test Person")
+    shared.approve_test_budget(amount_minor=300, by="Test Person", presenter_minor=120)
+    shared.register_test_run("job_first_video")
+    _presenter_cost("job_first_video", 84, "entry_first_lips")  # $0.36 left
+
+    result, runner = _run(tmp_path, [], test_run=True)
+
+    assert result.status == "need_cap"
+    assert "$0.36 is too little" in result.message
+    assert "script and the voice" in result.message
+    assert runner.calls == [], "the script and the voice would have been paid for"
+
+
+def test_enough_for_the_shortest_appearance_still_starts(tmp_path: Path) -> None:
+    shared.init(by="Test Person")
+    shared.approve_test_budget(amount_minor=300, by="Test Person", presenter_minor=160)
+    shared.register_test_run("job_first_video")
+    _presenter_cost("job_first_video", 85, "entry_first_lips")  # exactly $0.75 left
+
+    _, runner = _run(tmp_path, [], test_run=True)
+
+    assert runner.calls and runner.calls[0][0] == "run"
+    assert _spend_file(tmp_path)["presenter_max_minor"] == 75
+
+
+def test_a_typed_share_too_small_to_finish_is_refused_at_the_keyboard(tmp_path: Path) -> None:
+    result, runner = _run(tmp_path, ["yes", "$3.00", "$0.50"])
+
+    assert result.status == "need_cap"
+    assert "too little for even the shortest appearance" in result.message
+    assert runner.calls == []
