@@ -308,6 +308,24 @@ def _jump_closer(
     return tuple(keys) if len(keys) > 1 else ()
 
 
+# A still photo is never dead: closer, back, or along it. Edges stay outside the screen.
+_PHOTO_MOVES = (  # (size, place across) at the beginning and at the end
+    ((1.0, 0.0), (1.12, 0.0)),
+    ((1.12, -0.05), (1.12, 0.05)),
+    ((1.12, 0.0), (1.0, 0.0)),
+    ((1.12, 0.05), (1.12, -0.05)),
+)
+
+
+def _photo_movement(number: int, dur: float) -> tuple[Transform, ...]:
+    """One slow, even movement over the whole shot; the next photo gets another one."""
+    (size, across), (last_size, last_across) = _PHOTO_MOVES[number % len(_PHOTO_MOVES)]
+    return (
+        Transform(t_s=0.0, scale=size, x=across),
+        Transform(t_s=max(dur, 0.1), scale=last_size, x=last_across),
+    )
+
+
 def _graphics_clips(
     scenes: list[dict[str, Any]], language: str, total_s: float, conflicts: list[str]
 ) -> tuple[GraphicsClip, ...]:
@@ -450,6 +468,7 @@ class EditPlanCompiler:
 
         clip_reuse_counts: dict[str, int] = {}
         prev_aid: str | None = None
+        photos_moved = 0
         used_provider_ids: set[str] = set()
         story_previous = None
 
@@ -626,6 +645,9 @@ class EditPlanCompiler:
                 common["speed"] = speed
             if scene.get("recipe") == "jump_closer":
                 common["transforms"] = _jump_closer(scene, dur, keep_head=primary == "avatar")
+            elif ref.get("media_kind") == "photo" and is_still and ref.get("provider") != "owner":
+                common["transforms"] = _photo_movement(photos_moved, dur)
+                photos_moved += 1
             if is_still:
                 clip: VideoClip | StillClip = StillClip(
                     kind="still", pan_zoom=ref.get("media_kind") != "card", artifact=_as_ref(ref), **common

@@ -108,6 +108,8 @@ from vp.profiles.targets import (
     resolve_targets,
     targets_hash,
 )
+from vp.providers import coverr
+from vp.providers.pixabay import picture_direction_on
 from vp.recipes import pacing_problem
 from vp.script_styles import load_script_style_guide
 from vp.scripting.adapters import (
@@ -119,6 +121,8 @@ from vp.scripting.adapters import (
 )
 from vp.stages import StageContext, StageRunner, _emit
 from vp.storage import ArtifactStore, ObjectStore
+from vp.visuals import shown
+from vp.visuals.last_look import shots_on_screen
 
 _logger = get_logger("vp.pipeline")
 
@@ -160,7 +164,10 @@ def _stock_clip_dict(ref: ArtifactRef, candidate: Any) -> dict[str, Any]:
 def _stock_stage_identity() -> dict[str, bool]:
     from vp.providers import pixabay as pixabay_mod
 
-    return {"pexels_enabled": bool(pixabay_mod.pexels_api_key())}
+    identity = {"pexels_enabled": bool(pixabay_mod.pexels_api_key())}
+    if coverr.coverr_api_key():
+        identity["coverr_enabled"] = True
+    return identity
 
 
 def _next_timeline_revision(session: Session, job_id: str) -> tuple[int, int | None]:
@@ -1692,7 +1699,11 @@ class OfflinePipeline:
                 **(stock_rules if isinstance(stock_rules, dict) else {}),
                 "allowed_pixabay_ids": curated_ids,
             }
-        excluded = [str(item) for item in dict.fromkeys(excluded_clip_ids or []) if str(item)]
+        # The client's last videos must not lend their clips to this one.
+        earlier = shown.earlier_clips(tenant_id, job.id) if real_pixabay and not curated_ids else []
+        excluded = [
+            str(item) for item in dict.fromkeys([*(excluded_clip_ids or []), *earlier]) if str(item)
+        ]
         if excluded:
             stock_rules = {
                 **(stock_rules if isinstance(stock_rules, dict) else {}),
@@ -2173,40 +2184,78 @@ class OfflinePipeline:
             synthetic_components.append("presenter_person")
         timeline_version, parent_version = _next_timeline_revision(self.session, job.id)
 
-        timeline_res = self._run(
-            C("timeline_building"),
-            request=TimelineBuildingRequest(
-                tenant_id=tenant_id,
-                job_id=job.id,
-                edit_plan_ref=edit_plan_ref,
-                style_profile_hash=profile_hashes["style_profile"],
-                format=fmt,
-                params={
-                    "assets": assets,
-                    "media_meta": media_meta,
-                    "timeline_id": new_id("tl"),
-                    "timeline_version": timeline_version,
-                    "parent_version": parent_version,
-                    "style_transitions": list(style.transitions),
-                    "transition_duration_s": 0.5,
-                    "job_id": job.id,
-                    "tenant_id": tenant_id,
-                    "width": targets.long_width if fmt == "long_form" else targets.shorts_width,
-                    "height": targets.long_height if fmt == "long_form" else targets.shorts_height,
-                    "fps": targets.long_fps if fmt == "long_form" else targets.shorts_fps,
-                    "language": language,
-                    "narration_duration_s": narration_duration,
-                    "total_duration_s": total_duration,
-                    "word_timings": word_timings,
-                    "captions_burned": fmt == "shorts" or drawn or look.style == "word_highlight",
-                    "caption_style": look.style if drawn else "word_highlight",
-                    "font_size_px": style.captions.font_size_px,
-                    "font_asset": style.captions.font,
-                    "color_look": style.color_look,
-                },
-            ),
-            result_type=TimelineBuildingResult,
-        )
+        def build_timeline() -> Any:
+            return self._run(
+                C("timeline_building"),
+                request=TimelineBuildingRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    edit_plan_ref=edit_plan_ref,
+                    style_profile_hash=profile_hashes["style_profile"],
+                    format=fmt,
+                    params={
+                        "assets": assets,
+                        "media_meta": media_meta,
+                        "timeline_id": new_id("tl"),
+                        "timeline_version": timeline_version,
+                        "parent_version": parent_version,
+                        "style_transitions": list(style.transitions),
+                        "transition_duration_s": 0.5,
+                        "job_id": job.id,
+                        "tenant_id": tenant_id,
+                        "width": targets.long_width if fmt == "long_form" else targets.shorts_width,
+                        "height": targets.long_height
+                        if fmt == "long_form"
+                        else targets.shorts_height,
+                        "fps": targets.long_fps if fmt == "long_form" else targets.shorts_fps,
+                        "language": language,
+                        "narration_duration_s": narration_duration,
+                        "total_duration_s": total_duration,
+                        "word_timings": word_timings,
+                        "captions_burned": fmt == "shorts"
+                        or drawn
+                        or look.style == "word_highlight",
+                        "caption_style": look.style if drawn else "word_highlight",
+                        "font_size_px": style.captions.font_size_px,
+                        "font_asset": style.captions.font,
+                        "color_look": style.color_look,
+                    },
+                ),
+                result_type=TimelineBuildingResult,
+            )
+
+        timeline_res = build_timeline()
+        if real_pixabay and visual_story and picture_direction_on():
+            built = self.store.get_bytes(timeline_res.artifacts[0].artifact_id)
+            better = self._last_look(
+                C("last_look"),
+                report=report,
+                timeline=json.loads(built.decode("utf-8")),
+                words=word_timings,
+                scenes=ranked_scenes,
+                stock_res=stock_res,
+                stock_params=stock_params,
+            )
+            if better:
+                stock_cands = [better.get(str(c.scene_id), c) for c in stock_cands]
+                stock_refs = [_as_ref(c["clip"]) for c in stock_cands]
+                stock_res = stock_res.model_copy(
+                    update={"candidates": tuple(stock_cands), "artifacts": tuple(stock_refs)}
+                )
+                assets["stock_clips"] = [
+                    _stock_clip_dict(ref, clip)
+                    for ref, clip in zip(stock_refs, stock_cands, strict=True)
+                ]
+                assets["stock"] = assets["stock_clips"][0]
+                for clip in better.values():
+                    media_meta[clip.clip.artifact_id] = {
+                        "duration_s": float(clip.duration_s or 6.0),
+                        "kind": "video" if clip.clip.media_type.startswith("video/") else "photo",
+                    }
+                report.metrics["stock_selection"] = [
+                    clip.model_dump(mode="json") for clip in stock_cands
+                ]
+                timeline_res = build_timeline()
         timeline_ref = _as_ref(self.store.ref_dict(timeline_res.artifacts[0].artifact_id))
         tl_hash = timeline_res.timeline_hash
         assert tl_hash is not None, "compiler produced no timeline hash"
@@ -3111,7 +3160,9 @@ class OfflinePipeline:
                 ),
                 result_type=MetadataResult,
             )
-            metadata_ref = _as_ref(self.store.ref_dict(meta_res.artifacts[0].artifact_id))
+            metadata_ref = self._with_library_credit(
+                job, _as_ref(self.store.ref_dict(meta_res.artifacts[0].artifact_id)), timeline_ref
+            )
             captions_ref = (
                 _as_ref(self.store.ref_dict(report.artifacts["captions"]))
                 if "captions" in report.artifacts
@@ -3231,6 +3282,8 @@ class OfflinePipeline:
             job.state = "delivered_dry_run"
             report.status = "completed"
         self.session.flush()
+        if self.resolved_bindings.get("stock_broll", {}).get("adapter") == "pixabay_stock":
+            shown.remember(tenant_id, job.id, shown.library_clips(tl_obj.model_dump(mode="json")))
         try:
             from vp.providers.http import finish_run_approval
 
@@ -3497,6 +3550,87 @@ class OfflinePipeline:
             adapter_id="script_stage",
             adapter_version="1.0.0",
             exact_params={"opening_text": text, "template": look},
+        )
+        return _as_ref(self.store.ref_dict(row.artifact_id))
+
+    def _last_look(
+        self,
+        stage_ctx: StageContext,
+        *,
+        report: PipelineReport,
+        timeline: dict[str, Any],
+        words: list[dict[str, Any]],
+        scenes: tuple[dict[str, Any], ...],
+        stock_res: Any,
+        stock_params: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Check every picture against the words now spoken over it. Better clips by scene id.
+
+        The voice is paid by now. So a search or a model that does not answer leaves the
+        pictures as they are, with a warning; only a limit or a refusal stops the run.
+        """
+        on_screen = shots_on_screen(timeline, words)
+        clips = {str(clip.scene_id): clip for clip in stock_res.candidates}
+        looked_at = tuple(s for s in scenes if {str(s["scene_id"])} <= on_screen.keys() & clips)
+        if not looked_at:
+            return {}
+        rules = dict(stock_params["representation_rules"] or {})
+        in_use = [str(clip.provider_clip_id) for clip in clips.values() if clip.provider_clip_id]
+        rules["excluded_pixabay_ids"] = [*rules.get("excluded_pixabay_ids", []), *in_use]
+        directions = [m.detail for m in stock_res.metrics if m.code == "picture_direction"]
+        shots = {
+            shot: {**on_screen[shot], "clip": clips[shot].model_dump(mode="json")}
+            for shot in (str(scene["scene_id"]) for scene in looked_at)
+        }
+        try:
+            result = self._run(
+                stage_ctx,
+                request=StockSearchRequest(
+                    **{
+                        **stock_params,
+                        "scenes": looked_at,
+                        "representation_rules": rules,
+                        "params": {
+                            **stock_params["params"],
+                            "last_look": {
+                                "direction": directions[0] if directions else {},
+                                "shots": shots,
+                            },
+                        },
+                    }
+                ),
+                result_type=StockSearchResult,
+            )
+        except PipelineFailure as exc:
+            if exc.failure_type in (FailureType.POLICY_BLOCKED, FailureType.BUDGET_BLOCKED):
+                raise
+            report.warnings.append(f"The last look at the pictures was not finished: {exc.message}")
+            return {}
+        report.metrics["last_look"] = [m.detail for m in result.metrics]
+        return {str(clip.scene_id): clip for clip in result.candidates}
+
+    def _with_library_credit(
+        self, job: Job, metadata_ref: ArtifactRef, timeline_ref: ArtifactRef
+    ) -> ArtifactRef:
+        """The post text with the credit that a library in the video asks for."""
+        timeline = json.loads(self.store.get_bytes(timeline_ref.artifact_id).decode("utf-8"))
+        providers = {
+            str((clip.get("visual_intent") or {}).get("provider") or "")
+            for clip in timeline.get("video_clips") or ()
+        }
+        metadata = json.loads(self.store.get_bytes(metadata_ref.artifact_id).decode("utf-8"))
+        text = str(metadata.get("description") or "")
+        credited = coverr.with_post_credit(text, providers)
+        if credited == text:
+            return metadata_ref
+        row = self.store.put(
+            tenant_id=job.tenant_id,
+            job_id=job.id,
+            data=json.dumps({**metadata, "description": credited}, ensure_ascii=False).encode(),
+            media_type="application/json",
+            adapter_id="library_credit",
+            adapter_version="1",
+            exact_params={"credit": coverr.POST_CREDIT, "of": metadata_ref.artifact_id},
         )
         return _as_ref(self.store.ref_dict(row.artifact_id))
 

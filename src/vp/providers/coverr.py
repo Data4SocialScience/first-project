@@ -11,15 +11,15 @@ The rules of the free key, and where they are kept:
 - Coverr material may not train or evaluate AI models. Never put a Coverr clip
   into a test set for the picture checker.
 
-The source is OFF (``ENABLED``) until both of these are in the pipeline:
-1. the policy check accepts "Coverr License" (``_stock_licence_allowed``);
-2. the post text goes through ``with_post_credit``.
-Before that, a Coverr clip would stop the job at the policy check or go out
-without its credit. A key alone does not switch the source on.
+The policy check accepts "Coverr License", and the pipeline adds the credit to
+the post text. The source is still OFF (``ENABLED``), because no real request
+was ever made: ``VP_COVERR=on`` switches it on for one run, and after a first
+good run ``ENABLED`` becomes True. A key alone does not switch the source on.
 """
 
 from __future__ import annotations
 
+import os
 import re
 import time
 from collections import deque
@@ -47,7 +47,7 @@ _API_HOST = "api.coverr.co"
 
 def coverr_api_key() -> str | None:
     """The key, or None when the source is off or no key is set."""
-    if not ENABLED:
+    if not ENABLED and os.environ.get("VP_COVERR", "").strip().lower() != "on":
         return None
     try:
         return resolve_secret(get_provider_config("coverr").secret_env or "COVERR_API_KEY")

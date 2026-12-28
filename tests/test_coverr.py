@@ -135,13 +135,19 @@ def test_a_post_with_a_coverr_clip_gets_one_credit():
 def test_a_key_alone_does_not_switch_coverr_on(monkeypatch):
     monkeypatch.setenv("COVERR_API_KEY", "secret")
     monkeypatch.setattr(coverr, "ENABLED", False)
+    monkeypatch.delenv("VP_COVERR", raising=False)
     assert coverr.coverr_api_key() is None
+    monkeypatch.setenv("VP_COVERR", "on")  # for one run
+    assert coverr.coverr_api_key() == "secret"
+    monkeypatch.delenv("VP_COVERR")
     monkeypatch.setattr(coverr, "ENABLED", True)
     assert coverr.coverr_api_key() == "secret"
 
 
-def test_coverr_is_only_on_when_the_policy_check_accepts_its_licence():
-    assert not coverr.ENABLED or _stock_licence_allowed("coverr", coverr.LICENCE_TYPE)
+def test_the_policy_check_accepts_its_licence_and_no_other():
+    assert _stock_licence_allowed("coverr", coverr.LICENCE_TYPE)
+    assert not _stock_licence_allowed("coverr", "")
+    assert not _stock_licence_allowed("coverr", "Commercial")
 
 
 def test_only_coverrs_own_hosts_are_allowed():
