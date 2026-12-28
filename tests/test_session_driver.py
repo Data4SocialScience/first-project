@@ -483,8 +483,8 @@ def test_production_run_uses_allow_listed_when_the_shell_denies_network(tmp_path
     assert result.status == "failed"
     assert seen["command"] == "run"
     assert seen["policy"] == "allow_listed"
-    assert seen["provider"] == "openai"
-    assert seen["model"] == "gpt-4o"
+    assert seen["provider"] == "openrouter"
+    assert seen["model"] == "openai/gpt-6-luna"
 
 
 def test_unquoted_presenter_off_is_written_as_the_word_off(tmp_path: Path) -> None:

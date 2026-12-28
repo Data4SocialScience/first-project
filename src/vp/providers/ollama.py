@@ -526,12 +526,28 @@ MODEL_LICENCES: dict[str, dict[str, str]] = {
 
 
 def chars_per_second_for(targets: Any, language: str) -> float:
-    """Speaking rate for the script budget. English is faster than the Urdu measurement."""
+    """Speaking speed of a language. The numbers stand only in config/targets.yaml."""
     if str(language or "").strip().lower() == "en":
-        rate = getattr(targets, "english_chars_per_second", None)
-        if rate:
-            return float(rate)
-    return float(getattr(targets, "urdu_chars_per_second", 12.0) or 12.0)
+        return float(targets.english_chars_per_second)
+    return float(targets.urdu_chars_per_second)
+
+
+def _script_speed(request: Any, language: str) -> float:
+    """The speed the job gives, else the configured one of the language.
+
+    The pipeline sends the speed of the script's own language under the old name
+    ``urdu_chars_per_second``, also for English.
+    """
+    given = getattr(request, "urdu_chars_per_second", None)
+    params = getattr(request, "params", None)
+    if given is None and isinstance(params, dict):
+        given = params.get("urdu_chars_per_second")
+    if given is not None and float(given) > 0:
+        return float(given)
+    from vp.profiles.targets import load_targets_document, resolve_targets
+
+    doc = load_targets_document(Path(__file__).resolve().parents[3] / "config" / "targets.yaml")
+    return chars_per_second_for(resolve_targets(doc, fmt="long_form"), language)
 
 
 def script_length_tolerance(voice_tol_pct: float) -> float:
@@ -2033,10 +2049,10 @@ class OllamaCloudScript(OllamaCloudBase):
         script_style = str(params.get("script_style") or script_style)
         repair_inst = params.get("repair_instruction")
         outline_spec = outline_spec_for(script_style or None)
-        rate_hint = float(params.get("urdu_chars_per_second") or 12.0)
+        rate = _script_speed(request, lang)
         tolerance_hint = float(params.get("spoken_duration_tolerance_pct") or 0.15)
         target_chars, min_chars_hint, max_chars_hint = spoken_char_budget(
-            target_s, rate_hint, tolerance_hint
+            target_s, rate, tolerance_hint
         )
         from vp.source_gate import write_char_budget
 
@@ -2209,7 +2225,7 @@ class OllamaCloudScript(OllamaCloudBase):
             f"Language: {lang}\n"
             f"Measured-rate character range: {min_chars_hint}-{hard_cap} overall "
             f"(aim for {write_budget} characters, 90 percent of the {hard_cap} cap, "
-            f"at {rate_hint:.1f} characters/second). "
+            f"at {rate:.1f} characters/second). "
             f"HARD LIMIT: spoken text across all segments must stay at or under {hard_cap} characters.\n"
             f"Audience region: {audience_region or 'not specified'}\n"
             + (
@@ -2362,30 +2378,19 @@ class OllamaCloudScript(OllamaCloudBase):
 
         # Estimate spoken duration from Urdu narration text (§B1)
         # The model's declared durations become information only.
-        rate = getattr(request, "urdu_chars_per_second", None)
         tol_pct = getattr(request, "spoken_duration_tolerance_pct", None)
-        if hasattr(request, "params") and isinstance(request.params, dict):
-            if rate is None:
-                rate = request.params.get("urdu_chars_per_second")
-            if tol_pct is None:
-                tol_pct = request.params.get("spoken_duration_tolerance_pct")
-        if rate is None or tol_pct is None:
+        if tol_pct is None and isinstance(getattr(request, "params", None), dict):
+            tol_pct = request.params.get("spoken_duration_tolerance_pct")
+        if tol_pct is None:
             try:
                 from vp.profiles.targets import load_targets_document
 
                 cfg_path = Path(__file__).resolve().parents[3] / "config" / "targets.yaml"
                 if cfg_path.exists():
                     tdoc = load_targets_document(cfg_path)
-                    if rate is None:
-                        rate = float(tdoc.defaults.get("urdu_chars_per_second", 12.0))
-                    if tol_pct is None:
-                        tol_pct = float(tdoc.defaults.get("spoken_duration_tolerance_pct", 0.15))
+                    tol_pct = float(tdoc.defaults.get("spoken_duration_tolerance_pct", 0.15))
             except Exception:
                 pass
-        if rate is None or float(rate) <= 0:
-            rate = 12.0
-        else:
-            rate = float(rate)
         if tol_pct is None or float(tol_pct) <= 0:
             tol_pct = 0.15
         else:
