@@ -34,10 +34,12 @@ from vp.contracts.capabilities import (
     ScriptWritingRequest,
 )
 from vp.failures import FailureType, PipelineFailure
+from vp.profiles.targets import load_targets_document, resolve_targets
 from vp.providers.ollama import (
     OllamaCloudEvidenceReview,
     OllamaCloudResearch,
     OllamaCloudScript,
+    chars_per_second_for,
     spoken_char_budget,
 )
 from vp.script_styles import load_script_style_guide
@@ -55,7 +57,6 @@ from vp.source_gate import extract_source_claims, spoken_pieces, write_char_budg
 ROOT = Path(__file__).resolve().parents[2]
 LUNA, SOL = "openai/gpt-6-luna", "openai/gpt-6.2-sol"
 CHECKERS = (OPENROUTER_CHECKER, "google/gemini-3.5-flash-lite")
-RATE = 16.0  # characters a second, docs/TARGETS.md
 TOLERANCE = 0.15
 IDS = {"tenant_id": "tenant_default", "job_id": "script_eval"}
 # The topic the owner chose for the test videos (28 December), in both languages.
@@ -80,6 +81,12 @@ TOPICS: dict[str, dict[str, Any]] = {
 }
 
 
+def rate(language: str) -> float:
+    """Characters a second, from the same settings as a real video."""
+    doc = load_targets_document(ROOT / "config" / "targets.yaml")
+    return chars_per_second_for(resolve_targets(doc, fmt="long_form"), language)
+
+
 def _saved(ctx: _MemoryContext, data: Any) -> Any:
     return ctx.write_artifact(json.dumps(data, ensure_ascii=False).encode("utf-8"))
 
@@ -99,7 +106,7 @@ def material(ctx: _MemoryContext, brief: dict[str, Any]) -> dict[str, Any]:
     brief_ref = _saved(ctx, brief)
     params = {
         "request": brief["topic"],
-        "chars_per_second": RATE,
+        "chars_per_second": rate(brief["language"]),
         "time_sensitive": brief["time_sensitive"],
     }
     planned = ScriptStagePlan(ctx).execute(  # type: ignore[arg-type]
@@ -144,9 +151,10 @@ def write_old(ctx: _MemoryContext, found: dict[str, Any], model: str) -> dict[st
         page = ctx.read_bytes(source["excerpt_ref"]["artifact_id"])
         source["excerpt"] = page.decode("utf-8")[:2000]
     guide = load_script_style_guide(ROOT / "config", brief["script_style"], brief["language"])
-    longest = spoken_char_budget(float(brief["target_duration_s"]), RATE, TOLERANCE)[2]
+    speed = rate(brief["language"])
+    longest = spoken_char_budget(float(brief["target_duration_s"]), speed, TOLERANCE)[2]
     params = {
-        "urdu_chars_per_second": RATE,
+        "urdu_chars_per_second": speed,
         "spoken_duration_tolerance_pct": TOLERANCE,
         "style_guide": guide.text,
         "script_prompt_version": guide.prompt_version,
@@ -248,7 +256,7 @@ def readable(scripts: dict[str, dict[str, dict[str, Any]]]) -> tuple[str, dict[s
         random.Random(f"{topic}-order").shuffle(names)
         for letter, name in zip("ABCDEF", names, strict=False):
             lines = [segment["text"] for segment in versions[name]["segments"]]
-            seconds = sum(len(line) for line in lines) / RATE
+            seconds = sum(len(line) for line in lines) / rate(TOPICS[topic]["language"])
             page += [f"\n### {letter} ({seconds:.0f} seconds)\n", "\n\n".join(lines), ""]
             key[f"{topic}/{letter}"] = {"written_by": name, "refused": versions[name]["refused"]}
     return "\n".join(page), key
