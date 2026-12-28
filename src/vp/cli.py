@@ -1307,6 +1307,12 @@ def resume_job(
                 store,
                 PipelinePaths(work_dir=work, font_dir=ROOT / "config" / "fonts"),
             )
+            spend_files = os.environ.get("VP_RUN_APPROVALS_DIR", "").strip()
+            if auto_approve and spend_files:
+                from vp.session_driver import renew_test_spend_file
+
+                if renewed := renew_test_spend_file(Path(spend_files), job_id):
+                    typer.echo(renewed, err=True)
             report = pipeline.resume(
                 job_id, auto_approve=auto_approve, approver=by, retry_edit=retry_edit
             )
