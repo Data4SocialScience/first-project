@@ -63,5 +63,7 @@ def script_payload(script: FinishedScript, brief: ScriptBrief) -> dict[str, Any]
         "first_picture": script.first_picture,
         "call_to_action": brief.call_to_action,
         "cards": [card.model_dump(mode="json") for card in script.cards],
+        "verdicts": [verdict.model_dump(mode="json") for verdict in script.verdicts],
+        "spoken_seconds": script.seconds,
         "warnings": list(script.messages),
     }

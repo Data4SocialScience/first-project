@@ -8,7 +8,7 @@ from typing import Any
 
 from vp.failures import FailureType, PipelineFailure
 from vp.scripting import prompts
-from vp.scripting.models import FactCard, Refusal, TextModel
+from vp.scripting.models import FactCard, Refusal, TextModel, Verdict
 from vp.source_gate import numbers_in, promises_in, unknown_links
 
 _PASSING = ("supported", "no_fact")
@@ -48,9 +48,10 @@ def show_cards(cards: Sequence[FactCard]) -> str:
     )
 
 
-def _refusal(
+def refusal(
     row: Mapping[str, Any], text: str, by_id: Mapping[str, FactCard], call_to_action: str
 ) -> str | None:
+    """Why this verdict cannot stand, or None. Code never improves a verdict."""
     verdict = str(row.get("verdict") or "").lower()
     if verdict not in _PASSING:
         return str(row.get("reason") or "The cards do not support this")
@@ -87,9 +88,19 @@ def check_items(
     *,
     call_to_action: str = "",
 ) -> list[Refusal]:
-    """Return what failed. An item the checker forgot has failed, too."""
+    return check_all(items, cards, checker, call_to_action=call_to_action)[0]
+
+
+def check_all(
+    items: Mapping[str, str],
+    cards: Sequence[FactCard],
+    checker: TextModel,
+    *,
+    call_to_action: str = "",
+) -> tuple[list[Refusal], tuple[Verdict, ...]]:
+    """What failed, and the verdicts that stand. An item the checker forgot has failed, too."""
     if not items:
-        return []
+        return [], ()
     listing = "\n".join(f"[{item_id}] {text}" for item_id, text in items.items())
     user = f"Cards:\n{show_cards(cards)}\n\n"
     if call_to_action:
@@ -104,12 +115,25 @@ def check_items(
         verdicts[item_id] = found
     by_id = {card.card_id: card for card in cards}
     refused = []
+    standing = []
     for item_id, text in items.items():
         row = verdicts.get(item_id)
         if row is None or item_id in doubled:
             reason: str | None = "The checker gave no single verdict for this item"
         else:
-            reason = _refusal(row, text, by_id, call_to_action)
+            reason = refusal(row, text, by_id, call_to_action)
         if reason:
             refused.append(Refusal(item_id=item_id, text=text, reason=reason))
-    return refused
+        elif row is not None:
+            standing.append(
+                Verdict.model_validate(
+                    {
+                        "item_id": item_id,
+                        "text": text,
+                        "status": str(row.get("verdict")).lower(),
+                        "cards": [name for name in names(row.get("cards")) if name in by_id],
+                        "about_client": bool(row.get("about_client")),
+                    }
+                )
+            )
+    return refused, tuple(standing)
