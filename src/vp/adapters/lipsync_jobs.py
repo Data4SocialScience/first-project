@@ -17,6 +17,8 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -37,6 +39,33 @@ from vp.providers.secrets import redact_text
 
 PIN_FILE = Path(__file__).resolve().parents[3] / "config" / "presenter_engine.json"
 PROVIDER = "huggingface_jobs"
+
+# Runs in the engine's Python. The engine sends only under this lock, and `submit` refuses
+# without uploads.json until `prepare` has run again. So even an engine process left over
+# from a stopped `start` cannot send any more. The lock is held until our side is done.
+_CLOSE_THE_WAY = """
+import json, os, sys
+from lipsync.records import Store
+from presenter_jobs.hub import HuggingFace
+
+state, identity, account, bucket, flavor = sys.argv[1:]
+try:
+    store = Store(state, identity)
+    with store.lock():
+        names = ("invoked.json", "job.json", "finished.json", "settled.json")
+        marks, found = [n for n in names if (store.root / n).exists()], []
+        if not marks:
+            hub = HuggingFace(account, bucket)
+            hub.check(flavor)
+            found = hub.find(identity)
+        ready = store.root / "uploads.json"
+        if not marks and not found and ready.exists():
+            os.replace(ready, store.root / "uploads.withdrawn.json")
+        print(json.dumps({"ok": True, "marks": marks, "found": found}), flush=True)
+        sys.stdin.read()
+except Exception as exc:
+    print(json.dumps({"ok": False, "error": f"{type(exc).__name__}: {exc}"}), flush=True)
+"""
 
 
 def _name_problem(name: Any) -> str:
@@ -88,19 +117,50 @@ class Engine:
             check=True,
         ).stdout.strip()
 
-    def run(self, *args: str | Path, timeout: float = 1800) -> dict[str, Any]:
-        """The engine's answer. No readable answer counts as an unknown outcome."""
-        # The engine uses the stored Hugging Face login; it gets no keys.
-        env = {
+    @staticmethod
+    def _env() -> dict[str, str]:
+        """The engine uses the stored Hugging Face login; it gets no keys."""
+        return {
             key: value
             for key, value in os.environ.items()
             if not key.upper().endswith(("_KEY", "_TOKEN", "_SECRET", "_PASSWORD"))
         }
+
+    @contextmanager
+    def way_closed(self, *args: str | Path) -> Iterator[dict[str, Any]]:
+        """Look for a trace of the job; while this is open the engine cannot send it."""
+        with subprocess.Popen(
+            [self.python, "-c", _CLOSE_THE_WAY, *map(str, args)],
+            cwd=self.root,
+            env=self._env(),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        ) as engine:  # leaving closes its input, and that ends it and frees the lock
+            assert engine.stdout is not None
+            try:
+                answer = json.loads(engine.stdout.readline())
+            except ValueError:
+                answer = None
+            if not isinstance(answer, dict) or not {"marks", "found"} <= answer.keys():
+                error = answer.get("error") if isinstance(answer, dict) else "no answer"
+                raise PipelineFailure(
+                    FailureType.UNKNOWN_OUTCOME,
+                    f"cannot see whether the job was sent: {redact_text(str(error))}. "
+                    "Nothing is changed; the amount stays counted.",
+                )
+            yield answer
+
+    def run(self, *args: str | Path, timeout: float = 1800) -> dict[str, Any]:
+        """The engine's answer. No readable answer counts as an unknown outcome."""
         try:
             done = subprocess.run(
                 [self.python, "-m", "presenter_jobs", *map(str, args)],
                 cwd=self.root,
-                env=env,
+                env=self._env(),
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -143,13 +203,14 @@ class PaidPresenterJob:
         purpose: str,
     ) -> None:
         self.engine, self.plan = engine, Path(plan).resolve()
+        self.account, self.bucket, self.state = account, bucket, Path(state).resolve()
         self.where: list[str | Path] = [
             "--account",
             account,
             "--bucket",
             bucket,
             "--state",
-            Path(state).resolve(),
+            self.state,
         ]
         self.allowed: list[str | Path] = ["--purpose", purpose]
         for path in consents:
@@ -157,7 +218,7 @@ class PaidPresenterJob:
         self.identity = str(json.loads(self.plan.read_text(encoding="utf-8"))["identity"])
         self.approval_id = f"presenter_{self.identity[:24]}"
         self.key = f"presenter:{self.identity}"
-        self.folder = Path(state).resolve() / self.identity
+        self.folder = self.state / self.identity
 
     def _ask(self, command: str, *more: str | Path) -> dict[str, Any]:
         return self.engine.need(command, self.plan, *self.where, *more)
@@ -266,6 +327,33 @@ class PaidPresenterJob:
             "again. Look at the Hugging Face jobs and billing pages.",
         )
 
+    def not_sent(self) -> dict[str, Any]:
+        """Free. After a stop just before sending, the spend record says sent for a job that
+        never left. Correct that, so `vp spend release` can give the money back."""
+        if not (self.folder / "pipeline_permit.json").exists():
+            raise PipelineFailure(
+                FailureType.USER_INPUT, f"this job was never started from {self.state}"
+            )
+        self.engine.check()
+        flavor = json.loads(self.plan.read_text(encoding="utf-8"))["limits"]["flavor"]
+        with self.engine.way_closed(
+            self.state, self.identity, self.account, self.bucket, flavor
+        ) as seen:
+            if seen["marks"] or seen["found"]:
+                raise PipelineFailure(
+                    FailureType.UNKNOWN_OUTCOME,
+                    "the job was sent or may have been sent, so the amount stays counted. "
+                    f"Seen here: {seen['marks']}, at Hugging Face: {seen['found']}. "
+                    "Look at the Hugging Face jobs and billing pages.",
+                )
+            shared.not_sent(
+                self.key, reason="no mark of the engine and no such job at Hugging Face"
+            )
+        return {
+            "sent": False,
+            "give_back": f"vp spend release {self.key} --by NAME --reason WHY",
+        }
+
     def _sent(self) -> bool:
         """The engine writes this mark before it sends and removes it only if nothing left."""
         return (self.folder / "invoked.json").exists()
@@ -320,7 +408,9 @@ class PaidPresenterJob:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m vp.adapters.lipsync_jobs")
-    parser.add_argument("command", choices=("check", "start", "status", "fetch", "settle"))
+    parser.add_argument(
+        "command", choices=("check", "start", "status", "fetch", "settle", "not-sent")
+    )
     parser.add_argument("plan")
     parser.add_argument(
         "--config", required=True, help="engine folder, its Python, account, bucket, state"
@@ -345,7 +435,7 @@ def main(argv: list[str] | None = None) -> int:
         if a.command == "settle":
             answer = job.settle(charged_cents=a.charged_cents, by=a.by, evidence=a.evidence)
         else:
-            answer = getattr(job, a.command)()
+            answer = getattr(job, a.command.replace("-", "_"))()
     except PipelineFailure as exc:
         print(f"STOPPED ({exc.failure_type.value}): {exc}", file=sys.stderr)
         return 1

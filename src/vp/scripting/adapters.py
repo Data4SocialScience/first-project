@@ -38,6 +38,9 @@ _MODELS = {
     "gemini": {"read": "gemini-3.5-flash-lite", "write": "gemini-3.5-flash-lite"},
 }
 _OTHER = {"openai": "gemini", "gemini": "openai"}
+# Through OpenRouter one key serves both companies. The profile's text_model writes.
+OPENROUTER_READER = "openai/gpt-6-luna"
+OPENROUTER_CHECKER = "anthropic/claude-haiku-5.5"
 _PRESENTER = {"footage": "video", "photo": "photo"}
 
 
@@ -57,7 +60,9 @@ class CountedModel:
     """One company's model. Every call goes through the approval file and the spend record."""
 
     def __init__(self, ctx: AdapterRunContext, company: str, model: str) -> None:
-        self.company = company
+        """`company` is a provider. Behind OpenRouter the company is the maker in the model."""
+        self._provider = company
+        self.company = model.split("/", 1)[0] if company == "openrouter" else company
         self.model = model
         from vp.providers.m1_backend import text_client
 
@@ -73,8 +78,20 @@ class CountedModel:
         return self._send(system, again, f"script_stage:{step}:{digest}:again")
 
     def _send(self, system: str, user: str, key: str) -> str:
-        from vp.providers.m1_backend import chat_completion
+        from vp.providers.m1_backend import chat_completion, openrouter_chat
 
+        if self._provider == "openrouter":
+            text, _ = openrouter_chat(
+                self._client,
+                self._base_url,
+                self._key,
+                system,
+                user,
+                self.model,
+                key,
+                json_mode=True,
+            )
+            return text
         text, _ = chat_completion(
             self._client,
             self._base_url,
@@ -83,7 +100,7 @@ class CountedModel:
             user,
             self.model,
             key,
-            provider=self.company,
+            provider=self._provider,
             json_mode=True,
         )
         return text
@@ -101,7 +118,22 @@ def _models(ctx: AdapterRunContext) -> dict[str, CountedModel]:
     """Both companies, before the first paid call, so a missing key costs nothing."""
     from vp.providers.m1_backend import resolve_m1_provider
 
-    if os.environ.get("VP_M1_MODEL", "").strip():
+    named = os.environ.get("VP_M1_MODEL", "").strip()
+    if os.environ.get("VP_M1_PROVIDER", "").strip().lower() == "openrouter":
+        route = resolve_m1_provider()
+        if named.split("/", 1)[0] in ("", OPENROUTER_CHECKER.split("/", 1)[0]):
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                "VP_M1_MODEL (text_model in the profile) must name a writing model from another "
+                "company than the checker",
+                {"writer": named, "checker": OPENROUTER_CHECKER},
+            )
+        return {
+            "reader": CountedModel(ctx, route, OPENROUTER_READER),
+            "writer": CountedModel(ctx, route, named),
+            "checker": CountedModel(ctx, route, OPENROUTER_CHECKER),
+        }
+    if named:
         raise PipelineFailure(
             FailureType.POLICY_BLOCKED,
             "VP_M1_MODEL names one model for every company. Unset it for the new script stage.",
@@ -111,7 +143,7 @@ def _models(ctx: AdapterRunContext) -> dict[str, CountedModel]:
     if writer not in _MODELS:
         raise PipelineFailure(
             FailureType.POLICY_BLOCKED,
-            "The new script stage needs VP_M1_PROVIDER=openai or gemini, and the key of both",
+            "The new script stage needs VP_M1_PROVIDER=openrouter, or openai or gemini and both keys",
             {"provider": writer},
         )
     checker = _OTHER[writer]
@@ -176,7 +208,7 @@ class _Adapter:
     adapter_id = ""
     version = "1.0.0"
     capability: Capability
-    companies: tuple[str, ...] = ("openai", "gemini")
+    companies: tuple[str, ...] = ("openai", "gemini", "openrouter")
 
     def __init__(self, ctx: AdapterRunContext | None = None) -> None:
         self.ctx = ctx

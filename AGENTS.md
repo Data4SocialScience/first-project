@@ -74,6 +74,8 @@ owner scores or grant Approval 1 or 2.
 | Offline end-to-end demo (fixtures, no network) | `uv run vp demo offline-e2e` | m2 |
 | Run full multi-style offline evaluation pipeline | `uv run python scripts/run_eval_pipeline.py` | m5 |
 | Run evaluation harness (bench) | `uv run vp bench --help` | m6 |
+| Page on which a person judges real shots | `uv run python scripts/label_page.py --help` | — |
+| Test of the picture checker (`trial` and `run` are paid) | `uv run python scripts/visual_eval.py --help` | — |
 | One-prompt session; gates stay in the session | `uv run python scripts/vp_once.py "<topic>"` | — |
 
 `scripts/vp_once.py` reads gitignored `config/owner_profile.yaml` (copy
@@ -86,7 +88,8 @@ their own yes after the script or the preview is shown. The driver shells out to
 `vp run` is started with `VP_NETWORK_POLICY=allow_listed`. The registered profile
 names the text provider and model. An English script is budgeted at
 `english_chars_per_second` (16) and an Urdu one at `urdu_chars_per_second` (16, from real
-narrations). The voice and its model are the `voice` binding of the profile. `src/vp/voice/`
+narrations). Read it with `chars_per_second_for(targets, language)`; never write a speed as a
+number (`tests/test_speaking_speed.py`). The voice and its model are the `voice` binding of the profile. `src/vp/voice/`
 prepares speech for any provider: `spoken.py` writes numbers, dates and money out while captions
 keep the script's words, `parts.py` cuts at sentence ends into parts of at most 40 s, `sound.py`
 finds clear faults and joins the parts (docs/VOICE.md). A faulty part is made once more, never twice.
@@ -163,7 +166,8 @@ does not start a second paid job.
   Evidence review checks every sentence, questions included; A4 then strips leftover
   unsupported clauses before fail-closed. The
   owner writes the run approval for live runs; never mint it. Text stages follow `VP_M1_PROVIDER`
-  (`ollama`, `gemini`, or `openai`; `openapi` means OpenAI). Unset keeps Ollama when `OLLAMA_API_KEY`
+  (`ollama`, `gemini`, `openai`, or `openrouter`; `openapi` means OpenAI; OpenRouter only when named,
+  with the model from the profile's `text_model`). Unset keeps Ollama when `OLLAMA_API_KEY`
   is set. Gemini and OpenAI research use that provider's search tool, then read each
   cited public https page and save that text. A page that cannot be read is not a
   verified source. A link-only citation is not saved as the excerpt.
@@ -182,6 +186,11 @@ does not start a second paid job.
 - Task 15 uses short concrete stock subjects, strict tag relevance, and one exact
   subject-phrase fallback before narration; do not replace these with curated IDs.
 - Task 16 adds sentence-level visual intents via `config/style_guides/visual_news.md`.
+- Picture direction (`src/vp/visuals/direct.py`, called by the Pixabay stock step) sets one world and mood
+  for the video, gives three ideas per shot, compares clips on the spoken words. `src/vp/visuals/settle.py`
+  then looks further for every doubtful shot by itself; it never shows a clip against its words, and stops
+  the run before the voice when more than a quarter of the shots stay doubtful.
+  `VP_PICTURE_DIRECTION=off` turns it off; the test suite does so, except `tests/test_picture_direction.py`.
   A candidate is reviewed against the spoken sentence, not against the plan's
   `context` word, so `IN CONTEXT february` can no longer score an obvious cable
   shot as irrelevant. Strict visual selection prefers subject score >=8 at the
