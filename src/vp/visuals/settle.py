@@ -68,9 +68,11 @@ def settle(
     frames: Callable[[Any], tuple[bytes, ...]],
     find: Callable[[dict[str, Any]], Any],
     note: Callable[[dict[str, Any]], None],
+    prepare: Callable[[list[dict[str, Any]]], None] = lambda scenes: None,
     only_wrong: bool = False,
 ) -> dict[str, Settled]:
     """`picked` holds the first clip of every shot. `find` gives another, unused clip or None.
+    `prepare` sees all scenes of a step first, so that they can be compared in one call.
 
     `only_wrong` is for the last look at a finished edit: a cut can put half a sentence over a
     picture, which makes a good one look weak. So only a picture against its words is replaced,
@@ -84,6 +86,7 @@ def settle(
     for rung in ("first", *RUNGS):
         if rung != "first":
             asked = _ask_again(rung, open_scenes, best, ideas, lines, direction, ask)
+            prepare([scene for scene in asked.values() if not scene.get("photo_only")])
             new = {shot: clip for shot, scene in asked.items() if (clip := find(scene)) is not None}
         whole_film = rung == "first" and not only_wrong
         looked = _look(new, rung, lines, direction.world, ask, frames, whole_film=whole_film)
@@ -116,9 +119,13 @@ def _look(
         if clip.media_kind != "card" and (seen := frames(clip))
     }
     verdicts = direct.check([(shot, lines[shot], seen) for shot, seen in shown.items()], ask)
-    for shot, seen in shown.items():  # an answer that got lost in a group is asked for once more
-        if shot not in verdicts or verdicts[shot].verdict is Verdict.UNCHECKED:
-            verdicts |= direct.check([(shot, lines[shot], seen)], ask)
+    lost = [  # an answer that got lost in a group is asked for once more
+        (shot, lines[shot], seen)
+        for shot, seen in shown.items()
+        if shot not in verdicts or verdicts[shot].verdict is Verdict.UNCHECKED
+    ]
+    if lost:
+        verdicts |= direct.check(lost, ask)
     fitting = {s: shown[s][len(shown[s]) // 2] for s in shown if _verdict(verdicts, s) == "fits"}
     outside = direct.outsiders(fitting, world, ask) if whole_film else set()
     found: dict[str, Settled] = {}

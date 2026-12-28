@@ -1,0 +1,192 @@
+"""Picture questions through OpenRouter: one model, booked first, few cents. No network."""
+
+from __future__ import annotations
+
+import base64
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from sqlalchemy import select
+
+from m1_helpers import make_ctx
+from test_picture_direction import Studio, _hit, _idea, _scene
+from vp.db.models import Job, LedgerEntry
+from vp.failures import PipelineFailure
+from vp.ledger.estimate import openrouter_picture_reserve_minor
+from vp.ledger.service import LedgerService
+from vp.profiles.stack_profile import load_stack_profile
+from vp.providers import pixabay
+from vp.visuals import direct, picture_questions
+from vp.visuals.picture_questions import PICTURE_MODEL
+
+ROOT = Path(__file__).resolve().parents[1]
+JOB = "job_pictures"
+
+
+def _reply(text: str = '{"ok": 1}', **changes) -> httpx.Response:
+    body = {
+        "model": f"{PICTURE_MODEL}-20260922",
+        "choices": [{"message": {"content": text}}],
+        "usage": {"cost": 0.0016},
+    }
+    return httpx.Response(200, json=body | changes)
+
+
+@pytest.fixture
+def desk(session, targets, tmp_path, monkeypatch):
+    """`ask(question)` as the stock step asks; `replies` are used in order, then a good one."""
+    monkeypatch.setenv("VP_M1_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-test")
+    session.add(Job(id=JOB, tenant_id="tenant_default", state="running"))
+    session.commit()
+    LedgerService.register_for_job(JOB, LedgerService(session, targets, job_id=JOB))
+    sent: list[httpx.Request] = []
+    replies: list[httpx.Response | Exception] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        reply = replies.pop(0) if replies else _reply()
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    ctx = make_ctx(tmp_path, JOB, httpx.MockTransport(handler), monkeypatch)
+    monkeypatch.delenv("OLLAMA_API_KEY")
+    ctx.job_id = JOB
+
+    def ask(question: str = "Which clip fits?", images=()) -> tuple[int, str]:
+        encoded = [base64.b64encode(image).decode() for image in images]
+        return pixabay.stock_vision_text(
+            ctx, prompt=question, images=encoded, idempotency_key=f"picture_judge:{question}"
+        )
+
+    def entries() -> list[LedgerEntry]:
+        return list(
+            session.scalars(select(LedgerEntry).where(LedgerEntry.provider_id == "openrouter"))
+        )
+
+    yield SimpleNamespace(ask=ask, sent=sent, replies=replies, entries=entries, ctx=ctx)
+    LedgerService.clear_registry()
+
+
+def test_one_named_model_answers_and_the_call_is_booked(desk) -> None:
+    prompt = "Look.\n[picture 1]\nand\n[picture 2]\nNow answer."
+    assert desk.ask(prompt, (b"one", b"two")) == (200, '{"ok": 1}')
+    (request,) = desk.sent
+    assert request.url.host == "openrouter.ai"
+    body = json.loads(request.content)
+    assert body["model"] == PICTURE_MODEL
+    assert (body["provider"]["only"], body["provider"]["allow_fallbacks"]) == (["openai"], False)
+    kinds = [part["type"] for part in body["messages"][0]["content"]]
+    assert kinds == ["text", "image_url", "text", "image_url", "text"]
+    (entry,) = desk.entries()
+    assert (entry.state, entry.estimated_minor, entry.settled_minor) == ("SETTLED", 1, 1)
+    assert entry.idempotency_key.startswith("picture-judge:")
+
+
+def test_a_finished_question_is_not_paid_again(desk) -> None:
+    assert desk.ask() == desk.ask()
+    assert len(desk.sent) == len(desk.entries()) == 1
+
+
+@pytest.mark.parametrize("status", [401, 402, 403, 429])
+def test_a_refused_question_costs_nothing_and_can_be_sent_again(desk, status) -> None:
+    desk.replies.append(httpx.Response(status, json={"error": {"message": "no"}}))
+    assert desk.ask() == (status, "")
+    assert [(e.state, e.settled_minor) for e in desk.entries()] == [("FAILED", 0)]
+    assert desk.ask() == (200, '{"ok": 1}')
+    assert sorted(e.state for e in desk.entries()) == ["FAILED", "SETTLED"]
+
+
+def test_a_lost_or_foreign_answer_is_empty_booked_and_not_sent_again(desk) -> None:
+    desk.replies += [httpx.ReadTimeout("late"), _reply(model="meta/other")]
+    assert desk.ask("one") == (200, "")
+    assert desk.ask("one") == (200, "")
+    assert desk.ask("two") == (200, "")
+    assert len(desk.sent) == 2
+    assert picture_questions.booked_minor(pixabay.ProviderHTTPClient(
+        allowed_hosts=("openrouter.ai",), run_id=JOB), JOB) == 2  # fmt: skip
+
+
+def test_the_questions_of_one_video_stop_at_their_limit(desk) -> None:
+    before = picture_questions.MOST_FOR_A_VIDEO - picture_questions.KEPT_FOR_THE_LAST_LOOK
+    for number in range(before + 3):
+        desk.ask(f"question {number}")
+    assert len(desk.sent) == before
+    assert desk.ask("one more") == (200, "")  # no answer, and so never "fits"
+    desk.ctx.extra["last_look"] = True
+    for number in range(picture_questions.KEPT_FOR_THE_LAST_LOOK + 3):
+        desk.ask(f"last look {number}")
+    assert len(desk.sent) == picture_questions.MOST_FOR_A_VIDEO
+
+
+def test_our_own_spending_limits_still_stop_the_run(desk, tmp_path) -> None:
+    approval = tmp_path / "approvals" / f"{JOB}.json"
+    approval.write_text(json.dumps(json.loads(approval.read_text()) | {"max_budget_minor": 1}))
+    desk.ask("one")
+    with pytest.raises(PipelineFailure):
+        desk.ask("two")
+
+
+def test_a_full_question_is_still_reserved_at_one_cent() -> None:
+    for pictures in (direct.COMPARE_PICTURES, direct.CHECK_BATCH * 3):
+        assert openrouter_picture_reserve_minor(
+            model=PICTURE_MODEL, input_chars=12_000, pictures=pictures,
+            output_tokens=picture_questions.MAX_OUTPUT_TOKENS,
+        ) == 1  # fmt: skip
+
+
+def test_the_profile_names_the_model_that_answers() -> None:
+    profile = load_stack_profile(ROOT / "config/profiles/openai_elevenlabs_pixabay.yaml")
+    assert profile.bindings["stock_broll"].model == PICTURE_MODEL
+    assert "OLLAMA_API_KEY" not in profile.secret_refs.values()
+
+
+def _film(monkeypatch, shots: int = 18) -> tuple[Studio, list[dict]]:
+    names = [f"thing{chr(97 + n)}" for n in range(shots)]
+    library = {
+        name: [_hit(1000 + 10 * n + k, name) for k in range(8)] for n, name in enumerate(names)
+    }
+    studio = Studio(monkeypatch, library)
+    studio.ideas = {"world": "w", "shots": [_idea(n, name) for n, name in enumerate(names)]}
+    return studio, [_scene(n, f"Sentence {n}.", name) for n, name in enumerate(names)]
+
+
+def test_eighteen_shots_need_few_questions(monkeypatch) -> None:
+    studio, scenes = _film(monkeypatch)
+    chosen = studio.run(*scenes)
+    assert {clip.grade for clip in chosen} == {"good"}
+    names = [name for name, _ in studio.calls]
+    assert (names.count("compare"), names.count("describe"), names.count("judge")) == (5, 3, 3)
+    assert len(names) == 13  # with one direction and one look at the whole film
+
+
+def test_shots_without_a_strong_clip_and_doubtful_ones_stay_within_the_limit(monkeypatch) -> None:
+    studio, scenes = _film(monkeypatch)
+    from test_picture_direction import _review
+
+    studio.review = lambda clip: _review(clip, 7)
+    studio.wrong = {1000, 1010, 1020, 1030}  # the first clip of four shots
+    chosen = studio.run(*scenes)
+    assert {clip.grade for clip in chosen} == {"good"}
+    assert not {clip.provider_clip_id for clip in chosen} & {"1000", "1010", "1020", "1030"}
+    limit = picture_questions.MOST_FOR_A_VIDEO - picture_questions.KEPT_FOR_THE_LAST_LOOK
+    assert len(studio.calls) <= limit
+
+
+def test_a_shot_missing_in_a_shared_answer_asks_alone(monkeypatch) -> None:
+    studio, scenes = _film(monkeypatch, 3)
+    whole = studio.answer
+
+    def forgets(prompt: str, images: list[str]) -> tuple[int, str]:
+        status, text = whole(prompt, images)
+        if "You choose the clips for several shots" in prompt:
+            text = json.dumps({"shots": json.loads(text)["shots"][:2]})
+        return status, text
+
+    studio.answer = forgets
+    assert [clip.grade for clip in studio.run(*scenes)] == ["good"] * 3
+    assert sum("Candidate ids in image order" in prompt for _, prompt in studio.calls) == 1
