@@ -5,6 +5,9 @@ from collections.abc import Sequence
 from datetime import date
 from typing import Any
 
+# The owner said that the person agreed; nothing is signed. Private tests only.
+CONSENT_BY_WORD = "owner_word"
+
 
 def real_lipsync_components(
     tenant_id: str,
@@ -27,6 +30,10 @@ def real_lipsync_components(
         ]
         # Ambiguous records must be reviewed rather than selecting a convenient grant.
         record = matches[0] if len(matches) == 1 else None
+        # Named as what it is, and never cleared for commercial use.
+        by_word = bool(
+            record and kind == "face" and record.consent == CONSENT_BY_WORD and record.evidence_ref
+        )
         valid = bool(
             record
             and isinstance(record.evidence_ref, str)
@@ -47,11 +54,15 @@ def real_lipsync_components(
                 "kind": kind,
                 "subject": subject,
                 "licence_type": (record.meta_json or {}).get("licence_type", "explicit clearance")
-                if valid and record is not None
+                if (valid or by_word) and record is not None
                 else "unverified",
                 "commercial_use_cleared": valid,
-                "consent": record.consent if valid and record is not None else "pending",
-                "evidence_ref": record.evidence_ref if valid and record is not None else None,
+                "consent": record.consent
+                if (valid or by_word) and record is not None
+                else "pending",
+                "evidence_ref": record.evidence_ref
+                if (valid or by_word) and record is not None
+                else None,
             }
         )
     return components
