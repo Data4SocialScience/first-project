@@ -23,7 +23,7 @@ from vp.adapters.manifest import AdapterManifest, NetworkPolicy
 from vp.client_clips import timeline_spans
 from vp.contracts.base import Capability
 from vp.domain.timeline import Timeline
-from vp.media.ffmpeg import ffprobe, run_ffmpeg
+from vp.media.ffmpeg import ffprobe, growing_limit_s, run_ffmpeg
 from vp.media.graphics import GraphicsError, draw_text_layers
 from vp.media.renderer import (
     RenderPlanError,
@@ -402,7 +402,7 @@ class FFMpegTechnicalQC:
                     "null",
                     "-",
                 ],
-                timeout_s=300,
+                timeout_s=growing_limit_s(probe.duration_s, 1.0, 300.0),
                 full_stderr=True,
             )
             blacks = re.findall(r"black_start:\s*\S+", scan)
@@ -458,7 +458,8 @@ class FFMpegTechnicalQC:
             if _is_visual_story(timeline):
                 # What the viewer sees change, from the pixels of this file.
                 assert timeline is not None
-                seen = measure_rhythm(p, probe.duration_s)
+                limit = growing_limit_s(probe.duration_s, 1.0, 600.0)
+                seen = measure_rhythm(p, probe.duration_s, timeout_s=limit)
                 # A client's own clip may be as long as the client wants; only our part counts.
                 client = timeline_spans(timeline.model_dump(mode="json"))
                 rhythm = without_client(seen.changes_s, seen.duration_s, client)
@@ -477,7 +478,7 @@ class FFMpegTechnicalQC:
 
             loud = run_ffmpeg(
                 ["-loglevel", "info", "-i", str(p), "-af", "ebur128=peak=true", "-f", "null", "-"],
-                timeout_s=300,
+                timeout_s=growing_limit_s(probe.duration_s, 1.0, 300.0),
                 full_stderr=True,
             )
             lufs: float | None = None

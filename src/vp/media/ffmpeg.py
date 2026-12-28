@@ -98,6 +98,11 @@ def ffprobe_bin() -> str:
     raise FFmpegError(f"ffprobe not found next to {ffmpeg} or on PATH ({detail})")
 
 
+def growing_limit_s(duration_s: float, per_second: float, at_least_s: float) -> float:
+    """When a step over a whole film counts as stuck: it grows with the film."""
+    return max(at_least_s, duration_s * per_second)
+
+
 def run_ffmpeg(
     args: list[str],
     *,

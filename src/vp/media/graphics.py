@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING
 
 from vp.domain.timeline import CaptionClip, GraphicsClip, Timeline
 from vp.failures import FailureType, PipelineFailure
-from vp.media.ffmpeg import encode_raw_frames, run_ffmpeg
+from vp.media.ffmpeg import encode_raw_frames, growing_limit_s, run_ffmpeg
 
 if TYPE_CHECKING:
     from vp.profiles.style_profile import StyleProfile
@@ -36,6 +36,8 @@ if TYPE_CHECKING:
 CAPTION_TEMPLATES = ("box_word", "pop_word", "calm_plate")
 BROWSER_TIMEOUT_S = 60.0
 SHEETS_AT_ONCE = 3
+# The film is written while its sheets are drawn. 1200 s in 9:16 took 718 s on the busy PC.
+FILM_LIMIT_PER_S = 4.0
 MAX_SHEET_PX = 7800  # browsers stop drawing above 8192 on some graphics cards
 RED, YELLOW = "#E3262E", "#FFD21F"
 _FONTS = {
@@ -530,7 +532,7 @@ def _film(
             frames(),
             ["-f", "rawvideo", "-pix_fmt", "argb", "-video_size", f"{w}x{h}", "-framerate", f"{fps:g}",
              "-i", "-", "-c:v", "qtrle", "-pix_fmt", "argb", str(film)],
-            timeout_s=900,
+            timeout_s=growing_limit_s((last - first) / fps, FILM_LIMIT_PER_S, 900.0),
         )  # fmt: skip
     finally:
         painters.shutdown(cancel_futures=True)

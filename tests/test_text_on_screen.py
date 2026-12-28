@@ -22,7 +22,7 @@ from vp.domain.timeline import (
     Timeline,
     VideoClip,
 )
-from vp.media.ffmpeg import FFmpegError, encode_raw_frames, run_ffmpeg
+from vp.media.ffmpeg import FFmpegError, encode_raw_frames, growing_limit_s, run_ffmpeg
 from vp.media.graphics import (
     CAPTION_TEMPLATES,
     GraphicsError,
@@ -317,3 +317,35 @@ def test_an_error_while_drawing_ends_at_once_and_is_not_hidden(tmp_path: Path) -
     with pytest.raises(FFmpegError, match="failed"):
         encode_raw_frames([b"\0" * 64] * 5, [*args, "-c:v", "nothing", "b.mov"], timeout_s=60)
     assert time.monotonic() - started < 20
+
+
+@pytest.mark.parametrize(
+    ("film_s", "limit_s"), [(30.0, 900.0), (225.0, 900.0), (480.0, 1920.0), (1200.0, 4800.0)]
+)
+def test_the_limit_for_the_caption_film_grows_with_its_length(
+    film_s: float, limit_s: float, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given: list[float] = []
+    monkeypatch.setattr(graphics, "_draw_sheet", lambda *args: tmp_path / "sheet.png")
+    monkeypatch.setattr(
+        graphics, "encode_raw_frames", lambda frames, args, timeout_s: given.append(timeout_s)
+    )
+    states = [(0.0, "<p>one</p>"), (film_s / 2, "<p>two</p>")]
+    _film(states, film_s, _Box(0, 0, 64, 32), 1.0, 30.0, tmp_path, FONTS, tmp_path, "film")
+    assert given == [pytest.approx(limit_s)]
+
+
+def test_the_checks_over_the_whole_film_never_get_less_time_than_before() -> None:
+    assert growing_limit_s(60.0, 1.0, 300.0) == 300.0
+    assert growing_limit_s(1200.0, 1.0, 300.0) == 1200.0
+
+
+def test_a_stuck_program_is_still_stopped(tmp_path: Path) -> None:
+    def stuck() -> Any:
+        yield b"\0" * 64
+        time.sleep(3)
+        yield b"\0" * 64
+
+    args = ["-f", "rawvideo", "-pix_fmt", "argb", "-video_size", "4x4", "-framerate", "30", "-i", "-"]
+    with pytest.raises(FFmpegError, match="timed out after 1"):
+        encode_raw_frames(stuck(), [*args, str(tmp_path / "a.mov")], timeout_s=1.0)
