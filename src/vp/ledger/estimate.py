@@ -54,6 +54,9 @@ OPENROUTER_RATES: dict[str, dict[str, float]] = {
     "anthropic/claude-haiku-5.5": {"input_per_million": 0.10, "output_per_million": 0.50},
     "google/gemini-3.5-flash-lite": {"input_per_million": 0.30, "output_per_million": 2.50},
 }
+# Input that the maker writes to its cache costs 25% more. Seen in real bills on 28 December,
+# without asking for a cache, so every estimate counts all input at this price.
+OPENROUTER_CACHE_WRITE = 1.25
 OPENROUTER_CREDIT_FEE = 1.055  # OpenRouter takes 5.5% when credit is bought by card
 # As much answer as before (8,192), and room for the hidden thinking, which is paid too.
 OPENROUTER_MAX_OUTPUT_TOKENS = 12_288
@@ -184,7 +187,8 @@ def openrouter_reserve_minor(*, model: str, input_chars: int, searches: int) -> 
     results = OPENROUTER_SEARCH_RESULTS * OPENROUTER_SEARCH_CHARS // 2
     tokens_in = turns * ((max(0, input_chars) + 1) // 2) + results * searches * turns // 2
     limit = OPENROUTER_SEARCH_OUTPUT_TOKENS if searches else OPENROUTER_MAX_OUTPUT_TOKENS
-    tokens = tokens_in * rates["input_per_million"] + turns * limit * rates["output_per_million"]
+    tokens = tokens_in * rates["input_per_million"] * OPENROUTER_CACHE_WRITE
+    tokens += turns * limit * rates["output_per_million"]
     return openrouter_minor(tokens / 1_000_000 + searches * OPENROUTER_SEARCH_USD)
 
 
@@ -241,10 +245,13 @@ def _calc_llm_cost(
     out_tokens: int,
 ) -> float:
     rates = OPENAI_RATES.get(model) or OPENROUTER_RATES.get(model, OPENAI_RATES["gpt-4o-mini"])
+    through_openrouter = model in OPENROUTER_RATES
+    if through_openrouter:
+        in_tokens = math.ceil(in_tokens * OPENROUTER_CACHE_WRITE)
     cost = (
         (in_tokens * rates["input_per_million"]) + (out_tokens * rates["output_per_million"])
     ) / 1_000_000.0
-    if model in OPENROUTER_RATES:
+    if through_openrouter:
         cost *= OPENROUTER_CREDIT_FEE
     return round(cost, 4)
 
