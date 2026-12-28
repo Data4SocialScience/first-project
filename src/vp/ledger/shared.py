@@ -656,8 +656,37 @@ def release(entry_key: str, *, by: str, reason: str) -> dict[str, Any]:
         raise _unavailable(f"locked or unwritable: {exc}") from exc
 
 
+def _read_only() -> sqlite3.Connection | None:
+    """Open the record so that it cannot be changed, or None if there is none.
+
+    Asking a question must never write. A read-only connection makes that so by
+    construction rather than by care: sqlite refuses every write on it, so no
+    table can appear in the owner's record because something asked about it.
+    """
+    target = path()
+    if not target.is_file():
+        return None
+    try:
+        return sqlite3.connect(f"file:{target.as_posix()}?mode=ro", uri=True, timeout=_LOCK_WAIT_S)
+    except sqlite3.Error:
+        return None
+
+
+def _has_table(conn: sqlite3.Connection, name: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
+    ).fetchone()
+    return row is not None
+
+
 def _test_tables(conn: sqlite3.Connection) -> None:
-    """Make the test tables on demand, and add a column an older record lacks."""
+    """Make the test tables on demand, and add a column an older record lacks.
+
+    Only the two places that write test videos call this. A question never
+    does: before this was so, every job with an automatic approval -- a free
+    offline practice run included -- made these tables appear in the owner's
+    real record, and on a computer with no record at all such a run stopped.
+    """
     conn.execute(_TEST_RUNS_SCHEMA)
     conn.execute(_TEST_BUDGET_SCHEMA)
     with suppress(sqlite3.OperationalError):
@@ -671,7 +700,8 @@ def _test_room_problem(conn: sqlite3.Connection, job_id: str, amount_minor: int)
     and the reservation cannot be separated by another session. Empty for a job
     that is not a test video: ordinary runs are untouched by this.
     """
-    _test_tables(conn)
+    if not _has_table(conn, "test_runs"):
+        return ""  # no test video has ever been written down here
     known = conn.execute("SELECT 1 FROM test_runs WHERE job_id = ?", (job_id,)).fetchone()
     if known is None:
         return ""
@@ -704,7 +734,8 @@ def _test_spent(conn: sqlite3.Connection, counted_before_minor: int = 0) -> int:
     amount is this much more; it can never read as less than nothing, even
     after a release has lowered the sum below that mark.
     """
-    conn.execute(_TEST_RUNS_SCHEMA)
+    if not _has_table(conn, "test_runs"):
+        return 0
     placeholders = ",".join("?" for _ in COUNTED_STATES)
     row = conn.execute(
         "SELECT COALESCE(SUM(amount_minor), 0) FROM spend "
@@ -781,20 +812,34 @@ def approve_test_budget(
 
 
 def test_budget() -> dict[str, Any] | None:
-    """The approved amount, what the test videos have used of it, and what is left."""
+    """The approved amount, what the test videos have used of it, and what is left.
+
+    A question: it opens the record read-only, makes nothing, and answers None
+    when there is no record, no amount, or nothing it can read. A computer with
+    no spend record at all still runs free work, as it always did.
+    """
+    conn = _read_only()
+    if conn is None:
+        return None
     try:
-        with closing(_connect()) as conn:
-            _test_tables(conn)
+        with closing(conn):
+            if not _has_table(conn, "test_budget"):
+                return None
+            columns = {str(c[1]) for c in conn.execute("PRAGMA table_info(test_budget)")}
+            # A record written before the mark existed has no such column.
+            before_column = "counted_before_minor" if "counted_before_minor" in columns else "0"
             row = conn.execute(
                 "SELECT amount_minor, approved_by, approved_at, expires_at, "
-                "counted_before_minor FROM test_budget WHERE id = 1"
+                f"{before_column} FROM test_budget WHERE id = 1"
             ).fetchone()
             if row is None:
                 return None
             spent = _test_spent(conn, int(row[4]))
-            runs = int(conn.execute("SELECT COUNT(*) FROM test_runs").fetchone()[0] or 0)
-    except sqlite3.OperationalError as exc:
-        raise _unavailable(f"locked or unwritable: {exc}") from exc
+            runs = 0
+            if _has_table(conn, "test_runs"):
+                runs = int(conn.execute("SELECT COUNT(*) FROM test_runs").fetchone()[0] or 0)
+    except sqlite3.Error:
+        return None  # a record we cannot read holds no approved amount
     amount = int(row[0])
     return {
         "amount_minor": amount,
@@ -888,11 +933,15 @@ def is_test_run(job_id: str) -> bool:
     """
     if not job_id.strip():
         return False
+    conn = _read_only()
+    if conn is None:
+        return False  # no record, so no test video was ever written down
     try:
-        with closing(_connect()) as conn:
-            conn.execute(_TEST_RUNS_SCHEMA)
+        with closing(conn):
+            if not _has_table(conn, "test_runs"):
+                return False
             row = conn.execute("SELECT 1 FROM test_runs WHERE job_id = ?", (job_id,)).fetchone()
-    except sqlite3.OperationalError:
+    except sqlite3.Error:
         return False  # a record we cannot read never grants a skipped approval
     return row is not None
 

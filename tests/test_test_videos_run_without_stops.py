@@ -547,3 +547,85 @@ def test_the_amount_must_be_typed_back() -> None:
     result = runner.invoke(app, ["spend", "test-budget"])  # showing it asks nothing
     assert result.exit_code == 0
     assert "No amount is approved" in result.output
+
+
+# --- asking must cost nothing and change nothing ---------------------------------
+
+
+def test_asking_about_a_test_video_never_touches_the_record() -> None:
+    """A free practice run made these tables appear in the owner's own record."""
+    shared.init(by="Test Person")
+    record = shared.path()
+    before = record.stat().st_mtime_ns
+
+    assert shared.is_test_run("job_whatever") is False
+    assert shared.test_budget() is None
+
+    with sqlite3.connect(record) as conn:
+        tables = {
+            str(row[0])
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+    assert "test_runs" not in tables and "test_budget" not in tables
+    assert record.stat().st_mtime_ns == before, "the question changed the record"
+
+
+def test_a_free_run_needs_no_spend_record_at_all(tmp_path: Any, monkeypatch: Any) -> None:
+    """Fault 2: is_test_run raised 'record unavailable' instead of answering no."""
+    monkeypatch.setattr(shared, "SPEND_DB_PATH", tmp_path / "no-such-record.db")
+
+    assert shared.is_test_run("job_offline") is False
+    assert shared.test_budget() is None
+    assert not (tmp_path / "no-such-record.db").exists(), "asking made a record"
+
+
+def test_a_free_offline_run_still_passes_the_gate_without_a_record(
+    session: Any, tmp_path: Any, monkeypatch: Any
+) -> None:
+    from vp.db.models import Job
+    from vp.ids import new_id
+    from vp.pipeline import _automatic_note, _refuse_auto_approve_on_real_job
+
+    monkeypatch.setenv("VP_NETWORK_POLICY", "deny")
+    monkeypatch.setattr(shared, "SPEND_DB_PATH", tmp_path / "no-such-record.db")
+    job = Job(id=new_id("job"), tenant_id="t", format="long_form", stack_profile="offline_fake")
+    session.add(job)
+    session.flush()
+
+    _refuse_auto_approve_on_real_job(session, job)  # no error, as before this change
+    assert _automatic_note(session, job) == "offline test"
+
+
+def test_an_ordinary_reservation_adds_no_test_tables() -> None:
+    shared.init(by="Test Person")
+    _reserve("job_ordinary", 100)
+    with sqlite3.connect(shared.path()) as conn:
+        tables = {
+            str(row[0])
+            for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        }
+    assert "test_runs" not in tables, "an ordinary run gained the test tables"
+
+
+def test_an_older_record_without_the_mark_column_is_read_not_broken() -> None:
+    """The column arrived with this change; a record from before it must still answer."""
+    _approve(200)
+    with sqlite3.connect(shared.path()) as conn:
+        conn.execute("ALTER TABLE test_budget RENAME TO test_budget_old")
+        conn.execute(
+            "CREATE TABLE test_budget (id INTEGER PRIMARY KEY CHECK (id = 1), "
+            "amount_minor INTEGER NOT NULL, approved_by TEXT NOT NULL, "
+            "approved_at TEXT NOT NULL, expires_at TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO test_budget SELECT id, amount_minor, approved_by, approved_at, "
+            "expires_at FROM test_budget_old"
+        )
+        conn.execute("DROP TABLE test_budget_old")
+
+    state = shared.test_budget()
+    assert state is not None
+    assert (state["amount_minor"], state["spent_minor"]) == (200, 0)
+    # And approving again repairs the record rather than failing on it.
+    assert shared.approve_test_budget(amount_minor=300, by="Test Person")["amount_minor"] == 300
+    assert shared.test_budget()["left_minor"] == 300  # type: ignore[index]
