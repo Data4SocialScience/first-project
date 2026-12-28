@@ -270,13 +270,16 @@ def direct(
     return automatic, {"used": False, "fallback": "automatic recipes", "reason": reason}
 
 
-def openai_ask(ctx: Any, model: str) -> Ask:
-    """The real call, through the normal spend record and its limits."""
-    from vp.providers.openai import _call_openai_chat
+def text_ask(ctx: Any, model: str) -> Ask:
+    """The real call, on the same counted path and with the same provider as the script."""
+    from vp.providers.ollama import _call_ollama_chat, _get_ollama_client
 
     def ask(system: str, user: str, attempt: int) -> str:
-        key = sha256_hex(f"{ctx.job_id}\n{model}\n{system}\n{user}\n{attempt}".encode())[:24]
-        text, _, _ = _call_openai_chat(ctx, "openai", system, user, model, f"director:{key}")
-        return text
+        client, base_url, key = _get_ollama_client(ctx)
+        once = sha256_hex(f"{ctx.job_id}\n{model}\n{system}\n{user}\n{attempt}".encode())[:24]
+        text, _ = _call_ollama_chat(
+            client, base_url, key, system, user, model, f"director:{once}", format="json"
+        )
+        return str(text)
 
     return ask

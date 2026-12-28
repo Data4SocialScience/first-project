@@ -113,10 +113,10 @@ class FakeEditPlanner:
         if visual_story:
             from vp.visual_story import story_plan
             if wanted := params.get("director"):  # off unless the pipeline asks for it
-                from vp.director import direct, openai_ask
+                from vp.director import direct, text_ask
 
                 language = (params.get("captions") or {}).get("language", "en")
-                ask = openai_ask(ctx, wanted["model"])
+                ask = text_ask(ctx, wanted["model"])
                 scenes_in, direction = direct(scenes_in, {**params, "language": language}, ask)
             else:
                 scenes_in = story_plan(scenes_in, params)

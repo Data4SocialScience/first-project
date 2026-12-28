@@ -125,6 +125,7 @@ def test_the_planner_asks_only_when_it_is_switched_on(
 ) -> None:
     """Through the real client and spend record, against a fake service."""
     monkeypatch.setenv("OPENAI_API_KEY", "test-key-for-a-fake-service")
+    monkeypatch.setenv("VP_M1_PROVIDER", "openai")  # the provider the script uses
     monkeypatch.setenv("VP_NETWORK_POLICY", "allow_listed")
     monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(tmp_path / "approvals"))
     scenes, params = _job()
