@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,7 @@ from vp.domain.timeline import (
     Timeline,
     VideoClip,
 )
-from vp.media.ffmpeg import run_ffmpeg
+from vp.media.ffmpeg import FFmpegError, encode_raw_frames, run_ffmpeg
 from vp.media.graphics import (
     CAPTION_TEMPLATES,
     GraphicsError,
@@ -302,3 +303,17 @@ def test_every_frame_shows_the_planned_picture_also_when_one_returns(
         colours[shown[max(k for k, f in enumerate(frames) if f <= n)]] for n in range(15, 60)
     ]
     assert seen == planned
+
+
+def test_an_error_while_drawing_ends_at_once_and_is_not_hidden(tmp_path: Path) -> None:
+    def frames() -> Any:
+        yield b"\0" * 64
+        raise OSError("the sheet cannot be read")
+
+    args = ["-f", "rawvideo", "-pix_fmt", "argb", "-video_size", "4x4", "-framerate", "30", "-i", "-"]
+    started = time.monotonic()
+    with pytest.raises(OSError, match="the sheet cannot be read"):
+        encode_raw_frames(frames(), [*args, str(tmp_path / "a.mov")], timeout_s=60)
+    with pytest.raises(FFmpegError, match="failed"):
+        encode_raw_frames([b"\0" * 64] * 5, [*args, "-c:v", "nothing", "b.mov"], timeout_s=60)
+    assert time.monotonic() - started < 20

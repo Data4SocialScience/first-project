@@ -491,42 +491,50 @@ def _film(
     per_sheet = _fits(box.w, scale) * _fits(box.h, scale)
     parts = [different[n : n + per_sheet] for n in range(0, len(different), per_sheet)]
 
+    w, h = _scaled(box.w, scale), _scaled(box.h, scale)
+
     def draw(number: int) -> Path:
         return _draw_sheet(browser, parts[number], box, scale, fonts, work, f"{name}_{number}")
 
-    # Saving one large picture keeps one processor core busy, so a few run side by side.
-    with ThreadPoolExecutor(max_workers=SHEETS_AT_ONCE) as pool:
-        sheets = list(pool.map(draw, range(len(parts))))
+    def cut(number: int) -> list[bytes]:
+        columns = min(len(parts[number]), _fits(box.w, scale))
+        return _cut_sheet(sheets[number].result(), len(parts[number]), columns, w, h)
 
-    w, h = _scaled(box.w, scale), _scaled(box.h, scale)
     order = sorted(at_frame)
     last_use = {at_frame[frame]: frame for frame in order}
 
     def frames() -> Iterator[bytes]:
-        """Every picture as long as it is seen; one sheet at a time is in memory."""
+        """Every picture as long as it is seen; the next sheet is read ahead, no more."""
         ready: dict[str, bytes] = {}
         opened = 0
+        coming = reader.submit(cut, 0)
         for frame, following in zip(order, [*order[1:], last], strict=True):
             cell = at_frame[frame]
             while cell not in ready:
-                part = parts[opened]
-                columns = min(len(part), _fits(box.w, scale))
-                ready.update(
-                    zip(part, _cut_sheet(sheets[opened], len(part), columns, w, h), strict=True)
-                )
+                ready.update(zip(parts[opened], coming.result(), strict=True))
                 opened += 1
+                if opened < len(parts):
+                    coming = reader.submit(cut, opened)
             for _ in range(following - frame):
                 yield ready[cell]
             if last_use[cell] == frame:
                 del ready[cell]
 
     film = work / f"{name}.mov"
-    encode_raw_frames(
-        frames(),
-        ["-f", "rawvideo", "-pix_fmt", "argb", "-video_size", f"{w}x{h}", "-framerate", f"{fps:g}",
-         "-i", "-", "-c:v", "qtrle", "-pix_fmt", "argb", str(film)],
-        timeout_s=900,
-    )  # fmt: skip
+    # Saving one large picture keeps one processor core busy, so a few run side by side,
+    # and the film is written while the later sheets are still being drawn.
+    painters, reader = ThreadPoolExecutor(SHEETS_AT_ONCE), ThreadPoolExecutor(1)
+    try:
+        sheets = [painters.submit(draw, number) for number in range(len(parts))]
+        encode_raw_frames(
+            frames(),
+            ["-f", "rawvideo", "-pix_fmt", "argb", "-video_size", f"{w}x{h}", "-framerate", f"{fps:g}",
+             "-i", "-", "-c:v", "qtrle", "-pix_fmt", "argb", str(film)],
+            timeout_s=900,
+        )  # fmt: skip
+    finally:
+        painters.shutdown(cancel_futures=True)
+        reader.shutdown(cancel_futures=True)
     return TextLayer(film, _scaled(box.x, scale), _scaled(box.y, scale), first / fps, last / fps)
 
 

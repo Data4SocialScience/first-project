@@ -7,6 +7,7 @@ lookup is never relied on.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -142,12 +143,18 @@ def encode_raw_frames(frames: Iterable[bytes], args: list[str], *, timeout_s: fl
         watchdog.start()
         assert process.stdin is not None
         try:
+            # Only a failing write means that ffmpeg stopped reading; its message says why.
+            # An error while making the frames is the caller's and goes on to the caller.
+            broken = False
             for frame in frames:
-                process.stdin.write(frame)
-            process.stdin.close()
-            code = process.wait()
-        except OSError:  # ffmpeg stopped reading; its own message says why
-            code = process.wait() or -1
+                try:
+                    process.stdin.write(frame)
+                except OSError:
+                    broken = True
+                    break
+            with contextlib.suppress(OSError):
+                process.stdin.close()
+            code = process.wait() or (-1 if broken else 0)
         except BaseException:
             process.kill()
             process.wait()
