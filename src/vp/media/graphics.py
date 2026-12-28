@@ -388,7 +388,8 @@ for(const e of document.querySelectorAll('.fit')){const n=+e.dataset.lines;
  let s=parseFloat(getComputedStyle(e).fontSize);const ok=()=>{
   const w=[...e.querySelectorAll('.w')];
   return new Set(w.map(x=>x.offsetTop)).size<=n&&e.scrollWidth<=e.clientWidth+1
-   &&w.every(x=>x.offsetWidth<=e.clientWidth)};
+   &&w.every(x=>x.offsetWidth<=e.clientWidth)
+   &&(!e.closest('.cap')||e.offsetHeight<=e.closest('.cell').clientHeight-30)};
  while(s>24&&!ok()){s-=2;e.style.fontSize=s+'px'}}
 """
 

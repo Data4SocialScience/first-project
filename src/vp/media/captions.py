@@ -139,6 +139,14 @@ def build_srt(words: Sequence[Any]) -> str:
     return "\n".join(cues) + ("\n" if cues else "")
 
 
+def _shows_a_speaking_person(timeline: Timeline) -> bool:
+    """A lip-synced person who fills the picture; in a split picture the middle is free."""
+    return any(
+        clip.panel == "full" and clip.visual_intent.get("narration_aligned") is True
+        for clip in timeline.video_clips
+    )
+
+
 def build_ass(timeline: Timeline, font_dir: Path, font_asset: str | None, font_size_px: int) -> str:
     w, h = timeline.width, timeline.height
     margin_v = max(20, int(h * 0.08))
@@ -155,6 +163,11 @@ def build_ass(timeline: Timeline, font_dir: Path, font_asset: str | None, font_s
         if first_clip.position in ("center", "middle"):
             align = 5
             margin_v = 0
+            if h > w and _shows_a_speaking_person(timeline):
+                # The middle of a tall picture is where the mouth is. Above the buttons
+                # of the phone app, at the same place through the whole video.
+                align = 2
+                margin_v = int(h * 0.22)
     styles: list[str] = []
     header = f"""[Script Info]
 ScriptType: v4.00+
