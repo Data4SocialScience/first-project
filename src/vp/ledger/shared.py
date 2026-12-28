@@ -296,9 +296,20 @@ def update(entry_key: str, state: str, amount_minor: int | None = None) -> None:
     is to leave the amount counted. SUBMITTED is refused here for exactly that
     reason -- it is the one state that must be written *before* a call goes out,
     and it must fail loudly. Use `mark_submitted`.
+
+    RESERVED is refused as well, and for the opposite reason: this function
+    cannot tell a call that never left from one that was charged, so letting it
+    write RESERVED would let any code turn a SETTLED or RECONCILING row back
+    into a live reservation, which `vp spend release` would then give away. Only
+    the caller knows nothing was sent, and `not_sent` is where it says so.
     """
     if state == "SUBMITTED":
         raise ValueError("use mark_submitted: SUBMITTED must be written before the call")
+    if state == "RESERVED":
+        raise ValueError(
+            "use not_sent: a row only goes back to RESERVED when the caller knows "
+            "nothing left this computer for it"
+        )
     try:
         with closing(_connect()) as conn:
             if amount_minor is None:
@@ -436,6 +447,95 @@ def mark_submitted(entry_key: str, *, daily_cap_minor: int, sending_now: bool = 
                 raise
     except sqlite3.OperationalError as exc:
         raise _unavailable(f"locked or unwritable: {exc}") from exc
+
+
+def not_sent(entry_key: str, *, reason: str) -> None:
+    """Write down that a call this record says is being sent never left after all.
+
+    `mark_submitted` writes SUBMITTED *before* a call goes out, so a provider
+    that then refuses the call leaves a row saying "sent" for something that was
+    never sent. When the caller knows nothing left this computer -- from its own
+    saved state or from the engine's mark -- this puts the row back to a plain
+    reservation, so it reads as never sent and can be given back
+    (`vp spend release`). It is the only way back from SUBMITTED, which is why
+    `update` refuses to write RESERVED.
+
+    Refused loudly in every other case: RECONCILING and SETTLED had an outcome
+    recorded, so a call did go out and may have been charged; RELEASED was
+    already given back, and counting it again without a cap check would oversell
+    the day; and an entry the record does not hold has nothing to put back.
+    Those are exactly the moves that would free a charged call's money.
+
+    The day stays as it is. `mark_submitted` may have moved the row onto today,
+    and the amount goes on counting today until somebody gives it back. That is
+    the safe direction: an amount that is still counted can only make the day
+    look dearer than it was, never cheaper.
+
+    Nothing is written to `release_log`. No money is given back here -- the
+    reservation is still live -- and every line in that table names who released
+    an amount and why, so a line from here would read as money given back. The
+    trail is the note printed below and the caller's own failure.
+    """
+    if not reason.strip():
+        raise ValueError("reason needs what the provider or the engine said")
+    try:
+        with closing(_connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute(
+                    "SELECT state, amount_minor FROM spend WHERE entry_key = ?",
+                    (entry_key,),
+                ).fetchone()
+                if row is None:
+                    conn.execute("COMMIT")
+                    raise PipelineFailure(
+                        FailureType.BUDGET_BLOCKED,
+                        f"{entry_key} is not in the shared spend record, so there is no "
+                        f"reservation to put back. Nothing was sent: {reason.strip()}",
+                        {"entry_key": entry_key},
+                    )
+                state, amount = str(row[0]), int(row[1])
+                if state == "RESERVED":
+                    conn.execute("COMMIT")
+                    return  # already reads as never sent; saying it twice changes nothing
+                if state != "SUBMITTED":
+                    conn.execute("COMMIT")
+                    raise PipelineFailure(
+                        FailureType.BUDGET_BLOCKED,
+                        f"{entry_key} is {state} in the shared spend record, so it is not put "
+                        f"back to a reservation: an outcome was recorded for it, or it was "
+                        f"already given back. What happened this time: {reason.strip()}",
+                        {"entry_key": entry_key, "state": state},
+                    )
+                conn.execute(
+                    "UPDATE spend SET state = 'RESERVED', updated_at = ? "
+                    "WHERE entry_key = ? AND state = 'SUBMITTED'",
+                    (_now(), entry_key),
+                )
+                conn.execute("COMMIT")
+            except sqlite3.Error:
+                conn.execute("ROLLBACK")
+                raise
+    except sqlite3.OperationalError as exc:
+        # Loudly, not a warning: the row still says the call was sent, so its
+        # amount keeps counting today and `release` refuses it. The caller has to
+        # hear that, and the operator has to see it.
+        raise PipelineFailure(
+            FailureType.BUDGET_BLOCKED,
+            f"nothing was sent ({reason.strip()}), but the shared spend record could not be "
+            f"corrected ({exc}): it still says this call was sent, so its amount goes on "
+            f"counting today and `vp spend release` refuses it. Start the job again -- an "
+            f"attempt that knows nothing left writes the record itself before it sends, so "
+            f"the call still goes out only once.",
+            {"entry_key": entry_key, "spend_db": str(path())},
+        ) from exc
+    print(
+        f"NOTE: {entry_key} was not sent ({reason.strip()}). Its {amount} cents are still "
+        f"counted today; give them back with `vp spend release {entry_key}`, or start the "
+        "job again.",
+        file=sys.stderr,
+        flush=True,
+    )
 
 
 def release(entry_key: str, *, by: str, reason: str) -> dict[str, Any]:

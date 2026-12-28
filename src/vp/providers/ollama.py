@@ -45,6 +45,7 @@ from vp.providers.m1_backend import (
 from vp.script_styles import outline_spec_for
 from vp.source_gate import (
     UNCHECKED,
+    ascii_digits,
     is_question,
     numbers_in,
     overrule_verdict,
@@ -700,8 +701,13 @@ def _looks_like_question(text: str) -> bool:
 
 
 def _inventable_tokens(text: str) -> set[str]:
+    text = ascii_digits(text)
     nums = set(re.findall(r"\d+(?:\.\d+)?%?", text))
-    urls = {m.lower() for m in re.findall(r"[a-z0-9.-]+\.[a-z]{2,}(?:/\S*)?", text, re.I)}
+    # A full stop after an address ends the sentence; it is not part of the address.
+    urls = {
+        m.lower().removeprefix("www.").rstrip(".,;:!?)\"'\u060c\u061f\u06d4")
+        for m in re.findall(r"[a-z0-9.-]+\.[a-z]{2,}(?:/\S*)?", text, re.I)
+    }
     return nums | urls
 
 
@@ -750,7 +756,7 @@ def classify_offer_fact_claim(
         for sid in src_ids
         if sid in sources_by_id
     )
-    spoken = without_phone_numbers(statement) if closing else statement
+    spoken = without_phone_numbers(statement, only=None if closing else call_to_action)
     own_words = call_to_action if closing else ""
     extra = numbers_in(spoken) - numbers_in(cited) - numbers_in(own_words)
     if extra or unknown_links(statement, [cited, call_to_action]):

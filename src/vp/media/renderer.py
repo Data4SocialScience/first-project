@@ -5,22 +5,27 @@ picture-in-picture owner inserts, cover/contain/blur-fill fitting, still
 pan-and-zoom, karaoke word-highlight captions via libass (explicit fontsdir),
 music/SFX mix with ducking levels and fades, loudness normalization and peak
 limiting, proxy
-and master presets from the SAME frozen timeline.
+and master presets from the SAME frozen timeline. Clip speed and scale/position
+keyframes are rendered; music marked `duck_under_speech` is lowered by the
+voice itself and comes back in pauses.
 
 The plan builder is pure: it produces the exact ffmpeg argv and filter graph,
-so tests assert on plans without executing media work. J/L cuts, motion
-transitions and keyframed transform curves are the M3 production renderer.
+so tests assert on plans without executing media work. What it cannot draw
+(rotation, opacity curves, freeze frames) is an error, never silently skipped.
 """
 
 from __future__ import annotations
 
+import itertools
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from vp.domain.timeline import AudioClip, StillClip, Timeline, VideoClip
+from vp.domain.timeline import AudioClip, Easing, StillClip, Timeline, Transform, VideoClip
 from vp.hashing import canonical_hash, sha256_hex
 from vp.media.captions import ass_escape_path, build_ass
 from vp.media.ffmpeg import ProbeResult, ffprobe, run_ffmpeg
+from vp.media.graphics import CAPTION_TEMPLATES, TextLayer, needs_browser
 
 
 class RenderPlanError(RuntimeError):
@@ -90,6 +95,102 @@ def _fit_filters(mode: str, w: int, h: int) -> list[str]:
     raise RenderPlanError(f"unknown fit mode {mode!r}")
 
 
+MAX_OVERSCAN = 1.5  # keeps detail of large footage when a picture jumps closer
+
+
+def _keyframe_expr(keys: list[tuple[float, float, Easing]], clock: str) -> str:
+    """Piecewise value over clip time; two keys at one time are a hard jump."""
+    expr = f"{keys[-1][1]:.6f}"
+    for (t0, v0, _), (t1, v1, easing) in reversed(list(itertools.pairwise(keys))):
+        if t1 - t0 < 1e-6 or abs(v1 - v0) < 1e-9:
+            piece = f"{v0:.6f}"
+        else:
+            p = f"(({clock}-{t0:.6f})/{t1 - t0:.6f})"
+            curve = {
+                Easing.LINEAR: p,
+                Easing.EASE_IN: f"{p}*{p}",
+                Easing.EASE_OUT: f"(1-(1-{p})*(1-{p}))",
+                Easing.EASE_IN_OUT: f"({p}*{p}*(3-2*{p}))",
+            }[easing]
+            piece = f"({v0:.6f}+({v1 - v0:.6f})*{curve})"
+        expr = f"if(lt({clock},{t1:.6f}),{piece},{expr})"
+    return f"if(lt({clock},{keys[0][0]:.6f}),{keys[0][1]:.6f},{expr})"
+
+
+def _transformed_fit(
+    clip_id: str, transforms: tuple[Transform, ...], mode: str, w: int, h: int, fps: float
+) -> list[str]:
+    """Fit a picture and move the view inside it.
+
+    `scale` 1.3 shows the picture 1.3 times larger; `x`/`y` move the picture by
+    that share of the canvas and stop at its edge. The easing of a key describes
+    how the movement arrives there.
+    """
+    if any(t.rotation_deg or t.opacity != 1.0 for t in transforms):
+        raise RenderPlanError(f"clip {clip_id}: rotation and opacity keyframes are not rendered")
+    if any(t.scale < 1.0 for t in transforms):
+        raise RenderPlanError(f"clip {clip_id}: scale below 1 would show empty edges")
+    ordered = sorted(transforms, key=lambda t: t.t_s)
+    if all((t.scale, t.x, t.y) == (1.0, 0.0, 0.0) for t in ordered):
+        return _fit_filters(mode, w, h)
+
+    zoom = min(MAX_OVERSCAN, max(t.scale for t in ordered))
+    big_w, big_h = int(w * zoom) // 2 * 2, int(h * zoom) // 2 * 2
+    # `on` counts output frames from 1.
+    clock = f"((on-1)/{fps:g})"
+    scale = _keyframe_expr([(t.t_s, t.scale, t.easing) for t in ordered], clock)
+    # st/ld keep the current scale, so every corner uses the same value.
+    size = f"st(0,1/({scale}))"
+
+    def first_edge(name: str) -> str:
+        offset = _keyframe_expr([(t.t_s, getattr(t, name), t.easing) for t in ordered], clock)
+        return f"({size}*0+clip(0.5-({offset})*ld(0)-0.5*ld(0),0,1-ld(0)))"
+
+    left, top = first_edge("x"), first_edge("y")
+    x0, x1 = f"W*{left}", f"W*({left}+ld(0))"
+    y0, y1 = f"H*{top}", f"H*({top}+ld(0))"
+    return [
+        *_fit_filters(mode, big_w, big_h),
+        # perspective samples between pixels, so slow movements do not shake.
+        f"perspective=x0='{x0}':y0='{y0}':x1='{x1}':y1='{y0}':x2='{x0}':y2='{y1}'"
+        f":x3='{x1}':y3='{y1}':interpolation=cubic:sense=source:eval=frame",
+        f"scale={w}:{h}",
+        "setsar=1",
+    ]
+
+
+def window_rects(count: int, w: int, h: int) -> list[tuple[int, int, int, int]]:
+    """x, y, width, height of 2 to 5 windows; stacked in 9:16, side by side in 16:9."""
+    tall = h > w
+    rows = {
+        2: [1, 1] if tall else [2],
+        3: [1, 1, 1] if tall else [3],
+        4: [2, 2],
+        5: [1, 2, 2] if tall else [2, 3],
+    }[count]
+    gap = max(4, round(min(w, h) * 0.022) // 2 * 2)
+    row_h = (h - gap * (len(rows) + 1)) // len(rows) // 2 * 2
+    rects = []
+    for r, columns in enumerate(rows):
+        col_w = (w - gap * (columns + 1)) // columns // 2 * 2
+        rects += [
+            (gap + c * (col_w + gap), gap + r * (row_h + gap), col_w, row_h)
+            for c in range(columns)
+        ]
+    return rects
+
+
+def _windows_join_at(first: VideoClip | StillClip, clips: Sequence[VideoClip | StillClip]) -> float:
+    """When the second window of a group appears."""
+    group = first.window.group if first.window else ""
+    others = [
+        c.timeline_start_s for c in clips if c.window and c.window.group == group and c.window.index
+    ]
+    if not others:
+        raise RenderPlanError(f"window group {group} has only one clip")
+    return max(first.timeline_start_s, min(others))
+
+
 def _placement_of(clip: VideoClip | StillClip, timeline: Timeline) -> tuple[str, str]:
     """(placement, fit) honouring the pinned insert's declared treatment."""
     if clip.insert_id:
@@ -97,6 +198,38 @@ def _placement_of(clip: VideoClip | StillClip, timeline: Timeline) -> tuple[str,
             if p.insert_id == clip.insert_id:
                 return p.treatment.placement, p.treatment.fit
     return "full_frame", clip.crop_fit.mode
+
+
+def _duck_under_voice(
+    filters: list[str],
+    labels: list[str],
+    voices: list[int],
+    beds: list[int],
+    depth_db: float,
+    total_s: float,
+) -> list[str]:
+    """Lower the music while somebody speaks and let it rise in the pauses.
+
+    The voice is first levelled to about -12 dBFS, 26 dB above the threshold, so
+    a quiet and a loud narration both lower the music by about `depth_db`.
+    """
+    above_threshold = 26.0
+    ratio = 1.0 / (1.0 - min(abs(depth_db), above_threshold - 2.0) / above_threshold)
+    filters.append(
+        f"{''.join(labels[n] for n in voices)}amix=inputs={len(voices)}:duration=longest:"
+        f"normalize=0,apad=whole_dur={total_s:.6f},asplit[voice][key0]"
+    )
+    filters.append("[key0]volume=20dB,alimiter=limit=0.355:attack=5:release=50:level=false[key]")
+    filters.append(
+        f"{''.join(labels[n] for n in beds)}amix=inputs={len(beds)}:duration=longest:"
+        "normalize=0[bed]"
+    )
+    filters.append(
+        f"[bed][key]sidechaincompress=threshold=0.0126:ratio={ratio:.4f}:attack=60:"
+        "release=500[bedduck]"
+    )
+    rest = [label for n, label in enumerate(labels) if n not in beds and n not in voices]
+    return ["[voice]", "[bedduck]", *rest]
 
 
 def build_render_plan(
@@ -111,6 +244,7 @@ def build_render_plan(
     loudness_lufs: float = -14.0,
     true_peak_dbtp: float = -1.0,
     music_ducking_db: float = -12.0,
+    text_layers: Sequence[TextLayer] = (),
 ) -> RenderPlan:
     p = RenderPreset.for_timeline(timeline, preset)
     W, H, fps = p.width, p.height, p.fps
@@ -118,11 +252,11 @@ def build_render_plan(
     video_filters: list[str] = []
 
     # --- visuals ------------------------------------------------------------
-    # Overlay order: earlier clips first; at equal starts the base track (V1)
-    # is layered below the inserts track (V2) so an insert is never covered.
+    # Overlay order: earlier clips first, and a client's own clips above all of ours.
+    # Sorted by start alone, our next cut would cover the rest of the client's clip.
     ordered = sorted(
         timeline.video_clips,
-        key=lambda c: (c.timeline_start_s, c.track_id, c.clip_id),
+        key=lambda c: (c.is_pinned_insert, c.timeline_start_s, c.track_id, c.clip_id),
     )
 
     # Transition links (§5.13): dissolve-family transitions join consecutive
@@ -161,6 +295,7 @@ def build_render_plan(
 
     clip_by_id = {c.clip_id: c for c in ordered}
     clip_idx = 0
+    backdrops: list[tuple[str, str]] = []  # full picture, blurred picture
 
     def _visual_chain(clip: VideoClip | StillClip, *, shift: bool) -> tuple[str, str, str]:
         """Prepare one clip: returns (label, placement, pos). No setpts shift
@@ -184,6 +319,8 @@ def build_render_plan(
                 f"trim=duration={dur:.6f}",
             ]
         else:
+            if clip.freeze is not None:
+                raise RenderPlanError(f"clip {clip.clip_id}: freeze frames are not rendered")
             src_dur = clip.source_out_s - clip.source_in_s
             chain = [
                 f"movie=filename='{path_str}'",
@@ -191,26 +328,39 @@ def build_render_plan(
                 # on the source clock so reused sections start at the exact frame.
                 f"trim=start={clip.source_in_s:.6f}:duration={src_dur:.6f}",
             ]
-        if shift:
-            chain.append(f"setpts=PTS-STARTPTS+{clip.timeline_start_s:.6f}/TB")
-        else:
-            chain.append("setpts=PTS-STARTPTS")
+        clock = "PTS-STARTPTS"
+        if clip.speed != 1.0 and not isinstance(clip, StillClip):
+            clock = f"({clock})/{clip.speed:.6f}"
+        chain.append(f"setpts={clock}" + (f"+{clip.timeline_start_s:.6f}/TB" if shift else ""))
         chain.append(f"fps={fps:g}")
         chain.append("setsar=1")
+        source = len(chain)  # everything before this is the untouched picture
         pos = "0:0"
-        if clip.panel != "full":
+        if clip.window is not None:
+            if clip.panel != "full" or placement != "full_frame":
+                raise RenderPlanError("A window cannot also be a panel or an insert")
+            x, y, ww, wh = window_rects(clip.window.count, W, H)[clip.window.index]
+            chain += _transformed_fit(clip.clip_id, clip.transforms, fit, ww, wh, fps)
+            # The windows slide up into place one just after another, and slow down.
+            begins = clip.timeline_start_s + 0.15 * max(0, clip.window.index - 1)
+            p = f"min(max((t-{begins:.6f})/0.35,0),1)"
+            pos = f"x={x}:y='{y}+(H-{y})*pow(1-{p},3)'" if clip.window.index else f"{x}:{y}"
+        elif clip.panel != "full":
             if timeline.aspect_ratio != "9:16" or placement != "full_frame":
                 raise RenderPlanError("Panel layout requires portrait full-frame clips")
             panel_h = (H // 4) * 2
-            chain += _fit_filters(fit, W, panel_h)
+            chain += _transformed_fit(clip.clip_id, clip.transforms, fit, W, panel_h, fps)
             pos = "0:0" if clip.panel == "top" else f"0:{panel_h}"
         elif placement == "pip":
             pw, ph = int(W * 0.35) // 2 * 2, int(H * 0.35) // 2 * 2
-            chain += _fit_filters("contain" if fit == "blur_fill" else fit, pw, ph)
+            pip_fit = "contain" if fit == "blur_fill" else fit
+            chain += _transformed_fit(clip.clip_id, clip.transforms, pip_fit, pw, ph, fps)
             pos = f"{W - pw - int(W * 0.05)}:{int(H * 0.06)}"
         else:
-            chain += _fit_filters(fit, W, H)
-            if isinstance(clip, StillClip) and clip.pan_zoom and clip.visual_intent.get("media_kind") == "photo":
+            chain += _transformed_fit(clip.clip_id, clip.transforms, fit, W, H, fps)
+            if isinstance(clip, StillClip) and clip.transforms:
+                pass  # its own keyframes replace the automatic movement
+            elif isinstance(clip, StillClip) and clip.pan_zoom and clip.visual_intent.get("media_kind") == "photo":
                 # Fixed overscale and moving crop: inexpensive pan, no per-frame zoom.
                 sw, sh = int(W * 1.06) // 2 * 2, int(H * 1.06) // 2 * 2
                 offset = clip.timeline_start_s if shift else 0.0
@@ -224,25 +374,42 @@ def build_render_plan(
                     "format=yuv420p",
                 ]
         out = f"v{clip_idx}"
-        video_filters.append(f"{','.join(chain)}[{out}]")
+        if clip.window is not None and clip.window.index == 0:
+            # Alone it fills the picture. Once the others join it takes its own place,
+            # and behind all of them stands the same clip, blurred and darker.
+            video_filters.append(f"{','.join(chain[:source])},split=3[{out}s][{out}b][{out}f]")
+            alone = _transformed_fit(clip.clip_id, clip.transforms, fit, W, H, fps)
+            video_filters.append(f"[{out}f]{','.join(alone)}[{out}full]")
+            video_filters.append(
+                f"[{out}b]scale={max(2, W // 16) * 2}:{max(2, H // 16) * 2}"
+                ":force_original_aspect_ratio=increase,"
+                f"crop={max(2, W // 16) * 2}:{max(2, H // 16) * 2},gblur=sigma=6,"
+                f"eq=brightness=-0.12:saturation=0.8,scale={W}:{H},setsar=1,format=yuv420p[{out}bg]"
+            )
+            video_filters.append(f"[{out}s]{','.join(chain[source:])}[{out}]")
+            backdrops.append((f"{out}full", f"{out}bg"))
+        else:
+            video_filters.append(f"{','.join(chain)}[{out}]")
         return out, placement, pos
 
     # Build elements: one per group (xfade chains) or single clip.
     elements: list[tuple[str, str, str, float, float]] = []  # label, placement, pos, start, end
     for gid, member_ids in enumerate(groups):
         members = [clip_by_id[cid] for cid in member_ids]
+        if len(members) > 1 and any(m.window is not None for m in members):
+            raise RenderPlanError("Transitions cannot cross windows")
         if len(members) == 1:
             clip = members[0]
             label, placement, pos = _visual_chain(clip, shift=True)
-            elements.append(
-                (
-                    label,
-                    placement,
-                    pos,
-                    clip.timeline_start_s,
-                    clip.timeline_start_s + clip.timeline_duration_s,
-                )
-            )
+            start = clip.timeline_start_s
+            end = start + clip.timeline_duration_s
+            if backdrops:
+                full, behind = backdrops.pop()
+                joined = _windows_join_at(clip, ordered)
+                elements.append((full, "full_frame", "0:0", start, joined))
+                elements.append((behind, "full_frame", "0:0", joined, end))
+                start = joined
+            elements.append((label, placement, pos, start, end))
             continue
         # xfade chain: members are 0-based; offsets accumulate.
         acc = 0.0
@@ -288,8 +455,28 @@ def build_render_plan(
     video_filters.append(f"[{prev}]tpad=stop_mode=clone:stop=-1[vpad]")
     vpre = "vpad"
 
+    # --- text on screen -------------------------------------------------------
+    if any(g.spec is None for g in timeline.graphics_clips):
+        raise RenderPlanError("graphics clips with a ready picture are not rendered")
+    if needs_browser(timeline) and not text_layers:
+        raise RenderPlanError("the timeline has drawn text but no text layers were given")
+    for n, layer in enumerate(text_layers):
+        video_filters.append(
+            f"movie=filename='{ass_escape_path(layer.path)}',"
+            f"setpts=PTS-STARTPTS+{layer.start_s:.6f}/TB,"
+            f"scale=out_color_matrix=bt709:out_range=tv,format=yuva444p[text{n}]"
+        )
+        video_filters.append(
+            f"[{vpre}][text{n}]overlay=x={layer.x}:y={layer.y}:eof_action=pass:"
+            f"enable='between(t,{layer.start_s:.6f},{layer.end_s - 0.5 / fps:.6f})'[vt{n}]"
+        )
+        vpre = f"vt{n}"
+
     # --- captions -------------------------------------------------------------
-    if timeline.caption_clips:
+    drawn = [c for c in timeline.caption_clips if c.animation in CAPTION_TEMPLATES]
+    if drawn and len(drawn) != len(timeline.caption_clips):
+        raise RenderPlanError("one video cannot mix drawn captions and plain captions")
+    if timeline.caption_clips and not drawn:
         if font_dir is None:
             raise RenderPlanError("caption clips present but font_dir missing")
         ass_path = out_path.with_suffix(".ass")
@@ -345,10 +532,9 @@ def build_render_plan(
         limiter_rate = timeline.audio_sample_rate * 4
         parts: list[str] = []
         for n, (alabel, aclip) in enumerate(audio_specs):
-            gain = aclip.gain_db + (music_ducking_db if aclip.duck_under_speech else 0.0)
             chain = [
                 "asetpts=PTS-STARTPTS",
-                f"volume={gain:g}dB",
+                f"volume={aclip.gain_db:g}dB",
             ]
             if aclip.fade_in_s > 0:
                 chain.append(f"afade=t=in:st=0:d={aclip.fade_in_s:.3f}")
@@ -358,9 +544,17 @@ def build_render_plan(
             delay_ms = int(aclip.timeline_start_s * 1000)
             parts.append(f"{alabel}{','.join(chain)},adelay={delay_ms}:all=1[an{n}]")
         audio_filters.extend(parts)
-        mix_in = "".join(f"[an{n}]" for n in range(len(audio_specs)))
+        labels = [f"[an{n}]" for n in range(len(audio_specs))]
+        beds = [n for n, (_, a) in enumerate(audio_specs) if a.duck_under_speech]
+        voices = [
+            n for n, (_, a) in enumerate(audio_specs) if a.kind == "audio" and n not in beds
+        ]
+        if beds and voices and music_ducking_db < 0:
+            labels = _duck_under_voice(
+                audio_filters, labels, voices, beds, music_ducking_db, timeline.duration_s
+            )
         audio_filters.append(
-            f"{mix_in}amix=inputs={len(audio_specs)}:duration=longest:normalize=0,"
+            f"{''.join(labels)}amix=inputs={len(labels)}:duration=longest:normalize=0,"
             # Gentle voice compression first: a peaky narration (-17.9 LUFS, -0.1 dBFS
             # peaks) otherwise ends at -16.2 LUFS after the ceiling (job_f47a2531e066).
             "acompressor=threshold=-18dB:ratio=3:attack=5:release=100,"

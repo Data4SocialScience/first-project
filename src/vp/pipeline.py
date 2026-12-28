@@ -13,12 +13,13 @@ import contextlib
 import json
 import math
 import re
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from vp.adapters.registry import AdapterRegistry
@@ -79,12 +80,15 @@ from vp.contracts.capabilities import (
     VoiceRequest,
     VoiceResult,
 )
-from vp.db.models import Job, TimelineVersionRow
+from vp.db.models import Approval, Job, TimelineVersionRow
 from vp.domain.timeline import Timeline
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import canonical_hash, sha256_hex
 from vp.ids import TENANT_ID, new_id
 from vp.ledger.service import LedgerService
+from vp.media.ffmpeg import FFmpegError, ffprobe
+from vp.media.graphics import CAPTION_TEMPLATES, require_caption_browser
+from vp.media.rhythm import timeline_rhythm
 from vp.observability import bind_correlation_id, get_logger
 from vp.profiles.stack_profile import (
     StackProfileDocument,
@@ -99,6 +103,7 @@ from vp.profiles.targets import (
     resolve_targets,
     targets_hash,
 )
+from vp.recipes import pacing_problem
 from vp.script_styles import load_script_style_guide
 from vp.stages import StageContext, StageRunner, _emit
 from vp.storage import ArtifactStore, ObjectStore
@@ -215,7 +220,37 @@ class PipelineReport:
         return json.dumps({k: v for k, v in self.__dict__.items()}, indent=2, ensure_ascii=False)
 
 
+# A new video must not open like one of the client's last approved videos.
+RECENT_VIDEOS = 3
 _AVATAR_PRESENTERS = frozenset({"photo", "footage"})
+# These never read `allowed_visual_sources`: every scene they plan is stock footage.
+# Take a planner off this list in the change that teaches it to plan the person.
+STOCK_ONLY_PLANNERS = frozenset({"ollama_cloud_shot_planner", "example_llm_shot_planner"})
+
+
+def presenter_asked_for(brief: dict[str, Any]) -> bool:
+    """A photo or footage presenter, or lip-sync settings, which only serve one."""
+    text = str(brief.get("presenter") or "").strip().lower()
+    return text in _AVATAR_PRESENTERS or bool(brief.get("lipsync"))
+
+
+def split_screen_shows_the_person(style: StyleProfile, fmt: str, render_shorts: bool) -> bool:
+    """Split screen is built only into the extra vertical video of a long-form job.
+
+    The master stays the stock edit, so a short, or a job without the vertical video,
+    would be finished without the person.
+    """
+    return style.portrait_layout == "presenter_top" and fmt == "long_form" and render_shorts
+
+
+def _presenter_lost(why: str) -> PipelineFailure:
+    return PipelineFailure(
+        FailureType.USER_INPUT,
+        f"A presenter was asked for, but {why}. The video would be made without the person, "
+        "so it was stopped here. Start a new job with presenter off. The split-screen style "
+        "portrait_presenter_top shows the person only in the extra vertical video of a "
+        "long-form job, on a profile that has a presenter.",
+    )
 
 
 def planned_visual_sources(presenter: object, *, avatar_enabled: bool) -> list[str]:
@@ -295,6 +330,7 @@ class OfflinePipeline:
         stock_curation: dict[str, Any] | None = None,
     ) -> PipelineReport:
         t_all = time.monotonic()
+        require_caption_browser(style)
         fmt = brief.get("format", "long_form")
         report = PipelineReport(
             job_id="",
@@ -342,6 +378,7 @@ class OfflinePipeline:
 
         self.current_stack_profile = profile_doc
         self.resolved_bindings = validate_profile(profile_doc, self.registry, production=True)
+        self._refuse_if_the_person_cannot_appear(brief, style, fmt, render_shorts)
         targets_doc = _targets_document()
         fmt = brief.get("format", "long_form")
         targets = resolve_targets(
@@ -1121,6 +1158,7 @@ class OfflinePipeline:
             source_error = visual_source_error(v_src, shot_params.get("allowed_visual_sources"))
             if source_error:
                 raise PipelineFailure(FailureType.POLICY_BLOCKED, source_error)
+        self._refuse_a_plan_without_the_person(brief, style, fmt, render_shorts, shots_ref)
 
         # Bind reviewed script text to bundle by hash (§2.2)
         reviewed_script_sha = getattr(review_res, "script_sha256", "") or script_ref.sha256
@@ -1484,6 +1522,17 @@ class OfflinePipeline:
         def C(stage: str) -> StageContext:
             return self._ctx(tenant_id, job.id, stage, profile_hashes)
 
+        # A job paused before the pace check existed can carry a style that never passes it.
+        # Said here, before footage and voice are paid.
+        if problem := pacing_problem(style.pacing.min_shot_s, style.pacing.max_shot_s):
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                f"This job was saved with an old version of the style {style.name!r} that can "
+                f"never pass the rhythm check: {problem}. Start a new job; nothing more was paid.",
+            )
+        require_caption_browser(style)
+        insert_meta = {i["media"]["artifact_id"]: self._insert_media_meta(i) for i in owner_inserts}
+
         ledger = LedgerService(self.session, targets, job_id=job.id)
         topic = str(brief.get("topic", "topic"))
 
@@ -1697,7 +1746,12 @@ class OfflinePipeline:
         word_timings: list[dict[str, Any]] = [
             w.model_dump(mode="json") for w in (voice_res.word_timings or ())
         ]
-        narration_duration = float(voice_res.measured_duration_s or 1.0)
+        if not voice_res.measured_duration_s:
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                "The voice came back without its length, so the video could cut it off",
+            )
+        narration_duration = float(voice_res.measured_duration_s)
         report.timings["script_voice_s"] = round(time.monotonic() - t1, 2)
         assets["narration"] = narration_ref.model_dump(mode="json")
 
@@ -1863,10 +1917,7 @@ class OfflinePipeline:
         for ins in owner_inserts:
             m = ins["media"]
             assets.setdefault("owner_media", m)
-            media_meta.setdefault(
-                m["artifact_id"],
-                {"duration_s": 2.5, "kind": ins.get("media_kind", "video")},
-            )
+            media_meta.setdefault(m["artifact_id"], insert_meta[m["artifact_id"]])
 
         if not is_not_used("music"):
             music_res = self._run(
@@ -1945,6 +1996,8 @@ class OfflinePipeline:
             last_caption_end,
             float(getattr(targets, "spoken_duration_tolerance_pct", 0.15) or 0.15),
         )
+        look = (fmt == "shorts" and style.shorts_captions) or style.captions
+        drawn = look.style in CAPTION_TEMPLATES
         plan_res = self._run(
             C("edit_planning"),
             request=EditPlanningRequest(
@@ -1975,11 +2028,14 @@ class OfflinePipeline:
                     "pacing": {
                         "min_shot_s": style.pacing.min_shot_s,
                         "max_shot_s": style.pacing.max_shot_s,
+                        "punch_in_max_zoom": style.pacing.punch_in_max_zoom,
                     },
+                    "recent_changes_s": self._recent_changes(job),
                     "gen_footage_max_s": targets.gen_footage_max_long_s
                     if fmt == "long_form"
                     else targets.gen_footage_max_short_s,
                     "owner_inserts": owner_inserts,
+                    "insert_meta": insert_meta,
                     "captions": {
                         "mode": "sidecar" if fmt == "long_form" else "burned",
                         "language": language,
@@ -2022,7 +2078,8 @@ class OfflinePipeline:
                     "narration_duration_s": narration_duration,
                     "total_duration_s": total_duration,
                     "word_timings": word_timings,
-                    "captions_burned": fmt == "shorts" or style.captions.style == "word_highlight",
+                    "captions_burned": fmt == "shorts" or drawn or look.style == "word_highlight",
+                    "caption_style": look.style if drawn else "word_highlight",
                     "font_size_px": style.captions.font_size_px,
                     "font_asset": style.captions.font,
                     "color_look": style.color_look,
@@ -2093,6 +2150,15 @@ class OfflinePipeline:
             )
 
         data = self._load_checkpoint(job_id)
+        if "shots_ref" in data:
+            # A job saved before this check existed must not be finished without the person.
+            self._refuse_a_plan_without_the_person(
+                data.get("brief") or {},
+                StyleProfile.model_validate(data["style_profile"]),
+                data["fmt"],
+                data["render_shorts"],
+                _as_ref(data["shots_ref"]),
+            )
         if retry_edit:
             old_review = latest(self.session, job_id=job.id, kind="approval2")
             if not old_review or old_review.decision not in ("pending", "rejected"):
@@ -2497,6 +2563,7 @@ class OfflinePipeline:
                     f"loudness_lufs:{targets.loudness_lufs}",
                     f"true_peak_dbtp:{targets.true_peak_dbtp}",
                 ),
+                params={"recent_changes_s": self._recent_changes(job, planned=True)},
             ),
             result_type=QCResult,
         )
@@ -2820,6 +2887,7 @@ class OfflinePipeline:
                     f"loudness_lufs:{targets.loudness_lufs}",
                     f"true_peak_dbtp:{targets.true_peak_dbtp}",
                 ),
+                params={"recent_changes_s": self._recent_changes(job, planned=True)},
             ),
             result_type=QCResult,
         )
@@ -2881,6 +2949,7 @@ class OfflinePipeline:
                         f"loudness_lufs:{targets.loudness_lufs}",
                         f"true_peak_dbtp:{targets.true_peak_dbtp}",
                     ),
+                    params={"recent_changes_s": self._recent_changes(job, planned=True)},
                 ),
                 result_type=QCResult,
             )
@@ -3082,6 +3151,44 @@ class OfflinePipeline:
 
     _last_result: Any = None
 
+    def _refuse_if_the_person_cannot_appear(
+        self, brief: dict[str, Any], style: StyleProfile, fmt: str, render_shorts: bool
+    ) -> None:
+        """Before the script is paid: refuse only what is certain from the profile and style."""
+        if not presenter_asked_for(brief):
+            return
+        avatar = self.resolved_bindings.get("avatar") or {}
+        if not avatar or avatar.get("not_used"):
+            raise _presenter_lost("this profile has no presenter")
+        if style.portrait_layout == "presenter_top":
+            if not split_screen_shows_the_person(style, fmt, render_shorts):
+                raise _presenter_lost("this job does not make the vertical split-screen video")
+            return
+        planning = self.resolved_bindings.get("shot_planning") or {}
+        planners = {
+            planning.get("adapter"),
+            *(fallback["adapter"] for fallback in planning.get("fallbacks", ())),
+        }
+        if planners <= STOCK_ONLY_PLANNERS:
+            raise _presenter_lost("the shot planner of this profile plans only stock footage")
+
+    def _refuse_a_plan_without_the_person(
+        self,
+        brief: dict[str, Any],
+        style: StyleProfile,
+        fmt: str,
+        render_shorts: bool,
+        shots_ref: ArtifactRef,
+    ) -> None:
+        """Read the saved plan itself, so it holds for every planner and for a resumed job."""
+        if not presenter_asked_for(brief):
+            return
+        if split_screen_shows_the_person(style, fmt, render_shorts):
+            return
+        plan = json.loads(self.store.get_bytes(shots_ref.artifact_id).decode("utf-8"))
+        if not any(scene.get("visual_source") == "avatar" for scene in plan.get("scenes", [])):
+            raise _presenter_lost("no scene of the shot plan shows the person")
+
     def _resolve_adapter_candidates(
         self, request: Any, fallback_adapter_id: str | None = None
     ) -> tuple[list[str], int]:
@@ -3143,6 +3250,53 @@ class OfflinePipeline:
             raise last_error
         assert self._last_result is not None
         return self._last_result
+
+    def _recent_changes(self, job: Job, *, planned: bool = False) -> list[list[float]]:
+        """When the picture changes in the client's last approved videos.
+
+        The planner and the check on the finished file must see the same videos, so
+        `planned` leaves out what was approved after this job's timeline was built.
+        """
+        approved = (
+            select(Approval.job_id)
+            .where(
+                Approval.tenant_id == job.tenant_id,
+                Approval.job_id != job.id,
+                Approval.kind == "approval2",
+                Approval.decision == "approved",
+            )
+            .group_by(Approval.job_id)
+            .order_by(func.max(Approval.decided_at).desc())
+            .limit(RECENT_VIDEOS)
+        )
+        versions = select(TimelineVersionRow).order_by(TimelineVersionRow.version.desc()).limit(1)
+        if planned:
+            own = self.session.scalars(versions.where(TimelineVersionRow.job_id == job.id)).first()
+            if own is not None:
+                approved = approved.where(Approval.decided_at <= own.created_at)
+        rows = [
+            self.session.scalars(versions.where(TimelineVersionRow.job_id == other)).first()
+            for other in self.session.scalars(approved).all()
+        ]
+        return [list(timeline_rhythm(row.content_json).changes_s) for row in rows if row]
+
+    def _insert_media_meta(self, insert: dict[str, Any]) -> dict[str, Any]:
+        """Real length and sound of a client's clip; a photo has neither."""
+        media = insert["media"]
+        kind = insert.get("media_kind", "video")
+        if kind == "photo" or str(media.get("media_type", "")).startswith("image/"):
+            return {"kind": "photo"}
+        with tempfile.TemporaryDirectory(prefix="vp_insert_") as folder:
+            path = Path(folder) / "clip"
+            path.write_bytes(self.store.get_bytes(media["artifact_id"]))
+            try:
+                probe = ffprobe(path)
+            except FFmpegError as exc:
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    f"The client clip of insert {insert.get('insert_id')} cannot be read",
+                ) from exc
+        return {"duration_s": probe.duration_s, "has_audio": probe.has_audio, "kind": kind}
 
     def _collect_job_components(
         self,

@@ -156,7 +156,9 @@ def test_elevenlabs_characters_billed_from_response_body(monkeypatch, tmp_path: 
         assert entry.state == LedgerState.SETTLED.value
         assert entry.reserved_minor == 0
         # 350 * 0.03 cents = 10.5 cents -> Python round-half-to-even = 10 minor
-        assert entry.settled_minor == 10
+        # 11, not 10: 350 characters are worth 10.5 cents and a booked price is
+        # never below what is really paid (tests/test_booked_price_never_low.py).
+        assert entry.settled_minor == 11
         assert "characters=350" in entry.evidence
         assert "from response body 'character_cost'" in entry.evidence
 

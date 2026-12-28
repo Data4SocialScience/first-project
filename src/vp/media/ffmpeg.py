@@ -7,10 +7,14 @@ lookup is never relied on.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
 import subprocess
+import tempfile
+import threading
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -94,6 +98,11 @@ def ffprobe_bin() -> str:
     raise FFmpegError(f"ffprobe not found next to {ffmpeg} or on PATH ({detail})")
 
 
+def growing_limit_s(duration_s: float, per_second: float, at_least_s: float) -> float:
+    """When a step over a whole film counts as stuck: it grows with the film."""
+    return max(at_least_s, duration_s * per_second)
+
+
 def run_ffmpeg(
     args: list[str],
     *,
@@ -123,6 +132,46 @@ def run_ffmpeg(
     if proc.returncode != 0:
         raise FFmpegError(f"ffmpeg failed ({proc.returncode}): {tail}")
     return raw_stderr if full_stderr else tail
+
+
+def encode_raw_frames(frames: Iterable[bytes], args: list[str], *, timeout_s: float) -> None:
+    """Run ffmpeg (args exclude the binary) and feed it raw pictures on its input."""
+    with tempfile.TemporaryFile() as errors:
+        process = subprocess.Popen(
+            [ffmpeg_bin(), "-hide_banner", "-loglevel", "error", *args, "-y"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=errors,
+        )
+        # A stuck ffmpeg would block the write for ever.
+        watchdog = threading.Timer(timeout_s, process.kill)
+        watchdog.start()
+        assert process.stdin is not None
+        try:
+            # Only a failing write means that ffmpeg stopped reading; its message says why.
+            # An error while making the frames is the caller's and goes on to the caller.
+            broken = False
+            for frame in frames:
+                try:
+                    process.stdin.write(frame)
+                except OSError:
+                    broken = True
+                    break
+            with contextlib.suppress(OSError):
+                process.stdin.close()
+            code = process.wait() or (-1 if broken else 0)
+        except BaseException:
+            process.kill()
+            process.wait()
+            raise
+        finally:
+            timed_out = not watchdog.is_alive()
+            watchdog.cancel()
+        if code != 0:
+            errors.seek(0)
+            tail = errors.read().decode("utf-8", "replace")[-4000:]
+            reason = f"timed out after {timeout_s}s" if timed_out else f"failed ({code}): {tail}"
+            raise FFmpegError(f"ffmpeg {reason}")
 
 
 @dataclass(frozen=True)
