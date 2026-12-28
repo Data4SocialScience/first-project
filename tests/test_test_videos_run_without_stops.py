@@ -463,7 +463,8 @@ def test_one_sentence_runs_a_test_video_through_with_nobody_in_between(tmp_path:
 
     assert result.status == "delivered", result.message
     started = [argv for argv in vp.calls if argv[0] == "run"]
-    assert started and "--auto-approve" in started[0]
+    # With the flag `vp run` goes on to the first paid call before the spend file exists.
+    assert started and "--auto-approve" not in started[0]
     assert all("--auto-approve" in argv for argv in vp.calls if argv[0] == "resume")
     assert not [argv for argv in vp.calls if argv[0] == "approve"], "no gate was approved by hand"
 

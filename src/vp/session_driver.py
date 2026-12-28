@@ -999,11 +999,10 @@ def _run_job(
             "--work-dir",
             str(work_dir),
         ]
-        if unattended:
-            # The pipeline refuses this for anything but a job written into the
-            # spend record as a test video, so the flag alone decides nothing.
-            create_argv.append("--auto-approve")
-    created = _vp(runner, calls, create_argv, env, audit, allow_auto=unattended)
+        # Never --auto-approve here, also not for a test video: with it `vp run`
+        # goes straight on to the first paid call, before this session knows the
+        # job's id and can write its spend file. `vp resume` below carries it.
+    created = _vp(runner, calls, create_argv, env, audit)
     if created.returncode != 0:
         return SessionResult("failed", _with_stage_spend(work_dir, _failure_text(created)))
     job_match = _JOB_ID.search(created.stdout)

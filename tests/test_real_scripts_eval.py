@@ -100,3 +100,8 @@ def test_two_checkers_together_refuse_what_either_refuses() -> None:
     assert together["caught_share"] == 1.0
     assert together["true_refused_share"] == 0.0
     assert real_scripts.both_together([(ok, []), (ok, ["g1"])])["passed"] is False
+
+
+def test_each_language_is_planned_at_the_speed_of_a_real_video() -> None:
+    assert real_scripts.rate("ur") == 13.5
+    assert real_scripts.rate("en") == 16.0

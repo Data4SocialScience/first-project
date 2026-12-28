@@ -36,6 +36,20 @@ frozen timeline version.
 | Captions `box_word`, `pop_word`, `calm_plate` | `CaptionClip(animation=...)` | same way; `word_highlight` stays with libass |
 | Graphics with a ready picture | `GraphicsClip(artifact=...)` | refused with `RenderPlanError`, never skipped |
 
+## Films with many clips are made in parts
+
+One FFmpeg keeps every clip of its graph open. 41 stock clips at once took over 5 GB of
+memory, and the time grows much faster than the number of clips. So a film with more than
+`MOST_CLIPS_AT_ONCE` clips is drawn in parts of about `CLIPS_PER_PART` (`vp/media/renderer.py`)
+and joined without a second encoding. Good to know:
+
+- A part ends only at a clean cut, never inside a client's clip, a fade or a window group.
+  A film whose clips all fade into each other can therefore not be divided.
+- Every part works on the clock of the whole film. The sound is made in one go.
+- `tests/test_long_films_are_made_in_parts.py` compares every picture with a film made in
+  one go. Run it after each change to the graph; the technical check does not see a clip
+  that is one picture early.
+
 ## Golden edit
 
 `tests/test_golden_edit.py::golden_timeline` is the documented golden edit:

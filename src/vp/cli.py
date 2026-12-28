@@ -1504,6 +1504,10 @@ def run_job(
     if not isinstance(strict_checks, bool):
         typer.echo("Error: 'strict_checks' must be boolean", err=True)
         raise typer.Exit(1)
+    test_run = data.get("test_run", False)
+    if not isinstance(test_run, bool):
+        typer.echo("Error: 'test_run' must be boolean", err=True)
+        raise typer.Exit(1)
     audience_region = str(data.get("audience_region") or "").strip()
     target_overrides = data.get("target_overrides") or {}
     if not isinstance(target_overrides, dict):
@@ -1668,6 +1672,10 @@ def run_job(
                 if field in data:
                     brief_payload[field] = data[field]
             brief_payload.update(brief_check.fields())
+            if test_run:
+                # The pipeline reads this to write the job into the spend record
+                # as a test video. Without it the job is an ordinary one.
+                brief_payload["test_run"] = True
             if audience_region:
                 brief_payload["audience_region"] = audience_region
             if target_overrides:
