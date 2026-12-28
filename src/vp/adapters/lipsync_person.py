@@ -404,6 +404,14 @@ class RunPresenterJob(PaidPresenterJob):
             sleep(ASK_EVERY_S)
 
 
+def fills_vertical(face_area: list[int] | None, canvas: tuple[int, int]) -> bool:
+    """Whether the middle of a wide picture, cut to 9:16, keeps the whole face."""
+    if not face_area:
+        return False
+    middle, half = canvas[0] / 2, canvas[1] * 9 / 16 / 2
+    return face_area[0] >= middle - 0.9 * half and face_area[2] <= middle + 0.9 * half
+
+
 # --- the picture track --------------------------------------------------------------
 
 
@@ -572,6 +580,7 @@ class PresenterPerson:
                     "model": MODELS[person.settings["model"]],
                     "jobs": [plan["identity"] for plan in plans],
                     "simulated_backend": False,
+                    "fills_vertical": fills_vertical(record["face_area"], canvas),
                 },
             )
         )

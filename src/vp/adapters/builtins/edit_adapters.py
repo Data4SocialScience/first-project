@@ -285,18 +285,25 @@ MIN_FILL_SPEED = 0.75
 GRAPHIC_HOLD_S = 2.6
 
 
-def _jump_closer(scene: dict[str, Any], dur: float) -> tuple[Transform, ...]:
+def _jump_closer(
+    scene: dict[str, Any], dur: float, *, keep_head: bool = False
+) -> tuple[Transform, ...]:
     """One clip that steps closer on a spoken word, then keeps moving very slowly.
 
     This is one use of the clip, so the rule "no clip twice" is not touched.
+    `keep_head`, for a speaking person: a quarter of the cut is at the top, the rest below.
     """
+
+    def closer(t_s: float, scale: float) -> Transform:
+        return Transform(t_s=t_s, scale=scale, y=round(0.25 * (scale - 1), 4) if keep_head else 0.0)
+
     scale = float(scene.get("punch_in_scale") or 1.3)
     keys = [Transform(t_s=0.0)]
     for at in scene.get("emphasis_points", [])[:1]:
         keys += [
             Transform(t_s=at),
-            Transform(t_s=at, scale=scale),
-            Transform(t_s=max(at, dur), scale=round(scale + 0.05, 3)),
+            closer(at, scale),
+            closer(max(at, dur), round(scale + 0.05, 3)),
         ]
     return tuple(keys) if len(keys) > 1 else ()
 
@@ -611,13 +618,14 @@ class EditPlanCompiler:
                 common["visual_intent"].update(
                     narration_aligned=True,
                     narration_master_duration_s=clip_real_dur,
+                    fills_vertical=media_meta[aid].get("fills_vertical") is True,
                 )
             if window:
                 common["window"] = WindowSlot.model_validate(window)
             if speed != 1.0:
                 common["speed"] = speed
-            if scene.get("recipe") == "jump_closer" and primary != "avatar":
-                common["transforms"] = _jump_closer(scene, dur)
+            if scene.get("recipe") == "jump_closer":
+                common["transforms"] = _jump_closer(scene, dur, keep_head=primary == "avatar")
             if is_still:
                 clip: VideoClip | StillClip = StillClip(
                     kind="still", pan_zoom=ref.get("media_kind") != "card", artifact=_as_ref(ref), **common
@@ -857,7 +865,9 @@ class FakeReframing:
         flagged_scenes: list[str] = []
         for c in data["video_clips"]:
             current_mode = c.get("crop_fit", {}).get("mode", "cover")
-            if c.get("visual_intent", {}).get("narration_aligned") is True:
+            seen = c.get("visual_intent", {})
+            # Without a known face the whole person is kept, small, on a blurred ground.
+            if seen.get("narration_aligned") is True and not seen.get("fills_vertical"):
                 video_clips.append(
                     {**c, "crop_fit": {**c.get("crop_fit", {}), "mode": "blur_fill"}}
                 )

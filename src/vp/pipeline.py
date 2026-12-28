@@ -2157,6 +2157,7 @@ class OfflinePipeline:
                 "duration_s": math.ceil(total_duration * 25 - 1e-6) / 25,
                 "kind": "video",
                 "narration_aligned": True,
+                "fills_vertical": self._made_with(person_ref).get("fills_vertical") is True,
             }
             synthetic_components.append("presenter_person")
         timeline_version, parent_version = _next_timeline_revision(self.session, job.id)
@@ -3274,6 +3275,12 @@ class OfflinePipeline:
         """The presenter step that makes only the seconds on screen, after the edit plan."""
         avatar = self.resolved_bindings.get("avatar") or {}
         return avatar.get("adapter") == "presenter_person" and not avatar.get("not_used")
+
+    def _made_with(self, ref: ArtifactRef) -> dict[str, Any]:
+        from vp.db.models import ArtifactRow
+
+        row = self.session.get(ArtifactRow, ref.artifact_id)
+        return dict(row.params_json) if row else {}
 
     def _voice_id(self, brief: dict[str, Any]) -> str:
         if brief.get("_supplied_narration"):

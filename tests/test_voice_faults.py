@@ -262,11 +262,12 @@ def test_the_profile_voice_reaches_the_provider(monkeypatch) -> None:
 
 def test_the_resolved_profile_keeps_the_voice() -> None:
     from vp.adapters.builtins import BUILTIN_ADAPTERS
+    from vp.adapters.lipsync_person import PresenterPerson
     from vp.adapters.registry import AdapterRegistry
     from vp.providers import PROVIDER_ADAPTERS
 
     registry = AdapterRegistry()
-    for adapter in {**BUILTIN_ADAPTERS, **PROVIDER_ADAPTERS}.values():
+    for adapter in (*{**BUILTIN_ADAPTERS, **PROVIDER_ADAPTERS}.values(), PresenterPerson):
         registry.register(adapter.manifest(), adapter)
     doc = load_stack_profile(ROOT / "config" / "profiles" / "openai_elevenlabs_pixabay.yaml")
     voice = doc.bindings["voice"].model_copy(update={"voice_id": "OtherVoice123"})

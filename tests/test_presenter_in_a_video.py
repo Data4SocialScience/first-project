@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
@@ -17,6 +18,7 @@ from vp.adapters.lipsync_person import (
     Person,
     PresenterPerson,
     appearances_in,
+    fills_vertical,
     join_track,
     show_the_person,
     whole_talk,
@@ -25,14 +27,14 @@ from vp.adapters.lipsync_presenters import Presenter
 from vp.adapters.registry import AdapterRegistry
 from vp.approvals import decide, latest
 from vp.contracts.capabilities import AvatarRequest
-from vp.db.models import Job, LedgerEntry
+from vp.db.models import ArtifactRow, Job, LedgerEntry
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import canonical_hash, sha256_hex
 from vp.ledger import shared
 from vp.ledger.service import LedgerService
 from vp.media.ffmpeg import ffprobe, run_ffmpeg
 from vp.pipeline import OfflinePipeline, PipelinePaths
-from vp.profiles.stack_profile import load_stack_profile
+from vp.profiles.stack_profile import load_stack_profile, validate_profile
 from vp.profiles.style_profile import load_style_profile
 from vp.profiles.targets import ResolvedTargets
 from vp.storage import ArtifactStore, FilesystemObjectStore
@@ -70,7 +72,7 @@ class FakeEngine(Engine):
                 (folder / name).write_bytes(name.encode() + plan.read_bytes())
                 made |= {name: str(folder / name)}
                 made |= {f"{name}_sha256": sha256_hex((folder / name).read_bytes())}
-            return {"ok": True, **made, "warnings": [], "face_area": [1, 2, 3, 4]}
+            return {"ok": True, **made, "warnings": [], "face_area": [260, 60, 380, 220]}
         if command == "cut":
             rows = json.loads(plan.read_text())["appearances"]
             return {
@@ -261,6 +263,11 @@ def test_one_job_makes_only_the_seconds_on_screen(make: Any, allowed: Path, sess
         1,
         90,
     )
+    # One video, one id: a total amount for test videos sees the presenter's money too.
+    with sqlite3.connect(shared.path()) as record:
+        assert record.execute("SELECT entry_key, job_id FROM spend").fetchall() == [
+            (entry.id, "job")
+        ]
     # The later calls of this run see what the presenter uses, and nothing is sent twice.
     assert json.loads((allowed / "job.json").read_text())["spent_minor"] == 90
     spend_file(allowed, "job", expires_at="2026-12-01T00:00:00+00:00")
@@ -556,6 +563,13 @@ def test_a_whole_video_with_the_speaking_person(
     shown = [c for c in timeline["video_clips"] if c["clip_id"] in ("clip_s0wide", "clip_s2close")]
     assert len(shown) == 2 and timeline["fps"] == 25
     assert all(c["source_in_s"] == pytest.approx(c["timeline_start_s"]) for c in shown)
+    # The planned step closer is really made, and the head stays in the picture.
+    closer = [
+        t for c in timeline["video_clips"] if c["clip_id"] == "clip_s1wide" for t in c["transforms"]
+    ]
+    assert closer and all(
+        t["y"] == pytest.approx(0.25 * (t["scale"] - 1), abs=1e-3) for t in closer
+    )
     ordered = json.loads(next((tmp_path / "state" / "plans").glob("*/order.json")).read_text())
     paid_s = sum(row["frames"] for row in ordered["appearances"]) / 25
     seen_s = sum(
@@ -566,9 +580,28 @@ def test_a_whole_video_with_the_speaking_person(
     assert seen_s < paid_s < seen_s + 3.5, "only what is on screen, plus half a second around it"
 
     report = approve(report.job_id, "approval2")
+    made = session.query(ArtifactRow).filter_by(adapter_id="fake_reframing").one()
+    tall = json.loads(pipe.store.get_bytes(made.artifact_id))
+    fits = {c["clip_id"]: c["crop_fit"]["mode"] for c in tall["video_clips"]}
+    assert fits["clip_s0wide"] == "reframe", "the person fills the vertical picture"
     assert report.outputs["master"] and report.outputs["vertical"], report.errors
     assert report.qc["policy"]["publishing_blocked"] is False, report.qc["policy"]
     assert (len(FakeEngine.sent), _total()) == (1, 90)
+
+
+def test_the_person_fills_a_vertical_picture_only_when_the_face_stays_in_it() -> None:
+    wide = (1920, 1080)
+    assert fills_vertical([760, 100, 1160, 650], wide)
+    assert not fills_vertical([300, 100, 700, 650], wide)
+    assert not fills_vertical(None, wide)
+
+
+def test_the_real_profile_can_show_the_person() -> None:
+    registry = AdapterRegistry()
+    registry.discover_entry_points()  # after `uv sync`, like every real service
+    profile = load_stack_profile(ROOT / "config" / "profiles" / "openai_elevenlabs_pixabay.yaml")
+    avatar = validate_profile(profile, registry, production=True)["avatar"]
+    assert avatar["adapter"] == "presenter_person" and not avatar.get("not_used")
 
 
 def test_a_person_who_did_not_sign_stops_before_the_script(

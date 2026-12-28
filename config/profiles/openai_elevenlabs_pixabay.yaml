@@ -15,7 +15,6 @@ not_used:
   # The pipeline enforces fail-closed behavior and inserts NO synthetic fixture media.
   - video_generation      # Disables AI video generation (no checkerboards / test patterns)
   - image_generation      # Disables AI image generation (no synthetic photos)
-  - avatar                # Disables avatar synthesis (no placeholder avatar)
   - music                 # Disables synthetic music (no test tone; audio relies on voice or owner CC0 music)
   - sfx                   # Disables synthetic sound effects (no frequency sweeps)
   - graphics              # Disables motion graphics synthesis
@@ -34,7 +33,7 @@ bindings:
   edit_planning: { adapter: edit_planner, version: "*", model: script }   # "script": the AI director is on, with the model of the script
   planning_preview: { adapter: fake_animatic, version: "*" }
   voice: { adapter: elevenlabs_voice, version: "*", model: "eleven_v3", voice_id: "EYuRJHRGEiUhUtCLc33A" }
-  avatar: { adapter: placeholder_avatar, version: "*" }
+  avatar: { adapter: presenter_person, version: "*", max_repairs: 0 }   # used only when the brief asks for a presenter
   stock_broll: { adapter: pixabay_stock, version: "*" }
   video_generation: { adapter: fake_video_gen, version: "*" }
   image_generation: { adapter: fake_image_gen, version: "*" }
