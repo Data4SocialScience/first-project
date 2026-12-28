@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from vp.source_gate import plain_words
+from vp.source_gate import plain_words, split_sentences
 
 # After an editor's no: rewrite, check, read again. Then the no stands.
 IMPROVE_ROUNDS = 2
@@ -47,6 +47,38 @@ def _touched(segments: Sequence[Mapping[str, Any]], refused: Sequence[Any]) -> s
     return found
 
 
+def refused_sentences(segments: Sequence[Mapping[str, Any]], refused: Sequence[Any]) -> set[str]:
+    """The spoken sentences that hold a refused claim, as plain words."""
+    claims = {
+        plain
+        for claim in refused
+        for name in ("statement", "sentence")
+        if (plain := plain_words(str(getattr(claim, name, "") or "")))
+    }
+    spoken = {
+        plain_words(s) for seg in segments for s in split_sentences(str(seg.get("text") or ""))
+    }
+    return claims | {s for s in spoken if any(f" {claim} " in f" {s} " for claim in claims)}
+
+
+def without_refused(segments: Sequence[Mapping[str, Any]], never: set[str]) -> list[dict[str, Any]]:
+    """The script without every sentence that was refused before and still has the same words.
+
+    A second check can answer differently, so it must not get such a sentence again. Only
+    other words, or a source found for it, bring a refused sentence back.
+    """
+    kept: list[dict[str, Any]] = []
+    for seg in segments:
+        text = str(seg.get("text") or "")
+        parts = split_sentences(text)
+        good = [part for part in parts if plain_words(part) not in never]
+        if len(good) == len(parts):
+            kept.append(dict(seg))
+        elif good:
+            kept.append({**seg, "text": " ".join(good)})
+    return kept
+
+
 def keep_what_passed(
     before: Sequence[Mapping[str, Any]],
     after: Sequence[Mapping[str, Any]],
@@ -59,7 +91,8 @@ def keep_what_passed(
     A writer that repairs one sentence likes to rewrite the rest as well, and then good
     parts are lost or cut for length (first test video, 28 December 2026). A part without
     a refused sentence therefore stays word for word. If the repaired parts make the script
-    longer than ``longest``, the refused parts are left out for the caller to cut.
+    longer than ``longest``, the draft comes back. The caller then takes out what was refused
+    (``without_refused``), whichever version it gets.
     """
     ids = [_id(seg) for seg in before]
     touched = _touched(before, refused)

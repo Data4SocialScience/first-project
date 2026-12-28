@@ -210,6 +210,10 @@ def plain_words(text: str) -> str:
     return _plain(text)
 
 
+def split_sentences(text: str) -> list[str]:
+    return [part.strip() for part in _SENTENCE_END.split(text) if part.strip()]
+
+
 def ascii_digits(text: str) -> str:
     return "".join(str(unicodedata.decimal(ch)) if ch.isdecimal() else ch for ch in text or "")
 

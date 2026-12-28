@@ -21,7 +21,12 @@ from tests.test_script_stays_long_enough import GOOD, _Run, bad
 
 from vp.adapters.builtins import BUILTIN_ADAPTERS
 from vp.contracts.base import Capability
-from vp.contracts.capabilities import ScriptReviewRequest, ScriptSegment, ScriptWritingRequest
+from vp.contracts.capabilities import (
+    ClaimStatus,
+    ScriptReviewRequest,
+    ScriptSegment,
+    ScriptWritingRequest,
+)
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
 from vp.profiles.stack_profile import CapabilityBinding
@@ -228,6 +233,45 @@ def test_a_repair_that_makes_it_worse_is_thrown_away(
     monkeypatch.setattr(check, "execute", two)
     assert run.go(monkeypatch).status == "waiting_approval"
     assert run.spoken() == run.checked[-1][1] == text_of(GOOD[:14])
+
+
+@pytest.mark.parametrize("way", ["too long", "worse", "unusable", "said again", "after a no"])
+def test_a_refused_sentence_never_comes_back_when_the_checker_changes_its_mind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, way: str
+) -> None:
+    """Whatever later checks say, only other words or a source bring it back."""
+    draft = [*DRAFT, bad(1)]
+    repair = {
+        "too long": [*DRAFT, "Other words now, but far too many of them. " * 5],
+        "worse": [*DRAFT, bad(2)],
+        "said again": draft,
+        "after a no": DRAFT,
+    }.get(way, draft)
+    fails = {2: FailureType.INTEGRITY_FAILED} if way == "unusable" else None
+    yes = (lambda text: text != text_of(DRAFT)) if way == "after a no" else (lambda text: True)
+    run = _Edited(tmp_path, [draft, repair, [*BETTER, bad(1)]], yes, fails)
+    check = run.registry.get("own_check").factory
+    work = check.execute
+
+    def forgetful(own: Any, req: Any) -> Any:
+        answer = work(own, req)
+        if len(run.checked) > 2:  # the draft was refused twice; from now on all is well
+            fine = {"status": ClaimStatus.SUPPORTED}
+            answer["claim_map"] = [c.model_copy(update=fine) for c in answer["claim_map"]]
+            if way == "worse" and len(run.checked) == 3:
+                more = {"status": ClaimStatus.UNSUPPORTED, "statement": "Not in the script"}
+                last = answer["claim_map"][-1]
+                answer["claim_map"] += [last.model_copy(update=more)] * 2
+        return answer
+
+    monkeypatch.setattr(check, "execute", forgetful)
+    assert run.go(monkeypatch).status == "waiting_approval"
+    assert bad(1) not in run.spoken()
+    assert all(bad(1) not in text for text in run.read)
+    assert run.spoken() == run.checked[-1][1]
+    saved = json.loads(run.store.get("checkpoints/job_length.json").decode("utf-8"))
+    changes = saved["approval1_bundle"]["repaired_sentences"]
+    assert any(bad(1) in change["before"] for change in changes), "approval 1 shows it"
 
 
 def test_a_repair_that_nobody_can_use_costs_one_sentence_and_not_the_run(

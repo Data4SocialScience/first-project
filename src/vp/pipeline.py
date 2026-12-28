@@ -116,9 +116,11 @@ from vp.script_repair import (
     IMPROVE_ROUNDS,
     improvement_note,
     keep_what_passed,
+    refused_sentences,
     search_queries,
     spoken_length,
     useful_sources,
+    without_refused,
 )
 from vp.script_styles import load_script_style_guide
 from vp.scripting.adapters import (
@@ -849,6 +851,7 @@ class OfflinePipeline:
         ]
         repaired_sentences: list[dict[str, str]] = []
         repaired_segs: list[dict[str, Any]] = []
+        never: set[str] = set()  # sentences that were refused and have no source
         length_as_written = 0  # of the writer's repair, before anything was cut from it
         supplemental_sources: list[dict[str, Any]] = []
 
@@ -995,6 +998,7 @@ class OfflinePipeline:
                     json.loads(initial_script_raw.decode("utf-8")) if initial_script_raw else {}
                 )
                 initial_segs = initial_script_data.get("segments", [])
+                never |= refused_sentences(initial_segs, still_unsupported)
 
                 unsupported_stmts = [
                     getattr(c, "statement", "") or getattr(c, "claim_id", "")
@@ -1064,7 +1068,7 @@ class OfflinePipeline:
                     initial_segs, as_written, still_unsupported, longest=needed_chars
                 )
                 length_as_written = spoken_length(repaired_segs)
-                cleaned_segs = drop_short_spoken_segments(repaired_segs)
+                cleaned_segs = drop_short_spoken_segments(without_refused(repaired_segs, never))
                 if cleaned_segs != as_written:
                     repaired_script_data = dict(repaired_script_data)
                     repaired_script_data["segments"] = cleaned_segs
@@ -1110,6 +1114,7 @@ class OfflinePipeline:
                     ).lower()
                     in ("unsupported", "conflicting")
                 ]
+                never |= refused_sentences(repaired_segs, final_unsupported)
                 if len(final_unsupported) > len(still_unsupported):
                     # The repair made it worse. Go back and cut the refused sentences instead.
                     repaired_segs = initial_segs
@@ -1117,7 +1122,9 @@ class OfflinePipeline:
                     length_as_written = spoken_length(initial_segs)
                     final_unsupported = still_unsupported
                 if final_unsupported:
-                    stripped_segs = drop_unsupported_clauses(repaired_segs, final_unsupported)
+                    stripped_segs = without_refused(
+                        drop_unsupported_clauses(repaired_segs, final_unsupported), never
+                    )
                     before_keys = [
                         (str(s.get("segment_id")), str(s.get("text") or ""))
                         for s in repaired_segs
@@ -1228,6 +1235,7 @@ class OfflinePipeline:
                     write=_rewrite,
                     check=_check_facts,
                     job=job,
+                    never=never,
                 )
                 script_ref, evidence_res = longer.ref, longer.result
                 evidence_art = evidence_res.artifacts[0]
@@ -1259,6 +1267,7 @@ class OfflinePipeline:
                 check=_check_facts,
                 review_again=_review,
                 job=job,
+                never=never,
             )
             if better is not None:
                 script_ref, evidence_res, review_res = better
@@ -2749,6 +2758,18 @@ class OfflinePipeline:
         payload = json.loads(self.store.get_bytes(script_ref.artifact_id).decode("utf-8"))
         return list(payload.get("segments") or [])
 
+    def _saved_script(self, payload: dict[str, Any], job: Job) -> ArtifactRef:
+        row = self.store.put(
+            tenant_id=job.tenant_id,
+            job_id=job.id,
+            data=json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"),
+            media_type="application/json; charset=utf-8",
+            adapter_id="offline_pipeline",
+            adapter_version="1.0.0",
+            exact_params={"job_id": job.id, "without_refused": True},
+        )
+        return _as_ref(self.store.ref_dict(row.artifact_id))
+
     def _checked(
         self,
         script_ref: ArtifactRef,
@@ -2756,33 +2777,28 @@ class OfflinePipeline:
         check: Callable[[ArtifactRef, int], Any],
         attempt: int,
         job: Job,
+        never: set[str],
     ) -> _CheckedScript:
         """Check a rewritten script whole, cut what is refused, and check the rest again.
 
-        Every sentence has then passed the fact check in the words that will be spoken.
+        Every sentence has then passed the fact check in the words that will be spoken. What
+        was refused before (``never``) is taken out first and does not get a second chance.
         """
         from vp.providers.ollama import drop_unsupported_clauses
 
         payload = json.loads(self.store.get_bytes(script_ref.artifact_id).decode("utf-8"))
-        segments = list(payload.get("segments") or [])
+        written = list(payload.get("segments") or [])
+        segments = without_refused(written, never)
+        if segments != written:
+            script_ref = self._saved_script({**payload, "segments": segments}, job)
         result = check(script_ref, attempt)
         left = _refused(result)
         dropped = [str(getattr(claim, "statement", "") or "") for claim in left]
         if left:
-            segments = drop_unsupported_clauses(segments, left)
+            never |= refused_sentences(segments, left)
+            segments = without_refused(drop_unsupported_clauses(segments, left), never)
             if segments and spoken_length(segments) >= least:
-                row = self.store.put(
-                    tenant_id=job.tenant_id,
-                    job_id=job.id,
-                    data=json.dumps(
-                        {**payload, "segments": segments}, ensure_ascii=False, indent=2
-                    ).encode("utf-8"),
-                    media_type="application/json; charset=utf-8",
-                    adapter_id="offline_pipeline",
-                    adapter_version="1.0.0",
-                    exact_params={"job_id": job.id, "drop_unsupported_clauses": attempt},
-                )
-                script_ref = _as_ref(self.store.ref_dict(row.artifact_id))
+                script_ref = self._saved_script({**payload, "segments": segments}, job)
                 result = check(script_ref, attempt + 1)
                 left = _refused(result)
                 dropped += [str(getattr(claim, "statement", "") or "") for claim in left]
@@ -2797,6 +2813,7 @@ class OfflinePipeline:
         write: Callable[[str], Any],
         check: Callable[[ArtifactRef, int], Any],
         job: Job,
+        never: set[str],
     ) -> _CheckedScript:
         """One more try at a script that became too short, or a stop before the voice is paid."""
         from vp.providers.ollama import script_json_for_repair
@@ -2813,7 +2830,7 @@ class OfflinePipeline:
             f"Never bring these back in any wording: {'; '.join(refused)}. "
             f"Current script JSON:\n{script_json_for_repair(segments)}"
         )
-        longer = self._checked(_first_ref(self.store, written), least, check, 3, job)
+        longer = self._checked(_first_ref(self.store, written), least, check, 3, job, never)
         length = spoken_length(longer.segments)
         if length < least:
             raise PipelineFailure(
@@ -2843,6 +2860,7 @@ class OfflinePipeline:
         check: Callable[[ArtifactRef, int], Any],
         review_again: Callable[[ArtifactRef, ArtifactRef], Any],
         job: Job,
+        never: set[str],
     ) -> tuple[ArtifactRef, Any, Any] | None:
         """The editor said no: give the reasons to the writer, at most IMPROVE_ROUNDS times.
 
@@ -2872,7 +2890,7 @@ class OfflinePipeline:
             )
             try:
                 written = _first_ref(self.store, write(note))
-                found = self._checked(written, least, check, 5 + 2 * turn, job)
+                found = self._checked(written, least, check, 5 + 2 * turn, job, never)
             except PipelineFailure as exc:
                 if exc.failure_type != FailureType.INTEGRITY_FAILED:
                     raise
