@@ -148,6 +148,9 @@ paid. `tests/test_every_style_passes_its_own_check.py` plans narrations of 30 to
   under it.
 - A client clip without an end time plays 3 s, or to its own end if that comes first.
   Its length and sound are read from the file; a file that cannot be read stops the run.
+- In a tall video with a lip-synced person who fills the picture, captions with the
+  position `center` move down to about three quarters of the height, for the whole
+  video. The drawn looks are always there. In a split picture the middle stays.
 - `captions.style` chooses the caption look. `box_word`, `pop_word` and `calm_plate` are
   drawn by the browser; `word_highlight` is burned in by FFmpeg. Size and place of the
   drawn looks belong to the look, not to the style. The news styles use the looks from
