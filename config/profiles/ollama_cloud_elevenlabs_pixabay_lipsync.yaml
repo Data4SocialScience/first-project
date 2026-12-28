@@ -1,6 +1,6 @@
 # ollama_cloud_elevenlabs_pixabay (brief §5.5, Task 5, Task 6):
 # Production stack profile using Ollama Cloud (gemma4:31b) for text/research/evidence review,
-# ElevenLabs (eleven_v3, voice EYuRJHRGEiUhUtCLc33A) for Urdu narration,
+# ElevenLabs (eleven_v4, voice Amjid, vH5LP38dcYJ3CIbC2rKX) for Urdu narration,
 # and Pixabay for stock B-roll footage.
 schema_version: "1"
 name: ollama_cloud_elevenlabs_pixabay_lipsync
@@ -29,7 +29,7 @@ bindings:
   shot_planning: { adapter: ollama_cloud_shot_planner, version: "*", model: "gemma4:31b" }
   edit_planning: { adapter: edit_planner, version: "*" }
   planning_preview: { adapter: fake_animatic, version: "*" }
-  voice: { adapter: elevenlabs_voice, version: "*", model: "eleven_v3", voice_id: "EYuRJHRGEiUhUtCLc33A" }
+  voice: { adapter: elevenlabs_voice, version: "*", model: "eleven_v4", voice_id: "vH5LP38dcYJ3CIbC2rKX" }
   avatar: { adapter: lipsync_avatar, version: "*", max_repairs: 0 }
   stock_broll: { adapter: pixabay_stock, version: "*" }
   video_generation: { adapter: fake_video_gen, version: "*" }

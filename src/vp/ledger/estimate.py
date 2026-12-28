@@ -66,9 +66,12 @@ OPENROUTER_SEARCH_RESULTS = 5
 OPENROUTER_SEARCH_CHARS = 1_000  # per result; the pages themselves are read afterwards
 OPENROUTER_SEARCH_OUTPUT_TOKENS = 3_000
 
-# $0.30 per 1,000 characters. The list price for eleven_v3 is lower ($0.08 on
-# 26 Dec 2026), but the price of the owner's own plan is not confirmed, so the higher
-# one stays: a booked price must never be lower than what is really paid.
+# List price per 1,000 characters (https://elevenlabs.io/pricing/api, 28 Dec 2026).
+# A voice model without a line here must not be used in a profile.
+ELEVENLABS_LIST_USD_PER_1000_CHARS = {"eleven_v3": 0.08, "eleven_v4": 0.08}
+# Every voice model is booked at $0.30 per 1,000 characters. The list price is lower,
+# but the price of the owner's own plan is not confirmed, so the higher one stays: a
+# booked price must never be lower than what is really paid.
 ELEVENLABS_RATE_PER_CHAR = 0.00030
 # Characters a second of real narration (docs/TARGETS.md), Urdu and English.
 VOICE_CHARS_PER_SECOND = 16.0

@@ -13,7 +13,7 @@ Per Task 5 §1, **secrets come exclusively from environment variables read at ca
 | Provider | Environment Variable | Auth Header / URL Format | Allowed Base URL | Default Role |
 |---|---|---|---|---|
 | **Ollama Cloud** | `OLLAMA_API_KEY` | `Authorization: Bearer $OLLAMA_API_KEY` | `https://ollama.com` | Research, Script, Review, Edit Planning, Metadata |
-| **ElevenLabs** | `ELEVENLABS_API_KEY` | `xi-api-key: $ELEVENLABS_API_KEY` *(no Bearer)* | `https://api.elevenlabs.io/v1` | TTS Voice Narration (`eleven_v3`) |
+| **ElevenLabs** | `ELEVENLABS_API_KEY` | `xi-api-key: $ELEVENLABS_API_KEY` *(no Bearer)* | `https://api.elevenlabs.io/v1` | TTS Voice Narration (`eleven_v4`) |
 | **Pixabay** | `PIXABAY_API_KEY` | Query parameter `?key=$PIXABAY_API_KEY` *(no auth header)* | `https://pixabay.com/api` | Stock B-roll search & download |
 | **OpenAI** | `OPENAI_API_KEY` | `Authorization: Bearer $OPENAI_API_KEY` | `https://api.openai.com/v1` | LLM Research, Script, Review, Edit Planning |
 | **Hugging Face** | `HF_TOKEN` | `Authorization: Bearer $HF_TOKEN` | `https://router.huggingface.co/openai/v1` | OpenAI-compatible open model router |
@@ -39,8 +39,8 @@ The primary production profile configured for the owner's first video is `ollama
   - Licensing & Cost: Gemma model licence terms and commercial-use status recorded in manifest. Settle at $0 cost under "included usage (from ollama cloud free tier)".
   - Rate Limits: HTTP 429 responses surface as typed `FailureType.RATE_LIMITED`.
 - **Narration:**
-  - Model: `eleven_v3` on ElevenLabs with timestamp alignment for Urdu support.
-  - Voice: `voice_id` and `model` of the `voice` binding in the stack profile (today `EYuRJHRGEiUhUtCLc33A`). Changing them there is enough.
+  - Model: `eleven_v4` on ElevenLabs, with Urdu, through the endpoint that also returns the time of every character. The voice is a professional one, trained for the v4 models only; `eleven_v3` has no professional voices. Both models cost the same.
+  - Voice: `voice_id` and `model` of the `voice` binding in the stack profile (today "Amjid - Urdu Documentary Narrator", `vH5LP38dcYJ3CIbC2rKX`). Changing them there is enough; the voice must be in the owner's ElevenLabs account, trained for that model, and the model needs a price in `src/vp/ledger/estimate.py`.
   - Paid once: the key of a call holds the exact words of the part, the voice, the model and the take. A whole script recorded before scripts were cut into parts is found under its old key and reused.
   - Text, parts and the one retake: see [VOICE.md](VOICE.md).
   - Length: taken from the audio itself. Words that ElevenLabs sends without time get a share of the audio around them; audio that stops before its words stops the run.
