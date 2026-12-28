@@ -633,3 +633,50 @@ def test_without_a_browser_the_opening_text_is_left_out_and_reported(
     same = OfflinePipeline._with_opening_text(None, None, report, plan, "No ice inside")  # type: ignore[arg-type]
     assert same is plan
     assert "No ice inside" in report.warnings[0]
+
+
+# --- One key for both companies -------------------------------------------------------------
+
+
+def _through_openrouter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writer: str) -> Any:
+    used: list[tuple[str, str, list[str]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        system, user = (m["content"] for m in body["messages"])
+        used.append((system[:28], body["model"], body["provider"]["only"]))
+        text = json.dumps(_reply(system, user), ensure_ascii=False)
+        choices = [{"message": {"content": text}}]
+        return httpx.Response(
+            200, json={"model": body["model"], "choices": choices, "usage": {"cost": 0.001}}
+        )
+
+    ctx = make_ctx(tmp_path, "run_stage", httpx.MockTransport(handler), monkeypatch)
+    monkeypatch.setenv("VP_M1_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-test")
+    monkeypatch.setenv("VP_M1_MODEL", writer)
+    return ctx, used
+
+
+def test_one_openrouter_key_gives_a_writer_and_a_checker_from_two_makers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, used = _through_openrouter(tmp_path, monkeypatch, "openai/gpt-6.2-sol")
+    script, research = _write(ctx)
+    verdicts = _evidence(ctx, script["artifacts"][0], research)
+    assert not any(v.startswith("unsupported") for v in verdicts.values())
+    by_step = {step: (model, only) for step, model, only in used}
+    assert by_step["Write the whole script as sp"] == ("openai/gpt-6.2-sol", ["openai"])
+    assert by_step["Read the saved pages and col"] == ("openai/gpt-6-luna", ["openai"])
+    checker = ("anthropic/claude-haiku-5.5", ["anthropic"])
+    assert by_step["You are a strict fact checke"] == checker
+
+
+@pytest.mark.parametrize("writer", ["", "anthropic/claude-haiku-5.5"])
+def test_the_same_maker_may_not_write_and_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writer: str
+) -> None:
+    ctx, used = _through_openrouter(tmp_path, monkeypatch, writer)
+    with pytest.raises(PipelineFailure, match="another company"):
+        _write(ctx)
+    assert used == []

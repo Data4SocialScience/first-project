@@ -198,11 +198,9 @@ def chat_completion(
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
         estimated = _credit_reserve(provider, model, len(system) + len(user), 0)
     elif provider == "openrouter":
-        call = openrouter.chat(
+        return openrouter_chat(
             client, base_url, key, system, user, model, idempotency_key, json_mode=json_mode
         )
-        _raise_for_status(provider, call, model)
-        return openai_chat_text(openrouter.checked_answer(call, model)), call
     else:
         raise PipelineFailure(
             FailureType.POLICY_BLOCKED,
@@ -220,6 +218,25 @@ def chat_completion(
     _raise_for_status(provider, call, model)
     text = gemini_text(call.json()) if provider == "gemini" else openai_chat_text(call.json())
     return text, call
+
+
+def openrouter_chat(
+    client: ProviderHTTPClient,
+    base_url: str,
+    key: str,
+    system: str,
+    user: str,
+    model: str,
+    idempotency_key: str,
+    *,
+    json_mode: bool,
+) -> tuple[str, ProviderCall]:
+    """One call to exactly this model. `VP_M1_MODEL` does not change it."""
+    call = openrouter.chat(
+        client, base_url, key, system, user, model, idempotency_key, json_mode=json_mode
+    )
+    _raise_for_status("openrouter", call, model)
+    return openai_chat_text(openrouter.checked_answer(call, model)), call
 
 
 def web_search(
