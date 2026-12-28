@@ -6,6 +6,7 @@ import random
 from typing import Any
 
 from vp import recipes
+from vp.media.rhythm import MAX_UNCHANGED_S
 from vp.recipes import NEAR_SENTENCE_S, beat_starts, plan_edit, plan_passes
 
 
@@ -58,3 +59,12 @@ def test_a_voice_that_leaves_no_cut_near_its_sentence_is_searched_everywhere(
     scenes, params = _film(12)
     monkeypatch.setattr(recipes, "NEAR_SENTENCE_S", -1.0)  # nothing is near enough
     assert plan_passes(plan_edit(scenes, params), params)
+
+
+def test_a_soft_fade_nobody_notices_still_leaves_a_change_in_time() -> None:
+    scenes, params = _film(150)
+    plan = plan_edit(scenes, params)
+    starts = [s["timeline_start_s"] for s in plan] + [params["total_duration_s"]]
+    fades = [n for n, scene in enumerate(plan) if scene.get("section_start")]
+    assert len(fades) == 29
+    assert max(starts[n + 1] - starts[n - 1] for n in fades) <= MAX_UNCHANGED_S - 0.4

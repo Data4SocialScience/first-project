@@ -40,6 +40,9 @@ OPENING_TARGET_S = 0.8 * MAX_OPENING_S
 LATEST_OPENING_S = MAX_OPENING_S - 0.1
 SHORTEST_AT_MOST_S = LATEST_OPENING_S - 0.6  # leaves room to find a word to cut on
 LONGEST_SHOT_S = MAX_UNCHANGED_S - 0.5
+# A soft fade between two alike pictures (two harbours from the air) is easily missed, by the
+# viewer and by the finished-file check. Both shots together then still change in time.
+AROUND_A_FADE_S = MAX_UNCHANGED_S - 0.5
 WANTED_PACE_RANGE = 1.2 * MIN_PACE_RANGE
 WANTED_LIKENESS = 0.85 * MAX_OPENING_LIKENESS  # to the client's last videos
 NEAR_CLIENT_S = 0.95  # closer than this, two changes are seen as one
@@ -189,6 +192,22 @@ def _weigh(
             weight = max(weight, 0.45 * unit.count + 0.5)
         weighed.append(replace(unit, weight=weight))
     return weighed
+
+
+def _short_around_fades(
+    units: list[Unit], bounds: list[tuple[float, float]], overlap: list[float]
+) -> list[tuple[float, float]]:
+    """Limit the two shots beside each soft fade, sharing the time by their weights."""
+    limited = list(bounds)
+    for i in range(len(units) - 1):
+        (lo, hi), (next_lo, next_hi) = limited[i], limited[i + 1]
+        if not overlap[i] or hi + next_hi <= AROUND_A_FADE_S or lo + next_lo > AROUND_A_FADE_S:
+            continue
+        share = AROUND_A_FADE_S * units[i].weight / (units[i].weight + units[i + 1].weight)
+        most = min(hi, max(lo, share, AROUND_A_FADE_S - next_hi), AROUND_A_FADE_S - next_lo)
+        limited[i] = (lo, most)
+        limited[i + 1] = (next_lo, min(next_hi, AROUND_A_FADE_S - most))
+    return limited
 
 
 def _cut(
@@ -425,6 +444,8 @@ def plan_edit(
             )
             for i, u in enumerate(units)
         ]
+        if attempt < _TRIES - 3:
+            bounds = _short_around_fades(units, bounds, overlap)
         # The opening must change in time. Only when no cut allows it may it run longer.
         if attempt < _TRIES - 3 and len(units) > 1 and bounds[0][0] <= LATEST_OPENING_S:
             bounds[0] = (bounds[0][0], min(bounds[0][1], LATEST_OPENING_S))
