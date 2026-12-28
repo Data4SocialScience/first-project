@@ -41,6 +41,18 @@ needs an approval file for at most $1.00, and stops itself at 95 cents. `scripts
 
 If 1 fails, the stage stays off for every video that nobody reads first.
 
+## The script part of a real video (`script_part.py`)
+One sentence in, a checked script out, through the real pipeline and the real models, then a stop where a person would
+approve. No voice, no pictures. `uv run python -m tests.script_eval.script_part` is free and prints the brief. The paid run
+needs `VP_NETWORK_POLICY=allow_listed`, an approval file for the run, and the shared spend record. Estimate: 15 to 35 cents a run.
+
+**When the old writer with its repairs is good enough for the next test video (written on 28 December, before the first
+paid run).** The topic of the test videos, two runs in Urdu, and one in English if the money allows it:
+1. Every run reaches approval 1 by itself.
+2. The last fact check of each script read all of its sentences and refused none.
+3. Each script has 85% to 100% of the asked length, a closing sentence, and no announced part that stays empty.
+4. A person who reads Urdu says that it answers the topic and would let it be spoken.
+
 ## What this smaller test cannot prove
 - Which model writes best, or how good the Urdu sounds. The planned comparison of writers is not in the budget.
 - That whole videos finish. The 12 hidden briefs are not approved.

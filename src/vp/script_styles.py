@@ -88,7 +88,9 @@ OUTLINE_SPECS: dict[str, OutlineSpec] = {
         description="a source-grounded explainer outline that answers one question",
         keys=(
             "hook (the viewer's question), short_answer (one sentence), "
-            "key_points (exactly 3 steps: what happens and why, only as the excerpts state), "
+            "key_points (exactly 3 steps that answer that question, no two about the same thing: what "
+            "happens in order when it asks how something works, otherwise the three effects, reasons "
+            "or sides that matter most; only as the excerpts state), "
             "example (omit when the sources give none), takeaway"
         ),
         weights={

@@ -70,7 +70,12 @@ SCRIPT_STYLE_DIRECTIVES: dict[str, str] = {
     ),
     "explainer": (
         "SCRIPT STYLE: explainer. Answer one question: hook, one-sentence short answer, three "
-        "steps from the excerpts, takeaway. Skip the everyday example and any 'what you would notice' "
+        "steps from the excerpts, takeaway. The steps answer the topic itself: what happens in "
+        "which order when the question is how something works, otherwise the three effects, "
+        "reasons or sides that matter most. Background gets one or two sentences, never a step. "
+        "Every step says something concrete from the excerpts; never announce a step and leave it "
+        "empty. Do not say 'first step' or 'second stage' unless an excerpt gives that order: such "
+        "a sentence is a claim and the fact check refuses it. Skip the everyday example and any 'what you would notice' "
         "line when the sources do not give one. Mark the opening segment 'kind': 'hook' and the rest "
         "'kind': 'narration'. Explain the mechanism only as the excerpts state it. Do not add physics, "
         "causes, or everyday examples from general knowledge.\n"
@@ -106,13 +111,17 @@ def expanded_research_queries(
     """Several distinct queries in English and the script language, plus region and fact-check angles.
 
     `topic_en` is an optional English search phrase for a non-English topic; without it the
-    topic itself is used for the English queries. Explainer queries ask how the thing works;
-    they do not add a local-impact angle that pulls in off-topic disaster pages.
+    topic itself is used for the English queries. Explainer queries ask the topic itself first
+    and then how the thing works; without the first, a video about the effects of something was
+    only about its mechanism. They do not add a local-impact angle that pulls in off-topic
+    disaster pages.
     """
     english = topic_en.strip() or topic
     when = f" {year}" if (year and time_sensitive) else ""
     if script_style == "explainer":
         queries = [
+            english,
+            f"{english} examples and evidence",
             f"{english} how it works",
             f"{english} mechanism explained",
             f"{english} fact check",
@@ -648,8 +657,12 @@ def _segment_as_dict(seg: Any) -> dict[str, Any] | None:
 
 
 def _tidy_spoken_text(text: str) -> str:
-    cleaned = re.sub(r"[ \t]*[،,;؛]+[ \t]*", " ", text)
-    cleaned = re.sub(r"[ \t]+", " ", cleaned)
+    """Clear away the marks a removed sentence leaves behind. Other commas stay."""
+    cleaned = re.sub(r"[ \t]+", " ", text)
+    cleaned = re.sub(r"[،,;؛][\s،,;؛]*(?=[۔.!?؟،,;؛]|$)", "", cleaned)  # noqa: RUF001
+    cleaned = re.sub(r"(^|[۔.!?؟])\s+(?:[۔.،,;؛]\s*)+(?=\s|$)", r"\1", cleaned)  # noqa: RUF001
+    cleaned = re.sub(r"^\s*[۔.،,;؛]+\s*", "", cleaned)  # noqa: RUF001
+    cleaned = re.sub(r"[ \t]+(?=[۔،؛])", "", cleaned)  # noqa: RUF001
     cleaned = re.sub(r"[۔.]{2,}", "۔", cleaned)  # noqa: RUF001
     cleaned = re.sub(r"[!?]{2,}", "?", cleaned)
     cleaned = re.sub(r"[؟]{2,}", "؟", cleaned)
@@ -693,7 +706,8 @@ def drop_unsupported_clauses(
         for needle in needles:
             if needle and needle in new_text:
                 new_text = new_text.replace(needle, "")
-        new_text = _tidy_spoken_text(new_text)
+        if new_text != text:
+            new_text = _tidy_spoken_text(new_text)
         if len(new_text) < min_chars:
             continue
         data["text"] = new_text
@@ -801,7 +815,9 @@ def trim_segments_to_max_chars(
 
     Only a narration (or other non hook/CTA) segment with more than one sentence
     loses its last sentence, so no line is cut mid-sentence and no segment, hook
-    or call to action disappears. When that is not enough the text stays over the
+    or call to action disappears. The part with the most sentences gives first, and the
+    script's own last sentence always stays: cutting from the end left the last steps as
+    bare headings and took the closing sentence away (two runs of 28 December 2026). When that is not enough the text stays over the
     cap and the caller's length repair or check decides (job_fbdf36b791fd: a word
     cut left "... making them even more" in an approved script).
     """
@@ -811,14 +827,14 @@ def trim_segments_to_max_chars(
     if sum(len(t) for t in texts) <= max_chars:
         return list(segments)
     trimmable = [i for i, s in enumerate(segments) if s.kind not in {"hook", "cta"}]
-    for idx in reversed(trimmable):
-        while sum(len(t) for t in texts) > max_chars:
-            sentences = _spoken_sentences(texts[idx])
-            if len(sentences) < 2:
-                break
-            texts[idx] = " ".join(sentences[:-1])
-        if sum(len(t) for t in texts) <= max_chars:
+    while sum(len(t) for t in texts) > max_chars and trimmable:
+        fullest = max(trimmable, key=lambda i: (len(_spoken_sentences(texts[i])), i))
+        sentences = _spoken_sentences(texts[fullest])
+        if len(sentences) < 2:
             break
+        closing = 0 < fullest == len(texts) - 1
+        del sentences[-2 if closing else -1]
+        texts[fullest] = " ".join(sentences)
     return [
         seg if text == seg.text else seg.model_copy(update={"text": text})
         for seg, text in zip(segments, texts, strict=True)
@@ -1978,6 +1994,9 @@ class OllamaCloudScript(OllamaCloudBase):
         valid_source_ids: set[str] = set()
         sources_context_str = ""
         number_corpus_parts: list[str] = []
+        reading = getattr(request, "params", {}) or {}
+        per_source = int(reading.get("excerpt_chars") or MAX_PER_SOURCE_EXCERPT_CHARS)
+        in_total = int(reading.get("excerpt_chars_total") or MAX_TOTAL_RESEARCH_EXCERPT_CHARS)
         if hasattr(request, "research_ref") and request.research_ref:
             try:
                 rdata = json.loads(ctx.read_bytes(request.research_ref.artifact_id).decode("utf-8"))
@@ -2016,10 +2035,10 @@ class OllamaCloudScript(OllamaCloudBase):
                         excerpt_str = str(s["excerpt"]).strip()
 
                     # Bound per-source and total characters
-                    if len(excerpt_str) > MAX_PER_SOURCE_EXCERPT_CHARS:
-                        excerpt_str = excerpt_str[:MAX_PER_SOURCE_EXCERPT_CHARS]
-                    if total_excerpt_chars + len(excerpt_str) > MAX_TOTAL_RESEARCH_EXCERPT_CHARS:
-                        rem = max(0, MAX_TOTAL_RESEARCH_EXCERPT_CHARS - total_excerpt_chars)
+                    if len(excerpt_str) > per_source:
+                        excerpt_str = excerpt_str[:per_source]
+                    if total_excerpt_chars + len(excerpt_str) > in_total:
+                        rem = max(0, in_total - total_excerpt_chars)
                         excerpt_str = excerpt_str[:rem]
                     total_excerpt_chars += len(excerpt_str)
 
@@ -2036,9 +2055,8 @@ class OllamaCloudScript(OllamaCloudBase):
                 if source_blocks:
                     sources_context_str = (
                         f"\n\nVerified Sources & Bounded Article Excerpts "
-                        f"(Per-source max {MAX_PER_SOURCE_EXCERPT_CHARS} chars, "
-                        f"Total max {MAX_TOTAL_RESEARCH_EXCERPT_CHARS} chars):\n"
-                        + "\n\n".join(source_blocks)
+                        f"(Per-source max {per_source} chars, "
+                        f"Total max {in_total} chars):\n" + "\n\n".join(source_blocks)
                     )
             except Exception:
                 pass
@@ -2082,7 +2100,9 @@ class OllamaCloudScript(OllamaCloudBase):
                 + "\nThe topic is a search hint. Speak a number only when that same number "
                 "is in the excerpts or these claims."
             )
-        outline: dict[str, Any] | None = None
+        # A repair keeps the plan of the first draft; it does not pay for a new one.
+        planned = params.get("outline") if repair_inst else None
+        outline: dict[str, Any] | None = planned if isinstance(planned, dict) else None
         outline_needs_region = script_style in ("", "news")
         if (
             sources_context_str
@@ -2224,7 +2244,7 @@ class OllamaCloudScript(OllamaCloudBase):
             f"Target total duration: {target_s} seconds\n"
             f"Language: {lang}\n"
             f"Measured-rate character range: {min_chars_hint}-{hard_cap} overall "
-            f"(aim for {write_budget} characters, 90 percent of the {hard_cap} cap, "
+            f"(aim for {write_budget} characters; the cap is {hard_cap}, "
             f"at {rate:.1f} characters/second). "
             f"HARD LIMIT: spoken text across all segments must stay at or under {hard_cap} characters.\n"
             f"Audience region: {audience_region or 'not specified'}\n"
@@ -2459,7 +2479,8 @@ class OllamaCloudScript(OllamaCloudBase):
         if char_count > max_chars:
             trimmed = trim_segments_to_max_chars(segments, max_chars)
             trimmed_count = sum(len(s.text) for s in trimmed)
-            if _in_char_band(trimmed_count):
+            # A little too much is cut here. More than that is the writer's work.
+            if _in_char_band(trimmed_count) and char_count - trimmed_count <= max_chars // 10:
                 segments = trimmed
                 char_count = trimmed_count
                 length_shortened = True
@@ -2476,7 +2497,9 @@ class OllamaCloudScript(OllamaCloudBase):
             current_script_json = script_json_for_repair(segments)
             if action == "shorten":
                 length_rule = (
-                    f"Shorten only. Do not add facts or claims. {self.FILMABLE_LINE_RULE} "
+                    "Shorten only. Do not add facts or claims. Keep every part and the closing "
+                    "sentence; cut repeated points, side examples and long wording first. "
+                    f"{self.FILMABLE_LINE_RULE} "
                     f"{self.VISUALS_RULE} "
                 )
             else:
@@ -2497,7 +2520,7 @@ class OllamaCloudScript(OllamaCloudBase):
                 f"{length_rule}"
                 f"({target_s:.1f} seconds of natural spoken narration in {lang}). "
                 f"Count every character in every segment text field, including spaces and punctuation. "
-                f"Do not exceed {max_chars} characters. Do not go below {min_chars} characters.\n"
+                f"Do not exceed {min(max_chars, hard_cap)} characters. Do not go below {min_chars} characters.\n"
                 f"You must output valid strict JSON matching format:\n"
                 f'{{"segments": [{{"segment_id": "seg_1", "text": "...", '
                 f'"target_duration_s": <seconds>, "source_ids": ["src_..."], '
@@ -2609,6 +2632,12 @@ class OllamaCloudScript(OllamaCloudBase):
                         segments = segments2
                         text = text2
                         call = call2
+
+        if sum(len(s.text) for s in segments) > hard_cap:
+            # Inside the voice's tolerance, but longer than the client asked for.
+            trimmed = trim_segments_to_max_chars(segments, hard_cap)
+            if _in_char_band(sum(len(s.text) for s in trimmed)):
+                segments = trimmed
 
         if str(lang).lower().startswith("en") and segments:
             ending = unfinished_english_ending(" ".join(segment.text for segment in segments))
@@ -2819,9 +2848,17 @@ class OllamaCloudScriptReview(OllamaCloudBase):
             '{"hook": 0-10, "clarity": 0-10, "spoken_naturalness": 0-10, '
             '"neutrality": 0-10, "structure": 0-10}}'
         )
+        topic = str(getattr(request, "topic", "") or "").strip()
         user = (
             f"Review Script for Job: {request.job_id}\n\n"
-            f"=== FULL SCRIPT TEXT ===\n{script_text}\n\n"
+            + (
+                f"=== WHAT THE CLIENT ASKED FOR ===\n{topic}\n"
+                "Reject a script that spends most of its time on something else, that announces a "
+                "part and leaves it empty, or that ends without an answer to this.\n\n"
+                if topic
+                else ""
+            )
+            + f"=== FULL SCRIPT TEXT ===\n{script_text}\n\n"
             f"=== CLAIM MAP ===\n{claim_map_text}\n\n"
             f"Evaluate the script against the claim map and editorial guidelines. "
             "Score hook, clarity, spoken naturalness, neutrality and structure from 0 to 10. "

@@ -205,6 +205,11 @@ def _plain(text: str) -> str:
     return " ".join(re.findall(r"\w+", _folded(text)))
 
 
+def plain_words(text: str) -> str:
+    """The words of a text without marks and capitals, to find a sentence again."""
+    return _plain(text)
+
+
 def ascii_digits(text: str) -> str:
     return "".join(str(unicodedata.decimal(ch)) if ch.isdecimal() else ch for ch in text or "")
 
