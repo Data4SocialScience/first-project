@@ -5,6 +5,8 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -258,3 +260,31 @@ def test_find_needs_the_finished_mark(tmp_path: Path, monkeypatch: pytest.Monkey
     assert listen.find() is not None
     monkeypatch.setenv(listen.FOLDER_VARIABLE, "off")
     assert listen.find() is None
+
+
+def test_the_real_program_starts_beside_our_own_numbers_module(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`vp/voice/numbers.py` has the name of a module that Python itself needs."""
+    (tmp_path / "faster_whisper.py").write_text(
+        "import decimal\n"
+        "class WhisperModel:\n"
+        "    def __init__(self, *args, **kwargs): pass\n"
+        "    def transcribe(self, *args, **kwargs): return [], None\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "ready.json").write_text(
+        json.dumps({"python": sys.executable, "model": "model"}), encoding="utf-8"
+    )
+    monkeypatch.setenv("VP_VOICE_LISTENER", str(tmp_path))
+    found = listen.find()
+    assert found is not None
+    answer = subprocess.run(
+        found._command,
+        input='{"path": "x.wav", "language": "ur"}\n',
+        env={**os.environ, "PYTHONPATH": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert json.loads(answer.stdout) == {"words": []}, answer.stderr[-500:]

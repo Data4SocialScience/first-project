@@ -165,10 +165,9 @@ def find() -> Listener | None:
     for folder in [Path(chosen)] if chosen else [p / "models" / "listener" for p in above]:
         if (folder / "ready.json").is_file():
             ready = json.loads((folder / "ready.json").read_text(encoding="utf-8"))
-            return Listener(
-                [str(folder / ready["python"]), str(Path(__file__).with_name("listen_worker.py"))],
-                folder / ready["model"],
-            )
+            # -P: without it Python takes our numbers.py, beside the worker, for its own.
+            worker = str(Path(__file__).with_name("listen_worker.py"))
+            return Listener([str(folder / ready["python"]), "-P", worker], folder / ready["model"])
     return None
 
 

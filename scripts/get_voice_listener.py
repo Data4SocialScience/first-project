@@ -4,7 +4,8 @@
 
 Downloads 3.1 GB from huggingface.co and about 0.2 GB of programs from pypi.org into
 <folder>/listener. Nothing is added to the project itself. Free, no account, no key.
-`ready.json` is written last: without it the voice step does not use the folder.
+At the end it hears one second of sound. Only then is `ready.json` written, and without
+that file the voice step does not use the folder.
 """
 
 from __future__ import annotations
@@ -13,13 +14,18 @@ import hashlib
 import json
 import subprocess
 import sys
+import tempfile
 import urllib.request
+import wave
 from pathlib import Path
 
 MODEL = "Systran/faster-whisper-large-v3"
 REVISION = "edaa852ec7e145841d8ffdb056a99866b5f0a478"
 LICENCE = "MIT (model and program); the original Whisper large-v3 is Apache 2.0"
-PROGRAM = "faster-whisper==1.2.1"
+# av 19 no longer fits this faster-whisper. The date keeps every other package as tested.
+PROGRAM = ["faster-whisper==1.2.1", "av==16.0.1"]
+PACKAGES_UNTIL = "2026-12-28"
+WORKER = Path(__file__).resolve().parents[1] / "src" / "vp" / "voice" / "listen_worker.py"
 # Size in bytes, and the SHA-256 that the model page shows (only for its large file).
 FILES: dict[str, tuple[int, str | None]] = {
     "README.md": (2052, None),
@@ -64,6 +70,26 @@ def fetch(name: str, target: Path) -> str:
     return found
 
 
+def try_it(python: Path, model: Path) -> None:
+    """Hear one silent second with the real program, started as the voice step starts it."""
+    with tempfile.TemporaryDirectory() as folder:
+        sound = Path(folder) / "second.wav"
+        with wave.open(str(sound), "wb") as handle:
+            handle.setnchannels(1)
+            handle.setsampwidth(2)
+            handle.setframerate(24000)
+            handle.writeframes(bytes(48000))
+        done = subprocess.run(
+            [str(python), "-P", str(WORKER), str(model)],
+            input=json.dumps({"path": str(sound), "language": "en"}) + "\n",
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+    if '"words"' not in done.stdout:
+        sys.exit(f"The listener does not work: {(done.stdout + done.stderr)[-600:]}")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         sys.exit(__doc__)
@@ -84,7 +110,9 @@ def main() -> None:
             str(folder / python),
             "--only-binary",
             ":all:",
-            PROGRAM,
+            "--exclude-newer",
+            PACKAGES_UNTIL,
+            *PROGRAM,
         ],
         check=True,
     )
@@ -92,6 +120,8 @@ def main() -> None:
     for name, (size, _) in FILES.items():
         print(f"{name} ({size / 1e6:.0f} MB)", flush=True)
         files[name] = {"bytes": size, "sha256": fetch(name, model / name)}
+    print("Trying it", flush=True)
+    try_it(folder / python, model)
     ready = {
         "python": python.as_posix(),
         "model": model.name,
