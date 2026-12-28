@@ -10,6 +10,7 @@ from typing import Any, ClassVar
 import pytest
 
 from vp.adapters import lipsync_person
+from vp.adapters.builtins import BUILTIN_ADAPTERS
 from vp.adapters.context import AdapterRunContext, StageContext
 from vp.adapters.lipsync_jobs import Engine
 from vp.adapters.lipsync_person import (
@@ -21,6 +22,8 @@ from vp.adapters.lipsync_person import (
     whole_talk,
 )
 from vp.adapters.lipsync_presenters import Presenter
+from vp.adapters.registry import AdapterRegistry
+from vp.approvals import decide, latest
 from vp.contracts.capabilities import AvatarRequest
 from vp.db.models import Job, LedgerEntry
 from vp.failures import FailureType, PipelineFailure
@@ -28,6 +31,9 @@ from vp.hashing import canonical_hash, sha256_hex
 from vp.ledger import shared
 from vp.ledger.service import LedgerService
 from vp.media.ffmpeg import ffprobe, run_ffmpeg
+from vp.pipeline import OfflinePipeline, PipelinePaths
+from vp.profiles.stack_profile import load_stack_profile
+from vp.profiles.style_profile import load_style_profile
 from vp.profiles.targets import ResolvedTargets
 from vp.storage import ArtifactStore, FilesystemObjectStore
 
@@ -128,6 +134,7 @@ def set_up(tmp_path: Path, *, route: str = "video", **consent: Any) -> dict[str,
         "state": str(tmp_path / "state"),
         "library": str(tmp_path / "people"),
         "model": "tbdub",
+        "model_licence": {"licence": "Test-1.0", "evidence": "page", "checked_by": "Test Person"},
     }
     (tmp_path / "settings.json").write_text(json.dumps(settings))
     presenter = Presenter(settings["library"], "aisha")
@@ -136,6 +143,8 @@ def set_up(tmp_path: Path, *, route: str = "video", **consent: Any) -> dict[str,
     signed = {
         "status": "CONFIRMED",
         "covers_new_videos": True,
+        "commercial_use": True,
+        "evidence_path": "signed.pdf",
         "covers_face": True,
         "covers_voice": True,
         "voice_ids": [VOICE],
@@ -305,6 +314,7 @@ def test_a_part_that_did_not_come_back_stops_the_video(
     [
         {"status": "DRAFT"},
         {"covers_new_videos": None},
+        {"commercial_use": False},
         {"covers_face": False},
         {"files": [{"kind": "face", "sha256": "e" * 64}]},
         {"voice_ids": ["another voice"]},
@@ -356,6 +366,7 @@ def test_only_the_seconds_of_the_edit_are_ordered() -> None:
 
     plan = {
         "visual_story": True,
+        "require_scene_match": True,
         "scenes": [scene("avatar", 0, 3), scene("stock", 3, 4), scene("avatar", 7, 4)],
     }
     assert appearances_in(plan, 10.03) == [
@@ -363,7 +374,7 @@ def test_only_the_seconds_of_the_edit_are_ordered() -> None:
         {"id": "a2", "start_s": 7.0, "end_s": 10.0},
     ]
     with pytest.raises(PipelineFailure, match="exact seconds"):
-        appearances_in({**plan, "visual_story": False}, 10)
+        appearances_in({**plan, "require_scene_match": False}, 10)
     words = [{"start_s": 0, "end_s": 1}, {"start_s": 1.4, "end_s": 2}, {"start_s": 2, "end_s": 3}]
     assert whole_talk(words, 3.0)[0]["pauses_s"] == [1.2]
 
@@ -372,3 +383,198 @@ def test_a_track_with_overlapping_clips_is_refused(tmp_path: Path) -> None:
     clips = [(0, 50, tmp_path / "a.mp4"), (40, 50, tmp_path / "b.mp4")]
     with pytest.raises(PipelineFailure, match="overlap"):
         join_track(clips, 10, SIZE, tmp_path / "track.mp4")
+
+
+# --- a whole video ----------------------------------------------------------------
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def studio(session: Any, tmp_path: Path, allowed: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The offline pipeline with the real edit planner and the speaking person.
+
+    Planner and stock are stand-ins that answer in the form of the real ones.
+    """
+    registry = AdapterRegistry()
+    planner, stock = BUILTIN_ADAPTERS["fake_shot_planner"], BUILTIN_ADAPTERS["fake_stock"]
+
+    class Library(stock):  # type: ignore[misc, valid-type]
+        """Under the real library's name the pipeline asks for one clip per scene."""
+
+        adapter_id = "pixabay_stock"
+
+        def execute(self, request: Any) -> Any:
+            clips, candidates = [], []
+            for number, query in enumerate(request.queries):
+                _, beat, size = query.split()
+                path = tmp_path / "stock.mp4"
+                film(path, 150, ("0xC03030", "0x3030C0", "0xD0D0D0")[number % 3])
+                clips.append(
+                    self.ctx.write_artifact(
+                        path.read_bytes(),
+                        media_type="video/mp4",
+                        adapter_id=self.adapter_id,
+                        adapter_version=self.version,
+                    )
+                )
+                candidates.append(
+                    {
+                        "provider": "vp-fixtures",
+                        "licence_type": "CC0-1.0",
+                        "attribution_required": False,
+                        "retrieval_date": "2026-12-28",
+                        "duration_s": 6.0,
+                        "query": query,
+                        "clip": clips[-1],
+                        "scene_id": f"s{beat}{size}",
+                        "actual_shot_size": size,
+                    }
+                )
+            return {
+                "request_id": "r",
+                "adapter_id": self.adapter_id,
+                "adapter_version": self.version,
+                "artifacts": clips,
+                "candidates": candidates,
+            }
+
+    for cls in (*BUILTIN_ADAPTERS.values(), PresenterPerson, Library):
+        registry.register(cls.manifest(), cls)
+
+    def plan(self: Any, request: Any) -> Any:
+        script = json.loads(self.ctx.read_bytes(request.script_ref.artifact_id))
+        segments = script["segments"]
+        scenes = [
+            {
+                "scene_id": f"s{beat}{size}",
+                "script_segment_ids": [segments[beat % len(segments)]["segment_id"]],
+                "visual_source": "stock",
+                "visual_query": f"thing {beat} {size}",
+                "visual_queries": [f"thing {beat} {size}", "thing"],
+                "main_subject": f"thing {beat} {size}",
+                "context": "somewhere",
+                "shot_size": size,
+                "beat_id": f"b{beat}",
+                "section_id": "all",
+            }
+            for beat in range(3)
+            for size in ("wide", "medium", "close")
+        ]
+        art = self.ctx.write_artifact(
+            json.dumps({"scenes": scenes}).encode(),
+            media_type="application/json",
+            adapter_id=self.adapter_id,
+            adapter_version=self.version,
+        )
+        return {
+            "request_id": "r",
+            "adapter_id": self.adapter_id,
+            "adapter_version": self.version,
+            "artifacts": [art],
+            "scenes": scenes,
+        }
+
+    monkeypatch.setattr(planner, "execute", plan)
+    profile = load_stack_profile(ROOT / "config" / "profiles" / "offline_fake.yaml")
+    bindings = dict(profile.bindings)
+    bindings["avatar"] = bindings["avatar"].model_copy(update={"adapter": "presenter_person"})
+    bindings["stock_broll"] = bindings["stock_broll"].model_copy(
+        update={"adapter": "pixabay_stock"}
+    )
+    bindings["voice"] = bindings["voice"].model_copy(update={"voice_id": VOICE})
+    bindings["edit_planning"] = bindings["edit_planning"].model_copy(
+        update={"adapter": "edit_planner"}
+    )
+    profile = profile.model_copy(
+        update={
+            "bindings": bindings,
+            "not_used": tuple(x for x in profile.not_used if x != "avatar"),
+        }
+    )
+    pipe = OfflinePipeline(
+        session,
+        registry,
+        FilesystemObjectStore(tmp_path / "objects"),
+        PipelinePaths(work_dir=tmp_path, font_dir=ROOT / "config" / "fonts"),
+    )
+
+    def start(lipsync: Any, style: str = "fast_explainer", **changes: Any) -> Any:
+        return pipe.run(
+            brief={
+                "topic": "Green tea",
+                "language": "en",
+                "format": "long_form",
+                "target_duration_s": 20,
+                "synthetic_disclosure": True,
+                "presenter": "footage",
+                "lipsync": lipsync,
+                **changes,
+            },
+            owner_inserts=[],
+            style=load_style_profile(ROOT / "config" / "style_profiles" / f"{style}.yaml"),
+            stack_profile=profile,
+            auto_approve=False,
+            render_shorts=True,
+        )
+
+    def approve(job_id: str, kind: str) -> Any:
+        row = latest(session, job_id=job_id, kind=kind)
+        decide(
+            session,
+            approval_id=row.id,
+            decision="approved",
+            decided_by="Dev Tester",
+            approver_role="developer_test",
+            notes="Offline test",
+            bundle_hash=row.required_config_hash,
+        )
+        return pipe.resume(job_id)
+
+    return pipe, start, approve
+
+
+def test_a_whole_video_with_the_speaking_person(
+    studio: Any, session: Any, tmp_path: Path, allowed: Path
+) -> None:
+    pipe, start, approve = studio
+    lipsync = set_up(tmp_path)
+    report = start(lipsync)
+    assert report.status == "waiting_approval" and FakeEngine.sent == []
+
+    # Without the owner's amount nothing is made, not even the voice.
+    with pytest.raises(PipelineFailure, match="spend file"):
+        approve(report.job_id, "approval1")
+    assert FakeEngine.sent == [] and _total() == 0
+    spend_file(allowed, report.job_id)
+    report = pipe.resume(report.job_id)
+    assert report.status == "waiting_approval", report.errors
+    assert (len(FakeEngine.sent), _total()) == (1, 90)
+    assert report.qc["proxy_technical"]["overall"] == "pass", report.qc["proxy_technical"]
+
+    timeline = json.loads(pipe.store.get_bytes(report.artifacts["timeline"]))
+    shown = [c for c in timeline["video_clips"] if c["clip_id"] in ("clip_s0wide", "clip_s2close")]
+    assert len(shown) == 2 and timeline["fps"] == 25
+    assert all(c["source_in_s"] == pytest.approx(c["timeline_start_s"]) for c in shown)
+    ordered = json.loads(next((tmp_path / "state" / "plans").glob("*/order.json")).read_text())
+    paid_s = sum(row["frames"] for row in ordered["appearances"]) / 25
+    seen_s = sum(
+        c["source_out_s"] - c["source_in_s"]
+        for c in timeline["video_clips"]
+        if c["artifact"]["artifact_id"] == report.artifacts["avatar"]
+    )
+    assert seen_s < paid_s < seen_s + 3.5, "only what is on screen, plus half a second around it"
+
+    report = approve(report.job_id, "approval2")
+    assert report.outputs["master"] and report.outputs["vertical"], report.errors
+    assert report.qc["policy"]["publishing_blocked"] is False, report.qc["policy"]
+    assert (len(FakeEngine.sent), _total()) == (1, 90)
+
+
+def test_a_person_who_did_not_sign_stops_before_the_script(
+    studio: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pipe, start, _ = studio
+    monkeypatch.setattr(pipe, "_run", lambda *a, **k: pytest.fail("something was made"))
+    with pytest.raises(PipelineFailure, match="permission"):
+        start(set_up(tmp_path, status="DRAFT"))

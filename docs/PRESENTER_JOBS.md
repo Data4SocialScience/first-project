@@ -1,7 +1,7 @@
 # Presenter: set up once, new lips per video
 
-Status 27 Dec 2026: built and tested offline. Never run on a GPU. Not connected to
-`pipeline.py` yet; `vp run` still uses the proven route in `LIPSYNC_INTEGRATION.md`.
+Status 28 Dec 2026: built, connected to `vp run` and tested offline. Never run on a GPU.
+The proven route in `LIPSYNC_INTEGRATION.md` keeps working beside it (`avatar: lipsync_avatar`).
 
 ## Flow
 
@@ -16,12 +16,41 @@ Status 27 Dec 2026: built and tested offline. Never run on a GPU. Not connected 
    and `not-sent` after a stop just before sending.
 4. Parts that a stopped job did not deliver: `plan_again(...)`, once, with a new approval.
 
+## Inside `vp run` (`avatar: presenter_person` in the profile)
+
+The brief says who speaks: `presenter: footage` (or `photo`) and
+`lipsync: {settings: SETTINGS.json, presenter: NAME}`.
+
+1. Before the script is made: the person is set up and was looked at, the permissions cover their
+   face and the voice in new videos, the licence check of the lips model is there, the engine is
+   the pinned one. Before footage and voice: the owner's spend file names the presenter's amount.
+2. After the shot plan, fixed rules mark the scenes with the person: the start of each thought and
+   the last words. Never two in a row, never a medium shot or a number card.
+3. After the edit plan, one job makes the lips for exactly those seconds, plus half a second on both
+   sides. The result is one track as long as the video, black where the person is hidden. The check
+   on the finished file stops a video in which black would show. Split screen
+   (`portrait_presenter_top`) needs the whole talk.
+4. A job that was sent is never sent again; a resumed video only fetches its clips.
+
+`SETTINGS.json` has the fields of `CONFIG.json` below and also `library` (folder of the presenters),
+`model` (`tbdub` or `latentsync`), `hourly_usd` and
+`model_licence: {licence, evidence, checked_by}`.
+
+Permissions lie in `library/NAME/consents/*.json`, in the engine's form with the purpose
+`own-videos`, and also `covers_new_videos: true`, `commercial_use: true` and `voice_ids: [...]`.
+Write these only after reading the signed paper. For a photo, the person in the photo and the person
+whose head movement is used must both have signed.
+
+The spend file `run_approvals/JOB.json` needs `presenter_max_minor`: the cents of the whole amount
+(`max_budget_minor`) that the presenter may use. Without it no presenter is made. The highest cost
+counts under the video's own ledger entry until someone settles it: `vp ledger settle JOB ENTRY ...`.
+
 ## Before a paid job starts, all of this must be true
 
 - The engine is the pinned, unchanged version (`config/presenter_engine.json`).
 - `VP_NETWORK_POLICY=allow_listed` and `VP_ALLOW_OWNER_MEDIA_EGRESS=1`.
 - A confirmed consent record covers every face and voice file, for this purpose and account.
-- `run_approvals/presenter_<first 24 signs of the plan>.json` is written by the owner for exactly
+- Outside `vp run`: `run_approvals/presenter_<first 24 signs of the plan>.json` is written by the owner for exactly
   this plan and its highest cost. `check` prints what it must contain. It needs `expires_at`.
 - The shared spend record exists, the kill switch is off, and today has enough left.
 

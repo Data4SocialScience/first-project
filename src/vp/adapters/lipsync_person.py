@@ -23,13 +23,17 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import select
+
 from vp.adapters.context import AdapterRunContext
 from vp.adapters.lipsync_jobs import PROVIDER, Engine, PaidPresenterJob, _name_problem
 from vp.adapters.lipsync_presenters import FPS, Appearance, Presenter, plan_video
 from vp.adapters.manifest import AdapterManifest, LicenceInfo, NetworkPolicy, ProviderIdentity
 from vp.contracts.base import ArtifactRef, Capability
 from vp.contracts.capabilities import AvatarRequest, AvatarResult
+from vp.db.models import RightsRecordRow
 from vp.failures import FailureType, PipelineFailure
+from vp.ids import new_id
 from vp.ledger.service import LedgerService
 from vp.media.ffmpeg import ffprobe, growing_limit_s, run_ffmpeg
 from vp.providers.http import paid_expiry_error, run_approval
@@ -87,7 +91,7 @@ def show_the_person(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def appearances_in(edit_plan: dict[str, Any], voice_s: float) -> list[dict[str, Any]]:
     """The seconds in which the edit shows the person, while the voice speaks."""
-    if not edit_plan.get("visual_story"):
+    if not (edit_plan.get("visual_story") and edit_plan.get("require_scene_match")):
         raise _stop("the edit plan has no exact seconds for the person", FailureType.NOT_SUPPORTED)
     last = math.floor(voice_s * FPS + 1e-6) / FPS
     shown = [
@@ -151,9 +155,59 @@ class Person:
                 f"from a {record['route']}"
             )
         self.presenter.ready()
-        self._signed(record, voice_id)
+        for consent in self._signed(record, voice_id):
+            if consent.get("commercial_use") is not True:
+                raise _stop(
+                    "a signed permission does not cover commercial use", FailureType.POLICY_BLOCKED
+                )
+        licence = self.settings.get("model_licence")
+        if not isinstance(licence, dict) or not all(
+            str(licence.get(k) or "").strip() for k in ("licence", "evidence", "checked_by")
+        ):
+            raise _stop(
+                "the presenter settings need model_licence: {licence, evidence, checked_by}",
+                FailureType.POLICY_BLOCKED,
+            )
         self.engine.check()
         return record
+
+    def carry_over_rights(self, session: Any, tenant_id: str, voice_id: str) -> None:
+        """The final rights check reads this job's database, and that starts empty.
+
+        Nothing is decided here: the rows repeat the signed papers and the licence
+        check, which `check` has just asked for.
+        """
+        record = self.presenter.read()
+        signed, licence = self._signed(record, voice_id), self.settings["model_licence"]
+        ends = [str(c["ends_on"]) for c in signed if c.get("ends_on")]
+        rows = (
+            ("face", "presenter:" + record["source_sha256"], "granted", "signed permission",
+             "; ".join(str(c.get("evidence_path", "")) for c in signed), min(ends, default=None)),
+            ("ai_output", MODELS[self.settings["model"]], "not_applicable", licence["licence"],
+             f"{licence['evidence']} (checked by {licence['checked_by']})", None),
+        )  # fmt: skip
+        for kind, subject, consent, name, evidence, until in rows:
+            known = select(RightsRecordRow).where(
+                RightsRecordRow.tenant_id == tenant_id,
+                RightsRecordRow.kind == kind,
+                RightsRecordRow.subject == subject,
+            )
+            if session.execute(known).first() is None:
+                session.add(
+                    RightsRecordRow(
+                        rights_id=new_id("rights"),
+                        tenant_id=tenant_id,
+                        kind=kind,
+                        subject=subject,
+                        consent=consent,
+                        commercial_use_cleared=True,
+                        synthetic_fixture=False,
+                        evidence_ref=evidence,
+                        valid_until=until,
+                        meta_json={"licence_type": name},
+                    )
+                )
+        session.flush()
 
     def _signed(self, record: dict[str, Any], voice_id: str) -> list[dict[str, Any]]:
         """Signed permissions that cover this person and this voice in new videos."""
@@ -216,6 +270,17 @@ def presenter_amount(run_id: str) -> dict[str, Any]:
     if problem := paid_expiry_error(approval) or _name_problem(approval["approved_by"]):
         raise _stop(problem, FailureType.POLICY_BLOCKED)
     return approval
+
+
+def amount_is_named(run_id: str) -> None:
+    """Before the voice is paid. A job that was already sent needs no amount to be fetched."""
+    path = Path(os.environ.get("VP_RUN_APPROVALS_DIR") or "run_approvals") / f"{run_id}.json"
+    try:
+        if json.loads(path.read_text(encoding="utf-8")).get("presenter_jobs"):
+            return
+    except (OSError, ValueError, AttributeError):
+        pass
+    presenter_amount(run_id)
 
 
 # --- one paid job, counted in the books of this video -------------------------------

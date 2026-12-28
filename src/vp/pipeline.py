@@ -1163,6 +1163,25 @@ class OfflinePipeline:
             result_type=ShotPlanningResult,
         )
         shots_ref = _as_ref(self.store.ref_dict(shots_res.artifacts[0].artifact_id))
+        if (
+            self._speaking_person()
+            and presenter_asked_for(brief)
+            and style.portrait_layout != "presenter_top"
+        ):
+            from vp.adapters.lipsync_person import show_the_person
+
+            plan = json.loads(self.store.get_bytes(shots_ref.artifact_id).decode("utf-8"))
+            plan["scenes"] = show_the_person(plan["scenes"])
+            shown = self.store.put(
+                tenant_id=tenant_id,
+                job_id=job.id,
+                data=json.dumps(plan, ensure_ascii=False).encode("utf-8"),
+                media_type="application/json",
+                adapter_id="show_the_person",
+                adapter_version="1",
+                parent_ids=(shots_ref.artifact_id,),
+            )
+            shots_ref = _as_ref(self.store.ref_dict(shown.artifact_id))
 
         # Validate shot plan against profile before approval 1 (§2.6)
         def is_not_used(cap: str) -> bool:
@@ -1598,6 +1617,12 @@ class OfflinePipeline:
             )
 
         split_portrait = getattr(style, "portrait_layout", "full_frame") == "presenter_top"
+        person = self._speaking_person() and presenter_asked_for(brief)
+        if person:
+            from vp.adapters.lipsync_person import Person, amount_is_named
+
+            amount_is_named(job.id)
+            Person.of(brief).carry_over_rights(self.session, tenant_id, self._voice_id(brief))
         if ("avatar" in scene_sources.values() or split_portrait) and is_not_used("avatar"):
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED,
@@ -1871,7 +1896,7 @@ class OfflinePipeline:
         t2 = time.monotonic()
         synthetic_components: list[str] = []
 
-        if "avatar" in scene_sources.values() or split_portrait:
+        if not person and ("avatar" in scene_sources.values() or split_portrait):
             avatar_request = AvatarRequest(
                 tenant_id=tenant_id,
                 job_id=job.id,
@@ -2111,6 +2136,29 @@ class OfflinePipeline:
         if opening_text := str(script_dict.get("opening_text") or ""):
             edit_plan_ref = self._with_opening_text(job, report, edit_plan_ref, opening_text)
         report.artifacts["edit_plan"] = edit_plan_ref.artifact_id
+        if person:
+            # Only now the seconds are known in which the person is on screen.
+            person_ref = self._person_track(
+                C("avatar"),
+                brief=brief,
+                edit_plan_ref=edit_plan_ref,
+                split_portrait=split_portrait,
+                narration_ref=narration_ref,
+                timings_ref=timings_ref,
+                words=word_timings,
+                voice_s=narration_duration,
+                total_s=total_duration,
+                language=language,
+                fmt=fmt,
+            )
+            assets["avatar"] = person_ref.model_dump(mode="json")
+            report.artifacts["avatar"] = person_ref.artifact_id
+            media_meta[person_ref.artifact_id] = {
+                "duration_s": math.ceil(total_duration * 25 - 1e-6) / 25,
+                "kind": "video",
+                "narration_aligned": True,
+            }
+            synthetic_components.append("presenter_person")
         timeline_version, parent_version = _next_timeline_revision(self.session, job.id)
 
         timeline_res = self._run(
@@ -3222,6 +3270,59 @@ class OfflinePipeline:
 
     _last_result: Any = None
 
+    def _speaking_person(self) -> bool:
+        """The presenter step that makes only the seconds on screen, after the edit plan."""
+        avatar = self.resolved_bindings.get("avatar") or {}
+        return avatar.get("adapter") == "presenter_person" and not avatar.get("not_used")
+
+    def _voice_id(self, brief: dict[str, Any]) -> str:
+        if brief.get("_supplied_narration"):
+            return "supplied"
+        return str((self.resolved_bindings.get("voice") or {}).get("voice_id") or "")
+
+    def _person_track(
+        self,
+        stage: StageContext,
+        *,
+        brief: dict[str, Any],
+        edit_plan_ref: ArtifactRef,
+        split_portrait: bool,
+        narration_ref: ArtifactRef,
+        timings_ref: ArtifactRef,
+        words: list[dict[str, Any]],
+        voice_s: float,
+        total_s: float,
+        language: str,
+        fmt: str,
+    ) -> ArtifactRef:
+        from vp.adapters.lipsync_person import appearances_in, whole_talk
+
+        plan = json.loads(self.store.get_bytes(edit_plan_ref.artifact_id).decode("utf-8"))
+        result = self._run(
+            stage,
+            request=AvatarRequest(
+                tenant_id=stage.tenant_id,
+                job_id=stage.job_id,
+                narration_ref=narration_ref,
+                timing_map_ref=timings_ref,
+                language=Lang(language),
+                duration_s=total_s,
+                aspect_ratio="16:9" if fmt == "long_form" else "9:16",
+                continuity_group="cg_main",
+                params={
+                    "lipsync": brief["lipsync"],
+                    "route": str(brief.get("presenter")),
+                    "voice_id": self._voice_id(brief),
+                    "voice_s": voice_s,
+                    "appearances": whole_talk(words, voice_s)
+                    if split_portrait
+                    else appearances_in(plan, voice_s),
+                },
+            ),
+            result_type=AvatarResult,
+        )
+        return _as_ref(self.store.ref_dict(result.artifacts[0].artifact_id))
+
     def _refuse_if_the_person_cannot_appear(
         self, brief: dict[str, Any], style: StyleProfile, fmt: str, render_shorts: bool
     ) -> None:
@@ -3231,10 +3332,16 @@ class OfflinePipeline:
         avatar = self.resolved_bindings.get("avatar") or {}
         if not avatar or avatar.get("not_used"):
             raise _presenter_lost("this profile has no presenter")
+        if self._speaking_person():
+            from vp.adapters.lipsync_person import Person
+
+            Person.of(brief).check(str(brief.get("presenter")), self._voice_id(brief))
         if style.portrait_layout == "presenter_top":
             if not split_screen_shows_the_person(style, fmt, render_shorts):
                 raise _presenter_lost("this job does not make the vertical split-screen video")
             return
+        if self._speaking_person():
+            return  # `show_the_person` marks the scenes, whatever the planner knows
         planning = self.resolved_bindings.get("shot_planning") or {}
         planners = {
             planning.get("adapter"),
@@ -3586,7 +3693,7 @@ class OfflinePipeline:
             avatar_row = self.session.get(ArtifactRow, assets["avatar"]["artifact_id"])
             if (
                 avatar_row
-                and avatar_row.adapter_id == "lipsync_avatar"
+                and avatar_row.adapter_id in ("lipsync_avatar", "presenter_person")
                 and (avatar_row.params_json.get("simulated_backend") is not True)
             ):
                 components.extend(
@@ -3594,6 +3701,7 @@ class OfflinePipeline:
                         tenant_id,
                         avatar_row.params_json.get("source_sha256", ""),
                         rows,
+                        avatar_row.params_json.get("model", "ByteDance/LatentSync-1.6"),
                     )
                 )
             else:
