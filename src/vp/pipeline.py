@@ -3273,7 +3273,7 @@ class OfflinePipeline:
 
     def _speaking_person(self) -> bool:
         """The presenter step that makes only the seconds on screen, after the edit plan."""
-        avatar = self.resolved_bindings.get("avatar") or {}
+        avatar = getattr(self, "resolved_bindings", {}).get("avatar") or {}
         return avatar.get("adapter") == "presenter_person" and not avatar.get("not_used")
 
     def _made_with(self, ref: ArtifactRef) -> dict[str, Any]:
