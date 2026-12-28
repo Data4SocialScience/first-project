@@ -119,7 +119,17 @@ def test_operator_example_prepare_and_cli_approvals(tmp_path, monkeypatch, prese
 
     approve1 = runner.invoke(
         app,
-        ["approve", job_id, "approval1", "--by", "operator-example", "--db-url", db_url],
+        [
+            "approve",
+            job_id,
+            "approval1",
+            "--by",
+            "operator-example",
+            "--db-url",
+            db_url,
+            "--work-dir",
+            str(work),
+        ],
     )
     assert approve1.exit_code == 0, approve1.output
 
@@ -140,7 +150,17 @@ def test_operator_example_prepare_and_cli_approvals(tmp_path, monkeypatch, prese
 
     approve2 = runner.invoke(
         app,
-        ["approve", job_id, "approval2", "--by", "operator-example", "--db-url", db_url],
+        [
+            "approve",
+            job_id,
+            "approval2",
+            "--by",
+            "operator-example",
+            "--db-url",
+            db_url,
+            "--work-dir",
+            str(work),
+        ],
     )
     assert approve2.exit_code == 0, approve2.output
 
@@ -161,6 +181,11 @@ def test_operator_example_prepare_and_cli_approvals(tmp_path, monkeypatch, prese
 
     status = runner.invoke(app, ["status", job_id, "--db-url", db_url])
     assert status.exit_code == 0, status.output
+
+    # A finished video is no proof on its own: the presenter must have been made, once.
+    sent = list((destination / "fake-provider").glob("*/job.json"))
+    assert len(sent) == 1
+    assert json.loads(sent[0].read_text(encoding="utf-8"))["submit_count"] == 1
 
     outputs = list((work / "outputs").rglob("*.mp4")) if (work / "outputs").exists() else []
     if not outputs:

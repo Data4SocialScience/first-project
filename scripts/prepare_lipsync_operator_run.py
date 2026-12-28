@@ -278,6 +278,8 @@ def prepare(args: argparse.Namespace) -> Path:
         "style": style,
         "profile": "offline_lipsync_rehearsal",
         "synthetic_disclosure": True,
+        # Without this the shot plan holds no presenter scene.
+        "presenter": "footage" if presenter_kind == "video" else "photo",
         "supplied_narration": {
             "audio_path": str(audio),
             "audio_sha256": _digest(audio),
@@ -339,11 +341,11 @@ uv run vp rehearse {q(str(brief_path))} \\
 # run_approvals/ for paid HF Jobs runs only (see docs/RUN_APPROVALS.md).
 
 uv run vp resume JOB_ID --wait-approvals --db-url {q(db_url)} --work-dir {q(str(pipeline_dir))}
-uv run vp approvals show JOB_ID approval1 --db-url {q(db_url)}
-uv run vp approve JOB_ID approval1 --by reviewer-name --db-url {q(db_url)}
+uv run vp approvals show JOB_ID approval1 --db-url {q(db_url)} --work-dir {q(str(pipeline_dir))}
+uv run vp approve JOB_ID approval1 --by reviewer-name --db-url {q(db_url)} --work-dir {q(str(pipeline_dir))}
 uv run vp resume JOB_ID --wait-approvals --db-url {q(db_url)} --work-dir {q(str(pipeline_dir))}
-uv run vp approvals show JOB_ID approval2 --db-url {q(db_url)}
-uv run vp approve JOB_ID approval2 --by reviewer-name --db-url {q(db_url)}
+uv run vp approvals show JOB_ID approval2 --db-url {q(db_url)} --work-dir {q(str(pipeline_dir))}
+uv run vp approve JOB_ID approval2 --by reviewer-name --db-url {q(db_url)} --work-dir {q(str(pipeline_dir))}
 uv run vp resume JOB_ID --wait-approvals --db-url {q(db_url)} --work-dir {q(str(pipeline_dir))}
 uv run vp status JOB_ID --db-url {q(db_url)}
 

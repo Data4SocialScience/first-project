@@ -51,8 +51,10 @@ defaults:
   retention_failed_days: 30
   object_store_cap_gb: 25.0
   min_free_disk_gb: 8.0
-  urdu_chars_per_second: 12.0 # Measured from repo ElevenLabs alignment (art_9aaf11e2ff6a.json: 124 chars / 10s = 12.4 chars/s)
-  english_chars_per_second: 16.0 # English speech of a 12 cps script finishes short of the same target
+  # Four real Urdu narrations (262 s) measured 15.5, 15.9, 15.9 and 16.1 characters a second.
+  # The earlier 12.0 came from art_9aaf11e2ff6a, which is the offline test tone, not a voice.
+  urdu_chars_per_second: 16.0
+  english_chars_per_second: 16.0 # One real English narration measured 17.0
   spoken_duration_tolerance_pct: 0.15 # ±15% tolerance for spoken duration vs target duration
   latin_script_allowlist: ["OPEC", "WTI", "IMF", "UN", "NATO", "AI", "US", "USD", "GDP"]
 

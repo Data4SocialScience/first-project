@@ -40,8 +40,11 @@ The primary production profile configured for the owner's first video is `ollama
   - Rate Limits: HTTP 429 responses surface as typed `FailureType.RATE_LIMITED`.
 - **Narration:**
   - Model: `eleven_v3` on ElevenLabs with timestamp alignment for Urdu support.
-  - Voice ID: `EYuRJHRGEiUhUtCLc33A` (configured in profile).
-  - Settlement: Characters billed settled against response body alignment or character headers.
+  - Voice: `voice_id` and `model` of the `voice` binding in the stack profile (today `EYuRJHRGEiUhUtCLc33A`). Changing them there is enough.
+  - Paid once: the key of a call holds the exact words of the part, the voice, the model and the take. A whole script recorded before scripts were cut into parts is found under its old key and reused.
+  - Text, parts and the one retake: see [VOICE.md](VOICE.md).
+  - Length: taken from the audio itself. Words that ElevenLabs sends without time get a share of the audio around them; audio that stops before its words stops the run.
+  - Settlement: Characters billed settled against response body alignment or character headers, at $0.30 per 1,000 until the price of the owner's plan is confirmed (the list price is lower).
 - **Stock B-Roll:**
   - Provider: Pixabay (`https://pixabay.com/api/videos/`).
   - Auth: URL query parameter `?key=...`. Automatic URL query scrubbing ensures the key is stripped before URLs are logged or stored.

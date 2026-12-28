@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import json
 import math
+from itertools import pairwise
 from typing import Any, Literal
 
 from vp.adapters.builtins.text_adapters import LIC_MIT, _need_ctx, _result
 from vp.adapters.context import AdapterRunContext
 from vp.adapters.manifest import AdapterManifest
+from vp.client_clips import place_inserts
 from vp.contracts.base import ArtifactRef, Capability
 from vp.domain.timeline import (
     Anchor,
@@ -23,7 +25,8 @@ from vp.domain.timeline import (
     CaptionWord,
     ColorMetadata,
     CropFit,
-    InsertTreatment,
+    GraphicsClip,
+    GraphicSpec,
     PinnedInsert,
     SceneAnchor,
     ScriptSegmentAnchor,
@@ -33,8 +36,10 @@ from vp.domain.timeline import (
     Timeline,
     Track,
     TrackKind,
+    Transform,
     Transition,
     VideoClip,
+    WindowSlot,
     timeline_hash,
 )
 from vp.failures import FailureType, PipelineFailure
@@ -172,7 +177,7 @@ class FakeEditPlanner:
                 gen_used += gen_s
             scenes.append(
                 {
-                    **({key: scene.get(key) for key in ("sentence", "main_subject", "context", "shot_size", "beat_id", "section_id", "card_text")} if visual_story else {}),
+                    **({key: scene.get(key) for key in ("sentence", "main_subject", "context", "shot_size", "beat_id", "section_id", "card_text", "recipe", "window", "punch_in_scale")} if visual_story else {}),
                     "scene_id": scene["scene_id"],
                     "script_segment_ids": scene["script_segment_ids"],
                     "visual_query": scene.get("visual_query") or scene.get("query", ""),
@@ -188,7 +193,8 @@ class FakeEditPlanner:
                         "fallbacks": ["stock", "generated_image"],
                         "gen_footage_s": gen_s,
                     },
-                    "emphasis_points": [],
+                    "emphasis_points": scene.get("emphasis_points", []) if visual_story else [],
+                    "graphics": list(scene.get("graphics") or []),
                 }
             )
             if not task15_edit:
@@ -229,7 +235,7 @@ class FakeEditPlanner:
 
 class EditPlanner(FakeEditPlanner):
     adapter_id = "edit_planner"
-    version = "1.1.0"
+    version = "1.2.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -242,31 +248,6 @@ class EditPlanner(FakeEditPlanner):
             licences=LIC_MIT,  # type: ignore[arg-type]
             synthetic_output=False,
         )
-
-
-def _find_insert_anchor_scene(
-    insert: dict[str, Any],
-    scenes: list[dict[str, Any]],
-    segment_index: dict[str, int],
-    narration_frozen: bool,
-) -> dict[str, Any] | None:
-    """Resolve an insert anchor to its scene. Unresolvable → None (conflict)."""
-    anchor = insert.get("anchor", {})
-    kind = anchor.get("kind")
-    if kind == "script_segment":
-        idx = segment_index.get(anchor.get("segment_id", ""))
-        return scenes[min(idx, len(scenes) - 1)] if idx is not None and scenes else None
-    if kind == "scene":
-        return next((s for s in scenes if s["scene_id"] == anchor.get("scene_id")), None)
-    if kind == "semantic":
-        if not anchor.get("confirmed_by_human"):
-            return None
-        return scenes[0] if scenes else None
-    if kind == "timecode":
-        if not (anchor.get("narration_frozen") or narration_frozen):
-            return None
-        return scenes[0] if scenes else None
-    return None
 
 
 def _anchor_model(anchor: dict[str, Any]) -> Anchor:
@@ -291,6 +272,63 @@ _FIT_MODES: dict[str, Literal["cover", "blur_fill", "reframe"]] = {
 }
 
 
+MIN_FILL_SPEED = 0.75
+GRAPHIC_HOLD_S = 2.6
+
+
+def _jump_closer(scene: dict[str, Any], dur: float) -> tuple[Transform, ...]:
+    """One clip that steps closer on a spoken word, then keeps moving very slowly.
+
+    This is one use of the clip, so the rule "no clip twice" is not touched.
+    """
+    scale = float(scene.get("punch_in_scale") or 1.3)
+    keys = [Transform(t_s=0.0)]
+    for at in scene.get("emphasis_points", [])[:1]:
+        keys += [
+            Transform(t_s=at),
+            Transform(t_s=at, scale=scale),
+            Transform(t_s=max(at, dur), scale=round(scale + 0.05, 3)),
+        ]
+    return tuple(keys) if len(keys) > 1 else ()
+
+
+def _graphics_clips(
+    scenes: list[dict[str, Any]], language: str, total_s: float, conflicts: list[str]
+) -> tuple[GraphicsClip, ...]:
+    """Text a scene asks for. The words come from the script; nothing is invented here."""
+    clips: list[GraphicsClip] = []
+    for scene in scenes:
+        begins = float(scene.get("timeline_start_s", 0.0))
+        for n, wanted in enumerate(scene.get("graphics") or []):
+            spec = {k: v for k, v in wanted.items() if k not in ("at_s", "hold_s")}
+            clip_id = f"text_{scene['scene_id']}_{n}"
+            start = begins + float(wanted.get("at_s", 0.0))
+            hold = float(wanted.get("hold_s", GRAPHIC_HOLD_S))
+            try:
+                clips.append(
+                    GraphicsClip(
+                        clip_id=clip_id,
+                        track_id="G1",
+                        graphic_kind=str(spec.get("template", "")),
+                        spec=GraphicSpec.model_validate({"language": language, **spec}),
+                        timeline_start_s=round(start, 3),
+                        timeline_end_s=round(min(total_s, start + hold), 3),
+                    )
+                )
+            except ValueError as exc:
+                conflicts.append(f"{clip_id}: {exc} (blocked for human review)")
+    clips.sort(key=lambda c: c.timeline_start_s)
+    for a, b in pairwise(clips):
+        if b.timeline_start_s < a.timeline_end_s - 1e-6:
+            conflicts.append(
+                f"{a.clip_id} and {b.clip_id} would be on screen together (blocked for human review)"
+            )
+    return tuple(clips)
+
+
+PRESENTER_FPS = 25.0  # what every lip-sync clip has
+
+
 def _fit_mode(fit: str) -> Literal["cover", "blur_fill", "reframe"]:
     return _FIT_MODES[fit]
 
@@ -299,7 +337,7 @@ class EditPlanCompiler:
     """edit plan + assets → canonical timeline v1 (`timeline_building`)."""
 
     adapter_id = "edit_plan_compiler"
-    version = "1.1.0"
+    version = "1.2.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -324,6 +362,13 @@ class EditPlanCompiler:
         media_meta: dict[str, dict[str, Any]] = p.get("media_meta", {})
         width, height = int(p.get("width", 1920)), int(p.get("height", 1080))
         fps = float(p.get("fps", 30.0))
+        presenter = assets.get("avatar")
+        if (
+            presenter
+            and media_meta.get(presenter["artifact_id"], {}).get("narration_aligned") is True
+        ):
+            # Lips are made at 25. At 30 every fifth picture would be shown twice.
+            fps = PRESENTER_FPS
         language = p.get("language", "en")
 
         scenes: list[dict[str, Any]] = plan["scenes"]
@@ -331,11 +376,21 @@ class EditPlanCompiler:
             Track(track_id="V1", kind=TrackKind.VIDEO, name="base"),
             Track(track_id="V2", kind=TrackKind.VIDEO, name="inserts"),
             Track(track_id="V3", kind=TrackKind.VIDEO, name="transition_alt"),
+            *(
+                Track(track_id=f"W{n}", kind=TrackKind.VIDEO, name=f"window_{n + 1}")
+                for n in range(1, 5)
+                if any((s.get("window") or {}).get("index") == n for s in scenes)
+            ),
             Track(track_id="A1", kind=TrackKind.AUDIO, name="narration"),
             Track(track_id="A2", kind=TrackKind.MUSIC, name="music"),
             Track(track_id="A3", kind=TrackKind.SFX, name="sfx"),
             Track(track_id="A4", kind=TrackKind.AUDIO, name="owner_audio"),
             Track(track_id="C1", kind=TrackKind.CAPTION, name="captions"),
+            *(
+                (Track(track_id="G1", kind=TrackKind.GRAPHICS, name="text"),)
+                if any(s.get("graphics") for s in scenes)
+                else ()
+            ),
         )
 
         video_clips: list[VideoClip | StillClip] = []
@@ -351,7 +406,10 @@ class EditPlanCompiler:
         dxf = [
             t for t in style_transitions if t in ("cross_dissolve", "dip_to_color", "slide", "zoom")
         ]
-        overlap_d = min(0.5, max(0.2, float(plan.get("section_crossfade_s") or p.get("transition_duration_s", 0.5))))
+        fade_s = plan.get("section_crossfade_s")
+        if fade_s is None:
+            fade_s = p.get("transition_duration_s", 0.5)
+        overlap_d = min(0.5, max(0.2, float(fade_s))) if float(fade_s) > 0 else 0.0
 
         prev_clip_id: str | None = None
         prev_end = 0.0
@@ -406,7 +464,7 @@ class EditPlanCompiler:
                     if not matching_clips:
                         raise PipelineFailure(FailureType.INTEGRITY_FAILED, f"No precise visual for {scene['scene_id']}")
                     ref = matching_clips[0]
-                    from vp.visual_story import source_key, require
+                    from vp.visual_story import require, source_key
                     if ref.get("provider") == "pixabay":
                         identity = source_key(ref)
                         require(identity not in used_provider_ids, f"Repeated Pixabay source {identity}")
@@ -454,7 +512,7 @@ class EditPlanCompiler:
 
             aid = ref["artifact_id"]
             if not plan.get("visual_story") and ref.get("provider_clip_id"):
-                from vp.visual_story import source_key, require
+                from vp.visual_story import require, source_key
                 identity = source_key(ref)
                 require(identity not in used_provider_ids or bool(plan.get("reuse_override")),
                         f"Repeated Pixabay source {identity}")
@@ -464,13 +522,23 @@ class EditPlanCompiler:
             dur = float(scene["target_duration_s"])
             start = float(scene.get("timeline_start_s", 0.0))
             kind = "cut"
-            if idx > 0 and plan.get("require_scene_match") and scene.get("section_start"):
+            window: dict[str, Any] = scene.get("window") or {}
+            # Later windows of a group open on their own track inside the first one's time.
+            side_window = window.get("index", 0) > 0
+            if side_window:
+                pass
+            elif (
+                idx > 0
+                and overlap_d > 0
+                and plan.get("require_scene_match")
+                and scene.get("section_start")
+            ):
                 kind = "cross_dissolve"
                 start = prev_end - overlap_d
                 alt = not alt
             elif idx > 0 and plan.get("require_scene_match"):
                 start = prev_end
-            elif idx > 0 and dxf:
+            elif idx > 0 and dxf and overlap_d > 0:
                 kind = dxf[(idx - 1) % len(dxf)]
                 start = prev_end - overlap_d  # overlap for xfade
                 alt = not alt
@@ -498,10 +566,14 @@ class EditPlanCompiler:
             else:
                 in_s = 0.0
 
-            src_out = min(clip_real_dur, in_s + dur)
+            speed = 1.0
+            if primary != "avatar" and not is_still and 0.0 < clip_real_dur - in_s < dur:
+                # A clip a little too short plays slower instead of leaving a gap.
+                speed = max(MIN_FILL_SPEED, math.ceil((clip_real_dur - in_s) / dur * 1e4) / 1e4)
+            src_out = min(clip_real_dur, in_s + dur * speed)
             common = dict(
                 clip_id=f"clip_{scene['scene_id']}",
-                track_id="V1" if not alt else "V3",
+                track_id=f"W{window['index']}" if side_window else "V1" if not alt else "V3",
                 source_in_s=in_s,
                 source_out_s=max(round(in_s + 0.2, 3), round(src_out, 3)),
                 timeline_start_s=round(start, 6),
@@ -531,6 +603,12 @@ class EditPlanCompiler:
                     narration_aligned=True,
                     narration_master_duration_s=clip_real_dur,
                 )
+            if window:
+                common["window"] = WindowSlot.model_validate(window)
+            if speed != 1.0:
+                common["speed"] = speed
+            if scene.get("recipe") == "jump_closer" and primary != "avatar":
+                common["transforms"] = _jump_closer(scene, dur)
             if is_still:
                 clip: VideoClip | StillClip = StillClip(
                     kind="still", pan_zoom=ref.get("media_kind") != "card", artifact=_as_ref(ref), **common
@@ -538,6 +616,8 @@ class EditPlanCompiler:
             else:
                 clip = VideoClip(artifact=_as_ref(ref), **common)
             video_clips.append(clip)
+            if side_window:
+                continue
             if prev_clip_id is not None:
                 transitions.append(
                     Transition(
@@ -559,104 +639,84 @@ class EditPlanCompiler:
         # --- pinned inserts (§5.8): realized on the inserts track; the
         # renderer layers V2 over V1, so a full-frame insert covers the base
         # scene for its window (a cutaway) while never being covered itself.
-        conflicts: list[str] = []
-        segment_index: dict[str, int] = {}
-        for i, scene in enumerate(scenes):
-            for seg in scene["script_segment_ids"]:
-                segment_index.setdefault(seg, i)
-        by_scene: dict[str, list[dict[str, Any]]] = {}
-        for insert in plan.get("owner_inserts", []):
-            resolved = _find_insert_anchor_scene(
-                insert, scenes, segment_index, narration_frozen=True
-            )
-            if resolved is None:
+        placed, conflicts = place_inserts(scenes, plan.get("owner_inserts", []), media_meta)
+        timeline_end = float(p.get("total_duration_s") or prev_end)
+        for place in placed:
+            insert_id, media = place.insert["insert_id"], place.insert["media"]
+            treatment = place.treatment
+            if place.exact and place.end_s > timeline_end + 0.05:
                 conflicts.append(
-                    f"insert {insert.get('insert_id')}: anchor cannot be resolved "
-                    "(blocked for human review)"
+                    f"insert {insert_id}: {place.start_s:g}-{place.end_s:g}s does not fit in a "
+                    f"video of {timeline_end:g}s (blocked for human review)"
                 )
                 continue
-            by_scene.setdefault(resolved["scene_id"], []).append(insert)
-
-        for scene_id, inserts in by_scene.items():
-            scene = next(s for s in scenes if s["scene_id"] == scene_id)
-            start = float(scene.get("timeline_start_s", 0.0))
-            for n, insert in enumerate(inserts):
-                insert_id = insert["insert_id"]
-                media = insert.get("media") or {}
-                aid = media.get("artifact_id")
-                if not aid:
-                    conflicts.append(f"insert {insert_id}: no media artifact")
-                    continue
-                treatment = InsertTreatment(**(insert.get("treatment") or {}))
-                meta = media_meta.get(aid, {})
-                if meta.get("kind") == "photo" or media["media_type"] == "image/png":
-                    dur = float(treatment.hold_s or 2.5)
-                    insert_clip: StillClip | VideoClip = StillClip(
-                        clip_id=f"ins_{insert_id}",
-                        track_id="V2",
-                        artifact=_as_ref(media),
-                        source_in_s=0.0,
-                        source_out_s=dur,
-                        timeline_start_s=start + n * dur,
-                        pan_zoom=treatment.photo_animation != "none",
-                        crop_fit=CropFit(mode=_fit_mode(treatment.fit)),
-                        is_pinned_insert=True,
-                        insert_id=insert_id,
-                    )
-                else:
-                    trim_in = float(treatment.trim_in_s or 0.0)
-                    trim_out = float(treatment.trim_out_s or 0.0) or min(
-                        float(meta.get("duration_s", 3.0)), 3.0
-                    )
-                    dur = trim_out - trim_in
-                    insert_clip = VideoClip(
-                        clip_id=f"ins_{insert_id}",
-                        track_id="V2",
-                        artifact=_as_ref(media),
-                        source_in_s=trim_in,
-                        source_out_s=trim_out,
-                        timeline_start_s=start + n * dur,
-                        crop_fit=CropFit(mode=_fit_mode(treatment.fit)),
-                        is_pinned_insert=True,
-                        insert_id=insert_id,
-                    )
-                    if treatment.audio != "mute" and meta.get("has_audio") is not False:
-                        gain = 0.0 if treatment.audio in ("use_own", "clip_audio") else -12.0
-                        audio_clips.append(
-                            AudioClip(
-                                clip_id=f"aud_ins_{insert_id}",
-                                track_id="A4",
-                                artifact=_as_ref(media),
-                                source_in_s=trim_in,
-                                source_out_s=trim_out,
-                                timeline_start_s=start + n * dur,
-                                kind="audio",
-                                gain_db=gain,
-                            )
+            common = dict(
+                clip_id=f"ins_{insert_id}",
+                track_id="V2",
+                artifact=_as_ref(media),
+                source_in_s=place.source_in_s,
+                source_out_s=place.source_out_s,
+                timeline_start_s=place.start_s,
+                crop_fit=CropFit(mode=_fit_mode(treatment.fit)),
+                is_pinned_insert=True,
+                insert_id=insert_id,
+            )
+            insert_clip: StillClip | VideoClip
+            if place.photo:
+                insert_clip = StillClip(pan_zoom=treatment.photo_animation != "none", **common)
+            else:
+                insert_clip = VideoClip(**common)
+                has_audio = media_meta.get(media["artifact_id"], {}).get("has_audio")
+                if treatment.audio != "mute" and has_audio is not False:
+                    gain = 0.0 if treatment.audio in ("use_own", "clip_audio") else -12.0
+                    audio_clips.append(
+                        AudioClip(
+                            clip_id=f"aud_ins_{insert_id}",
+                            track_id="A4",
+                            artifact=_as_ref(media),
+                            source_in_s=place.source_in_s,
+                            source_out_s=place.source_out_s,
+                            timeline_start_s=place.start_s,
+                            kind="audio",
+                            gain_db=gain,
                         )
-                video_clips.append(insert_clip)
-                pinned.append(
-                    PinnedInsert(
-                        insert_id=insert_id,
-                        anchor=_anchor_model(insert.get("anchor", {})),
-                        media=_as_ref(media),
-                        treatment=treatment,
-                        realized_clip_id=insert_clip.clip_id,
                     )
+            video_clips.append(insert_clip)
+            pinned.append(
+                PinnedInsert(
+                    insert_id=insert_id,
+                    anchor=_anchor_model(place.insert.get("anchor", {})),
+                    media=_as_ref(media),
+                    treatment=treatment,
+                    realized_clip_id=insert_clip.clip_id,
                 )
+            )
 
+        graphics_clips = _graphics_clips(
+            scenes,
+            str(p.get("language") or "en"),
+            float(p.get("total_duration_s") or prev_end),
+            conflicts,
+        )
         if conflicts:
             raise ValueError("; ".join(conflicts))
 
         narration = assets.get("narration")
         if narration:
+            voice_s = float(p.get("narration_duration_s") or 0.0)
+            if voice_s <= 0:
+                # Never guess: a guessed second once cut the voice of six test videos.
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    "The length of the narration is missing, so the voice would be cut off",
+                )
             audio_clips.append(
                 AudioClip(
                     clip_id="aud_narration",
                     track_id="A1",
                     artifact=_as_ref(narration),
                     source_in_s=0.0,
-                    source_out_s=float(p.get("narration_duration_s", 1.0)),
+                    source_out_s=voice_s,
                     timeline_start_s=0.0,
                     kind="audio",
                 )
@@ -669,7 +729,7 @@ class EditPlanCompiler:
                     track_id="A2",
                     artifact=_as_ref(music),
                     source_in_s=0.0,
-                    source_out_s=float(p.get("total_duration_s", 1.0)),
+                    source_out_s=float(p.get("total_duration_s") or prev_end),
                     timeline_start_s=0.0,
                     kind="music",
                     gain_db=-8.0,
@@ -689,7 +749,8 @@ class EditPlanCompiler:
             face, face_px = caption_typeface(
                 language, p.get("font_asset"), int(p.get("font_size_px", 54))
             )
-            for i, chunk in enumerate(group_caption_words(word_timings)):
+            caption_limit = float(p.get("total_duration_s") or prev_end)
+            for i, chunk in enumerate(group_caption_words(word_timings, limit_s=caption_limit)):
                 caption_clips.append(
                     CaptionClip(
                         clip_id=f"cap_{i}",
@@ -701,7 +762,7 @@ class EditPlanCompiler:
                             CaptionWord(word=w["word"], start_s=w["start_s"], end_s=w["end_s"])
                             for w in chunk
                         ),
-                        animation="word_highlight",
+                        animation=str(p.get("caption_style") or "word_highlight"),
                         font_asset_id=face,
                         font_size_px=face_px,
                         timeline_start_s=chunk[0]["start_s"],
@@ -727,6 +788,7 @@ class EditPlanCompiler:
             video_clips=tuple(video_clips),
             audio_clips=tuple(audio_clips),
             caption_clips=tuple(caption_clips),
+            graphics_clips=graphics_clips,
             transitions=tuple(transitions),
             pinned_inserts=tuple(pinned),
             duration_s=round(float(total), 3),
