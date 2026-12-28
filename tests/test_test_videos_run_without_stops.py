@@ -316,3 +316,141 @@ def test_a_test_video_can_never_be_published(session: Any) -> None:
 
     with pytest.raises(ApprovalError, match="both approvals must be the owner"):
         require_owner_approvals_for_publish(session, job.id)
+
+
+# --- one sentence, nobody in between ---------------------------------------------
+
+
+class _Vp:
+    """A `vp` that answers like the real one, and remembers how it was called."""
+
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv: list[str], env: dict[str, str]) -> Any:
+        from vp.session_driver import CommandResult
+
+        del env
+        self.calls.append(list(argv))
+        if argv[0] == "run":
+            return CommandResult(0, "Job ID: job_test\n", "")
+        if argv[0] == "resume":
+            if "--auto-approve" not in argv:
+                return CommandResult(0, "PAUSED approval1\n", "")  # would wait for a person
+            import json
+
+            body = json.dumps(
+                {"status": "completed", "outputs": {"master": "/tmp/test-master.mp4"}}
+            )
+            return CommandResult(0, body + "\n", "")
+        return CommandResult(1, "", f"unexpected {' '.join(argv)}")
+
+
+def _profile_file(tmp_path: Any, **extra: object) -> Any:
+    import yaml
+
+    data = {
+        "language": "ur",
+        "audience_region": "Pakistan",
+        "format": "long_form",
+        "target_duration_s": 60,
+        "stack_profile": "ollama_cloud_elevenlabs_pixabay",
+        "script_style": "news",
+        "style": "task15_news",
+        "presenter": "off",
+        "approver": "Test Person",
+        **extra,
+    }
+    path = tmp_path / "owner_profile.yaml"
+    path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    return path
+
+
+def _ask_nothing() -> Any:
+    from vp.session_driver import ScriptedAnswers
+
+    class _Never(ScriptedAnswers):
+        def ask(self, prompt: str) -> str:
+            raise AssertionError(f"a test video must ask nothing, but it asked: {prompt}")
+
+    return _Never([])
+
+
+def _run(tmp_path: Any, profile: Any, answers: Any = None, runner: Any = None) -> Any:
+    from vp.session_driver import run_once
+
+    return run_once(
+        "the impact of AI on society",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=answers or _ask_nothing(),
+        runner=runner or _Vp(),
+        env={"VP_NETWORK_POLICY": "deny", "ELEVENLABS_API_KEY": "x"},
+    )
+
+
+def test_a_test_video_needs_the_owners_amount_first(tmp_path: Any) -> None:
+    shared.init(by="Test Person")
+    vp = _Vp()
+    result = _run(tmp_path, _profile_file(tmp_path, test_run=True), runner=vp)
+    assert result.status == "need_cap"
+    assert "no amount is approved" in result.message
+    assert vp.calls == [], "nothing was started"
+
+
+def test_one_sentence_runs_a_test_video_through_with_nobody_in_between(tmp_path: Any) -> None:
+    _approve(300)
+    vp = _Vp()
+    result = _run(tmp_path, _profile_file(tmp_path, test_run=True), runner=vp)
+
+    assert result.status == "delivered", result.message
+    started = [argv for argv in vp.calls if argv[0] == "run"]
+    assert started and "--auto-approve" in started[0]
+    assert all("--auto-approve" in argv for argv in vp.calls if argv[0] == "resume")
+    assert not [argv for argv in vp.calls if argv[0] == "approve"], "no gate was approved by hand"
+
+
+def test_the_brief_says_it_is_a_test_video(tmp_path: Any) -> None:
+    _approve(300)
+    _run(tmp_path, _profile_file(tmp_path, test_run=True))
+    import yaml
+
+    brief = yaml.safe_load((tmp_path / "work" / "brief.yaml").read_text(encoding="utf-8"))
+    assert brief["test_run"] is True
+
+
+def test_the_test_video_may_spend_only_what_is_left(tmp_path: Any) -> None:
+    _approve(300)
+    shared.register_test_run("job_earlier")
+    _reserve("job_earlier", 120)
+    _run(tmp_path, _profile_file(tmp_path, test_run=True))
+
+    import json
+
+    spend = json.loads(
+        (tmp_path / "work" / "run_approvals" / "job_test.json").read_text(encoding="utf-8")
+    )
+    assert spend["max_budget_minor"] == 180, "only what the approved amount still holds"
+    assert spend["approved_by"] == "Test Person", "the name on the owner's amount"
+    assert spend["confirmed_with"] == "test-budget", "not a typed cap"
+
+
+def test_an_ordinary_video_still_asks_for_both(tmp_path: Any) -> None:
+    """The limit that must not move: a real video waits for a person."""
+    from vp.session_driver import ScriptedAnswers
+
+    _approve(300)
+    asked: list[str] = []
+
+    class _Watch(ScriptedAnswers):
+        def ask(self, prompt: str) -> str:
+            asked.append(prompt)
+            return ""  # answers nothing, so the session must stop
+
+    vp = _Vp()
+    result = _run(tmp_path, _profile_file(tmp_path), answers=_Watch([]), runner=vp)
+
+    assert result.status == "need_cap", result.message
+    assert asked, "it asked nothing at all"
+    assert "cap" in asked[0].lower(), f"the first question was: {asked[0]}"
+    assert vp.calls == [], "nothing was started without the yes"
