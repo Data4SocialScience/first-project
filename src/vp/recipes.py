@@ -48,6 +48,7 @@ JUMP_SCALES = (1.28, 1.35, 1.42)
 MIN_JUMP = 1.2  # a smaller step looks like a mistake, not like a closer picture
 _TRIES = 40
 _MOST_TRIES = 5 * _TRIES
+WANTED_PACE = {"quick": (0.5, 0.7), "normal": (0.9, 1.1), "calm": (1.6, 2.1)}
 FAILS = 100.0  # added to the score of a plan that would not pass the finished-file check
 _SENTENCE_END = ("۔", ".", "?", "!", "؟")  # noqa: RUF001
 
@@ -85,14 +86,14 @@ def pacing_problem(min_shot_s: float, max_shot_s: float) -> str:
     return ""
 
 
-def _tokens(text: str) -> list[str]:
+def tokens(text: str) -> list[str]:
     return [t for t in re.split(r"[\W_]+", text.lower()) if t]
 
 
 def beat_starts(scenes: list[dict[str, Any]], words: list[dict[str, Any]]) -> dict[int, float]:
     """When the voice starts the sentence of each beat, by index of its first scene."""
     spoken: list[tuple[str, float]] = [
-        (token, float(w["start_s"])) for w in words for token in _tokens(str(w.get("word", "")))
+        (token, float(w["start_s"])) for w in words for token in tokens(str(w.get("word", "")))
     ]
     found: dict[int, float] = {}
     cursor = 0
@@ -102,7 +103,7 @@ def beat_starts(scenes: list[dict[str, Any]], words: list[dict[str, Any]]) -> di
         if not key or key == previous:
             continue
         previous = key
-        wanted = _tokens(str(key))[:4]
+        wanted = tokens(str(key))[:4]
         if not wanted:
             continue
         for at in range(cursor, len(spoken) - len(wanted) + 1):
@@ -131,7 +132,10 @@ def _group(
     wanted = min(3, int(total_s // 20))
     sizes = [2, 3, 2, 4, 5]
     rng.shuffle(sizes)
-    for size in sizes:
+    directed = any("wanted_treatment" in s for s in scenes)
+    if directed:  # the director says where; the limits below stay the same
+        sizes = [3, 2]
+    for size in sizes * (wanted if directed else 1):
         if len(groups) >= wanted:
             break
         if size - 1 > spare or size * MIN_WINDOW_S > max_shot_s:
@@ -141,6 +145,11 @@ def _group(
             for i in range(OPENING_SHOTS, len(scenes) - size + 1)
             if all(free(k) for k in range(i, i + size))
             and all(i > g + n + 1 or i + size + 1 < g for g, n in groups.items())
+            and (
+                not directed
+                or (all(s["wanted_treatment"] == f"windows_{size}" for s in scenes[i : i + size])
+                and scenes[i].get("beat_id") == scenes[i + size - 1].get("beat_id"))
+            )
         ]
         if places:
             groups[rng.choice(places)] = size
@@ -152,7 +161,9 @@ def _group(
     return units
 
 
-def _weigh(units: list[Unit], rng: random.Random, *, strong: bool = False) -> list[Unit]:
+def _weigh(
+    units: list[Unit], scenes: list[dict[str, Any]], rng: random.Random, *, strong: bool = False
+) -> list[Unit]:
     """Quick opening, then stretches that are quick or calm, never one steady beat.
 
     `strong` makes the two differ more, for a narration where that was not enough.
@@ -161,8 +172,11 @@ def _weigh(units: list[Unit], rng: random.Random, *, strong: bool = False) -> li
     calm = rng.random() < 0.5
     left = 0
     for index, unit in enumerate(units):
+        pace = scenes[unit.first].get("wanted_pace")
         if index < OPENING_SHOTS:
             weight = rng.uniform(0.5, 0.65)
+        elif pace:  # the director's wish
+            weight = rng.uniform(*WANTED_PACE[pace])
         else:
             if left == 0:
                 calm, left = not calm, 3 if strong else rng.randint(2, 3)
@@ -251,6 +265,13 @@ def _passes(rhythm: Rhythm, recent_changes_s: Sequence[Sequence[float]]) -> bool
     return all(passed for _, passed, _ in rhythm_checks(rhythm, recent_changes_s))
 
 
+def plan_passes(plan: list[dict[str, Any]], params: dict[str, Any]) -> bool:
+    """Whether the finished-file check will accept the rhythm of this plan."""
+    total = float(params["total_duration_s"])
+    client = planned_spans(plan, params.get("owner_inserts") or (), params.get("insert_meta") or {})
+    return _passes(planned_rhythm(plan, total, client), params.get("recent_changes_s") or ())
+
+
 def _jumps(
     units: list[Unit],
     scenes: list[dict[str, Any]],
@@ -265,7 +286,8 @@ def _jumps(
         scene = scenes[unit.first]
         if unit.count > 1 or scene.get("card_kind") or length < 2.8 or index - last < 2:
             continue
-        if index > 0 and rng.random() > 0.6:
+        wish = scene.get("wanted_treatment")
+        if wish not in (None, "jump_closer") or (wish is None and index > 0 and rng.random() > 0.6):
             continue
         middle = unit.start_s + length * rng.uniform(0.42, 0.6)
         inside = [t for t in times if unit.start_s + 1.1 <= t <= unit.end_s - 1.1]
@@ -335,7 +357,7 @@ def plan_edit(
         strong = attempt >= 14
         grouped = allow_recipes and attempt < _TRIES - 6
         units = _group(scenes, rng, total, hi) if grouped else [Unit(i) for i in range(len(scenes))]
-        units = _weigh(units, rng, strong=strong)
+        units = _weigh(units, scenes, rng, strong=strong)
         overlap = [_fades_after(scenes, u.first + u.count - 1) for u in units]
         bounds = [
             (
