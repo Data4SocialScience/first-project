@@ -94,6 +94,24 @@ Known limits: code knows a promise only by the words in `_PROMISES` (`src/vp/sou
 Urdu) and cannot read an address spelled in Urdu letters; both are then left to the model. The model's own
 judgement is not measured yet.
 
+## New script stage (not connected yet)
+
+`src/vp/scripting/` will replace the script stage above (owner decision, 27 Dec 2026). Nothing in the pipeline
+imports it, and a test keeps it that way until the change that connects it. `stage.write_script` takes a brief,
+saved pages and two text models from different companies, and runs these steps:
+
+1. Fact cards: a fact, its exact quote, source and date. A card whose quote is not on the page is dropped.
+2. Three openings; the checker's company picks one.
+3. The whole script as speech, straight in Urdu or English.
+4. The other company's model checks title, screen text and every sentence against the quotes.
+5. Only failed items are repaired, at most two rounds. What still fails is deleted, and the rest is checked again.
+6. A read-aloud edit. If anything in it fails the check, the checked version stays.
+
+Too long: the least important sentences go. Too little material: the video gets shorter and the client is told.
+Fewer than two independent sources still stops a news or explainer job.
+
+`tests/test_scripting_stage.py` uses saved pages and replies written by hand. No real model has run it yet.
+
 ## Offline proof
 
 `tests/test_m1_offline_approval1.py` runs `examples/m1/{news_urdu,explainer_english,marketing_english}.yaml`
