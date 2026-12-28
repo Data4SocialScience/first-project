@@ -2324,6 +2324,15 @@ def spend_test_budget_cmd(
             "planned ones. Below 0.75 no such video starts at all"
         ),
     ),
+    chat_words: str = typer.Option(
+        "", "--chat-words", help='The owner\'s own message with "run the test", word for word'
+    ),
+    chat_time: str = typer.Option(
+        "", "--chat-time", help="When they wrote it, like 2026-12-28T21:40:00+05:00"
+    ),
+    recorded_by: str = typer.Option(
+        "", "--recorded-by", help="Who writes it down, for example 'Platform lead'"
+    ),
 ) -> None:
     """Approve one total amount for test videos, which run without the two approvals.
 
@@ -2332,6 +2341,11 @@ def spend_test_budget_cmd(
     runs out of time, no further test video starts. The day's limit and the kill
     switch go on applying on top of it. Without `--amount` it only shows what is
     approved now.
+
+    In the test phase the owner's "run the test" in a lead's chat is a yes too
+    (decision 19, 28 Dec 2026). The lead then writes it down with --chat-words,
+    --chat-time and --recorded-by, for at most one video's limit. The record
+    says that it came from the chat; never give a name with --by for it.
     """
     from vp.failures import PipelineFailure
     from vp.ledger import shared
@@ -2354,6 +2368,11 @@ def spend_test_budget_cmd(
                 f"${state['presenter_spent_minor'] / 100:.2f} used, "
                 f"${state['presenter_left_minor'] / 100:.2f} left"
             )
+        if state["chat"]:
+            typer.echo(
+                f'Their message:    "{state["chat"]["words"]}" ({state["chat"]["said_at"]} UTC), '
+                f"written down by {state['chat']['recorded_by']}"
+            )
         word = "ran out at" if state["expired"] else "good until"
         typer.echo(f"Time:             {word} {state['expires_at']} (UTC)")
 
@@ -2365,9 +2384,31 @@ def spend_test_budget_cmd(
         if minor is None or minor <= 0:
             typer.echo("The amount is not a clear USD figure, for example 5.00", err=True)
             raise typer.Exit(1) from None
+        if chat_words.strip() or chat_time.strip() or recorded_by.strip():
+            if by.strip() or presenter.strip() or hours != shared.TEST_BUDGET_HOURS:
+                raise ValueError(
+                    "a yes from the chat takes no --by, --presenter or --hours; "
+                    "those are for the owner to type"
+                )
+            doc = load_targets_document(CONFIG_DIR / "targets.yaml")
+            limits = [resolve_targets(doc, fmt=fmt) for fmt in ("long_form", "shorts")]
+            _show(
+                shared.record_chat_yes(
+                    amount_minor=minor,
+                    words=chat_words,
+                    said_at=chat_time,
+                    recorded_by=recorded_by,
+                    video_cap_minor=min(
+                        min(t.cost_cap_long_minor, t.cost_cap_short_minor) for t in limits
+                    ),
+                )
+            )
+            typer.echo("Test videos are marked as tests and can never be published.")
+            typer.echo(spend_line())
+            raise typer.Exit(0)
         # This is the owner's yes for every test video, and test videos are
         # asked nothing afterwards. So it is given here, by the person at the
-        # keyboard, and no script, session or agent can give it: a pipe cannot
+        # keyboard, and nothing that claims to be them can give it: a pipe cannot
         # type the amount back, and it is not accepted outside a terminal.
         if not interactive_terminal(sys.stdin, sys.stdout):
             typer.echo(
