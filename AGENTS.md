@@ -88,7 +88,8 @@ their own yes after the script or the preview is shown. The driver shells out to
 `vp run` is started with `VP_NETWORK_POLICY=allow_listed`. The registered profile
 names the text provider and model. An English script is budgeted at
 `english_chars_per_second` (16) and an Urdu one at `urdu_chars_per_second` (16, from real
-narrations). The voice and its model are the `voice` binding of the profile. `src/vp/voice/`
+narrations). Read it with `chars_per_second_for(targets, language)`; never write a speed as a
+number (`tests/test_speaking_speed.py`). The voice and its model are the `voice` binding of the profile. `src/vp/voice/`
 prepares speech for any provider: `spoken.py` writes numbers, dates and money out while captions
 keep the script's words, `parts.py` cuts at sentence ends into parts of at most 40 s, `sound.py`
 finds clear faults and joins the parts (docs/VOICE.md). A faulty part is made once more, never twice.
@@ -165,7 +166,8 @@ does not start a second paid job.
   Evidence review checks every sentence, questions included; A4 then strips leftover
   unsupported clauses before fail-closed. The
   owner writes the run approval for live runs; never mint it. Text stages follow `VP_M1_PROVIDER`
-  (`ollama`, `gemini`, or `openai`; `openapi` means OpenAI). Unset keeps Ollama when `OLLAMA_API_KEY`
+  (`ollama`, `gemini`, `openai`, or `openrouter`; `openapi` means OpenAI; OpenRouter only when named,
+  with the model from the profile's `text_model`). Unset keeps Ollama when `OLLAMA_API_KEY`
   is set. Gemini and OpenAI research use that provider's search tool, then read each
   cited public https page and save that text. A page that cannot be read is not a
   verified source. A link-only citation is not saved as the excerpt.
