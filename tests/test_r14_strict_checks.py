@@ -4,7 +4,7 @@ Verifies:
 1. Brief option strict_checks defaults to True.
 2. Script length check (B1) stops the run with strict_checks: True.
 3. Script length check (B1) becomes a warning shown at approval 1 with strict_checks: False.
-4. Unsupported/conflicting claims in evidence review stop run with True and warn at approval 1 with False.
+4. Unsupported/conflicting claims in evidence review stop the run, with True and with False.
 5. youtube_private uploader refuses any job that ran in test mode (strict_checks: False).
 6. Non-relaxed failures (parse errors, missing keys, etc.) still stop the run in test mode.
 7. approval-1 bundle, vp approvals show, and vp status show "TEST MODE: checks relaxed".
@@ -507,8 +507,8 @@ def test_approvals_show_and_status_display_test_mode(tmp_path: Path) -> None:
     assert '"test_mode": true' in res_status.stdout
 
 
-def test_evidence_review_unsupported_claims_strict_vs_relaxed(tmp_path: Path) -> None:
-    """Unsupported claims stop the run with strict_checks: True and become warnings with False."""
+def test_evidence_review_unsupported_claims_stop_the_run_strict_and_relaxed(tmp_path: Path) -> None:
+    """A sentence the fact check refused never reaches approval 1, whatever strict_checks says."""
     from vp.adapters.manifest import AdapterManifest, LicenceInfo
     from vp.contracts.base import CONTRACT_SCHEMA_VERSION, Capability
     from vp.contracts.capabilities import ClaimMapEntry, ClaimStatus, EvidenceReviewRequest
@@ -591,7 +591,7 @@ def test_evidence_review_unsupported_claims_strict_vs_relaxed(tmp_path: Path) ->
     assert exc_info.value.failure_type == FailureType.POLICY_BLOCKED
     assert "failed closed" in str(exc_info.value).lower()
 
-    # 2. Test relaxed mode: passes and warns in approval1 bundle
+    # 2. Relaxed mode: the same stop, and nothing is saved for approval 1
     work_rel = tmp_path / "work_rel"
     work_rel.mkdir(parents=True, exist_ok=True)
     (work_rel / "outputs").mkdir(parents=True, exist_ok=True)
@@ -606,22 +606,20 @@ def test_evidence_review_unsupported_claims_strict_vs_relaxed(tmp_path: Path) ->
     reg_r.register(make_manifest("mock_bad_script", Capability.SCRIPT_WRITING), PersistentBadScript)
     reg_r.register(make_manifest("mock_bad_evidence", Capability.EVIDENCE_REVIEW), PersistentBadEvidence)
 
-    with session_scope(engine_r) as session:
-        pipe = OfflinePipeline(session, reg_r, store_r, PipelinePaths(work_dir=work_rel, outputs_dir=work_rel / "outputs"))
-        report = pipe.run(
-            brief={"topic": "Claim Test", "language": "ur", "strict_checks": False},
-            owner_inserts=[],
-            style=StyleProfile(name="test"),
-            auto_approve=False,
-            stack_profile=prof_doc,
-        )
-        assert report.status == "waiting_approval"
-
-    ckpt_raw = store_r.get(f"checkpoints/{report.job_id}.json")
-    ckpt = json.loads(ckpt_raw.decode("utf-8"))
-    bundle = ckpt.get("approval1_bundle", {})
-    assert bundle.get("test_mode") is True
-    warnings = bundle.get("warnings", [])
-    assert any("Evidence review check" in w for w in warnings)
+    with pytest.raises(PipelineFailure) as relaxed:
+        with session_scope(engine_r) as session:
+            pipe = OfflinePipeline(session, reg_r, store_r, PipelinePaths(work_dir=work_rel, outputs_dir=work_rel / "outputs"))
+            pipe.run(
+                brief={"topic": "Claim Test", "language": "ur", "strict_checks": False},
+                owner_inserts=[],
+                style=StyleProfile(name="test"),
+                auto_approve=False,
+                stack_profile=prof_doc,
+            )
+    assert relaxed.value.failure_type == FailureType.POLICY_BLOCKED
+    assert "failed closed" in str(relaxed.value).lower()
+    # The failed job keeps a record to resume from, but nothing a person could approve.
+    for saved in (work_rel / "objects" / "checkpoints").glob("*.json"):
+        assert "approval1_bundle" not in json.loads(saved.read_text(encoding="utf-8"))
 
 
