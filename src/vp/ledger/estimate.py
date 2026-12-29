@@ -185,6 +185,11 @@ def openrouter_minor(dollars: float) -> int:
     return max(1, _ceil_cents(dollars * OPENROUTER_CREDIT_FEE))
 
 
+def openrouter_units(dollars: float) -> int:
+    """Millionths of a cent with the credit fee, rounded up. See `vp.ledger.added_up`."""
+    return max(1, math.ceil(dollars * OPENROUTER_CREDIT_FEE * 100 * 1_000_000))
+
+
 def openrouter_reserve_minor(*, model: str, input_chars: int, searches: int) -> int:
     """The most one call can cost. After each search the model reads all results so far again."""
     rates = openrouter_rate(model)

@@ -42,6 +42,7 @@ install_redacting_filter()
 
 from vp.failures import FailureType, PipelineFailure
 from vp.ids import new_id
+from vp.ledger import added_up  # noqa: E402
 from vp.ledger.estimate import (  # noqa: E402
     OPENAI_WEB_SEARCH_CALL_MINOR,
     UnknownPrice,
@@ -1269,6 +1270,9 @@ class ProviderHTTPClient:
                 ledger.session.flush()
         elif ledger and ledger_entry and ledger_entry.state == "SUBMITTED":
             actual_minor, evidence = extract_actual_usage_cost(resp, body, ledger_entry)
+            actual_minor, evidence = added_up.book(
+                ledger.session, ledger_entry, resp.headers, actual_minor, evidence
+            )
             ledger.settle(
                 ledger_entry.id,
                 actual_minor=actual_minor,

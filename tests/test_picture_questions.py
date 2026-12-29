@@ -112,6 +112,10 @@ def test_a_lost_or_foreign_answer_is_empty_booked_and_not_sent_again(desk) -> No
 
 
 def test_the_questions_of_one_video_stop_at_their_limit(desk) -> None:
+    # Almost a whole cent each: cheaper questions are added up (`vp.ledger.added_up`).
+    desk.replies += [
+        _reply(usage={"cost": 0.0094}) for _ in range(picture_questions.MOST_FOR_A_VIDEO)
+    ]
     before = picture_questions.MOST_FOR_A_VIDEO - picture_questions.KEPT_FOR_THE_LAST_LOOK
     for number in range(before + 3):
         desk.ask(f"question {number}")
@@ -190,3 +194,66 @@ def test_a_shot_missing_in_a_shared_answer_asks_alone(monkeypatch) -> None:
     studio.answer = forgets
     assert [clip.grade for clip in studio.run(*scenes)] == ["good"] * 3
     assert sum("Candidate ids in image order" in prompt for _, prompt in studio.calls) == 1
+
+
+def _tagged(number: int, tags: str, width: int = 960, height: int = 540) -> dict:
+    hit = _hit(number, tags)
+    return hit | {"videos": {"tiny": {"width": width, "height": height}}}
+
+
+def test_the_clips_that_show_the_idea_come_first_and_strangers_are_left_out() -> None:
+    scene = {"see": "Applicants wait for a job interview in an office",
+             "searches": ["job applicants", "job interview"], "exclude_terms": ["cartoon"]}  # fmt: skip
+    hits = [
+        _tagged(1, "ants, insects, job, nature"),
+        _tagged(2, "office, meeting, job, waiting"),
+        _tagged(3, "job, applicants, office, interview"),
+        _tagged(4, "job, office, interview", 540, 960),
+        _tagged(5, "job, office, cartoon"),
+        _tagged(6, "beach, woman, holiday"),
+    ]
+    found = pixabay.idea_hits(hits, "job applicants", scene, "16:9")
+    assert [hit["id"] for hit in found] == [3, 2]
+    upright = pixabay.idea_hits(hits, "job applicants", scene, "9:16")
+    assert 4 in [hit["id"] for hit in upright]
+
+
+def test_a_directed_shot_is_not_searched_by_its_plain_old_subject(monkeypatch) -> None:
+    studio, scenes = _film(monkeypatch, 3)
+    for scene in scenes:
+        scene["visual_queries"], scene["main_subject"] = ["woman"], "woman"
+    studio.run(*scenes)
+    assert "woman" not in studio.searched
+    assert len(studio.searched) == len(set(studio.searched))  # no search is made twice
+
+
+def test_a_country_counts_only_when_the_words_name_it() -> None:
+    assert "ONLY if the words name it" in " ".join(direct._DIRECT.split())
+    assert "a fault only if the words name one" in direct._COMPARE
+
+
+def test_every_preview_is_loaded_once(monkeypatch) -> None:
+    studio, scenes = _film(monkeypatch, 4)
+    shared = [_hit(500 + k, "thinga thingb thingc thingd") for k in range(6)]
+    studio.library = dict.fromkeys(studio.library, shared)
+    loaded: list[str] = []
+    request = pixabay.ProviderHTTPClient.request
+
+    def counted(self, method, url, **kwargs):
+        loaded.append(url)
+        return request(self, method, url, **kwargs)
+
+    monkeypatch.setattr(pixabay.ProviderHTTPClient, "request", counted)
+    studio.run(*scenes)
+    previews = [url for url in loaded if "thumb" in url or "preview" in url] or loaded
+    assert len(loaded) <= len(shared) + len(scenes) * 2, previews
+
+
+def test_without_money_nothing_is_searched_or_loaded_for_a_question(monkeypatch) -> None:
+    studio, scenes = _film(monkeypatch, 4)
+    monkeypatch.setenv("VP_M1_PROVIDER", "openrouter")
+    monkeypatch.setattr(picture_questions, "money_left", lambda *a, **k: False)
+    with pytest.raises(PipelineFailure, match="no picture that fits"):
+        studio.run(*scenes)
+    assert "compare" not in [name for name, _ in studio.calls]
+    assert not studio.searched
