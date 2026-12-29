@@ -42,6 +42,7 @@ from vp.observability import get_logger
 from vp.providers.config import get_provider_config
 from vp.providers.http import MAX_RESPONSE_BYTES, ProviderHTTPClient
 from vp.providers.secrets import resolve_secret
+from vp.visual_story import _stock_tokens
 from vp.visuals import direct as picture_direct
 from vp.visuals import picture_questions
 from vp.visuals.frames import screen_crop, shot_frames
@@ -175,6 +176,7 @@ _CACHE_TTL_S: float = 24 * 3600.0
 # below the first three results. Review up to this many candidates in one comparison call.
 _MAX_VISUAL_REVIEWS_PER_SCENE: int = 6
 _VISUAL_BATCH_SIZE: int = 8
+_IDEA_BATCH_SIZE: int = 10  # with picture direction: three shots go in one question
 
 # A strict match is a clear subject at the planned shot size, and is preferred.
 _STRICT_VISUAL_SCORE: int = 8
@@ -182,7 +184,7 @@ _STRICT_VISUAL_SCORE: int = 8
 _GOOD_VISUAL_SCORE: int = 7
 # Floor: below this the scene cannot be rescued and is reported as a miss.
 _FLOOR_VISUAL_SCORE: int = 6
-# With picture direction: good enough to stop looking after the first page.
+# With picture direction: taken at once, before the other candidates of the shot are compared.
 _STRONG_VISUAL_SCORE: int = 9
 # Only related to the words. Better than a text card, and always marked as weak.
 _HARMLESS_VISUAL_SCORE: int = 4
@@ -374,6 +376,34 @@ def setting_tag_overlap(hit: dict[str, Any], scene: dict[str, Any]) -> int:
     tags = _setting_tokens(hit.get("tags", ""))
     spoken = _setting_tokens(f"{scene.get('sentence', '')} {scene.get('context', '')}")
     return len(tags & spoken)
+
+
+def idea_hits(
+    hits: list[dict[str, Any]], query: str, scene: dict[str, Any], aspect_ratio: str = ""
+) -> list[dict[str, Any]]:
+    """The hits of one search that can show the idea, the most telling first.
+
+    Stock sites answer "job applicants" with ants. A clip with every search word in its tags is
+    in. Else it needs one of them and a second word of the idea. The pictures decide the rest.
+    """
+    asked = _stock_tokens(query)
+    idea = _stock_tokens(" ".join([str(scene["see"]), *scene["searches"]])) - _SETTING_STOP_WORDS
+    unwanted = [_stock_tokens(term) for term in scene.get("exclude_terms") or ()]
+    found: list[tuple[bool, int, dict[str, Any]]] = []
+    for hit in hits:
+        tags = _stock_tokens(hit.get("tags", ""))
+        if any(term and term <= tags for term in unwanted):
+            continue
+        size = (hit.get("videos") or {}).get("tiny") or {}
+        width = size.get("width") or hit.get("imageWidth") or 0
+        height = size.get("height") or hit.get("imageHeight") or 0
+        if aspect_ratio == "16:9" and height > width:
+            continue  # an upright clip would lose most of its picture
+        every, shared = asked <= tags, len((idea | asked) & tags)
+        if every or (asked & tags and shared > 1):
+            found.append((every, shared, hit))
+    found.sort(key=lambda row: row[:2], reverse=True)
+    return [hit for _, _, hit in found]
 
 
 def _spread_query_hits(query_hits: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
@@ -1445,7 +1475,23 @@ class PixabayStock:
                 )
             ]
 
+        previews: dict[tuple[str, str], bytes | None] = {}
+
+        def can_ask() -> bool:
+            """No search and no preview for a question that cannot be paid any more."""
+            if os.environ.get("VP_M1_PROVIDER", "").strip().lower() != "openrouter":
+                return True
+            run_id = ctx.extra.get("run_id") or ctx.job_id
+            return picture_questions.money_left(run_id, last_look=bool(last_look))
+
         def preview_of(hit: dict[str, Any], kind: str) -> bytes | None:
+            """Several shots often look at the same clip: every preview is loaded once."""
+            clip = (kind, str(hit.get("id") or ""))
+            if clip not in previews:
+                previews[clip] = load_preview(hit, kind)
+            return previews[clip]
+
+        def load_preview(hit: dict[str, Any], kind: str) -> bytes | None:
             library = str(hit.get("provider") or "")
             other_library = library in library_http
             thumb: Any
@@ -1499,6 +1545,8 @@ class PixabayStock:
                     False,
                     {str(hit["id"]): (hit, kind) for hit, kind, _ in order},
                 )
+            if not can_ask():
+                return [], False, {}
             images: list[str] = []
             ids: list[str] = []
             by_id: dict[str, tuple[dict[str, Any], str]] = {}
@@ -1556,16 +1604,29 @@ class PixabayStock:
             stage_key = (kind, page)
             if stage_key in stage_cache:
                 return stage_cache[stage_key]
-            editor_passes = (True, False) if kind == "video" and page == 1 else (False,)
             ordered: list[tuple[dict[str, Any], str]] = []
+            if scene.get("searches"):
+                # Only the ideas count here. The plain planned subject ("woman") and the site's
+                # own favourites would push the clips that show the idea off the short list.
+                by_idea: list[list[dict[str, Any]]] = []
+                for number, idea in enumerate(scene["searches"]):
+                    fresh = []
+                    found = search(idea, kind, page, first_query=number == 0)
+                    for hit in idea_hits(found, idea, scene, aspect):
+                        key_id = (kind, str(hit.get("id")))
+                        if key_id in used or key_id in scene_seen or key_id[1] in excluded:
+                            continue
+                        scene_seen.add(key_id)
+                        fresh.append(hit)
+                    by_idea.append(fresh)
+                ordered = [(hit, kind) for hit in _spread_query_hits(by_idea)]
+                stage_cache[stage_key] = ordered
+                return ordered
+            editor_passes = (True, False) if kind == "video" and page == 1 else (False,)
             for editors_choice in editor_passes:
                 query_hits: list[list[dict[str, Any]]] = []
                 subject = scene["main_subject"]
-                # The director's ideas come first and compete with the planned subject.
-                wanted = [(idea, idea) for idea in scene.get("searches") or ()]
-                planned = scene["visual_queries"][:1] if wanted else scene["visual_queries"]
-                wanted += [(query, subject) for query in planned]
-                for number, (query, tagged) in enumerate(wanted):
+                for number, query in enumerate(scene["visual_queries"]):
                     hits: list[dict[str, Any]] = []
                     for hit in search(
                         query,
@@ -1581,7 +1642,7 @@ class PixabayStock:
                             or str(hit.get("id") or "") in excluded
                             or not hard_tag_match(
                                 hit,
-                                tagged,
+                                subject,
                                 list(scene.get("exclude_terms", [])),
                             )
                         ):
@@ -1609,7 +1670,11 @@ class PixabayStock:
             scene_seen: set[tuple[str, str]],
             stage_cache: dict[tuple[str, int], list[tuple[dict[str, Any], str]]],
             reviewed_keys: set[str],
+            most: int | None = None,
         ) -> list[tuple[dict[str, Any], str]]:
+            if scene.get("see") and not can_ask():
+                return []
+            most = most or (_IDEA_BATCH_SIZE if scene.get("see") else _VISUAL_BATCH_SIZE)
             batch: list[tuple[dict[str, Any], str]] = []
             batch_ids: set[str] = set()
             for kind, page in stage_keys:
@@ -1628,9 +1693,18 @@ class PixabayStock:
                         continue
                     batch.append((hit, hit_kind))
                     batch_ids.add(clip_id)
-                    if len(batch) >= _VISUAL_BATCH_SIZE:
+                    if len(batch) >= most:
                         return batch
             return batch
+
+        def second_batch(scene: dict[str, Any], **state: Any) -> list[tuple[dict[str, Any], str]]:
+            """More clips. With an idea: half of them the next best clips, the rest photos."""
+            if not scene.get("see"):
+                return take_batch(scene, [("video", 2), ("photo", 1), ("photo", 2)], **state)
+            half = _IDEA_BATCH_SIZE // 2
+            clips = take_batch(scene, [("video", 1)], **state, most=half)
+            rest = _IDEA_BATCH_SIZE - len(clips)
+            return clips + take_batch(scene, [("photo", 1), ("video", 2)], **state, most=rest)
 
         def select_good(
             scene: dict[str, Any],
@@ -1697,8 +1771,8 @@ class PixabayStock:
         def compare_shots(wanted: list[dict[str, Any]]) -> None:
             """Compare the clips of all these shots in few calls, before each shot chooses.
 
-            First everybody's first page. A shot without a strong clip there also gets its second
-            page. A shot whose answer is missing asks alone later, as strictly as before.
+            First the best clips of every shot. A shot without a good one there gets more clips
+            and photos. A shot whose answer is missing asks alone later, as strictly as before.
             """
             open_shots = [
                 scene
@@ -1707,27 +1781,26 @@ class PixabayStock:
             ]
             seen: dict[str, set[tuple[str, str]]] = {}
             stages: dict[str, dict[tuple[str, int], list[tuple[dict[str, Any], str]]]] = {}
-            pages: tuple[list[tuple[str, int]], ...] = (
-                [("video", 1)],
-                [("video", 2), ("photo", 1), ("photo", 2)],
-            )
-            for page in pages:
+            for more in (False, True):
                 group: list[
                     tuple[dict[str, Any], dict[str, bytes], dict[str, tuple[dict[str, Any], str]]]
                 ] = []
-                if len(open_shots) < 2:
+                if len(open_shots) < 2 or not can_ask():
                     return
                 for scene in open_shots:
                     shot = str(scene["scene_id"])
                     known = compared.setdefault(question_of(scene), {})
-                    batch = take_batch(
-                        scene,
-                        page,
-                        used=used,
-                        excluded=excluded,
-                        scene_seen=seen.setdefault(shot, set()),
-                        stage_cache=stages.setdefault(shot, {}),
-                        reviewed_keys={f"{kind}:{clip}" for kind, clip in known},
+                    state: dict[str, Any] = {
+                        "used": used,
+                        "excluded": excluded,
+                        "scene_seen": seen.setdefault(shot, set()),
+                        "stage_cache": stages.setdefault(shot, {}),
+                        "reviewed_keys": {f"{kind}:{clip}" for kind, clip in known},
+                    }
+                    batch = (
+                        second_batch(scene, **state)
+                        if more
+                        else take_batch(scene, [("video", 1)], **state)
                     )
                     hits = {str(hit["id"]): (hit, kind) for hit, kind in batch}
                     pictures = {
@@ -1748,7 +1821,7 @@ class PixabayStock:
                     group.append((scene, pictures, hits))
                 compare_group(group)
                 open_shots = [
-                    scene for scene in open_shots if not unused_answers(scene, _STRONG_VISUAL_SCORE)
+                    scene for scene in open_shots if not unused_answers(scene, _GOOD_VISUAL_SCORE)
                 ]
 
         def compare_group(
@@ -1876,7 +1949,9 @@ class PixabayStock:
             stage_cache: dict[tuple[str, int], list[tuple[dict[str, Any], str]]] = {}
             reviewed_keys: set[str] = set()
 
-            first_batch = take_batch(
+            # Compared together with other shots before: nothing to search for.
+            known = unused_answers(scene)
+            first_batch = [(hit, kind) for hit, kind, _ in known] or take_batch(
                 scene,
                 [("video", 1)],
                 used=used,
@@ -1902,11 +1977,10 @@ class PixabayStock:
             seen_by_id: dict[str, tuple[dict[str, Any], str]] = {}
             for batch_index in range(2):
                 if batch_index == 1:
-                    if selected is not None or last_legacy or review_calls >= 2:
+                    if selected is not None or last_legacy or review_calls >= 2 or known:
                         break
-                    batch = take_batch(
+                    batch = second_batch(
                         scene,
-                        [("video", 2), ("photo", 1), ("photo", 2)],
                         used=used,
                         excluded=excluded,
                         scene_seen=scene_seen,
@@ -1921,7 +1995,7 @@ class PixabayStock:
                     (hit, kind)
                     for hit, kind in batch
                     if f"{kind}:{hit.get('id')}" not in reviewed_keys
-                ][:_VISUAL_BATCH_SIZE]
+                ]
                 if not batch:
                     continue
                 for hit, kind in batch:
@@ -2076,6 +2150,8 @@ class PixabayStock:
             return found
 
         def find_again(scene: dict[str, Any]) -> StockCandidate | None:
+            if not can_ask():
+                return None
             return free_photo(scene) if scene.get("photo_only") else select_scene(scene)
 
         def find_stock(scene: dict[str, Any]) -> StockCandidate | None:

@@ -25,8 +25,8 @@ from vp.providers.secrets import resolve_secret
 
 PICTURE_MODEL = "openai/gpt-6-luna"
 MAX_OUTPUT_TOKENS = 8000  # thinking counts here too
-MOST_FOR_A_VIDEO = 30  # cents
-KEPT_FOR_THE_LAST_LOOK = 6  # of them; the search before the voice may not use these
+MOST_FOR_A_VIDEO = 60  # cents
+KEPT_FOR_THE_LAST_LOOK = 12  # of them; the search before the voice may not use these
 
 _KEY = "picture-"
 _logger = get_logger("vp.visuals.picture_questions")
@@ -53,6 +53,17 @@ def booked_minor(client: ProviderHTTPClient, job_id: str) -> int:
         e.settled_minor if e.state == "SETTLED" else max(e.reserved_minor, e.estimated_minor)
         for e in entries
     )
+
+
+def money_left(run_id: str, *, last_look: bool = False) -> bool:
+    """Can one more question be paid? Without it, nothing needs to be loaded for one."""
+    cfg = get_provider_config(openrouter.PROVIDER)
+    client = ProviderHTTPClient(allowed_hosts=cfg.allowed_hosts, run_id=run_id)
+    return booked_minor(client, run_id) < _limit(last_look)
+
+
+def _limit(last_look: bool) -> int:
+    return MOST_FOR_A_VIDEO - (0 if last_look else KEPT_FOR_THE_LAST_LOOK)
 
 
 def _content(prompt: str, images: list[str]) -> list[dict[str, Any]]:
@@ -99,7 +110,7 @@ def ask(
         pictures=len(images),
         output_tokens=MAX_OUTPUT_TOKENS,
     )
-    most = MOST_FOR_A_VIDEO - (0 if last_look else KEPT_FOR_THE_LAST_LOOK)
+    most = _limit(last_look)
     if booked_minor(client, run_id) + reserve > most:
         _logger.warning("picture_questions.money_used_up", question=name, most_minor=most)
         return 200, ""
