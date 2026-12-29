@@ -16,7 +16,7 @@ from typing import Any
 
 AT_THE_START = 2  # one of the first two shots shows the subject
 IN_A_ROW = 3  # and so does one of any three shots in a row
-ROUNDS = 2  # looks for a gap with real pictures of the subject
+ROUNDS = 2  # looks for a gap with real pictures of the subject, and as many with symbols
 SEARCHES = 6
 _SEARCHES_A_SHOT = 3
 _SYMBOL_SHARE = 6  # at most one shot in six is a symbol
@@ -110,6 +110,8 @@ def for_the_comparison(topic: str) -> str:
         '- "shows_subject": true if a viewer without sound would see in the clip itself what the '
         "whole video is about (its things, machines, screens, animals or places, at work or in "
         f"use), false for people who could be in any video: {quoted(topic)}.\n"
+        '- "drawn": true if the clip is an animation, a drawing or a computer effect and not '
+        "simply filmed. Libraries often call such clips film.\n"
     )
 
 

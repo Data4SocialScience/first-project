@@ -179,13 +179,14 @@ def show_subject(
     topic = subject.known(scenes[0], "topic") if scenes else ""
     about = direction.subject
     symbols_left = subject.symbols_allowed(len(order))
-    for rung, rounds in (("subject", subject.ROUNDS), ("symbol", 1)):
+    for rung in ("subject", "symbol"):
         searches = about.symbols if rung == "symbol" else about.searches
         tried: set[str] = set()
-        for _ in range(rounds if topic and searches else 0):
-            groups = subject.gaps(film_of(order, settled))
-            if rung == "symbol":
-                groups = groups[:symbols_left]
+        for _ in range(subject.ROUNDS if topic and searches else 0):
+            found = subject.gaps(film_of(order, settled))
+            groups = [group for group in found if not tried.issuperset(group)]
+            if rung == "symbol" and not symbols_left:
+                break
             asked = {
                 shot: _with_subject(
                     by_id[shot], settled[shot], lines[shot], direction, order.index(shot), rung
@@ -200,7 +201,13 @@ def show_subject(
             new: dict[str, Any] = {}
             for group in groups:
                 hopeful = [s for s in group if s in asked and promise(asked[s]) > 0]
+                if rung == "symbol":  # its words do not go with one: not asked a second time
+                    tried |= set(group) - set(hopeful)
+                if len(group) == subject.IN_A_ROW:
+                    hopeful.reverse()  # of equal ones the last: the next shots have it near
                 for shot in sorted(hopeful, key=lambda s: promise(asked[s]), reverse=True):
+                    if rung == "symbol" and len(new) == symbols_left:
+                        break
                     tried.add(shot)
                     if (clip := find(asked[shot])) is not None:
                         new[shot] = clip
@@ -214,6 +221,7 @@ def show_subject(
                       "reason": one.reason, "taken": better})  # fmt: skip
                 if better:
                     settled[shot] = one
+                    symbols_left -= rung == "symbol"
 
 
 def _with_subject(

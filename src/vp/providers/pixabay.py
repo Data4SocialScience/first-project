@@ -566,7 +566,7 @@ def _parse_scene_reviews(
             # Wishes, not verdicts: they only order the clips that fit.
             **{
                 name: item[name] is True
-                for name in ("shows_subject", "suits_viewers")
+                for name in ("shows_subject", "suits_viewers", "drawn")
                 if directed and name in item
             },
         }
@@ -1809,7 +1809,8 @@ class PixabayStock:
                 if review["score"] < at_least:
                     continue
                 if (least := scene.get("must_show")) and not (
-                    review.get("shows_subject") and review["score"] >= least
+                    picture_direct.real_subject(review, symbol=bool(scene.get("symbol")))
+                    and review["score"] >= least
                 ):
                     continue
                 hit, kind = by_id[clip_id]
@@ -1972,7 +1973,7 @@ class PixabayStock:
                     for row in unused_answers(
                         scene, max(_GOOD_VISUAL_SCORE, float(scene["must_show"]))
                     )
-                    if row[2].get("shows_subject")
+                    if picture_direct.real_subject(row[2], symbol=bool(scene.get("symbol")))
                 ),
                 default=0.0,
             )

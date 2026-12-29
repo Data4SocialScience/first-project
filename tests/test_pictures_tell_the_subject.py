@@ -48,7 +48,9 @@ def test_the_editor_and_the_comparison_know_the_subject_and_the_viewers(studio) 
     _run(studio, SCENE)
     for name in ("direct", "compare"):
         assert ABOUT["topic"] in _asked(studio, name) and '"Pakistan"' in _asked(studio, name)
-    assert '"shows_subject":true/false,"suits_viewers":true/false}' in _asked(studio, "compare")
+    assert '"shows_subject":true/false,"drawn":true/false,"suits_viewers":true/false}' in _asked(
+        studio, "compare"
+    )
 
 
 def test_without_them_nothing_is_asked_about_them(studio) -> None:

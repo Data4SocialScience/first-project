@@ -387,14 +387,19 @@ def _wishes(scene: dict[str, Any]) -> str:
 
 
 def _review(scene: dict[str, Any]) -> str:
-    extra = ',"shows_subject":true/false' if known(scene, "topic") else ""
+    extra = ',"shows_subject":true/false,"drawn":true/false' if known(scene, "topic") else ""
     extra += ',"suits_viewers":true/false' if known(scene, "audience") else ""
     return _REVIEW[:-1] + extra + "}"
 
 
 def wishes_met(review: dict[str, Any]) -> int:
     """The subject counts more than the region. Anything but a clear yes counts as no."""
-    return 2 * (review.get("shows_subject") is True) + (review.get("suits_viewers") is True)
+    return 2 * real_subject(review) + (review.get("suits_viewers") is True)
+
+
+def real_subject(review: dict[str, Any], *, symbol: bool = False) -> bool:
+    """The clip shows the subject. A drawn one only counts where a `symbol` is looked for."""
+    return review.get("shows_subject") is True and (symbol or review.get("drawn") is not True)
 
 
 def _flat(parts: Sequence[Part]) -> tuple[str, list[bytes]]:

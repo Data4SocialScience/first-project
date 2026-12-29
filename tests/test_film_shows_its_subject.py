@@ -35,6 +35,7 @@ class Film(Studio):
         self.own: dict[int, float] = {}  # score of a shot's own clips
         self.scores: dict[int, float] = {}  # score of the clips of the subject in a shot
         self.symbol_score = 0.0
+        self.drawn = False  # are the clips of the subject only drawn, though called film?
         self.not_seen: set[str] = set()  # the check does not see the subject in these shots
         self.urls: list[dict[str, list[str]]] = []
         self.block: object = BLOCK
@@ -79,7 +80,7 @@ class Film(Studio):
         score = self.own.get(number, 8)
         if kind >= 500:
             score = self.scores.get(number, 8) if kind < 700 else self.symbol_score
-        return _review(clip, score, shows_subject=kind >= 500)
+        return _review(clip, score, shows_subject=kind >= 500, drawn=self.drawn and kind >= 500)
 
     def make(self, *, aspect: str = "16:9", about: dict | None = ABOUT, **changes: dict) -> list:
         scenes = [
@@ -219,6 +220,23 @@ def test_a_symbol_is_the_last_step_and_at_most_one_shot_in_six(monkeypatch, shot
     assert sorted(film.metrics["subject_shown"].detail["symbols"]) == sorted(symbols)
 
 
+def test_a_drawn_clip_that_the_library_calls_film_counts_as_a_symbol(monkeypatch) -> None:
+    film = Film(monkeypatch, 18)
+    film.drawn, film.symbol_score = True, 8
+    assert 1 <= sum(_seen(film.make())) <= subject.symbols_allowed(18)
+
+
+def test_a_gap_that_cannot_be_filled_does_not_use_up_the_symbols(monkeypatch) -> None:
+    film = _only_symbols(monkeypatch, 14)
+    judged = film.judged
+    fits = {"scene_1", "scene_13"}
+    film.judged = lambda shot, clip: (
+        judged(shot, clip) | ({} if shot in fits or int(clip) < 500 else {"score": 2})
+    )
+    clips = film.make()
+    assert [n for n, seen in enumerate(_seen(clips), 1) if seen] == [1, 13]
+
+
 def test_no_symbol_where_real_pictures_were_found(monkeypatch) -> None:
     film = Film(monkeypatch, 9)
     film.symbol_score = 10
@@ -319,7 +337,7 @@ def test_the_questions_have_a_limit(monkeypatch, found: str) -> None:
     pixabay._SEARCH_CACHE.clear()
     film.make()
     added = len(film.calls) - before
-    assert 0 < added <= 15
+    assert 0 < added <= 21
 
 
 def test_only_the_search_waits_for_the_limit_of_the_library(monkeypatch) -> None:
