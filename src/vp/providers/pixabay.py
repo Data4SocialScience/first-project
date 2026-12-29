@@ -2547,7 +2547,9 @@ class PixabayStock:
         shots = len(order)
         settled = settle(scenes, picked, frames=frames, note=note, **parts)
         if not too_doubtful(list(settled.values()), shots):
-            show_subject(order, settled, scenes, frames=frames, note=note, promise=promise, **parts)
+            self._show_subject(
+                order, settled, scenes, frames=frames, note=note, promise=promise, **parts
+            )
         by_id = {str(scene["scene_id"]): scene for scene in scenes}
         for shot, found in settled.items():
             clip = found.clip
@@ -2569,6 +2571,21 @@ class PixabayStock:
                 {"doubtful_scenes": doubtful},
             )
         self._report_subject(ctx, scenes, order, settled)
+
+    @staticmethod
+    def _show_subject(*args: Any, **parts: Any) -> None:
+        """Every shot has its picture by now. A library that does not answer ends only this look;
+        a limit, a refusal or a wrong key still stops the run."""
+        try:
+            show_subject(*args, **parts)
+        except PipelineFailure as exc:
+            if exc.failure_type in (
+                FailureType.POLICY_BLOCKED,
+                FailureType.BUDGET_BLOCKED,
+                FailureType.FATAL,
+            ):
+                raise
+            _logger.warning("stock.subject_search_failed", error=exc.message)
 
     @staticmethod
     def _report_subject(
@@ -2635,7 +2652,9 @@ class PixabayStock:
         settled = settle(scenes, picked, frames=frames, note=note, only_wrong=True, **parts)
         order = [str(scene["scene_id"]) for scene in scenes]
         if parts["direction"].ideas.keys() - settled.keys():
-            show_subject(order, settled, scenes, frames=frames, note=note, promise=promise, **parts)
+            self._show_subject(
+                order, settled, scenes, frames=frames, note=note, promise=promise, **parts
+            )
         self._report_subject(ctx, scenes, order, settled)
         by_id = {str(scene["scene_id"]): scene for scene in scenes}
         better: list[StockCandidate] = []

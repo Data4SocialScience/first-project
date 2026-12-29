@@ -75,6 +75,9 @@ class Film(Studio):
             text = json.dumps(reply)
         return status, text
 
+    def named(self, name: str) -> int:
+        return sum(kind == name for kind, _ in self.calls)
+
     def judged(self, shot: str, clip: str) -> dict:
         number, kind = int(shot.split("_")[1]), int(clip)
         score = self.own.get(number, 8)
@@ -396,3 +399,28 @@ def test_the_description_of_the_subject_is_saved_with_the_ideas() -> None:
 
 def test_no_rule_for_one_single_subject_is_left_in_the_questions() -> None:
     assert "artificial" not in direct._DIRECT and "robot" not in direct._DIRECT
+
+
+@pytest.mark.parametrize(
+    ("kind", "stops"),
+    [("RETRYABLE", False), ("RATE_LIMITED", False), ("BUDGET_BLOCKED", True), ("FATAL", True)],
+)
+def test_a_library_that_is_down_does_not_end_a_finished_choice(
+    monkeypatch, kind: str, stops: bool
+) -> None:
+    film = Film(monkeypatch, 3)
+    film.own = dict.fromkeys(_numbers(3), 9)
+    ask = pixabay.ProviderHTTPClient.request_json
+
+    def down(client, method, url, **kwargs):
+        if film.named("judge"):  # the first choice is made and checked
+            raise pixabay.PipelineFailure(pixabay.FailureType(kind), "the library is down")
+        return ask(client, method, url, **kwargs)
+
+    monkeypatch.setattr(pixabay.ProviderHTTPClient, "request_json", down)
+    if stops:
+        with pytest.raises(pixabay.PipelineFailure, match="the library is down"):
+            film.make()
+    else:
+        assert {clip.grade for clip in film.make()} == {"good"}
+        assert film.metrics["subject_shown"].detail["gaps"]
