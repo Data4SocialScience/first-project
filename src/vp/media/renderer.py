@@ -20,6 +20,7 @@ encoding while the sound of the whole film is made in one go.
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import math
 import time
@@ -718,7 +719,8 @@ def execute_plan(plan: RenderPlan, *, timeout_s: float = 900.0) -> str:
         return run_ffmpeg(plan.args, timeout_s=max(1.0, until - time.monotonic()))
     finally:
         for file in plan.part_files:
-            file.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):  # must not hide why the render failed
+                file.unlink(missing_ok=True)
 
 
 def probe_or_raise(path: Path) -> ProbeResult:
