@@ -36,6 +36,20 @@ frozen timeline version.
 | Captions `box_word`, `pop_word`, `calm_plate` | `CaptionClip(animation=...)` | same way; `word_highlight` stays with libass |
 | Graphics with a ready picture | `GraphicsClip(artifact=...)` | refused with `RenderPlanError`, never skipped |
 
+## People stay in the picture, and no text covers a face
+
+`vp/framing.py` looks at the finished edit once more, in 16:9 and again in 9:16. It is free:
+a small face model (`config/models/`) runs on this computer.
+
+- **Upright picture:** each wide clip shows the part with the important people
+  (`crop_fit.rect`), not always the middle. If captions would lie on a face, the picture is up
+  to 1.25x closer, which lifts the face. A clip without a face shows the middle as before.
+- **Text on screen:** the first good place without a face, for the whole time the text is
+  seen, smaller if needed (`GraphicSpec.place`, `size`). With no such place the text is left
+  out; the timeline's `notes` and a warning in the log say which one.
+- **Jump closer:** goes to the people instead of the middle.
+- A clip that cannot be read is left as it was; the log says so.
+
 ## Films with many clips are made in parts
 
 One FFmpeg keeps every clip of its graph open. 41 stock clips at once took over 5 GB of

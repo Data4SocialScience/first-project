@@ -73,7 +73,7 @@ def _render_folder() -> Iterator[Path]:
 
 class FFmpegRenderer:
     adapter_id = "ffmpeg_renderer"
-    version = "1.2.0"
+    version = "1.3.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
