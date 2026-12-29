@@ -5,7 +5,8 @@ The rules come from the picture test (`vp.visuals.vision_model`, pull request 51
 - The maker named in the model (`openai/...`) is the only one that may answer. No other model,
   no maker that keeps the data for itself, no price above the one in `vp.ledger.estimate`.
 - The cost that OpenRouter reports is booked, with its credit fee, rounded up to whole cents.
-  It includes the searches. Without a usable cost the full reserve stays booked.
+  It includes the searches. Without a usable cost the full reserve stays booked. Picture
+  questions are far below a cent: their exact costs are added up (`vp.ledger.added_up`).
 - A call that may have been paid is never sent again by itself.
 """
 
@@ -14,11 +15,13 @@ from __future__ import annotations
 import copy
 import math
 import re
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 
 from vp.failures import FailureType, PipelineFailure
+from vp.ledger.added_up import DAY_HEADER, UNITS_HEADER
 from vp.ledger.estimate import (
     OPENROUTER_MAX_OUTPUT_TOKENS,
     OPENROUTER_SEARCH_CHARS,
@@ -28,6 +31,7 @@ from vp.ledger.estimate import (
     openrouter_minor,
     openrouter_rate,
     openrouter_reserve_minor,
+    openrouter_units,
 )
 from vp.providers.http import MAX_RESPONSE_BYTES, ProviderCall, ProviderHTTPClient
 
@@ -63,18 +67,22 @@ class BookedCost(httpx.BaseTransport):
         self._inner = inner
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
+        day = datetime.now(UTC).date().isoformat()  # money counts on the day it is sent
         response = self._inner.handle_request(request)
         response.read()
         unclear = response.status_code >= 300 and response.status_code not in _NOT_CHARGED
         if unclear or len(response.content) > MAX_RESPONSE_BYTES:
             raise httpx.RemoteProtocolError(f"HTTP {response.status_code}: may have been charged")
-        response.headers.pop("x-cost-minor", None)
+        for name in ("x-cost-minor", UNITS_HEADER, DAY_HEADER):
+            response.headers.pop(name, None)
         try:
             cost = reported_cost(response.json())
         except ValueError:
             cost = None
         if response.status_code < 400 and cost is not None:
             response.headers["x-cost-minor"] = str(openrouter_minor(cost))
+            response.headers[UNITS_HEADER] = str(openrouter_units(cost))
+            response.headers[DAY_HEADER] = day
         return response
 
     def close(self) -> None:

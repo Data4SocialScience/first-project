@@ -112,6 +112,10 @@ def test_a_lost_or_foreign_answer_is_empty_booked_and_not_sent_again(desk) -> No
 
 
 def test_the_questions_of_one_video_stop_at_their_limit(desk) -> None:
+    # Almost a whole cent each: cheaper questions are added up (`vp.ledger.added_up`).
+    desk.replies += [
+        _reply(usage={"cost": 0.0094}) for _ in range(picture_questions.MOST_FOR_A_VIDEO)
+    ]
     before = picture_questions.MOST_FOR_A_VIDEO - picture_questions.KEPT_FOR_THE_LAST_LOOK
     for number in range(before + 3):
         desk.ask(f"question {number}")
