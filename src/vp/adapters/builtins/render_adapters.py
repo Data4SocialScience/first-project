@@ -7,10 +7,13 @@ is dry-run only (§5.15) and writes an auditable intent record (§4).
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import re
 import tempfile
+import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from itertools import pairwise
 from pathlib import Path
@@ -46,6 +49,28 @@ def _time_limit_s(duration_s: float, drawn_text: bool) -> float:
     return min(5400.0, limit)
 
 
+CLEAN_UP_S = 5.0
+
+
+@contextlib.contextmanager
+def _render_folder() -> Iterator[Path]:
+    """The folder of one render. Emptying it never hides an error or loses a finished film.
+
+    On Windows a file that a program still holds cannot be deleted, and a browser that was
+    stopped may hold its own small files a moment longer. Everything else goes at once; the
+    held files are tried again for a short time.
+    """
+    folder = tempfile.TemporaryDirectory(prefix="vp_render_", ignore_cleanup_errors=True)
+    try:
+        yield Path(folder.name)
+    finally:
+        until = time.monotonic() + CLEAN_UP_S
+        folder.cleanup()
+        while Path(folder.name).exists() and time.monotonic() < until:
+            time.sleep(0.2)
+            folder.cleanup()
+
+
 class FFmpegRenderer:
     adapter_id = "ffmpeg_renderer"
     version = "1.2.0"
@@ -79,11 +104,8 @@ class FFmpegRenderer:
         timeline = Timeline.model_validate(
             json.loads(ctx.read_bytes(request.timeline_ref.artifact_id).decode("utf-8"))
         )
-        import time
-
         started = time.monotonic()
-        with tempfile.TemporaryDirectory(prefix="vp_render_") as td:
-            work = Path(td)
+        with _render_folder() as work:
             media_paths: dict[str, Path] = {}
             needed = {c.artifact.artifact_id for c in timeline.video_clips}
             needed |= {c.artifact.artifact_id for c in timeline.audio_clips}
