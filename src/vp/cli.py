@@ -2500,6 +2500,11 @@ def spend_status_cmd() -> None:
     typer.echo(f"Spent today:      ${spent:.2f} across {s['paid_calls_today']} paid calls")
     cap, warn = s["cap_minor"] / 100, s["warn_minor"] / 100
     typer.echo(f"Daily cap:        ${cap:.2f}  (warning at ${warn:.2f})")
+    if s["raised"]:
+        typer.echo(
+            f'Raised today:     by the owner, for this day only: "{s["raised"]["words"]}" '
+            f"({s['raised']['said_at']} UTC), written down by {s['raised']['recorded_by']}"
+        )
     typer.echo(f"Left today:       ${s['left_minor'] / 100:.2f}")
     if s["kill_switch"]:
         typer.echo(
@@ -2542,6 +2547,70 @@ def spend_status_cmd() -> None:
                 f"  {u['entry_key']}  ${u['amount_minor'] / 100:.2f}  "
                 f"{u['provider_id']}  job {u['job_id']}  reserved on {u['day']} (UTC)"
             )
+
+
+@spend_app.command("raise-day")
+def spend_raise_day_cmd(
+    to: str = typer.Option(..., "--to", help="The day's new limit in all, in USD, e.g. 7.50"),
+    chat_words: str = typer.Option(
+        ..., "--chat-words", help="The owner's own message, word for word, with the amount in it"
+    ),
+    chat_time: str = typer.Option(
+        ..., "--chat-time", help="When they wrote it, like 2026-12-30T21:40:00+05:00"
+    ),
+    recorded_by: str = typer.Option(
+        ..., "--recorded-by", help="Who writes it down, for example 'Platform lead'"
+    ),
+    day: str = typer.Option(
+        "", "--day", help="The UTC day, if the owner means the next one, like 2026-12-31"
+    ),
+) -> None:
+    """Write down that the owner allows more spending for one day.
+
+    Only on the owner's own words in the chat. The raise counts for that UTC day
+    (05:00 to 05:00 in Pakistan) and ends by itself; then the normal limit holds
+    again. The limit for one video, the amount for test videos and the kill
+    switch do not change.
+    """
+    from datetime import date, timedelta
+
+    from vp.failures import PipelineFailure
+    from vp.ledger import shared
+    from vp.session_driver import parse_dollars
+
+    minor = parse_dollars(to)
+    if minor is None or minor <= 0:
+        typer.echo("The limit is not a clear USD figure, for example 7.50", err=True)
+        raise typer.Exit(1)
+    normal, _ = _spend_limits()
+    try:
+        written = shared.record_day_raise(
+            cap_minor=minor,
+            words=chat_words,
+            said_at=chat_time,
+            recorded_by=recorded_by,
+            normal_minor=normal,
+            day=day,
+        )
+    except ValueError as exc:
+        typer.echo(f"Not raised: {exc}", err=True)
+        raise typer.Exit(1) from None
+    except PipelineFailure as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    first = date.fromisoformat(written["day"])
+    typer.echo(
+        f"The limit is ${written['cap_minor'] / 100:.2f} in all from {first:%d %b} 05:00 to "
+        f"{first + timedelta(days=1):%d %b} 05:00 Pakistan time (UTC day {written['day']}). "
+        f"Then ${normal / 100:.2f} a day holds again."
+    )
+    typer.echo(f'Their message: "{written["words"]}" ({written["said_at"]} UTC)')
+    if shared.kill_switch_enabled():
+        typer.echo(
+            "The kill switch is still on, so nothing is paid. A raise does not turn it off; "
+            "a person does, with `vp spend kill-switch off --by <name> --reason <why>`."
+        )
+    typer.echo(spend_line())
 
 
 @spend_app.command("kill-switch")

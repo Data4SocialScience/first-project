@@ -92,6 +92,16 @@ switch. Making the record writable by a second Windows account is one
 administrator command, which `vp spend init` prints. While the record is
 missing, damaged, locked or unwritable, no paid call is made.
 
+The owner can raise the daily cap for one day with one sentence in the chat (owner
+decision, 28 Dec 2026), for example "you can use $7.50 today". Whoever got the message
+writes it down with `vp spend raise-day --to 7.50 --chat-words "<the message>"
+--chat-time <when> --recorded-by <who>`. The figure is the day's new limit in all, at
+most $10.00, and has to stand in the owner's words. It counts for the UTC day of the
+message (05:00 to 05:00 in Pakistan), or with `--day` for the next one, and ends by
+itself. It stands in the shared record and is read in the same locked step as the day's
+total. The limit for one video, the amount for test videos and a kill switch that is
+already on do not change.
+
 Money counts on the UTC day a call is **sent**, not the day it was reserved. A
 reservation that waited overnight — for the kill switch, for an approval, or
 because the computer stopped between writing the record and saving the job
