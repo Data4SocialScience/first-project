@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import cv2
@@ -11,6 +13,9 @@ import pytest
 from tests.test_editing_repairs import _ref
 from tests.test_text_on_screen import FONTS, needs_chrome
 
+from vp.adapters.builtins.render_adapters import EditQCChecker
+from vp.contracts.base import Capability
+from vp.contracts.capabilities import QCRequest
 from vp.domain.timeline import (
     CaptionClip,
     CropFit,
@@ -34,6 +39,7 @@ from vp.framing import (
     place_for,
     with_people_in_view,
 )
+from vp.media import people
 from vp.media.ffmpeg import run_ffmpeg
 from vp.media.graphics import draw_text_layers
 from vp.media.people import Face, faces_in
@@ -242,6 +248,48 @@ def test_a_clip_that_cannot_be_read_changes_nothing() -> None:
     timeline = _timeline(1080, 1920)
     done = with_people_in_view(timeline, missing, lambda _: ".mp4")
     assert done.video_clips == timeline.video_clips and len(done.graphics_clips) == 1
+
+
+@pytest.mark.parametrize("broken", ["no model file", "no package"])
+def test_without_the_face_finder_the_video_is_still_made_and_the_check_says_so(
+    broken: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if broken == "no model file":
+        monkeypatch.setattr(people, "MODEL", Path("not/there.tflite"))
+    else:
+        monkeypatch.setitem(sys.modules, "cv2", None)
+    people._tools.cache_clear()
+    timeline = _timeline(1080, 1920)
+    done = with_people_in_view(timeline, lambda _: b"", lambda _: ".mp4")
+    people._tools.cache_clear()
+    assert done.video_clips == timeline.video_clips
+    assert done.graphics_clips == timeline.graphics_clips
+    [said] = _edit_check(done)
+    assert said["passed"] and said["warning"] and "face finder" in said["message"]
+
+
+def test_no_face_found_is_said_without_a_warning(tmp_path: Path) -> None:
+    media = tmp_path / "plain.mp4"
+    run_ffmpeg(["-f", "lavfi", "-i", "color=gray:s=640x360:d=3", "-pix_fmt", "yuv420p", str(media)])
+    done = with_people_in_view(
+        _timeline(1920, 1080), lambda _: media.read_bytes(), lambda _: ".mp4"
+    )
+    [said] = _edit_check(done)
+    assert said["passed"] and "warning" not in said
+    assert "No face found in 1 of 1 clips" in said["message"]
+    assert _edit_check(_timeline(1920, 1080)) == []
+
+
+def _edit_check(timeline: Timeline) -> list[dict[str, Any]]:
+    """What the edit check says about people in view."""
+    data = timeline.model_dump_json().encode()
+    ctx: Any = SimpleNamespace(read_bytes=lambda _: data)
+    request: Any = QCRequest(
+        capability=Capability.EDIT_QC, tenant_id="t", job_id="j",
+        subject_ref=_ref("tl", "application/json"),
+    )  # fmt: skip
+    checks = EditQCChecker(ctx).execute(request)["checks"]
+    return [c for c in checks if c["check"] == "people_in_view"]
 
 
 def _colour(film: Path, x: int, y: int) -> tuple[int, ...]:

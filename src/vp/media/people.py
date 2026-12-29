@@ -4,6 +4,12 @@ BlazeFace from Google's MediaPipe (Apache-2.0, `config/models`) run by OpenCV. I
 a face close to a phone, so each picture is looked at through several overlapping windows; then
 small faces, side views and many heads from behind are found too. Tried on 54 pictures of test
 video 1 (30 December 2026). OpenCV's own older finder saw faces in hands and walls.
+
+For every caller:
+* It says where a face may be. It recognises nobody, and nothing about a face is stored.
+* `Face.maybe` marks the unsure ones: often a head from behind, sometimes only a pattern. A drawn
+  figure can look like a sure face. "No face" is no proof that nobody is there.
+* `FaceFinderError` means it could not look. Go on without it and say so; never stop a video.
 """
 
 from __future__ import annotations
@@ -16,17 +22,19 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-import cv2
-import numpy as np
-
-from vp.media.ffmpeg import FFmpegError, ffmpeg_bin
+from vp.media.ffmpeg import ffmpeg_bin
 
 MODEL = (
     Path(__file__).resolve().parents[3] / "config" / "models" / "face_detection_short_range.tflite"
 )
 SURE = 0.6  # below this the model sees faces in patterns
+CERTAIN = 0.7
 LONG_SIDE = 960
 _NET = 128
+
+
+class FaceFinderError(Exception):
+    """The finder is not installed or broken, or this picture cannot be read."""
 
 
 @dataclass(frozen=True)
@@ -44,11 +52,21 @@ class Face:
     def middle(self) -> tuple[float, float]:
         return self.x + self.w / 2, self.y + self.h / 2
 
+    @property
+    def maybe(self) -> bool:
+        return self.sure < CERTAIN
+
 
 @lru_cache(maxsize=1)
-def _model() -> tuple[Any, Any]:
-    if not MODEL.is_file():
-        raise FileNotFoundError(f"The face model is missing: {MODEL}")
+def _tools() -> tuple[Any, Any, Any, Any]:
+    """OpenCV, numpy, the model and its places. Loaded late, so a broken package stops no video."""
+    try:
+        import cv2
+        import numpy as np
+
+        net = cv2.dnn.readNetFromTFLite(str(MODEL))
+    except Exception as exc:  # a missing package or file, or a damaged one
+        raise FaceFinderError(f"The face finder does not start: {exc}") from exc
     # A guess for each of 896 fixed places: two on a grid of 16, six on a grid of 8.
     places = [
         ((x + 0.5) / n, (y + 0.5) / n)
@@ -57,7 +75,12 @@ def _model() -> tuple[Any, Any]:
         for x in range(n)
         for _ in range(guesses)
     ]
-    return cv2.dnn.readNetFromTFLite(str(MODEL)), np.array(places)
+    return cv2, np, net, np.array(places)
+
+
+def check_ready() -> None:
+    """Raise `FaceFinderError` when no picture can be looked at on this computer."""
+    _tools()
 
 
 def _windows(width: int, height: int) -> list[tuple[int, int, int]]:
@@ -73,15 +96,20 @@ def _windows(width: int, height: int) -> list[tuple[int, int, int]]:
 
 def faces_in(picture: Any, at_s: float = 0.0) -> list[Face]:
     """The faces of one picture (rows, columns, BGR), the surest first."""
-    net, places = _model()
+    cv2, np, net, places = _tools()
     height, width = picture.shape[:2]
     seen: list[tuple[float, float, float, float, float]] = []
     for x, y, side in _windows(width, height):
         window = cv2.resize(
             picture[y : y + side, x : x + side], (_NET, _NET), interpolation=cv2.INTER_AREA
         )
-        net.setInput(cv2.dnn.blobFromImage(window, 1 / 127.5, (_NET, _NET), (127.5,) * 3, swapRB=True))
-        scores, boxes = net.forward(("classificators", "regressors"))
+        try:
+            net.setInput(
+                cv2.dnn.blobFromImage(window, 1 / 127.5, (_NET, _NET), (127.5,) * 3, swapRB=True)
+            )
+            scores, boxes = net.forward(("classificators", "regressors"))
+        except cv2.error as exc:
+            raise FaceFinderError(f"The face model failed: {exc}") from exc
         sure = 1 / (1 + np.exp(-np.clip(scores[0, :, 0], -50, 50)))
         for n in np.flatnonzero(sure >= SURE):
             w, h = boxes[0, n, 2:4] / _NET * side
@@ -117,12 +145,13 @@ def faces_shown(media: Path, start_s: float, length_s: float) -> tuple[float, li
             shape = picture.shape[1] / picture.shape[0]
             found += faces_in(picture, at)
     if not shape:
-        raise FFmpegError(f"no picture in {media}")
+        raise FaceFinderError(f"no picture in {media.name}")
     return shape, found
 
 
 def _picture(media: Path, at_s: float | None) -> Any:
     """One picture as it is seen, so a film from a phone held upright is upright here too."""
+    cv2, np, *_ = _tools()
     shot = subprocess.run(
         [
             ffmpeg_bin(), "-v", "error", "-nostdin",

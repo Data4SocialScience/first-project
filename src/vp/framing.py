@@ -9,6 +9,7 @@ Two answers for a finished timeline, both free and made on this computer:
 
 from __future__ import annotations
 
+import subprocess
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -23,8 +24,7 @@ from vp.domain.timeline import (
     Transform,
     VideoClip,
 )
-from vp.media.ffmpeg import FFmpegError
-from vp.media.people import Face, faces_shown
+from vp.media.people import Face, FaceFinderError, check_ready, faces_shown
 from vp.media.renderer import window_rects
 from vp.observability import get_logger
 
@@ -34,7 +34,7 @@ WHOLE: Rect = (0.0, 0.0, 1.0, 1.0)
 
 _logger = get_logger("vp.framing")
 
-SURE_PERSON = 0.7  # to move a picture we want to be surer than to move a text
+NO_FACE = "No face found in"  # begins a note that is only for information
 MOST_COVERED = 0.02  # of a face, by the box around a text; the text itself is smaller
 CLOSER_FROM = 1.15
 # The rows where a text may stand: above the captions, below the edge (and the phone's bars).
@@ -65,7 +65,7 @@ def look_at(
                 media.write_bytes(read(aid))
                 length = clip.source_out_s - clip.source_in_s
                 shape, faces = faces_shown(media, clip.source_in_s, length)
-            except (KeyError, FFmpegError) as exc:
+            except (KeyError, OSError, FaceFinderError, subprocess.SubprocessError) as exc:
                 _logger.warning("framing.not_looked_at", clip_id=clip.clip_id, reason=str(exc))
                 continue
             finally:
@@ -83,7 +83,7 @@ def best_view(seen: Seen, shape: float, closer: float = 1.0) -> Rect | None:
 
     `closer` below 1 shows less of a wide picture: its lower part, that much of the height."""
     w, h = min(1.0, shape / seen.shape), min(1.0, seen.shape / shape)
-    sure = [f for f in seen.faces if f.sure >= SURE_PERSON]
+    sure = [f for f in seen.faces if not f.maybe]  # to move a text a "maybe" is enough
     if not sure or w * h > 0.98:
         return None
     sideways = w < h
@@ -319,6 +319,13 @@ def with_people_in_view(
     timeline: Timeline, read: Callable[[str], bytes], suffix: Callable[[str], str]
 ) -> Timeline:
     """The same edit with better pictures' parts and places for text. Nothing else changes."""
+    notes = [timeline.notes] if timeline.notes else []
+    try:  # even when nothing needs it now: the upright video, made later, will
+        check_ready()
+    except FaceFinderError as exc:
+        _logger.warning("framing.no_face_finder", reason=str(exc))
+        notes.append(f"{exc}. Texts and pictures stand in the middle, so look for covered faces.")
+        return timeline.model_copy(update={"notes": "\n".join(notes)})
     tall = timeline.height > timeline.width
     texts = [g for g in timeline.graphics_clips if g.spec is not None]
 
@@ -333,6 +340,11 @@ def with_people_in_view(
     if not wanted:
         return timeline
     seen = look_at(wanted, read, suffix)
+    if unread := len(wanted) - len(seen):
+        notes.append(f"{unread} of {len(wanted)} clips could not be searched for faces.")
+    if empty := sum(not known.faces for known in seen.values()):
+        middle = " Their middle is shown." if tall else ""
+        notes.append(f"{NO_FACE} {empty} of {len(wanted)} clips.{middle}")
     clips: list[Clip] = []
     heads: list[tuple[float, float, Rect]] = []  # shown from, shown until, head
     for clip in timeline.video_clips:
@@ -350,7 +362,6 @@ def with_people_in_view(
             ]
         clips.append(clip)
     placed: list[GraphicsClip] = []
-    notes = [timeline.notes] if timeline.notes else []
     for text in timeline.graphics_clips:
         if text.spec is not None:
             begins, stops = text.timeline_start_s, text.timeline_end_s
@@ -367,6 +378,6 @@ def with_people_in_view(
         update={
             "video_clips": tuple(clips),
             "graphics_clips": tuple(placed),
-            "notes": " ".join(notes),
+            "notes": "\n".join(notes),
         }
     )
