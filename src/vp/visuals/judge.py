@@ -76,7 +76,9 @@ _DESCRIBE = (
     'Return JSON: {"clips":[{"id":"...","things":"the main things, as exactly as you can name '
     'them","action":"what happens, or none","people":"how many people and what they do, or none",'
     '"place":"where","season_light":"season, weather, time of day","text":"large readable text or '
-    'brand names, or none","looks_ai":true/false}]}. One entry for every clip id.'
+    'brand names, or none","signs":"every logo, emblem, company flag, price and advertisement, also '
+    'blurred, cut off or unknown to you, and where it is; or none","looks_ai":true/false}]}. '
+    "One entry for every clip id."
 )
 
 _JUDGE = (
@@ -96,8 +98,11 @@ _JUDGE = (
     '- "against_words": true if something visible goes against the words: the opposite season, '
     "weather, time of day, temperature, number of people, or action.\n"
     '- "text_card": true if the clip is only text on a plain background.\n'
-    '- "brand": true if a large, readable brand name or logo catches the eye and the words are not '
-    "about that brand.\n"
+    '- "brand": true if a brand name, a company sign, logo or emblem catches the eye, or if there '
+    "is an advertisement, and the words are not about that company. It counts on a wall, a flag, a "
+    "screen or a product, also blurred, without a readable name, or from a company you do not "
+    "know. False for a small mark that one has to search for, for the plain price of goods in a "
+    "shop or at a pump, and for the small name of a program on a screen that somebody is using.\n"
     '- "reason": one short sentence.\n'
     'Return JSON: {"items":[{"id":"...","expected":"...","shows":"thing|idea|none",'
     '"different_thing":true/false,"against_words":true/false,"text_card":true/false,'
