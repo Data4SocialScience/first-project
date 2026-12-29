@@ -185,6 +185,16 @@ def _stock_stage_identity() -> dict[str, bool]:
     return identity
 
 
+def _video_about(brief: dict[str, Any]) -> dict[str, dict[str, str]]:
+    """The topic and the viewers' region for the picture step; nothing when the brief has none."""
+    named = {"topic": brief.get("topic"), "audience": brief.get("audience_region")}
+    about = {
+        name: " ".join(value.split()) for name, value in named.items() if isinstance(value, str)
+    }
+    about = {name: value for name, value in about.items() if value}
+    return {"video_about": about} if about else {}
+
+
 def _next_timeline_revision(session: Session, job_id: str) -> tuple[int, int | None]:
     previous = (
         session.execute(
@@ -1880,7 +1890,7 @@ class OfflinePipeline:
             "queries": tuple(stock_queries),
             "aspect_ratio": "16:9" if fmt == "long_form" else "9:16",
             "max_candidates": stock_limit,
-            "params": _stock_stage_identity(),
+            "params": {**_stock_stage_identity(), **_video_about(brief)},
             "representation_rules": stock_rules,
             "scenes": ranked_scenes if ranked_reuse else (),
             "language": language,
