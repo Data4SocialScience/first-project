@@ -14,7 +14,7 @@ from sqlalchemy import select
 from m1_helpers import make_ctx
 from test_picture_direction import Studio, _hit, _idea, _scene
 from vp.db.models import Job, LedgerEntry
-from vp.failures import PipelineFailure
+from vp.failures import FailureType, PipelineFailure
 from vp.ledger.estimate import openrouter_picture_reserve_minor
 from vp.ledger.service import LedgerService
 from vp.profiles.stack_profile import load_stack_profile
@@ -151,6 +151,8 @@ def _film(monkeypatch, shots: int = 18) -> tuple[Studio, list[dict]]:
         name: [_hit(1000 + 10 * n + k, name) for k in range(8)] for n, name in enumerate(names)
     }
     studio = Studio(monkeypatch, library)
+    # The real wait for a free place has its own test; here it would only take a minute.
+    monkeypatch.setattr(pixabay, "_wait_for_rate_limit", lambda: None)
     studio.ideas = {"world": "w", "shots": [_idea(n, name) for n, name in enumerate(names)]}
     return studio, [_scene(n, f"Sentence {n}.", name) for n, name in enumerate(names)]
 
@@ -253,3 +255,108 @@ def test_without_money_nothing_is_searched_or_loaded_for_a_question(monkeypatch)
         studio.run(*scenes)
     assert "compare" not in [name for name, _ in studio.calls]
     assert not studio.searched
+
+
+def _late_good_clip(studio: Studio, shots: int) -> None:
+    """For the first `shots` shots only the eleventh clip fits; the first ten are just related."""
+    from test_picture_direction import _review
+
+    names = list(studio.library)
+    for n in range(shots):
+        studio.library[names[n]] = [_hit(5000 + 100 * n + k, names[n]) for k in range(11)]
+    related = {str(5000 + 100 * n + k) for n in range(shots) for k in range(10)}
+    studio.review = lambda clip: _review(clip, 5 if clip in related else 8)
+
+
+@pytest.mark.parametrize("still_open", [1, 2])
+def test_a_single_open_shot_is_searched_like_several(monkeypatch, still_open: int) -> None:
+    studio, scenes = _film(monkeypatch, 4)
+    _late_good_clip(studio, still_open)
+    chosen = studio.run(*scenes)
+    assert [clip.grade for clip in chosen] == ["good"] * 4
+    assert [clip.provider_clip_id for clip in chosen[:still_open]] == ["5010", "5110"][:still_open]
+    names = [name for name, _ in studio.calls]
+    assert names.count("compare") == 3 and "rethink" not in names
+
+
+def test_a_shot_whose_second_answer_is_lost_asks_alone_for_the_new_clips(monkeypatch) -> None:
+    studio, scenes = _film(monkeypatch, 4)
+    _late_good_clip(studio, 2)
+    whole = studio.answer
+
+    def loses(prompt: str, images: list[str]) -> tuple[int, str]:
+        status, text = whole(prompt, images)
+        lost = "You choose the clips for several shots" in prompt and '"5010"' in prompt
+        return status, "" if lost else text
+
+    studio.answer = loses
+    assert [clip.provider_clip_id for clip in studio.run(*scenes)[:2]] == ["5010", "5110"]
+
+
+@pytest.fixture
+def pauses(monkeypatch) -> list[float]:
+    slept: list[float] = []
+    monkeypatch.setattr(pixabay.time, "sleep", slept.append)
+    return slept
+
+
+def _refused(status: int) -> httpx.Response:
+    return httpx.Response(status, json={"error": {"message": "no"}})
+
+
+def test_a_busy_model_is_asked_again_after_a_pause(desk, pauses) -> None:
+    desk.replies += [_refused(429), _refused(429)]
+    question = {"prompt": "one", "images": [], "idempotency_key": "picture_judge:one"}
+    assert pixabay.directed_vision_text(desk.ctx, **question) == (200, '{"ok": 1}')
+    assert pauses == [5.0, 15.0]
+    assert sorted(e.state for e in desk.entries()) == ["FAILED", "FAILED", "SETTLED"]
+    desk.replies += [_refused(429)] * 9  # one pause is left for all other questions together
+    for name in ("two", "three"):
+        question = {"prompt": name, "images": [], "idempotency_key": f"picture_judge:{name}"}
+        assert pixabay.directed_vision_text(desk.ctx, **question) == (429, "")
+    assert pauses == [5.0, 15.0, 40.0] and len(desk.sent) == 6
+
+
+@pytest.mark.parametrize(
+    ("status", "kind", "says"),
+    [
+        (402, FailureType.BUDGET_BLOCKED, "no credit left"),
+        (401, FailureType.FATAL, "check its key"),
+        (404, FailureType.FATAL, "check its key"),
+    ],
+)
+@pytest.mark.parametrize("question", ["several shots", "one clip for a video"])
+def test_without_credit_or_key_the_run_stops_and_says_so(
+    monkeypatch, pauses, status: int, kind: FailureType, says: str, question: str
+) -> None:
+    studio, scenes = _film(monkeypatch, 2 if question == "several shots" else 1)
+    whole = studio.answer
+    studio.answer = lambda prompt, images: (
+        (status, "") if question in prompt else whole(prompt, images)
+    )
+    with pytest.raises(PipelineFailure, match=says) as stop:
+        studio.run(*scenes)
+    assert stop.value.failure_type is kind and not pauses
+
+
+@pytest.mark.parametrize("status", [403, 429])
+def test_one_refused_question_does_not_end_the_run_and_never_fits(
+    monkeypatch, pauses, status: int
+) -> None:
+    studio, scenes = _film(monkeypatch, 1)
+    whole = studio.answer
+    studio.answer = lambda prompt, images: (
+        (status, "") if "one clip for a video" in prompt else whole(prompt, images)
+    )
+    (chosen,) = studio.run(*scenes)  # one doubtful shot is always allowed
+    assert chosen.grade == "card"
+
+
+def test_a_model_that_refuses_everything_stops_before_the_voice_with_the_reason(
+    monkeypatch, pauses
+) -> None:
+    studio, scenes = _film(monkeypatch, 4)
+    studio.answer = lambda prompt, images: (429, "")
+    with pytest.raises(PipelineFailure, match=r"no picture that fits.*refused: HTTP 429"):
+        studio.run(*scenes)
+    assert pauses == [5.0, 15.0, 40.0]

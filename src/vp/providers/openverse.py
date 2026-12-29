@@ -316,7 +316,12 @@ def _find_candidate(
         candidate_ids = [photo_id for _, photo_id, _, _ in thumbnails]
         prompt = _review_prompt(scene, candidate_ids)
         images = [base64.b64encode(bytes(thumb)).decode("ascii") for _, _, _, thumb in thumbnails]
-        status, content = pixabay_mod.stock_vision_text(
+        ask_model = (
+            pixabay_mod.directed_vision_text
+            if scene.get("photo_only")
+            else pixabay_mod.stock_vision_text
+        )
+        status, content = ask_model(
             ctx,
             prompt=prompt,
             images=images,
