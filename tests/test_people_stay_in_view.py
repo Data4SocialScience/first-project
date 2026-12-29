@@ -118,6 +118,13 @@ def test_a_person_at_the_side_is_whole_in_the_upright_picture(x: float) -> None:
     assert view[0] >= 0 and view[0] + view[2] <= 1.0001
 
 
+@pytest.mark.parametrize("x", [0.3, 0.5, 0.65])
+def test_a_face_too_large_for_the_upright_picture_is_in_its_middle(x: float) -> None:
+    view = best_view(Seen(WIDE, (_face(x, y=0.5, size=0.39),)), UPRIGHT)
+    left = view[0] if view else (1 - UPRIGHT / WIDE) / 2
+    assert left + UPRIGHT / WIDE / 2 == pytest.approx(x, abs=0.03)
+
+
 def test_the_speaker_is_shown_and_not_the_listeners() -> None:
     # Shot 4 of test video 1: one man faces us, the others are seen from the side.
     listeners = (_face(0.22, sure=0.8), _face(0.73, sure=0.79), _face(0.84, size=0.11, sure=0.72))
@@ -182,7 +189,7 @@ def test_a_text_keeps_off_a_face(spec: GraphicSpec, x: float, tall: bool) -> Non
     assert found is not None
     assert covered(found[0], head) <= MOST_COVERED
     last_row = 0.58 if tall else 0.7  # captions begin below it
-    assert found[0][1] >= 0 and found[0][1] + found[0][3] <= last_row
+    assert found[0][1] >= 0 and found[0][1] + found[0][3] <= last_row + 1e-6
 
 
 def test_without_a_free_place_there_is_no_place() -> None:

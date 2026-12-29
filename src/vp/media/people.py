@@ -17,6 +17,7 @@ from __future__ import annotations
 import math
 import subprocess
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -30,6 +31,7 @@ MODEL = (
 SURE = 0.6  # below this the model sees faces in patterns
 CERTAIN = 0.7
 LONG_SIDE = 960
+PICTURES_AT_ONCE = 3
 _NET = 128
 
 
@@ -136,14 +138,15 @@ def faces_shown(media: Path, start_s: float, length_s: float) -> tuple[float, li
     still = media.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
     # Something that enters late is seen by the last one. A long shot is looked at more often.
     count = 1 if still else max(3, math.ceil(length_s / 2.5) + 1)
+    times = [0.0 if still else length_s * (0.06 + 0.88 * n / (count - 1)) for n in range(count)]
     found: list[Face] = []
     shape = 0.0
-    for n in range(count):
-        at = 0.0 if still else length_s * (0.06 + 0.88 * n / (count - 1))
-        picture = _picture(media, None if still else start_s + at)
-        if picture is not None:  # nothing comes after the end of a file
-            shape = picture.shape[1] / picture.shape[0]
-            found += faces_in(picture, at)
+    with ThreadPoolExecutor(PICTURES_AT_ONCE) as pool:  # reading them takes most of the time
+        pictures = pool.map(lambda at: _picture(media, None if still else start_s + at), times)
+        for at, picture in zip(times, pictures, strict=True):
+            if picture is not None:  # nothing comes after the end of a file
+                shape = picture.shape[1] / picture.shape[0]
+                found += faces_in(picture, at)
     if not shape:
         raise FaceFinderError(f"no picture in {media.name}")
     return shape, found

@@ -102,7 +102,9 @@ def best_view(seen: Seen, shape: float, closer: float = 1.0) -> Rect | None:
         value = kept = middle = 0.0
         for face, heavy in zip(sure, weight, strict=True):
             first, length = (face.x, face.w) if sideways else (face.y, face.h)
-            first, length = first - 0.35 * length, 1.7 * length  # the whole head and some air
+            # The whole head and some air. A head too large for the view belongs in its middle.
+            first, length = first + length / 2, min(1.7 * length, 0.98 * size)
+            first -= length / 2
             inside = min(first + length, edge + size) - max(first, edge)
             part = max(0.0, inside / length)
             # Half a face at the edge looks worse than nobody there.
