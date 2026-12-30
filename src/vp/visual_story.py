@@ -118,7 +118,8 @@ def picture_notes(script: dict[str, Any], shown: str) -> tuple[dict[str, Any], .
     """The script's picture notes for the words of one shot, in the order of the sentences.
 
     A shot can carry several sentences or a part of one. Every sentence it touches is named with
-    its text, also one that needs no note. Empty when the script has no notes, or when its saved
+    its text, also one that needs no note. Words that are spoken twice count as the first place.
+    Empty when the script has no notes, or when its saved
     sentences are no longer the spoken text.
     """
     lines = [

@@ -23,6 +23,7 @@ from vp.contracts.capabilities import (
     ShotPlanningRequest,
 )
 from vp.failures import FailureType, PipelineFailure
+from vp.scripting import prompts
 from vp.scripting.models import FactCard, FinishedScript, ScriptBrief, Sentence, Verdict
 from vp.scripting.output import script_payload
 from vp.scripting.pictures import with_picture_notes
@@ -39,7 +40,7 @@ CARDS = (
         card_id="w1",
         kind="world",
         fact="India: farmer's mango plants ill, sent photo by phone, app named the cure",
-        quote="A smallholder in India sent a photo of his mango saplings to the app.",
+        quote="A poor farmer in India sent a photo of his mango saplings to the app.",
         source_id="p1",
     ),
     FactCard(
@@ -70,7 +71,7 @@ GOOD_NOTE = {
     "country": "India",
     "place": "mango orchard",
     "life": "poor",
-    "said_by": {"country": "بھارت", "life": "smallholder"},
+    "said_by": {"country": "بھارت", "life": "poor"},
     "does": "looks at sick plants",
     "topic_here": "",
     "things": ["sick mango leaf", "", "young mango tree", "field"],
@@ -112,7 +113,7 @@ def test_the_reader_gets_the_words_and_their_notes_but_no_quote() -> None:
         {},
         None,
         {"country": "", "people": "", "life": ""},
-        {"country": "Bengal", "people": "مرد", "life": "poor"},  # stands nowhere
+        {"country": "Bengal", "people": "مرد", "life": "poverty"},  # stands nowhere
         {"country": "ہے", "people": 7, "life": "ap"},  # a piece of a word is no proof
     ],
 )
@@ -131,7 +132,7 @@ def test_the_proof_must_belong_to_this_sentence() -> None:
 
 def test_the_cards_that_the_checker_named_count_not_those_of_the_writer() -> None:
     verdict = Verdict(item_id="s01", text=FARMER, status="supported", cards=("w2",))
-    row = {**GOOD_NOTE, "life": "poor", "said_by": {"life": "smallholder"}}
+    row = {**GOOD_NOTE, "life": "poor", "said_by": {"life": "poor"}}
     note = _notes(row, script=SCRIPT.model_copy(update={"verdicts": (verdict,)}))["s01"]
     assert note and note.life == ""
 
@@ -147,6 +148,11 @@ def test_unknown_values_and_other_scripts_are_left_empty() -> None:
         "things": "phone",
     }
     assert _notes(row)["s04"] is None
+
+
+def test_the_model_is_told_that_a_job_proves_nothing() -> None:
+    """Code cannot see this: a job stands in the text, but it says neither sex nor money."""
+    assert "A job is no proof for people or life" in prompts.PICTURES
 
 
 def test_only_numbers_from_the_quote_can_be_drawn() -> None:

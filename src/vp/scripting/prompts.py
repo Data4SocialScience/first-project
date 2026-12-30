@@ -153,6 +153,8 @@ PICTURES = (
     "- country: the country in English. A city or region that is named gives its country.\n"
     "- place: the kind of place where it happens, such as 'village field'.\n"
     "- life: poor, ordinary or well-off, only when a word says so.\n"
+    "- A job is no proof for people or life: a farmer can be a woman, and a smallholder need not "
+    "be poor.\n"
     "- said_by: for people, country and life the exact word or words that say it, copied from the "
     "sentence or its notes. Without them the answer does not count.\n"
     "- does: what they do, as a camera sees it, at most eight words.\n"

@@ -5,7 +5,8 @@ the face of a modern city woman (owner, 30 December 2026). The note is made from
 words, after the last fact check, and saved before approval 1.
 
 Who is meant is a fact for the pictures: a wrong note turns good clips away. So the model has to
-copy the words that say it, and code looks them up. What nobody says stays empty.
+copy the words that say it, and code looks them up. Code sees that the words are there, not that
+they mean it: "smallholder" for "poor" would pass. What nobody says stays empty.
 """
 
 from __future__ import annotations
