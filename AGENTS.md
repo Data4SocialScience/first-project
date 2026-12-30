@@ -18,7 +18,9 @@ owner scores or grant Approval 1 or 2.
 - Spend limits (owner decision, 24 Dec 2026): $4.00 per UTC day across all
   providers, a warning at $3.00, at most $3.00 per video (long-form or
   Short, presenter work included). Only an edit to `config/targets.yaml` can raise them; a brief,
-  prompt, profile or typed cap is refused above them (`docs/TARGETS.md`).
+  prompt, profile or typed cap is refused above them (`docs/TARGETS.md`). One exception (owner,
+  28 Dec 2026): on the owner's own words in the chat, `vp spend raise-day` raises the day's limit
+  for that one UTC day, to at most $10.00; the other limits do not move.
 - The daily cap and kill switch count every session on this computer together,
   in one shared record, on Windows at `C:\ProgramData\content-engine\spend.db`
   (UTC day). Its place is written per operating system in

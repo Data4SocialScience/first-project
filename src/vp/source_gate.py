@@ -124,6 +124,56 @@ def sourced_material_failure(
     return None
 
 
+def why_too_little(sources: list[Any]) -> str:
+    """The same stop in words for the client. The command line shows at most 200 characters."""
+    groups = len(independent_source_groups(sources))
+    if groups == 0:
+        found = "We found no web page with enough readable text on this topic."
+    elif groups == 1:
+        found = (
+            "We found only one independent source with enough readable text; a script needs two."
+        )
+    else:
+        found = "News needs a date on every source, and at least one of ours has none."
+    return f"{found} No script was written. Please try a broader topic or other words."
+
+
+# A page without its own text gives a title, a menu, one teaser line, or a wall that asks whether
+# you are human. Measured on about 220 pages of real searches: the thin ones had at most 345 such
+# characters, the shortest one that still tells something had 490.
+_REAL_TEXT_CHARS = 400
+_SENTENCE_LINE_CHARS = 60
+_NOTICE_CHARS = 600  # some pages hold the whole article in one line; a notice is short
+# A full stop after a single capital is an initial ("U.S.", "Prem M. Trivedi"), not a sentence.
+_ENDS_SENTENCE = re.compile(
+    r"(?<![\s.][A-Z])[.!?\u061f\u06d4\u0964\u2026][\"'\u201d\u2019\u00bb)\]]*(?=\s|$)"
+)
+_NOT_THE_ARTICLE = re.compile(
+    r"java\s?script|captcha|ad.?blocker|your browser|browser extension|not a (?:ro)?bot"
+    r"|you are (?:a )?human|security of your connection"
+    r"|\bcookies?\b.*\b(?:website|browser|consent|privacy|accept|settings)\b"
+    r"|\b(?:website|browser|consent|privacy|accept|settings)\b.*\bcookies?\b",
+    re.IGNORECASE,
+)
+
+
+def real_text_chars(text: str) -> int:
+    """Characters in lines that hold whole sentences, each line once. Titles and menus count zero."""
+    lines = {line.strip() for line in text.splitlines()}
+    return sum(
+        len(line)
+        for line in lines
+        if len(line) >= _SENTENCE_LINE_CHARS
+        and _ENDS_SENTENCE.search(line)
+        and not (len(line) < _NOTICE_CHARS and _NOT_THE_ARTICLE.search(line))
+    )
+
+
+def has_real_text(text: str) -> bool:
+    """Whether a script can rest on this page. It says nothing about whether the page is right."""
+    return real_text_chars(text) >= _REAL_TEXT_CHARS
+
+
 def extract_source_claims(sources: list[Any]) -> list[dict[str, Any]]:
     """One claim per independent source, with the excerpt it came from."""
     claims: list[dict[str, Any]] = []

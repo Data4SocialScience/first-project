@@ -45,7 +45,7 @@ def test_urdu_phrases_keep_rtl_order_and_real_word_starts(monkeypatch) -> None:
     profile = load_style_profile(Path("config/style_profiles/task15_news.yaml"))
     assert profile.captions.font_size_px >= 150
     assert profile.shorts_captions.font_size_px >= 200
-    import pytest
+    import pytest  # noqa: I001
     from types import SimpleNamespace
     from vp.adapters.builtins import render_adapters
     def inspect_font_dir(*args, **kwargs):
@@ -56,3 +56,42 @@ def test_urdu_phrases_keep_rtl_order_and_real_word_starts(monkeypatch) -> None:
     request = SimpleNamespace(timeline_ref=SimpleNamespace(artifact_id='art_tl'), preset='master')
     with pytest.raises(RuntimeError, match='bundled font directory checked'):
         render_adapters.FFmpegRenderer(ctx).execute(request)
+
+
+def _spoken(text: str, word_s: float = 0.4) -> list[dict[str, object]]:
+    return [
+        {"word": w, "start_s": round(i * word_s, 2), "end_s": round((i + 1) * word_s - 0.04, 2)}
+        for i, w in enumerate(text.split())
+    ]
+
+
+def _read(text: str, **kw: float) -> list[str]:
+    return [" ".join(str(w["word"]) for w in g) for g in group_caption_words(_spoken(text, **kw))]
+
+
+def test_no_caption_runs_over_the_end_of_a_sentence() -> None:
+    # The words of the first test video, 30 December 2026.
+    text = (
+        "مصنوعی ذہانت مالیات، صحت اور تعلیم کے کام کو کیسے بدل رہی ہے؟ مختصر جواب یہ ہے کہ یہ ان "
+        "شعبوں میں کام کی کارکردگی بہتر کرتی ہے، مگر فائدے سب تک یکساں نہیں پہنچتے۔ مالیاتی، صحت "  # noqa: RUF001
+        "اور تعلیم کے شعبوں میں مصنوعی ذہانت کام کی کارکردگی بہتر کر رہی ہے۔"  # noqa: RUF001
+    )
+    captions = _read(text)
+    assert " ".join(captions) == text
+    for caption in captions:
+        assert not any(mark in caption[:-1] for mark in "۔؟"), caption  # noqa: RUF001
+        assert 2 <= len(caption.split()) <= 6, caption
+        assert caption.split()[0] not in ("کے", "کی", "ہے؟", "ہے۔", "میں", "رہی"), caption  # noqa: RUF001
+
+
+def test_english_captions_know_a_full_stop_from_an_abbreviation() -> None:
+    assert _read("Dr. Khan came to work.") == ["Dr. Khan came to work."]
+    assert _read("The U.S. economy grew.") == ["The U.S. economy grew."]
+    captions = _read("Prices of oil fell by 3.5 percent today. They may rise again.")
+    assert captions[-1] == "They may rise again."
+
+
+def test_a_sentence_too_short_to_read_shares_its_caption() -> None:
+    assert _read("Why? Because demand is growing.") == ["Why? Because demand is growing."]
+    assert _read("Demand is growing fast. Really.") == ["Demand is growing fast. Really."]
+    assert _read("Why? Because demand is growing.", word_s=0.9)[0] == "Why?"
