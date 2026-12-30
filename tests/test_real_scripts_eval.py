@@ -39,7 +39,7 @@ def _old_reply(system: str, user: str) -> Any:
 def _service(request: httpx.Request) -> httpx.Response:
     if request.method == "GET":
         text = PAGES["p1" if "one" in str(request.url) else "p2"]
-        page = f"<html><body><article><p>{text} {text}</p></article></body></html>"
+        page = f"<html><body><article><p>{' '.join([text] * 6)}</p></article></body></html>"
         return httpx.Response(200, headers={"content-type": "text/html"}, text=page)
     body = json.loads(request.content)
     usage = {"cost": 0.004}
