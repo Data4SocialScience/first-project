@@ -48,6 +48,14 @@ def show_cards(cards: Sequence[FactCard]) -> str:
     )
 
 
+def show_points(cards: Sequence[FactCard]) -> str:
+    """What the writer gets: the bare facts. The quotes are for the checker only.
+
+    A writer who sees the sentences of a page follows them, and Urdu then sounds translated.
+    """
+    return "\n".join(f"[{c.card_id}] ({c.kind}, {c.date or 'no date'}) {c.fact}" for c in cards)
+
+
 def refusal(
     row: Mapping[str, Any], text: str, by_id: Mapping[str, FactCard], call_to_action: str
 ) -> str | None:

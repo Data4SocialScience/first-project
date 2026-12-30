@@ -2,6 +2,8 @@
 
     uv run python -m tests.script_eval.real_scripts                                 # free: the plan
     uv run python -m tests.script_eval.real_scripts --paid --run-id ID --out DIR    # paid
+    ... --spoken-urdu    # only Urdu: today's way against the new way, on three topics
+    ... --count FILE...  # free: how much a saved script looks like speech
 
 The paid run needs the owner's approval file ID and the shared spend record. It stops itself
 before a step that could pass --limit-cents. `scripts.md` shows the scripts without saying who
@@ -52,6 +54,7 @@ from vp.scripting.adapters import (
 )
 from vp.scripting.check import check_items
 from vp.scripting.models import FactCard
+from vp.scripting.spoken import spoken_counts
 from vp.source_gate import extract_source_claims, spoken_pieces, write_char_budget
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -79,6 +82,22 @@ TOPICS: dict[str, dict[str, Any]] = {
         "target_duration_s": 60,
     },
 }
+
+# Does the new way sound more spoken? One language, one writing model, so only the way differs.
+SPOKEN_TOPICS: dict[str, dict[str, Any]] = {
+    "ai_ur": TOPICS["ai_ur"],
+    "solar_ur": {
+        **TOPICS["ai_ur"],
+        "topic": "سولر پینل بجلی کیسے بناتے ہیں",
+        "topic_en": "How solar panels make electricity",
+    },
+    "flood_ur": {
+        **TOPICS["ai_ur"],
+        "topic": "تیز بارش میں شہر کیوں ڈوب جاتے ہیں",
+        "topic_en": "Why cities flood in heavy rain",
+    },
+}
+SPOKEN_WRITERS = ("new_luna", "old_luna")
 
 
 def rate(language: str) -> float:
@@ -247,26 +266,40 @@ def both_together(answers: list[tuple[list[Outcome], list[str]]]) -> dict[str, A
     return judged("both must agree", together, [group for _, bad in answers for group in bad])
 
 
-def readable(scripts: dict[str, dict[str, dict[str, Any]]]) -> tuple[str, dict[str, Any]]:
+def readable(
+    scripts: dict[str, dict[str, dict[str, Any]]], topics: dict[str, dict[str, Any]]
+) -> tuple[str, dict[str, Any]]:
     """The scripts under letters, in an order that gives nothing away."""
     page, key = ["# Which script would you publish?\n"], {}
     for topic, versions in scripts.items():
-        page.append(f"\n## {TOPICS[topic]['topic']}\n")
+        page.append(f"\n## {topics[topic]['topic']}\n")
         names = sorted(versions)
         random.Random(f"{topic}-order").shuffle(names)
         for letter, name in zip("ABCDEF", names, strict=False):
             lines = [segment["text"] for segment in versions[name]["segments"]]
-            seconds = sum(len(line) for line in lines) / rate(TOPICS[topic]["language"])
+            seconds = sum(len(line) for line in lines) / rate(topics[topic]["language"])
             page += [f"\n### {letter} ({seconds:.0f} seconds)\n", "\n\n".join(lines), ""]
-            key[f"{topic}/{letter}"] = {"written_by": name, "refused": versions[name]["refused"]}
+            key[f"{topic}/{letter}"] = {
+                "written_by": name,
+                "refused": versions[name]["refused"],
+                "spoken_counts": spoken_counts(lines, topics[topic]["language"]),
+            }
     return "\n".join(page), key
 
 
 def run(
-    run_id: str, out: Path, limit: int, transport: httpx.BaseTransport | None = None
+    run_id: str,
+    out: Path,
+    limit: int,
+    transport: httpx.BaseTransport | None = None,
+    *,
+    spoken_urdu: bool = False,
 ) -> dict[str, Any]:
     from vp.ledger import shared
 
+    topics = SPOKEN_TOPICS if spoken_urdu else TOPICS
+    writers = {name: WRITERS[name] for name in (SPOKEN_WRITERS if spoken_urdu else WRITERS)}
+    checkers = () if spoken_urdu else CHECKERS
     out.mkdir(parents=True, exist_ok=True)
     ctx = _MemoryContext(run_id, transport)
     start = shared.status(400, 300)["total_minor"]
@@ -289,7 +322,7 @@ def run(
     def save() -> None:
         # After every step, so a stop never loses a result that was paid for.
         log["cents_together"] = shared.status(400, 300)["total_minor"] - start
-        page, key = readable(scripts)
+        page, key = readable(scripts, topics)
         (out / "scripts.md").write_text(page, encoding="utf-8")
         for file, data in (("key.json", key), ("scripts.json", scripts), ("log.json", log)):
             text = json.dumps(data, ensure_ascii=False, indent=2)
@@ -297,25 +330,25 @@ def run(
         for name, data in ctx.saved.items():
             (out / f"{name}.txt").write_bytes(data)
 
-    for topic, brief in TOPICS.items():
+    for topic, brief in topics.items():
         found = step(f"{topic}/pages", 12, lambda brief=brief: material(ctx, brief))
         save()
         if found is None:
             continue
         scripts[topic] = {}
-        for name, (write, model, worst) in WRITERS.items():
+        for name, (write, model, worst) in writers.items():
             made = step(f"{topic}/{name}", worst, lambda: write(ctx, found, model))  # noqa: B023
             if made is not None:
                 scripts[topic][name] = made
             save()
     answers = []
-    for model in CHECKERS:
+    for model in checkers:
         answer = step(f"planted/{model}", 14, lambda model=model: planted_errors(ctx, model))
         if answer is not None:
             answers.append(answer)
             log["checkers"].append(judged(model, *answer))
         save()
-    if len(answers) == len(CHECKERS):
+    if answers and len(answers) == len(checkers):
         log["checkers"].append(both_together(answers))
         save()
     return log
@@ -327,7 +360,20 @@ def main() -> int:
     parser.add_argument("--run-id", default="", help="name of the owner's approval file")
     parser.add_argument("--limit-cents", type=int, default=95)
     parser.add_argument("--out", type=Path, help="a folder outside the repository")
+    parser.add_argument("--spoken-urdu", action="store_true", help="only the test of spoken Urdu")
+    parser.add_argument("--count", type=Path, nargs="+", help="saved scripts to count, free")
     args = parser.parse_args()
+    if args.count:
+        for file in args.count:
+            saved = json.loads(file.read_text(encoding="utf-8"))
+            lines = [segment["text"] for segment in saved["segments"]]
+            language = "ur" if any("\u0600" <= char <= "\u06ff" for char in lines[0]) else "en"
+            print(file.name, json.dumps(spoken_counts(lines, language), ensure_ascii=False))
+        return 0
+    if not args.paid and args.spoken_urdu:
+        print(f"Topics: {', '.join(SPOKEN_TOPICS)}. Writers: {', '.join(SPOKEN_WRITERS)}.")
+        print("Nothing was sent.")
+        return 0
     if not args.paid:
         print(f"Topics: {', '.join(TOPICS)}. Writers: {', '.join(WRITERS)}.")
         print(f"Then 120 planted sentences for each checker: {', '.join(CHECKERS)}.")
@@ -336,7 +382,7 @@ def main() -> int:
     if not args.run_id or args.out is None:
         parser.error("--paid needs --run-id and --out")
     os.environ["VP_M1_PROVIDER"] = "openrouter"
-    log = run(args.run_id, args.out, args.limit_cents)
+    log = run(args.run_id, args.out, args.limit_cents, spoken_urdu=args.spoken_urdu)
     print(json.dumps(log, ensure_ascii=True, indent=2))
     return 0
 

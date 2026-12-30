@@ -40,6 +40,7 @@ from vp.media.renderer import (
 )
 from vp.media.rhythm import METRIC_REVISION, measure_rhythm, rhythm_checks, without_client
 from vp.media.voice_check import voice_to_the_end
+from vp.recipes import OWN_WORDS_LEAST, OWN_WORDS_WANTED, with_own_words
 
 
 def _time_limit_s(duration_s: float, drawn_text: bool) -> float:
@@ -593,7 +594,7 @@ class FFMpegTechnicalQC:
 
 class EditQCChecker:
     adapter_id = "edit_qc_checker"
-    version = "1.2.0"
+    version = "1.3.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -684,6 +685,27 @@ class EditQCChecker:
                     not planned_jumps,
                     ("same subject and size before " + ", ".join(size_jumps)) if size_jumps else "",
                     warning=bool(size_jumps) and not planned_jumps,
+                )
+        if any(r.get("beat_id") and r.get("sentence") for r in rows):
+            own = with_own_words(timeline.model_dump(mode="json"))
+            if own is None:
+                check(
+                    "pictures_with_their_words", True,
+                    "not measured: the spoken words are not in this edit", warning=True,
+                )  # fmt: skip
+            else:
+                share, elsewhere, measured = own
+                message = f"{share:.0%} of the time, {measured - len(elsewhere)} of {measured} shots"
+                if elsewhere:
+                    message += "; mostly with other words: " + ", ".join(elsewhere)
+                unheard = sum(bool(r.get("sentence")) for r in rows) - measured
+                if unheard:
+                    message += f"; {unheard} shots not measured, their sentence was not heard"
+                check(
+                    "pictures_with_their_words",
+                    share >= OWN_WORDS_LEAST,
+                    message,
+                    warning=share >= OWN_WORDS_LEAST and (share < OWN_WORDS_WANTED or unheard > 0),
                 )
         realized = {c.insert_id: c for c in timeline.video_clips if c.insert_id}
         for p in timeline.pinned_inserts:

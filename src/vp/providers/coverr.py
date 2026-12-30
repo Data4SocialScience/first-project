@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 import time
 from collections import deque
 from collections.abc import Iterable
@@ -42,6 +43,7 @@ POST_CREDIT = "Videos by Coverr (https://coverr.co)"
 _PAGE_SIZE = 40
 _REQUESTS_PER_HOUR = 45  # the free key allows 50
 _REQUEST_TIMES: deque[float] = deque()
+_TIMES_LOCK = threading.Lock()
 _API_HOST = "api.coverr.co"
 
 
@@ -87,13 +89,14 @@ def with_post_credit(description: str, providers: Iterable[str]) -> str:
 
 
 def _request_allowed() -> bool:
-    now = time.monotonic()
-    while _REQUEST_TIMES and now - _REQUEST_TIMES[0] >= 3600:
-        _REQUEST_TIMES.popleft()
-    if len(_REQUEST_TIMES) >= _REQUESTS_PER_HOUR:
-        return False
-    _REQUEST_TIMES.append(now)
-    return True
+    with _TIMES_LOCK:
+        now = time.monotonic()
+        while _REQUEST_TIMES and now - _REQUEST_TIMES[0] >= 3600:
+            _REQUEST_TIMES.popleft()
+        if len(_REQUEST_TIMES) >= _REQUESTS_PER_HOUR:
+            return False
+        _REQUEST_TIMES.append(now)
+        return True
 
 
 def _filter(aspect: str) -> str:
