@@ -133,6 +133,35 @@ REPAIR = (
     'Shape: {{"items": [{{"id": "", "text": "", "cards": [""]}}]}}'
 )
 
+PICTURES = (
+    "The script of a video is finished. Someone will search stock footage for it who cannot read "
+    "its language and does not see the notes. Say for every sentence who and what is meant, so "
+    "that no picture contradicts the words. Write English. Each sentence comes with the notes "
+    "it was made from; the sentences around it say who 'he' or 'they' are.\n"
+    'Empty ("" or []) is the normal answer wherever nobody says it. A guess is worse than '
+    "nothing: it turns the right pictures away.\n"
+    "- who: the people the sentence is about, with job and age if they are said, such as "
+    "'elderly farmer'.\n"
+    "- people: man, woman, both or child, only when a word says so. The masculine form that a "
+    "language uses for people in general is no man.\n"
+    "- country: the country in English. A city or region that is named gives its country.\n"
+    "- place: the kind of place where it happens, such as 'village field'.\n"
+    "- life: poor, ordinary or well-off, only when a word says so.\n"
+    "- said_by: for people, country and life the exact word or words that say it, copied from the "
+    "sentence or its notes. Without them the answer does not count.\n"
+    "- does: what they do, as a camera sees it, at most eight words.\n"
+    "- topic_here: how the topic of the video can be seen in this very scene. Say what is seen, "
+    "not what it means: 'an answer on a phone screen', never 'technology helps'. Empty when the "
+    "topic cannot be seen there.\n"
+    "- things: up to two things of this sentence that can be shown without any person, such as "
+    "'sick mango leaf'. No names of companies or products.\n"
+    "- numbers: amounts of this sentence that are worth drawing: a short label, the value, and "
+    "the whole it is a part of ('of', 100 for percent) or null.\n" + DATA_RULE + "\n"
+    'Shape: {{"sentences": [{{"id": "", "who": "", "people": "", "country": "", "place": "", '
+    '"life": "", "said_by": {{"people": "", "country": "", "life": ""}}, "does": "", '
+    '"topic_here": "", "things": [""], "numbers": [{{"label": "", "value": 0, "of": null}}]}}]}}'
+)
+
 READ_ALOUD = (
     "Read this script aloud in your head. Change only what sounds written, stiff or repetitive: "
     "rhythm, word order, a simpler word. Do not change a fact, a number, a name or how certain "

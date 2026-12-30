@@ -1,0 +1,138 @@
+"""Who and what a picture must show at each sentence, noted for the picture search.
+
+The search reads English and does not see the fact cards. Without a note it gave an Indian farmer
+the face of a modern city woman (owner, 30 December 2026). The note is made from the finished
+words, after the last fact check, and saved before approval 1.
+
+Who is meant is a fact for the pictures: a wrong note turns good clips away. So the model has to
+copy the words that say it, and code looks them up. What nobody says stays empty.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping, Sequence
+from typing import Any, get_args
+
+from vp.contracts.capabilities import People, PictureNote, PictureNumber, WayOfLife
+from vp.failures import FailureType, PipelineFailure
+from vp.scripting import prompts
+from vp.scripting.check import ask_json, rows, show_points
+from vp.scripting.models import FactCard, FinishedScript, TextModel
+from vp.source_gate import numbers_in
+
+THINGS = 2
+_LONGEST = 80
+
+
+def _short(value: Any) -> str:
+    """A short English phrase, or nothing. The picture search cannot use another script."""
+    text = " ".join(value.split()) if isinstance(value, str) else ""
+    return text if len(text) <= _LONGEST and re.fullmatch(r"[\x20-\x7e]*", text) else ""
+
+
+def _plain(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def _numbers(raw: Any, cards: Sequence[FactCard]) -> tuple[PictureNumber, ...]:
+    """Only amounts that a quote of this sentence holds."""
+    quotes = " \n ".join(card.quote for card in cards)
+    known = numbers_in(quotes)
+    if "%" in quotes or re.search(r"per ?cent|فیصد", quotes, re.IGNORECASE):
+        known.add("100")
+    found = []
+    for row in raw if isinstance(raw, list) else []:
+        if not isinstance(row, Mapping) or not (label := _short(row.get("label"))):
+            continue
+        value, whole = row.get("value"), row.get("of")
+        if not numbers_in(str(value)) or not numbers_in(str(value)) <= known:
+            continue
+        if whole is not None and (
+            not numbers_in(str(whole)) or not numbers_in(str(whole)) <= known
+        ):
+            continue
+        try:
+            found.append(PictureNumber(label=label, value=value, of=whole))
+        except ValueError:
+            continue
+    return tuple(found)
+
+
+def _note(row: Mapping[str, Any], text: str, cards: Sequence[FactCard]) -> PictureNote | None:
+    said = _plain("\n".join([text, *(f"{card.fact}\n{card.quote}" for card in cards)]))
+    raw_proof = row.get("said_by")
+    proof: Mapping[str, Any] = raw_proof if isinstance(raw_proof, Mapping) else {}
+
+    def proven(field: str) -> str:
+        words = proof.get(field)
+        shown = isinstance(words, str) and len(_plain(words)) > 1
+        found = shown and re.search(rf"(?<!\w){re.escape(_plain(words))}(?!\w)", said)
+        return _short(row.get(field)) if found else ""
+
+    people, life = proven("people"), proven("life")
+    things = row.get("things")
+    note = PictureNote.model_validate(
+        {
+            "who": _short(row.get("who")),
+            "people": people if people in get_args(People) else "",
+            "country": proven("country"),
+            "place": _short(row.get("place")),
+            "life": life if life in get_args(WayOfLife) else "",
+            "does": _short(row.get("does")),
+            "topic_here": _short(row.get("topic_here")),
+            "things": [t for t in map(_short, things if isinstance(things, list) else []) if t][
+                :THINGS
+            ],
+            "numbers": _numbers(row.get("numbers"), cards),
+        }
+    )
+    return note if note != PictureNote() else None
+
+
+def with_picture_notes(script: FinishedScript, topic: str, reader: TextModel) -> FinishedScript:
+    """The same script with a note at each sentence. Not a word of it changes.
+
+    A reply that nobody can use costs the notes, never the paid script. A stop for money or a
+    missing key still stops.
+    """
+    by_id = {card.card_id: card for card in script.cards}
+    checked = {verdict.item_id: verdict.cards for verdict in script.verdicts}
+    proof = {
+        s.sentence_id: [by_id[c] for c in checked.get(s.sentence_id) or s.cards if c in by_id]
+        for s in script.sentences
+    }
+    listing = "\n\n".join(
+        f"[{s.sentence_id}] {s.text}\n{show_points(proof[s.sentence_id])}".rstrip()
+        for s in script.sentences
+    )
+    try:
+        data = ask_json(
+            reader,
+            "pictures",
+            prompts.PICTURES.format(),
+            f"Topic of the video: {json.dumps(topic, ensure_ascii=False)}\n\n{listing}",
+        )
+    except PipelineFailure as exc:
+        if exc.failure_type != FailureType.INTEGRITY_FAILED:
+            raise
+        message = "The pictures could not be described sentence by sentence; they follow the words."
+        return script.model_copy(update={"messages": (*script.messages, message)})
+    found: dict[str, Mapping[str, Any]] = {}
+    for row in rows(data, "sentences"):
+        found.setdefault(str(row.get("id") or ""), row)
+    return script.model_copy(
+        update={
+            "sentences": tuple(
+                s.model_copy(
+                    update={
+                        "picture": _note(found[s.sentence_id], s.text, proof[s.sentence_id])
+                        if s.sentence_id in found
+                        else None
+                    }
+                )
+                for s in script.sentences
+            )
+        }
+    )
