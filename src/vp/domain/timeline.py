@@ -184,6 +184,10 @@ class GraphicSpec(BaseModel):
     value: str = ""  # the figure of a number, or the number of a chapter
     items: tuple[str, ...] = Field(default=(), max_length=4)
     item_times_s: tuple[float, ...] = ()  # seconds after the start of the graphic
+    # Where it stands on the screen (x, y, width, height as shares), chosen in `vp.framing`
+    # so that no face is covered. None: in the middle.
+    place: tuple[float, float, float, float] | None = None
+    size: float = Field(default=1.0, gt=0, le=1.0)
 
     @model_validator(mode="after")
     def _readable(self) -> GraphicSpec:

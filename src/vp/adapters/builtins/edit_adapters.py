@@ -13,6 +13,7 @@ import math
 from itertools import pairwise
 from typing import Any, Literal
 
+from vp.adapters.builtins.media_adapters import _ext_for
 from vp.adapters.builtins.text_adapters import LIC_MIT, _need_ctx, _result
 from vp.adapters.context import AdapterRunContext
 from vp.adapters.manifest import AdapterManifest
@@ -43,6 +44,7 @@ from vp.domain.timeline import (
     timeline_hash,
 )
 from vp.failures import FailureType, PipelineFailure
+from vp.framing import with_people_in_view
 
 
 def pause_aligned_cut_times(
@@ -371,7 +373,7 @@ class EditPlanCompiler:
     """edit plan + assets → canonical timeline v1 (`timeline_building`)."""
 
     adapter_id = "edit_plan_compiler"
-    version = "1.2.0"
+    version = "1.3.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -832,6 +834,7 @@ class EditPlanCompiler:
             pinned_inserts=tuple(pinned),
             duration_s=round(float(total), 3),
         )
+        timeline = with_people_in_view(timeline, ctx.read_bytes, _ext_for)
         art = ctx.write_artifact(
             json.dumps(timeline.model_dump(mode="json"), indent=2).encode("utf-8"),
             media_type="application/json",
@@ -857,7 +860,7 @@ class FakeReframing:
     """16:9 → 9:16 derived timeline: separate crops + caption layout (§5.13)."""
 
     adapter_id = "fake_reframing"
-    version = "1.1.0"
+    version = "1.2.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -880,7 +883,7 @@ class FakeReframing:
             json.loads(ctx.read_bytes(request.timeline_ref.artifact_id).decode("utf-8"))
         )
         # Derived edit, not a crop of the master: per-clip reframe fit, larger
-        # captions; subject-aware framing flags arrive with M3 face tracking.
+        # captions. `with_people_in_view` chooses the part of each clip and the places of text.
         data = timeline.model_dump(mode="json")
         data.update({"width": 1080, "height": 1920, "aspect_ratio": "9:16"})
         video_clips = []
@@ -929,6 +932,7 @@ class FakeReframing:
                 parents.append(presenter.artifact_id)
             except ValueError as exc:
                 raise PipelineFailure(FailureType.USER_INPUT, str(exc)) from exc
+        derived = with_people_in_view(derived, ctx.read_bytes, _ext_for)
         art = ctx.write_artifact(
             json.dumps(derived.model_dump(mode="json"), indent=2).encode("utf-8"),
             media_type="application/json",
