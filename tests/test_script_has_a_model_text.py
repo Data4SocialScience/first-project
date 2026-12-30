@@ -8,10 +8,16 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from tests.test_scripting_stage import BRIEF, CARDS, GOOD, _run
+from tests.test_scripting_stage import BAD, BRIEF, CARDS, GOOD, _run
 
 from vp.scripting import prompts
-from vp.scripting.examples import COPIED_WORDS, MODEL_TEXTS, copied, model_text
+from vp.scripting.examples import (
+    COPIED_WORDS,
+    MODEL_TEXTS,
+    SPOKEN_PAIRS,
+    copied,
+    model_text,
+)
 from vp.scripting.models import FactCard
 from vp.scripting.spoken import plain_words, spoken_counts
 
@@ -33,6 +39,31 @@ def test_the_urdu_writer_sees_the_notes_and_the_text_made_from_them() -> None:
         assert all(shown) if step in ("write", "read_aloud") else not any(shown), step
     # The checker must not take the model text for a source.
     assert not any(n in system + user for _, system, user in checker.asked for n in FIRST.notes)
+
+
+def test_every_step_that_writes_urdu_sees_the_ten_pairs() -> None:
+    fixed = {"items": [{"id": "s02", "text": GOOD[1]["text"], "cards": ["w1"]}]}
+    _, writer, checker = _run([GOOD[0], BAD, *GOOD[2:]], brief=URDU, repair=fixed)
+    pairs = SPOKEN_PAIRS["ur"]
+    assert len(pairs) == 10
+    for step, system, _ in writer.asked:
+        shown = [text in system for pair in pairs for text in pair]
+        assert not any(shown) if step == "cards" else all(shown), step
+    assert not any(pair[1] in system for _, system, _ in checker.asked for pair in pairs)
+
+
+def test_the_said_half_sounds_spoken_and_the_teacher_speaks() -> None:
+    written = spoken_counts([pair[0] for pair in SPOKEN_PAIRS["ur"]], "ur")
+    said = spoken_counts([pair[1] for pair in SPOKEN_PAIRS["ur"]], "ur")
+    assert written["bookish_words"] and said["bookish_words"] == []
+    assert said["words_per_sentence"] < written["words_per_sentence"]
+    assert "a good teacher" in prompts.LANGUAGE["ur"] and "friend" not in prompts.LANGUAGE["ur"]
+
+
+def test_a_sentence_of_the_pairs_is_no_copy() -> None:
+    """A video about passwords may say it. Whether it is true, the fact check decides."""
+    said = {str(n): pair[1] for n, pair in enumerate(SPOKEN_PAIRS["ur"])}
+    assert not copied(said, FIRST) and not copied(said, SECOND)
 
 
 def test_english_gets_no_model_text() -> None:
