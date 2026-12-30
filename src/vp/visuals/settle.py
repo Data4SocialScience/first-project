@@ -20,11 +20,14 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
+from functools import partial
 from typing import Any
 
 from vp.visuals import direct, subject
 from vp.visuals.direct import Ask, Direction, Idea
 from vp.visuals.judge import Judgement, Line, Verdict
+
+AskAhead = Callable[[Sequence[Callable[[Ask], Any]]], None]
 
 DOUBTFUL_SHARE = 0.25  # more than this, and the pictures are not good enough for a video
 RUNGS = ("next clip", "new idea", "same words", "photo", "world")
@@ -72,10 +75,12 @@ def settle(
     find: Callable[[dict[str, Any]], Any],
     note: Callable[[dict[str, Any]], None],
     prepare: Callable[[list[dict[str, Any]]], None] = lambda scenes: None,
+    ask_ahead: AskAhead = lambda jobs: None,
     only_wrong: bool = False,
 ) -> dict[str, Settled]:
     """`picked` holds the first clip of every shot. `find` gives another, unused clip or None.
     `prepare` sees all scenes of a step first, so that they can be compared in one call.
+    `ask_ahead` may ask the questions of these jobs at once, so that `ask` has the answers ready.
 
     `only_wrong` is for the last look at a finished edit: a cut can put half a sentence over a
     picture, which makes a good one look weak. So only a picture against its words is replaced,
@@ -93,7 +98,7 @@ def settle(
             prepare([scene for scene in asked.values() if not scene.get("photo_only")])
             new = {shot: clip for shot, scene in asked.items() if (clip := find(scene)) is not None}
         whole_film = rung == "first" and not only_wrong
-        looked = _look(new, rung, lines, direction.world, ask, frames, whole_film, topic)
+        looked = _look(new, rung, lines, direction.world, ask, frames, whole_film, topic, ask_ahead)
         for shot, one in looked.items():
             note({"scene_id": shot, "rung": rung, "verdict": one.rank.name.lower(),
                   "reason": one.reason})  # fmt: skip
@@ -116,13 +121,17 @@ def _look(
     frames: Callable[[Any], tuple[bytes, ...]],
     whole_film: bool,
     topic: str,
+    ask_ahead: AskAhead,
 ) -> dict[str, Settled]:
     shown = {
         shot: seen
         for shot, clip in clips.items()
         if clip.media_kind != "card" and (seen := frames(clip))
     }
-    verdicts = direct.check([(shot, lines[shot], seen) for shot, seen in shown.items()], ask, topic)
+    asked = [(shot, lines[shot], seen) for shot, seen in shown.items()]
+    parts = [asked[at : at + direct.CHECK_BATCH] for at in range(0, len(asked), direct.CHECK_BATCH)]
+    ask_ahead([partial(direct.check, part, topic=topic) for part in parts])
+    verdicts = direct.check(asked, ask, topic)
     lost = [  # an answer that got lost in a group is asked for once more
         (shot, lines[shot], seen)
         for shot, seen in shown.items()
@@ -168,6 +177,7 @@ def show_subject(
     prepare: Callable[[list[dict[str, Any]]], None],
     promise: Callable[[dict[str, Any]], float],
     note: Callable[[dict[str, Any]], None],
+    ask_ahead: AskAhead = lambda jobs: None,
 ) -> None:
     """Exchange pictures in `settled` where the film shows for too long not what it is about.
 
@@ -214,7 +224,7 @@ def show_subject(
                         break
             if not new:
                 break
-            looked = _look(new, rung, lines, direction.world, ask, frames, False, topic)
+            looked = _look(new, rung, lines, direction.world, ask, frames, False, topic, ask_ahead)
             for shot, one in looked.items():
                 better = one.rank is Rank.FITS and one.shows_subject
                 note({"scene_id": shot, "rung": rung, "verdict": one.rank.name.lower(),
