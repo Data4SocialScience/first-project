@@ -56,6 +56,11 @@ def _words(text: str) -> list[str]:
     return _WORD.findall(text)
 
 
+def plain_words(text: str) -> list[str]:
+    """The words in one spelling, without marks, so that two texts can be compared."""
+    return _words(_plain(text))
+
+
 def _is_link(words: list[str], at: int) -> bool:
     """Whether this "ka", "ki" or "ke" joins two nouns."""
     if words[at] not in _LINKS or at == 0 or at + 1 == len(words):
