@@ -1388,6 +1388,7 @@ class PixabayStock:
         else:
             spoken_lines = picture_direct.lines_of(scenes)
 
+        paid_questions = os.environ.get("VP_M1_PROVIDER", "").strip().lower() == "openrouter"
         ahead = Ahead(questions_at_once() if directed else 1)
 
         def question(prompt: str, pictures: Any, name: str) -> dict[str, Any]:
@@ -1413,8 +1414,12 @@ class PixabayStock:
             ahead.answers[asked["idempotency_key"]] = content
             return content
 
-        def ask_all_ahead(jobs: Sequence[Callable[[Any], Any]]) -> None:
+        def ask_all_ahead(jobs: Sequence[Callable[[Any], Any]], questions_each: int = 1) -> None:
             """Each job asks its questions through the function that it gets."""
+            if ahead.on and paid_questions:
+                run_id = ctx.extra.get("run_id") or ctx.job_id
+                money_for = picture_questions.affordable(run_id, last_look=bool(last_look))
+                jobs = jobs[: money_for // questions_each]
             ahead.fetch([partial(job, ask_ahead) for job in jobs], ahead.questions)
 
         def ask_pictures(prompt: str, pictures: Any, name: str) -> str:
@@ -1585,7 +1590,7 @@ class PixabayStock:
 
         def can_ask() -> bool:
             """No search and no preview for a question that cannot be paid any more."""
-            if os.environ.get("VP_M1_PROVIDER", "").strip().lower() != "openrouter":
+            if not paid_questions:
                 return True
             run_id = ctx.extra.get("run_id") or ctx.job_id
             return picture_questions.money_left(run_id, last_look=bool(last_look))

@@ -27,7 +27,7 @@ from vp.visuals import direct, subject
 from vp.visuals.direct import Ask, Direction, Idea
 from vp.visuals.judge import Judgement, Line, Verdict
 
-AskAhead = Callable[[Sequence[Callable[[Ask], Any]]], None]
+AskAhead = Callable[[Sequence[Callable[[Ask], Any]], int], None]  # jobs, questions in each
 
 DOUBTFUL_SHARE = 0.25  # more than this, and the pictures are not good enough for a video
 RUNGS = ("next clip", "new idea", "same words", "photo", "world")
@@ -75,7 +75,7 @@ def settle(
     find: Callable[[dict[str, Any]], Any],
     note: Callable[[dict[str, Any]], None],
     prepare: Callable[[list[dict[str, Any]]], None] = lambda scenes: None,
-    ask_ahead: AskAhead = lambda jobs: None,
+    ask_ahead: AskAhead = lambda jobs, each: None,
     only_wrong: bool = False,
 ) -> dict[str, Settled]:
     """`picked` holds the first clip of every shot. `find` gives another, unused clip or None.
@@ -130,7 +130,7 @@ def _look(
     }
     asked = [(shot, lines[shot], seen) for shot, seen in shown.items()]
     parts = [asked[at : at + direct.CHECK_BATCH] for at in range(0, len(asked), direct.CHECK_BATCH)]
-    ask_ahead([partial(direct.check, part, topic=topic) for part in parts])
+    ask_ahead([partial(direct.check, part, topic=topic) for part in parts], 2)
     verdicts = direct.check(asked, ask, topic)
     lost = [  # an answer that got lost in a group is asked for once more
         (shot, lines[shot], seen)
@@ -177,7 +177,7 @@ def show_subject(
     prepare: Callable[[list[dict[str, Any]]], None],
     promise: Callable[[dict[str, Any]], float],
     note: Callable[[dict[str, Any]], None],
-    ask_ahead: AskAhead = lambda jobs: None,
+    ask_ahead: AskAhead = lambda jobs, each: None,
 ) -> None:
     """Exchange pictures in `settled` where the film shows for too long not what it is about.
 
