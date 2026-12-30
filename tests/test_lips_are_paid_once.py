@@ -125,15 +125,20 @@ def test_a_film_with_paid_lips_never_buys_them_again(
     paid_plan = _paid_plan(pipe, job_id)
     _another_film_is_approved(session, session.get(Job, job_id), _starts(paid_plan))
     asked = _a_new_planner(pipe, monkeypatch, paid_plan)
-    report = pipe.resume(job_id)
-    assert (len(FakeEngine.sent), person._total()) == (1, 90)
+    try:
+        report = pipe.resume(job_id)
+    finally:  # money first, whatever the checks say about the film
+        assert (len(FakeEngine.sent), person._total()) == (1, 90)
     assert report.status == "waiting_approval" and report.approvals["approval2"], report.errors
     assert _seconds(pipe, report) == appearances_in(paid_plan, 1000.0) and asked == []
     assert report.qc["edit"]["overall"] == report.qc["proxy_technical"]["overall"] == "pass"
 
     # The owner looks at the preview and wants other pictures: only the pictures are new.
     before, film = _pictures(pipe, report), person.film
-    monkeypatch.setattr(person, "film", lambda path, frames, *_: film(path, frames, "0x806020"))
+    new = {"0xC03030": "0x806020", "0x3030C0": "0x208080", "0xD0D0D0": "0x404040"}
+    monkeypatch.setattr(
+        person, "film", lambda path, frames, colour: film(path, frames, new[colour])
+    )
     _new_version(pipe, "pixabay_stock")  # the stand-in has no clip numbers that could be refused
     report = pipe.resume(job_id, retry_edit=True)
     assert report.status == "waiting_approval" and report.approvals["approval2"], report.errors
