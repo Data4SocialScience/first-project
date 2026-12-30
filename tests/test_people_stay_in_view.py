@@ -110,7 +110,7 @@ def _timeline(width: int, height: int, *, spec: GraphicSpec | None = None, **cli
 # --- which part of a wide clip an upright video shows ---------------------------
 
 
-@pytest.mark.parametrize("x", [0.12, 0.3, 0.7, 0.88])
+@pytest.mark.parametrize("x", [0.05, 0.12, 0.3, 0.7, 0.88, 0.95])
 def test_a_person_at_the_side_is_whole_in_the_upright_picture(x: float) -> None:
     view = best_view(Seen(WIDE, (_face(x),)), UPRIGHT)
     assert view is not None

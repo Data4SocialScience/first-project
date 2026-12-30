@@ -15,7 +15,9 @@ from vp.adapters.builtins.render_adapters import EditQCChecker, FFMpegTechnicalQ
 from vp.contracts.base import Capability
 from vp.contracts.capabilities import EditPlanningRequest, QCRequest, TimelineBuildingRequest
 from vp.domain.timeline import Timeline, VideoClip, WindowSlot
+from vp.framing import Seen
 from vp.media.ffmpeg import run_ffmpeg
+from vp.media.people import Face
 from vp.media.renderer import build_render_plan, execute_plan, window_rects
 from vp.media.rhythm import Rhythm, measure_rhythm, opening_likeness, rhythm_checks
 from vp.visual_story import story_plan
@@ -251,7 +253,12 @@ def _edit(ctx: MemoryContext, seconds: float = 30.0) -> tuple[Timeline, Any]:
     return Timeline.model_validate(json.loads(ctx.data[ref.artifact_id])), ref
 
 
-def test_recipes_reach_the_timeline_and_no_clip_is_used_twice() -> None:
+def test_recipes_reach_the_timeline_and_no_clip_is_used_twice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # These clips have no picture. Side by side stay only clips whose person is in view.
+    person = Seen(16 / 9, (Face(1.0, 0.45, 0.3, 0.1, 0.18, 0.95),))
+    monkeypatch.setattr("vp.framing.look_at", lambda clips, *_: {c.clip_id: person for c in clips})
     ctx = MemoryContext()
     timeline, ref = _edit(ctx)
     clips = timeline.video_clips

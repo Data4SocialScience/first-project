@@ -1,10 +1,13 @@
 """Keep people in the picture and text off their faces.
 
-Two answers for a finished timeline, both free and made on this computer:
+Three answers for a finished timeline, all free and made on this computer:
 * which part of a wide clip an upright video shows (`crop_fit.rect`). Until now it was
   always the middle, and people at the side were cut off;
 * where drawn text stands (`GraphicSpec.place`): the first good place without a face under
-  it, smaller if needed. With no such place the text is left out, and `notes` says so.
+  it, smaller if needed. With no such place the text is left out, and `notes` says so;
+* whether clips may stand side by side (`window`). A window shows only a part of its clip.
+  When that part could lose the person, or nobody can say what matters in the picture,
+  the clips follow each other full screen instead, at the same moments.
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ _logger = get_logger("vp.framing")
 NO_FACE = "No face found in"  # begins a note that is only for information
 MOST_COVERED = 0.02  # of a face, by the box around a text; the text itself is smaller
 CLOSER_FROM = 1.15
+NEARLY_ALL = 0.9  # of a clip: a window that shows so much loses nothing important
 # The rows where a text may stand: above the captions, below the edge (and the phone's bars).
 TEXT_ROWS_WIDE = (0.04, 0.69)
 TEXT_ROWS_TALL = (0.1, 0.58)
@@ -78,6 +82,11 @@ def look_at(
 # --- which part of a clip is shown --------------------------------------------
 
 
+def _importance(face: Face) -> float:
+    """A large face counts most. The model is surest of one that looks this way: the speaker."""
+    return float((face.w * face.h) ** 0.75 * face.sure**3)
+
+
 def best_view(seen: Seen, shape: float, closer: float = 1.0) -> Rect | None:
     """The part with this shape that keeps the important people whole; None for the middle.
 
@@ -92,9 +101,8 @@ def best_view(seen: Seen, shape: float, closer: float = 1.0) -> Rect | None:
             return None
         w *= closer
     room = 1 - (w if sideways else h)
-    # A large face counts most, but a group of others still counts. The model is surest of a
-    # face that looks this way: that is the speaker, not the listeners seen from the side.
-    weight: list[float] = [(f.w * f.h) ** 0.75 * f.sure**3 for f in sure]
+    # A large face counts most, but a group of others still counts.
+    weight = [_importance(f) for f in sure]
     total = sum(weight)
 
     def worth(edge: float) -> float:
@@ -105,6 +113,8 @@ def best_view(seen: Seen, shape: float, closer: float = 1.0) -> Rect | None:
             # The whole head and some air. A head too large for the view belongs in its middle.
             first, length = first + length / 2, min(1.7 * length, 0.98 * size)
             first -= length / 2
+            # At the edge of the clip there is no more air to keep.
+            first, length = max(0.0, first), min(1.0, first + length) - max(0.0, first)
             inside = min(first + length, edge + size) - max(first, edge)
             part = max(0.0, inside / length)
             # Half a face at the edge looks worse than nobody there.
@@ -244,6 +254,17 @@ def place_for(spec: GraphicSpec, heads: Sequence[Rect], tall: bool) -> tuple[Rec
     return (best[1], best[2]) if best else None
 
 
+def _may_move(clip: Clip, timeline: Timeline) -> bool:
+    """Whether another part of the clip than its middle may be shown.
+
+    In a wide film only for the later windows: the first one is a full picture before.
+    """
+    tall = timeline.height > timeline.width
+    side = clip.window is not None and clip.window.index > 0
+    fills = clip.crop_fit.mode in ("cover", "reframe")
+    return (tall or side) and fills and clip.crop_fit.rect is None
+
+
 def _in_view(clip: Clip, seen: Seen, timeline: Timeline, own: Rect) -> Clip:
     """The clip with its best part, a little closer if captions would lie on a face."""
     shape = timeline.width * own[2] / (timeline.height * own[3])
@@ -270,7 +291,72 @@ def _in_view(clip: Clip, seen: Seen, timeline: Timeline, own: Rect) -> Clip:
     return best
 
 
-# --- both for a whole timeline --------------------------------------------------
+# --- clips side by side ---------------------------------------------------------
+
+
+def _keeps_the_person(clip: Clip, seen: Seen, timeline: Timeline) -> bool:
+    """Whether a window surely shows what its clip is about.
+
+    At every moment looked at, the most important face must be whole. "No face" is no proof that
+    nobody is there, so without a sure face only a window that shows nearly all will do.
+    """
+    screen = timeline.width / timeline.height
+    own = _own_place(clip, timeline)
+    views = [_view(clip, seen, screen * own[2] / own[3])]
+    if clip.window is not None and clip.window.index == 0:
+        # Before the others join it fills the screen: with the middle of the same part.
+        x, y, w, h = clip.crop_fit.rect or WHOLE
+        shape = seen.shape * w / h
+        part_w, part_h = min(1.0, screen / shape) * w, min(1.0, shape / screen) * h
+        views.append((x + (w - part_w) / 2, y + (h - part_h) / 2, part_w, part_h))
+    main: dict[float, Face] = {}
+    for face in seen.faces:
+        best = main.get(face.at_s)
+        if not face.maybe and (best is None or _importance(face) > _importance(best)):
+            main[face.at_s] = face
+    for x, y, w, h in views:
+        if min(1.0, w) * min(1.0, h) >= NEARLY_ALL:
+            continue
+        if not main:
+            return False
+        for f in main.values():  # with the hair, as far as the clip itself shows it
+            left, right = max(0.0, f.x - 0.15 * f.w), min(1.0, f.x + 1.15 * f.w)
+            top, low = max(0.0, f.y - 0.4 * f.h), min(1.0, f.y + 1.1 * f.h)
+            if min(left - x, x + w - right, top - y, y + h - low) < -0.005:
+                return False
+    return True
+
+
+def _one_after_another(clip: Clip) -> Clip:
+    """A clip of a split screen as a full picture. It covers the one before it from its start."""
+    intent = {k: v for k, v in clip.visual_intent.items() if k != "window"}
+    if "recipe" in intent:
+        intent["recipe"] = "full"
+    return clip.model_copy(update={"window": None, "visual_intent": intent})
+
+
+def _without_bad_splits(timeline: Timeline, seen: dict[str, Seen]) -> Timeline:
+    """Split screens stay only where every window surely keeps its person."""
+    bad: set[str] = set()
+    for clip in timeline.video_clips:
+        if clip.window is None:
+            continue
+        group, known = clip.window.group, seen.get(clip.clip_id)
+        if known is not None and _may_move(clip, timeline):
+            clip = _in_view(clip, known, timeline, _own_place(clip, timeline))
+        if known is None or not _keeps_the_person(clip, known, timeline):
+            bad.add(group)
+    if not bad:
+        return timeline
+    _logger.info("framing.no_split_screen", groups=sorted(bad))
+    clips = tuple(
+        _one_after_another(c) if c.window is not None and c.window.group in bad else c
+        for c in timeline.video_clips
+    )
+    return timeline.model_copy(update={"video_clips": clips})
+
+
+# --- all for a whole timeline --------------------------------------------------
 
 
 def _under(text: GraphicsClip, clip: Clip) -> bool:
@@ -327,17 +413,18 @@ def with_people_in_view(
     except FaceFinderError as exc:
         _logger.warning("framing.no_face_finder", reason=str(exc))
         notes.append(f"{exc}. Texts and pictures stand in the middle, so look for covered faces.")
+        timeline = _without_bad_splits(timeline, {})
         return timeline.model_copy(update={"notes": "\n".join(notes)})
     tall = timeline.height > timeline.width
     texts = [g for g in timeline.graphics_clips if g.spec is not None]
 
-    def cropped(clip: Clip) -> bool:
-        return tall and clip.crop_fit.mode in ("cover", "reframe") and clip.crop_fit.rect is None
-
     wanted = [
         c
         for c in timeline.video_clips
-        if cropped(c) or _steps_closer(c) or any(_under(g, c) for g in texts)
+        if c.window is not None
+        or _may_move(c, timeline)
+        or _steps_closer(c)
+        or any(_under(g, c) for g in texts)
     ]
     if not wanted:
         return timeline
@@ -347,12 +434,13 @@ def with_people_in_view(
     if empty := sum(not known.faces for known in seen.values()):
         middle = " Their middle is shown." if tall else ""
         notes.append(f"{NO_FACE} {empty} of {len(wanted)} clips.{middle}")
+    timeline = _without_bad_splits(timeline, seen)
     clips: list[Clip] = []
     heads: list[tuple[float, float, Rect]] = []  # shown from, shown until, head
     for clip in timeline.video_clips:
         if known := seen.get(clip.clip_id):
             own = _own_place(clip, timeline)
-            if cropped(clip):
+            if _may_move(clip, timeline):
                 clip = _in_view(clip, known, timeline, own)
             if _steps_closer(clip):
                 still = clip.model_copy(update={"transforms": ()})

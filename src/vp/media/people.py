@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from vp.media.ffmpeg import ffmpeg_bin
@@ -59,6 +60,9 @@ class Face:
         return self.sure < CERTAIN
 
 
+_LOADING = Lock()  # OpenCV fails now and then when several threads load a model at once
+
+
 @lru_cache(maxsize=1)
 def _tools() -> tuple[Any, Any, Any, Any]:
     """OpenCV, numpy, the model and its places. Loaded late, so a broken package stops no video."""
@@ -66,7 +70,8 @@ def _tools() -> tuple[Any, Any, Any, Any]:
         import cv2
         import numpy as np
 
-        net = cv2.dnn.readNetFromTFLite(str(MODEL))
+        with _LOADING:
+            net = cv2.dnn.readNetFromTFLite(str(MODEL))
     except Exception as exc:  # a missing package or file, or a damaged one
         raise FaceFinderError(f"The face finder does not start: {exc}") from exc
     # A guess for each of 896 fixed places: two on a grid of 16, six on a grid of 8.
