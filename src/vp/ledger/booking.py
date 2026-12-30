@@ -14,10 +14,6 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import wraps
-from typing import ParamSpec, TypeVar
-
-P = ParamSpec("P")
-R = TypeVar("R")
 
 _lock = threading.RLock()
 _mine = threading.local()  # how many `held` blocks this thread is in

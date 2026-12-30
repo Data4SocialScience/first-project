@@ -225,6 +225,26 @@ def test_a_call_that_breaks_off_counts_at_its_reserve_again(desk) -> None:  # no
     assert _booked(desk) == 2  # their half cent, and the reserve of the broken one
 
 
+def test_the_seconds_of_a_call_leave_out_the_wait_for_the_others(desk) -> None:  # noqa: F811
+    on_its_way, taken = threading.Event(), threading.Event()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        on_its_way.set()
+        assert taken.wait(WAIT_S)
+        return httpx.Response(200, content=b"file")
+
+    client = ProviderHTTPClient(
+        allowed_hosts=("api.example.com",), run_id=JOB, transport=httpx.MockTransport(handler)
+    )
+    with ThreadPoolExecutor(1) as pool:
+        call = pool.submit(client.request, "GET", "https://api.example.com/x", estimated_minor=0)
+        assert on_its_way.wait(WAIT_S)
+        with booking.held():
+            taken.set()
+            time.sleep(1.5)  # the answer is there, but somebody else is booking
+        assert call.result(WAIT_S).elapsed_s < 1
+
+
 def test_while_a_page_is_read_nobody_else_calls(desk, monkeypatch) -> None:  # noqa: F811
     """A page read changes the checks of its client, so it keeps its turn to the end."""
     order: list[str] = []
