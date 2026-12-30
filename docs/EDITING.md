@@ -97,6 +97,11 @@ finished-file check, the one with the most pictures on their own words wins; pac
 quick opening come after that. Only when no such plan changes its pace enough do later
 rounds make it cheaper to move a picture away.
 
+Two pictures beside a soft fade last at most 7.5 s together, because such a fade is easily
+missed. Where their own words last longer and many pictures would otherwise leave their
+sentences, the new section begins with a plain cut instead. A plan without this limit
+counts only when no other plan passes.
+
 In the first 15 s the planner prefers plans in which no picture stands still for more
 than about 3.5 s, longer in a style with long shots. The first three pictures get the
 fewest words, so this needs no extra clips. It is a preference, not a check: a picture
@@ -151,6 +156,15 @@ The edit check also measures `pictures_with_their_words`, from the finished edit
 from the plan: how much of the time each picture is shown during its own sentence. Below
 75 % the owner gets a warning at the second approval, below 50 % the edit stops. The
 numbers are `OWN_WORDS_WANTED` and `OWN_WORDS_LEAST` in `vp/recipes.py`.
+
+When a cut is too even for `pace_changes`, the planner aims for it: it makes the slowest three
+shots slower and the quickest three quicker, at the lowest price that is enough (`_leans`), so
+the change happens inside the sentences where possible. A wish of the AI director for pace or
+treatment is left out when the pictures stay clearly better with their words without it; the
+note in the plan says so. A film that the edit check has stopped keeps its paid voice and
+pictures: `vp resume` plans the edit again after the repair
+(`tests/test_a_stopped_film_goes_on.py`). Only the short model calls that belong to the edit are
+made again, and with a presenter in a wide film the person's seconds, when the new edit moves them.
 
 The planner takes its limits from this check and aims a little inside them, so a
 picture is never planned longer than 7.5 s, whatever the style says. A style must

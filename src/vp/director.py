@@ -16,7 +16,7 @@ from typing import Any
 
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
-from vp.recipes import beat_starts, plan_passes, tokens
+from vp.recipes import beat_starts, plan_passes, planned_share, tokens
 from vp.visual_story import story_plan
 
 Ask = Callable[[str, str, int], str]  # (system, user, try number) -> the model's words
@@ -27,6 +27,9 @@ TRIES = 2
 SECONDS_BETWEEN_TEXTS = 8.0
 MOST_WORDS = {"en": 6, "ur": 5}
 _AFTER_LAST_ITEM_S = 1.8
+# Pictures belong to their sentences. Below this share of the film a wish that costs more than the
+# second number is left out: first the wished pace, then the wished treatment.
+_OWN_WORDS_GOAL, _WISH_MAY_COST = 0.9, 0.03
 
 # A sentence with one of these says less than a piece of it would: a denial, a doubt
 # or condition, a source, a limit. Word lists are never complete, so numbers and
@@ -253,6 +256,17 @@ def direct(
         if plan is None:
             reason = "its choices did not pass the rhythm rules"
             break
+        for name, fewer in (
+            ("its pace", _wished(scenes, phrases, choices, pace=False)),
+            ("its pace and treatments", scenes),
+        ):
+            share = planned_share(plan, params)
+            if share >= _OWN_WORDS_GOAL:
+                break
+            other = _planned(fewer, params)
+            if other and planned_share(other, params) > share + _WISH_MAY_COST:
+                plan = other
+                notes.append(f"{name} took pictures away from their words and was left out")
         for phrase, choice in zip(phrases, choices, strict=True):
             ids = {scenes[i]["scene_id"] for i in phrase["scenes"]}
             got = {str(row.get("recipe")) for row in plan if row["scene_id"] in ids}
