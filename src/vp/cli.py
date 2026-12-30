@@ -2615,6 +2615,45 @@ def spend_release_cmd(
     raise typer.Exit(1)
 
 
+@spend_app.command("videos")
+def spend_videos_cmd(
+    runs: Path = typer.Argument(..., help="The folder with one folder per video"),
+    out: Path = typer.Option(None, "--out", help="Also write the table here, one line per video"),
+) -> None:
+    """What each video cost and how long each step took, with the runs that stopped.
+
+    Made from what the runs saved; nothing in them or in the spend record changes.
+    """
+    from vp.ledger import cost_table, shared
+
+    if not runs.is_dir():
+        typer.echo(f"There is no folder {runs}", err=True)
+        raise typer.Exit(1)
+    videos, problems = cost_table.read_videos(runs)
+    for video in videos:
+        typer.echo(cost_table.as_text(video) + "\n")
+    in_table = {run.job_id: run.booked for video in videos for run in video.runs}
+    recorded = shared.booked_by_job()
+    elsewhere = {job: cents for job, cents in recorded.items() if job not in in_table}
+    if elsewhere:
+        typer.echo(
+            f"In the spend record but in no video here: ${sum(elsewhere.values()) / 100:.2f} "
+            f"({', '.join(sorted(elsewhere))})"
+        )
+    for job, cents in in_table.items():
+        if cents != recorded.get(job, 0):
+            problems.append(
+                f"{job}: its folder has {cents} cents, the spend record {recorded.get(job, 0)}"
+            )
+    if out is not None:
+        cost_table.write_csv(videos, out)
+        typer.echo(f"Table: {out}")
+    for problem in problems:
+        typer.echo(f"NOT RIGHT: {problem}", err=True)
+    if problems:
+        raise typer.Exit(1)
+
+
 @providers_app.command("check")
 def providers_check_cmd(
     network: bool = typer.Option(

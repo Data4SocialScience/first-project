@@ -92,6 +92,11 @@ switch. Making the record writable by a second Windows account is one
 administrator command, which `vp spend init` prints. While the record is
 missing, damaged, locked or unwritable, no paid call is made.
 
+`vp spend videos <runs folder>` shows what each video cost and how long each step took,
+with the runs that stopped, and `--out` writes it as a table with one line per video. It
+is made anew each time from what the runs saved and compared with the shared record;
+it changes neither. Rehearsals are left out.
+
 Money counts on the UTC day a call is **sent**, not the day it was reserved. A
 reservation that waited overnight — for the kill switch, for an approval, or
 because the computer stopped between writing the record and saving the job
