@@ -16,6 +16,7 @@ from typing import Any
 
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
+from vp.ledger import booking
 from vp.ledger.estimate import openrouter_picture_reserve_minor
 from vp.observability import get_logger
 from vp.providers import openrouter
@@ -32,6 +33,7 @@ _KEY = "picture-"
 _logger = get_logger("vp.visuals.picture_questions")
 
 
+@booking.one_at_a_time
 def booked_minor(client: ProviderHTTPClient, job_id: str) -> int:
     """What the picture questions of this video have cost so far, open ones at their reserve."""
     ledger = client._get_ledger()
@@ -111,9 +113,6 @@ def ask(
         output_tokens=MAX_OUTPUT_TOKENS,
     )
     most = _limit(last_look)
-    if booked_minor(client, run_id) + reserve > most:
-        _logger.warning("picture_questions.money_used_up", question=name, most_minor=most)
-        return 200, ""
     body = {
         "model": PICTURE_MODEL,
         "provider": openrouter._routing(PICTURE_MODEL),
@@ -124,7 +123,12 @@ def ask(
     }
     url = f"{cfg.base_url.rstrip('/')}/chat/completions"
     try:
-        call = openrouter._send(client, url, resolve_secret(cfg.secret_env), body, key, reserve)
+        with booking.held():  # nobody takes the money between this look and the reserve
+            if booked_minor(client, run_id) + reserve > most:
+                _logger.warning("picture_questions.money_used_up", question=name, most_minor=most)
+                return 200, ""
+            secret = resolve_secret(cfg.secret_env)
+            call = openrouter._send(client, url, secret, body, key, reserve)
         if call.status >= 400:
             return call.status, ""
         payload = openrouter.checked_answer(call, PICTURE_MODEL)

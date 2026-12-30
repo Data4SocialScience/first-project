@@ -5,7 +5,8 @@ cent: on 29 December 2026 a video stopped with 24 cents booked for 6 cents reall
 
 The ledger counts whole cents, so the exact cost is kept in the text of each entry, and a new
 call books only what the running total still lacks. For a job and a UTC day the booked cents
-are therefore never below the exact costs, and at most one cent above them.
+are therefore never below the exact costs, and at most one cent above them. A question that is
+still on its way counts at its own reserve until its answer is booked here.
 
 What does not change: every call is reserved at its highest cost before it is sent, a call with
 an unclear outcome or without a usable cost keeps its whole reserve, and an entry that was booked
@@ -21,6 +22,7 @@ from typing import Any
 from sqlalchemy import select
 
 from vp.db.models import LedgerEntry
+from vp.ledger import booking
 
 UNITS = 1_000_000  # a cent has a million units, so that adding never loses anything
 UNITS_HEADER = "x-cost-units"  # set by our own transport, which removes any from outside
@@ -54,7 +56,7 @@ def book(
         if other.state == "SETTLED" and note and note[2] == day:
             exact += int(note[1])
             booked += other.settled_minor
-        elif other.state == "SUBMITTED":
+        elif other.state == "SUBMITTED" and not booking.is_on_its_way(other.id):
             # The program ended between the answer and its booking. The shared record may hold
             # less than the reserve for it, so the reserve is made up for here.
             exact += max(other.reserved_minor, other.estimated_minor) * UNITS

@@ -34,6 +34,7 @@ from vp.hashing import canonical_hash, sha256_hex
 from vp.media.captions import ass_escape_path, build_ass
 from vp.media.ffmpeg import ProbeResult, ffprobe, run_ffmpeg
 from vp.media.graphics import CAPTION_TEMPLATES, TextLayer, needs_browser
+from vp.media.voice_check import MAX_TAIL_S
 
 
 class RenderPlanError(RuntimeError):
@@ -636,6 +637,9 @@ def build_render_plan(
             )
         audio_filters.append(
             f"{''.join(labels)}amix=inputs={len(labels)}:duration=longest:normalize=0,"
+            # The film ends a moment after the voice, and the sound with it. No more silence than
+            # that is added: a voice that is lost must still show as a sound that is too short.
+            f"apad=pad_dur={MAX_TAIL_S:g},"
             # Gentle voice compression first: a peaky narration (-17.9 LUFS, -0.1 dBFS
             # peaks) otherwise ends at -16.2 LUFS after the ceiling (job_f47a2531e066).
             "acompressor=threshold=-18dB:ratio=3:attack=5:release=100,"
