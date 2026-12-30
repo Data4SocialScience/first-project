@@ -49,6 +49,11 @@ class Sound:
     def seconds(self) -> float:
         return len(self.samples) / self.rate
 
+    @property
+    def quiet(self) -> tuple[tuple[float, float], ...]:
+        """The pauses and the quiet at both ends."""
+        return ((0.0, self.lead_s), *self.pauses, (self.seconds - self.tail_s, self.seconds))
+
 
 def read(audio: bytes) -> Sound | None:
     """None for anything but a mono 16-bit WAV with samples."""
