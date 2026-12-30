@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import random
 import re
 from pathlib import Path
@@ -11,6 +12,7 @@ import pytest
 import yaml
 from tests.test_every_style_passes_its_own_check import STYLES, _narration, _seen
 
+from vp.media.rhythm import Rhythm, rhythm_checks
 from vp.recipes import OPENING_S, OPENING_STILL_S, beat_starts, opening_still_s
 from vp.visual_story import _contiguous_groups, _sentence_groups, fitted_beat_count, story_plan
 
@@ -81,6 +83,21 @@ def test_no_picture_stands_still_for_long_at_the_start(path: Path) -> None:
         # Not restless either: on average at least as long as the style's shortest shot.
         assert sum(stood) / len(stood) >= pacing["min_shot_s"]
     assert late <= 2
+
+
+@pytest.mark.parametrize("fps", [25, 30])
+@pytest.mark.parametrize("path", STYLES, ids=lambda p: p.stem)
+def test_a_plan_still_passes_when_its_cuts_move_to_whole_pictures(path: Path, fps: int) -> None:
+    """A plan at the lowest pace of 1.75 was measured as 1.74 in the film, and stopped."""
+    pacing = yaml.safe_load(path.read_text(encoding="utf-8"))["pacing"]
+    for total in (20.7, 31.0, 60.7):
+        for seed in range(4):
+            _, plan = _planned(pacing, _narration(total, random.Random(seed)), total)
+            planned = _seen(plan, total)
+            for shift in (0.0, 0.5, 0.99):
+                shown = tuple(math.floor(t * fps + shift) / fps for t in planned.changes_s)
+                checks = rhythm_checks(Rhythm(total, shown))
+                assert all(passed for _, passed, _ in checks), checks
 
 
 def test_a_calm_style_gets_more_time_and_the_news_do_not() -> None:

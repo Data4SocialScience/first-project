@@ -26,6 +26,7 @@ from vp.media.rhythm import (
     MAX_OPENING_S,
     MAX_UNCHANGED_S,
     MIN_PACE_RANGE,
+    MIN_SHOTS_FOR_PACE,
     Rhythm,
     opening_likeness,
     rhythm_checks,
@@ -62,6 +63,9 @@ _LOOSE_FROM, _VERY_LOOSE_FROM = 14, 26
 _MOST_TRIES = 5 * _TRIES
 WANTED_PACE = {"quick": (0.5, 0.7), "normal": (0.9, 1.1), "calm": (1.6, 2.1)}
 FAILS = 100.0  # added to the score of a plan that would not pass the finished-file check
+# Cuts move to whole pictures in the film. A plan at 1.75 was measured as 1.74 there, and stopped.
+SAFE_PACE_RANGE = 1.02 * MIN_PACE_RANGE
+TOO_CLOSE = FAILS / 2  # added to the score of a plan without that distance
 _SENTENCE_END = ("۔", ".", "?", "!", "؟")  # noqa: RUF001
 
 
@@ -382,6 +386,10 @@ def too_still(rhythm: Rhythm, still_s: float) -> float:
     )
 
 
+def _pace_counts(rhythm: Rhythm) -> bool:
+    return len(rhythm.shots_s) >= MIN_SHOTS_FOR_PACE
+
+
 def _passes(rhythm: Rhythm, recent_changes_s: Sequence[Sequence[float]]) -> bool:
     return all(passed for _, passed, _ in rhythm_checks(rhythm, recent_changes_s))
 
@@ -490,8 +498,8 @@ def plan_edit(
     scales = tuple(min(scale, closest) for scale in JUMP_SCALES)
     best: tuple[float, float, list[dict[str, Any]]] | None = None
     for number in range(_MOST_TRIES):
-        # Go on past the usual tries only while the best plan would fail its own check.
-        if number >= _TRIES and best is not None and best[0] < FAILS:
+        # Go on past the usual tries only while the best plan could fail its own check.
+        if number >= _TRIES and best is not None and best[0] < TOO_CLOSE:
             break
         attempt = number % _TRIES
         rng = random.Random(f"{seed}:{number}")
@@ -541,6 +549,8 @@ def plan_edit(
             miss = _miss(rhythm, lo, recent)
             if miss and not _passes(rhythm, recent):
                 miss += FAILS
+            elif miss and _pace_counts(rhythm) and rhythm.pace_range < SAFE_PACE_RANGE:
+                miss += TOO_CLOSE
             # Among equally good plans: pictures near their sentences, and a quick opening.
             loose = too_still(rhythm, still) + _restless(rhythm, lo) + _strays(cut, sentences)
             if best is None or (miss, loose) < best[:2]:
