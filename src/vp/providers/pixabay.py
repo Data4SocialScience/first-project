@@ -25,6 +25,7 @@ import os
 import re
 import tempfile
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -896,6 +897,21 @@ def _wait_for_rate_limit() -> None:
     _check_rate_limit()
 
 
+def _when_not_busy(ctx: AdapterRunContext, load: Callable[[], Any]) -> Any:
+    """A file of the picture server. "Too many requests" is asked again after a pause.
+
+    Its answers name no limit, so this is the brake. The pauses are shared by all files of a
+    step: a server that refuses everything costs a minute, and those clips are left out.
+    """
+    waits: list[float] = ctx.extra.setdefault("library_waits", list(_BUSY_WAITS_S))
+    answer = load()
+    while answer is not None and answer.status == 429 and waits:
+        _logger.warning("stock.picture_server_busy", wait_s=waits[0])
+        time.sleep(waits.pop(0))
+        answer = load()
+    return answer
+
+
 _DOWNLOAD_ATTEMPTS = 3
 
 
@@ -1583,7 +1599,10 @@ class PixabayStock:
                 # one and names no limit: 1,186 answers of the first test video, none with one.
                 if urlsplit(thumb).hostname != "cdn.pixabay.com":
                     _wait_for_rate_limit()
-                preview = client.request("GET", thumb, estimated_minor=0, provider_id="pixabay")
+                preview = _when_not_busy(
+                    ctx,
+                    lambda: client.request("GET", thumb, estimated_minor=0, provider_id="pixabay"),
+                )
             if preview.status != 200 or not preview.body:
                 return None
             return bytes(preview.body)
@@ -2017,9 +2036,8 @@ class PixabayStock:
                         return None
                 else:
                     _wait_for_rate_limit()
-                    download = _download_media(
-                        client, _append_download_param(url) if kind == "video" else url
-                    )
+                    address = _append_download_param(url) if kind == "video" else url
+                    download = _when_not_busy(ctx, lambda: _download_media(client, address))
                 if download is None or download.status != 200 or not download.body:
                     return None
                 if kind == "video" and (
