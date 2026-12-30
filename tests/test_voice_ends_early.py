@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from vp.adapters.builtins.edit_adapters import EditPlanCompiler
-from vp.adapters.builtins.render_adapters import FFMpegTechnicalQC
+from vp.adapters.builtins.render_adapters import EditQCChecker, FFMpegTechnicalQC
 from vp.adapters.context import AdapterRunContext, StageContext
 from vp.contracts.base import ArtifactRef, Capability
 from vp.contracts.capabilities import QCRequest, TimelineBuildingRequest
@@ -276,3 +276,45 @@ def test_the_film_is_never_a_part_of_a_thousandth_shorter_than_the_last_word(cal
         assert effective_timeline_duration(exact, exact, exact, 0.15) == exact
     # A Short held at its limit does not pass it either.
     assert effective_timeline_duration(60, 59.999667, 59.999667, 0.15, 60.7, (60, 1200)) == 60
+
+
+@pytest.mark.parametrize(
+    ("way", "voice_s", "calm_s", "limits_s", "film_s"),
+    [
+        ("normal", 60.600333, 61.300333, (60, 1200), 61.301),
+        ("presenter made before the edit", 60.600333, 0.0, (60, 1200), 60.601),
+        ("longest length just above the voice", 60.600333, 61.300333, (61, 1200), 61.0),
+        ("Short near its limit", 59.600333, 60.300333, (60, 1200), 60.0),
+        ("Short a hair below its limit", 59.999667, 60.7, (60, 1200), 60.0),
+    ],
+)
+def test_the_last_caption_fits_the_film_in_every_way(
+    bench, media, way, voice_s, calm_s, limits_s, film_s
+):
+    """The real edit check, which stopped the rehearsal, on a film of the length we choose."""
+    length_s = effective_timeline_duration(60, voice_s, voice_s, 0.15, calm_s, limits_s)
+    assert length_s == film_s
+    ctx, put, _ = bench
+    picture = put(media["picture"].read_bytes(), "video/mp4")
+    word = CaptionWord(word="end", start_s=voice_s - 0.5, end_s=voice_s)
+    timeline = Timeline(
+        timeline_id="tl", job_id="j", tenant_id="t", width=320, height=180, aspect_ratio="16:9",
+        duration_s=round(length_s, 3),  # as the compiler writes it
+        tracks=(Track(track_id="V1", kind="video"), Track(track_id="C1", kind="caption")),
+        video_clips=(
+            VideoClip(clip_id="v", track_id="V1", artifact=picture, source_in_s=0,
+                      source_out_s=round(length_s, 3), timeline_start_s=0),
+        ),
+        caption_clips=(
+            CaptionClip(clip_id="cap_33", track_id="C1", language="en", text="end", words=(word,),
+                        timeline_start_s=voice_s - 0.5, timeline_end_s=voice_s),
+        ),
+    )  # fmt: skip
+    result = EditQCChecker(ctx).execute(
+        QCRequest(
+            capability=Capability.EDIT_QC, tenant_id="t", job_id="j",
+            subject_ref=put(timeline.model_dump_json().encode(), "application/json"), checks=(),
+        )
+    )  # fmt: skip
+    (caption,) = [c for c in result["checks"] if c["check"] == "caption_safe:cap_33"]
+    assert caption["passed"], caption
