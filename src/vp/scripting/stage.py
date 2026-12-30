@@ -14,7 +14,15 @@ from vp.domain.timeline import MAX_SCREEN_WORDS
 from vp.failures import FailureType, PipelineFailure
 from vp.scripting import prompts
 from vp.scripting.cards import client_cards, world_cards
-from vp.scripting.check import ask_json, check_all, check_items, names, rows, show_cards
+from vp.scripting.check import (
+    ask_json,
+    check_all,
+    check_items,
+    names,
+    rows,
+    show_cards,
+    show_points,
+)
 from vp.scripting.length import cut_to_length, settle_presenter, spoken_seconds
 from vp.scripting.models import (
     FactCard,
@@ -128,12 +136,11 @@ def _opening(
     writer: TextModel,
     checker: TextModel,
 ) -> Opening:
-    context = (
-        f"Audience: {plan.audience}\nPromise: {plan.promise}\nTone: {plan.tone}\n"
-        f"Cards:\n{show_cards(cards)}"
-    )
+    aim = f"Audience: {plan.audience}\nPromise: {plan.promise}\nTone: {plan.tone}\nCards:\n"
     language = prompts.LANGUAGE[brief.language]
-    found = ask_json(writer, "openings", prompts.OPENINGS.format(language=language), context)
+    found = ask_json(
+        writer, "openings", prompts.OPENINGS.format(language=language), aim + show_points(cards)
+    )
     openings = [
         Opening(**{key: str(row.get(key) or "") for key in Opening.model_fields})
         for row in rows(found, "openings")
@@ -147,7 +154,8 @@ def _opening(
         f"{n}. {o.title} | {o.spoken_line} | {o.first_picture} | {o.screen_text}"
         for n, o in enumerate(openings, start=1)
     )
-    picked = ask_json(checker, "pick", prompts.PICK.format(), f"{context}\n\nOpenings:\n{listing}")
+    shown = f"{aim}{show_cards(cards)}\n\nOpenings:\n{listing}"
+    picked = ask_json(checker, "pick", prompts.PICK.format(), shown)
     choice = picked.get("choice")
     return openings[choice - 1 if isinstance(choice, int) and 0 < choice <= len(openings) else 0]
 
@@ -229,7 +237,7 @@ def write_script(
     cards = collect_cards(brief, plan, pages, reader)
     opening = _opening(brief, plan, cards, writer, checker)
     language = prompts.LANGUAGE[brief.language]
-    material = f"Cards:\n{show_cards(cards)}"
+    material = f"Cards:\n{show_points(cards)}"
     written = ask_json(
         writer,
         "write",
