@@ -152,6 +152,13 @@ from the plan: how much of the time each picture is shown during its own sentenc
 75 % the owner gets a warning at the second approval, below 50 % the edit stops. The
 numbers are `OWN_WORDS_WANTED` and `OWN_WORDS_LEAST` in `vp/recipes.py`.
 
+When a cut is too even for `pace_changes`, the planner aims for it: it makes the slowest three
+shots slower and the quickest three quicker, at the lowest price that is enough (`_leans`), so
+the change happens inside the sentences where possible. A wish of the AI director for pace or
+treatment is left out when the pictures stay clearly better with their words without it; the
+note in the plan says so. A film that the edit check has stopped keeps its paid voice and
+pictures: `vp resume` plans the edit again after the repair.
+
 The planner takes its limits from this check and aims a little inside them, so a
 picture is never planned longer than 7.5 s, whatever the style says. A style must
 leave room for a changing pace: `min_shot_s` at most 2.8 and `max_shot_s` at least

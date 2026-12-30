@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -14,8 +15,9 @@ from tests.test_every_style_passes_its_own_check import STYLES
 from vp.adapters.builtins.render_adapters import EditQCChecker
 from vp.contracts.base import Capability
 from vp.contracts.capabilities import QCRequest
+from vp.director import direct
 from vp.domain.timeline import CaptionClip, CaptionWord, Timeline, Track, VideoClip
-from vp.recipes import plan_passes, with_own_words
+from vp.recipes import plan_passes, planned_share, with_own_words
 from vp.visual_story import story_plan
 
 # Two real films, as (seconds, words, pictures) of each sentence or group of sentences.
@@ -166,6 +168,24 @@ def test_a_soft_fade_after_every_three_pictures_leaves_them_with_their_words(
     assert plan_passes(plan, params)
     share, _, _ = _own(_timeline(plan, [s["timeline_start_s"] for s in plan], words, total))
     assert share >= 0.8
+
+
+def test_a_wished_pace_gives_way_when_it_takes_pictures_away_from_their_words() -> None:
+    film = (
+        (2.7, 7, 1), (6.1, 16, 1), (3.6, 9, 2), (5.5, 14, 1), (7.5, 20, 1), (6.5, 17, 2),
+        (5.1, 13, 2), (4.9, 13, 2), (6.8, 18, 1),
+    )  # fmt: skip
+    scenes, words, total = _film(film)
+    for n, scene in enumerate(scenes):
+        scene["section_id"] = f"part_{n // 3}"
+    pacing = {"min_shot_s": 2.0, "max_shot_s": 6.0, "punch_in_max_zoom": 1.0}
+    params = {"total_duration_s": total, "pacing": pacing, "word_timings": words}
+    answer = {"phrases": [{"n": n, "pace": "normal", "treatment": "full"} for n in range(1, 6)]}
+    plan, record = direct(scenes, params, lambda *_: json.dumps(answer))
+    assert record["used"] and plan_passes(plan, params)
+    assert record["notes"] == ["its pace took pictures away from their words and was left out"]
+    share, _, _ = _own(_timeline(plan, [s["timeline_start_s"] for s in plan], words, total))
+    assert share >= 0.85 and planned_share(plan, params) == pytest.approx(share, abs=0.01)
 
 
 # --- the edit check ------------------------------------------------------------------

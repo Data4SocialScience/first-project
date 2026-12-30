@@ -246,7 +246,7 @@ class FakeEditPlanner:
 
 class EditPlanner(FakeEditPlanner):
     adapter_id = "edit_planner"
-    version = "1.4.0"
+    version = "1.5.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:

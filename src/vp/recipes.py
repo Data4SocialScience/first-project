@@ -70,7 +70,7 @@ OWN_WORDS_WANTED, OWN_WORDS_LEAST = 0.75, 0.5
 _TRIES = 40
 _LOOSE_FROM, _VERY_LOOSE_FROM = 14, 26
 _MOST_TRIES = len(_AWAY_PRICE) * _TRIES
-_FEW_STRAYS = 2  # in steps of 5 percent of the film
+_FEW_STRAYS = 3  # in steps of 2.5 percent of the film
 # When sentences of even length give an even pace, the planner makes the slowest stretch slower and
 # the fastest one faster, at the lowest of these prices per second that gives enough change.
 _LEANS = (1.0, 2.0, 4.0, 8.0)
@@ -507,6 +507,26 @@ def plan_passes(plan: list[dict[str, Any]], params: dict[str, Any]) -> bool:
     return _passes(planned_rhythm(plan, total, client), params.get("recent_changes_s") or ())
 
 
+def planned_share(plan: list[dict[str, Any]], params: dict[str, Any]) -> float:
+    """The share of this plan in which its pictures are shown with their own words."""
+    total = float(params["total_duration_s"])
+    starts = [float(s["timeline_start_s"]) for s in plan]
+    # Clips side by side stay until the next picture, also when they start a little later.
+    ends = [
+        next((t for t, s in zip(starts[i + 1 :], plan[i + 1 :], strict=True)
+              if not s.get("window") or s["window"]["index"] == 0), total)
+        for i in range(len(plan))
+    ]  # fmt: skip
+    away = off_sentence(
+        list(zip(range(len(plan)), starts, ends, strict=True)),
+        plan,
+        beat_starts(plan, params.get("word_timings", [])),
+        total,
+    )
+    shown = sum(end - start for start, end in zip(starts, ends, strict=True))
+    return 1 - sum(share * (ends[i] - starts[i]) for i, share in away.items()) / shown
+
+
 def _jumps(
     units: list[Unit],
     scenes: list[dict[str, Any]],
@@ -610,8 +630,8 @@ def plan_edit(
         """Keep the plan made from this cut if it is the best so far; 0 when it would pass."""
         nonlocal best
         least = math.inf
-        # In steps of 5 percent: below that a better rhythm is worth more.
-        strays = round(20 * _strays(cut, scenes, sentences))
+        # In steps of 2.5 percent: below that a better rhythm is worth more.
+        strays = round(40 * _strays(cut, scenes, sentences))
         jumps = (
             _jumps(cut, scenes, sorted(quality), rng, limit) if allow_recipes and may_jump else {}
         )
