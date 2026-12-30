@@ -13,7 +13,11 @@ LANGUAGE = {
         "Write directly in Urdu, in Urdu script, the way an educated person talks to a friend. "
         "Do not write English first and translate. Prefer everyday words over bookish ones. Use an "
         "English word only when people really say it, and write it in Urdu letters. Address the "
-        "viewer as آپ. Keep digits as digits."
+        "viewer as آپ. Keep digits as digits.\n"
+        # Both rules come from the owner's remarks of 30 December 2026 on two of our scripts.
+        "Say what somebody does, not the abstract noun for it: nobody says نابرابریوں aloud. Never "
+        "carry an expression over word by word: عورتوں کو نیچے کرنے لگا for 'began to rank women "
+        "lower' is no Urdu. Ask yourself how people here would tell it, and say that."
     ),
 }
 
@@ -80,6 +84,13 @@ WRITE = (
     "{style}\n{language}\n{presenter}\n" + DATA_RULE + "\n"
     'Shape: {{"sentences": [{{"text": "", "cards": [""], "importance": 3, "tone": "", '
     '"stress": [""], "on_camera": false}}]}}'
+)
+
+MODEL_TEXT = (
+    "This is how our videos sound. First the notes, then what was made of them. Take only the "
+    "sound from it: how short and plain it is, how it goes from one person and place to the next, "
+    "how it speaks to the viewer. It is about something else: none of its facts, places, numbers "
+    "or sentences belongs in your script.\nNotes:\n{notes}\nSpoken:\n{spoken}"
 )
 
 PRESENTER = {
