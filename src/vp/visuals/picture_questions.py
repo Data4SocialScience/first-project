@@ -80,10 +80,10 @@ def affordable(run_id: str, *, last_look: bool = False) -> int:
         _limit(last_look) - booked_minor(client, run_id),
         int(approval["max_budget_minor"]) - client.get_cumulative_spend(),
     )
-    largest = openrouter_picture_reserve_minor(
-        model=PICTURE_MODEL, input_chars=20_000, pictures=40, output_tokens=MAX_OUTPUT_TOKENS
+    each = openrouter_picture_reserve_minor(  # as large as our questions get
+        model=PICTURE_MODEL, input_chars=12_000, pictures=32, output_tokens=MAX_OUTPUT_TOKENS
     )
-    return max(0, left // largest)
+    return max(0, left // each)
 
 
 def _limit(last_look: bool) -> int:
