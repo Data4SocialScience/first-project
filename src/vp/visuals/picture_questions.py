@@ -80,7 +80,7 @@ def affordable(run_id: str, *, last_look: bool = False) -> int:
     if ledger is None or approval is None:
         return 0
     try:
-        day = shared.status(*ledger._owner_daily_limits())["left_minor"]
+        day = int(shared.status(*ledger._owner_daily_limits())["left_minor"])
     except (PipelineFailure, sqlite3.Error):
         return 0  # the record cannot be read: the step meets that itself
     left = min(
@@ -90,7 +90,7 @@ def affordable(run_id: str, *, last_look: bool = False) -> int:
     )
     if shared.is_test_run(run_id):  # what the owner approved for all test videos together
         room = shared.test_budget()
-        left = min(left, 0 if room is None or room["expired"] else room["left_minor"])
+        left = min(left, 0 if room is None or room["expired"] else int(room["left_minor"]))
     each = openrouter_picture_reserve_minor(  # as large as our questions get
         model=PICTURE_MODEL, input_chars=12_000, pictures=32, output_tokens=MAX_OUTPUT_TOKENS
     )

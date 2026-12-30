@@ -215,7 +215,7 @@ def test_a_stop_by_the_user_sends_nothing_new() -> None:
 
     def job(number: int) -> None:
         began.append(number)
-        if len(began) == 4:
+        if number == 3:  # exactly one stop: a second one would not wait for the others
             _thread.interrupt_main()
         time.sleep(0.6)
         finished.append(number)
