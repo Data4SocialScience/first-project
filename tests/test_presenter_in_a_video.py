@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar
 
 import pytest
+import yaml
 
 from vp.adapters import lipsync_person
 from vp.adapters.builtins import BUILTIN_ADAPTERS
@@ -498,15 +501,47 @@ def test_otherwise_the_person_stays_where_it_was(notes: dict[str, Any]) -> None:
     assert _places(notes) == USUAL
 
 
-def test_a_medium_shot_does_not_count_as_showing_the_people() -> None:
+def test_one_of_two_shots_of_the_same_people_is_enough() -> None:
     notes = {"1wide": [FARMER], "1medium": [FARMER], "1close": [MACHINE]}
-    assert _places(notes) == USUAL  # nothing better in this thought
+    assert _places(notes) == ["0wide", "1medium", "2wide", "3close"], (
+        "the medium shot may be dropped, so the wide one has to show the farmer"
+    )
     assert _places({"2wide": [FARMER], "2medium": [FARMER], "2close": [MACHINE]}) == [
         "0wide",
         "1wide",
         "2close",
         "3close",
     ], "before the last thought there is room for the close shot"
+
+
+def test_whatever_the_notes_say_the_job_stays_within_the_amount_for_the_person() -> None:
+    """A film of a minute: six thoughts of three shots. Every way the notes can fall."""
+    sizes = ("wide", "medium", "close")
+    names = [f"{b}{s}" for b in range(6) for s in sizes]
+    pacing = yaml.safe_load(
+        (ROOT / "config" / "style_profiles" / "task15_news.yaml").read_text(encoding="utf-8")
+    )["pacing"]
+    for mask in range(2**12):  # the four thoughts in the middle; the first and last never move
+        noted = {names[3 + k] for k in range(12) if mask >> k & 1}
+        shown = show_the_person(
+            [
+                _scene(
+                    int(name[0]),
+                    name[1:],
+                    visual_source="stock",
+                    picture_notes=[{"sentence_id": name, "who": "farmer"}] if name in noted else [],
+                )
+                for name in names
+            ]
+        )
+        at = [i for i, s in enumerate(shown) if s["visual_source"] == "avatar"]
+        assert len(at) == 6 and (at[0], at[-1]) == (0, 17), noted
+        assert all(set(range(a + 1, b)) - {1, 4, 7, 10, 13, 16} for a, b in pairwise(at)), noted
+    # So the seconds stay between six shortest and six longest shots.
+    assert 6 * pacing["min_shot_s"] >= 12  # what the smallest amount for a person is meant for
+    paid_s = 6 * (pacing["max_shot_s"] + 1)  # half a second more on both sides of each shot
+    minutes = math.ceil(1.5 * (240 + 11 * paid_s) / 60)  # as the engine works out a TBDub job
+    assert math.ceil((minutes + 4) * 250 / 60) <= 100  # the $1.00 proposed for a film of a minute
 
 
 def test_only_the_seconds_of_the_edit_are_ordered() -> None:
