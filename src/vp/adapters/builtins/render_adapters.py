@@ -27,6 +27,7 @@ from vp.client_clips import timeline_spans
 from vp.contracts.base import Capability
 from vp.domain.lipsync_rights import CONSENT_BY_WORD
 from vp.domain.timeline import Timeline
+from vp.framing import NO_FACE
 from vp.ledger import shared
 from vp.media.ffmpeg import ffprobe, growing_limit_s, run_ffmpeg
 from vp.media.graphics import GraphicsError, draw_text_layers
@@ -73,7 +74,7 @@ def _render_folder() -> Iterator[Path]:
 
 class FFmpegRenderer:
     adapter_id = "ffmpeg_renderer"
-    version = "1.2.0"
+    version = "1.3.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -592,7 +593,7 @@ class FFMpegTechnicalQC:
 
 class EditQCChecker:
     adapter_id = "edit_qc_checker"
-    version = "1.1.0"
+    version = "1.2.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -833,6 +834,9 @@ class EditQCChecker:
             elif not duration_ok:
                 msg = f"caption {cap.clip_id} exceeds timeline end ({cap.timeline_end_s:.2f}s > {timeline.duration_s:.2f}s)"
             check(f"caption_safe:{cap.clip_id}", passed, msg)
+        if timeline.notes:  # what the look for faces could not do; never a reason to fail
+            serious = any(not n.startswith(NO_FACE) for n in timeline.notes.splitlines())
+            check("people_in_view", True, timeline.notes, warning=serious)
         overall = "pass" if all(c["passed"] for c in checks) else "fail"
         return _result(
             request,

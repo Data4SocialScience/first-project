@@ -65,7 +65,7 @@ class _Models:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         url = str(request.url)
         if url in PAGES:
-            page = f"<html><body><article><p>{PAGES[url]}</p></article></body></html>"
+            page = f"<html><body><article><p>{' '.join([PAGES[url]] * 4)}</p></article></body></html>"
             return httpx.Response(200, headers={"content-type": "text/html"}, text=page)
         assert request.url.host == "openrouter.ai", f"nothing else may be called: {url}"
         usage = {"prompt_tokens": 2000, "completion_tokens": 500, "cost": 0.002}

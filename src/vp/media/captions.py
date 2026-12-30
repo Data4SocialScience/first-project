@@ -8,6 +8,7 @@ Verification in final pixels is an M3 golden-test concern (brief §5.14).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -97,28 +98,112 @@ def repair_word_times(words: Sequence[Any], *, limit_s: float | None = None) -> 
     return fixed
 
 
+MOST_WORDS = 6
+_CLOSING = "\"'\u201d\u2019)]\u00bb"
+_NOT_A_SENTENCE_END = set("mr mrs ms dr prof st no vs etc e.g i.e approx".split())  # noqa: SIM905
+# Small words that belong to the word before them, so no caption should begin with one ...
+_LEANS_BACK = set(
+    "کا کی کے کو میں سے پر تک نے ہے ہیں ہوں تھا تھی تھے ہو گا گی گے رہا رہی رہے کر والا والی والے "  # noqa: SIM905
+    "بھی ہی سکتا سکتی سکتے گیا گئی گئے ہوا ہوئی ہوئے چکا چکی چکے جاتا جاتی جاتے کرتا کرتی کرتے "
+    "لیے ساتھ طور".split()
+)
+# ... and those that belong to the word after them, so none should end with one.
+_LEANS_FORWARD = set(
+    "اور یا مگر لیکن بلکہ اس ان یہ وہ کہ جو ہر ایک کم "  # noqa: SIM905
+    "a an the of to in on at by for from with and or but as is are was were be been than that this "
+    "these those its their our your his her my not no into about".split()
+)
+
+# A number and its unit, an "of" and its thing: better together, but not at any price.
+_BETTER_WITH_THE_NEXT = set(
+    "کا کی کے ایک دو تین چار پانچ چھ سات آٹھ نو دس سو ہزار لاکھ کروڑ ارب کھرب پوائنٹ".split()  # noqa: SIM905
+)
+READABLE_S = 0.8
+
+
+def _ends_a_sentence(word: str) -> bool:
+    bare = word.rstrip(_CLOSING)
+    if bare.endswith(("۔", "؟", "?", "!", "…")):  # noqa: RUF001
+        return True
+    stem = bare[:-1].lower().lstrip("([\"'\u201c\u2018")
+    initials = len(stem) == 1 or (len(stem) > 1 and stem[-2] == ".")  # J. or U.S.
+    return bare.endswith(".") and not initials and stem not in _NOT_A_SENTENCE_END
+
+
+def _ends_a_clause(word: str) -> bool:
+    return word.rstrip(_CLOSING).endswith(("،", ",", "؛", ";", ":", "\u2014", "\u2013"))
+
+
+def _plain(word: str) -> str:
+    return re.sub(r"^\W+|\W+$", "", word).lower()
+
+
+def _best_groups(words: Sequence[Any]) -> list[list[Any]]:
+    """Divide one sentence into captions of at most six words where it reads best."""
+    texts = [str(_value(w, "word")) for w in words]
+    starts = [float(_value(w, "start_s")) for w in words]
+    ends = [float(_value(w, "end_s")) for w in words]
+
+    def inside(n: int) -> float:
+        """The price of running on from word n to the next one without a new caption."""
+        pause = starts[n + 1] - ends[n]
+        return (min(8.0, 15 * pause) if pause >= 0.2 else 0.0) + 1.5 * _ends_a_clause(texts[n])
+
+    def price(first: int, last: int) -> float:
+        cost = 3.0 + {1: 9.0, 2: 3.5, 3: 1.0}.get(last - first + 1, 0.0)
+        cost += 6 * max(0.0, 1.0 - (ends[last] - starts[first]))  # gone before it is read
+        cost += sum(inside(n) for n in range(first, last))
+        if first and _plain(texts[first]) in _LEANS_BACK:
+            cost += 5
+        if last + 1 < len(texts) and _plain(texts[last]) in _LEANS_FORWARD:
+            cost += 5
+        elif last + 1 < len(texts) and (
+            _plain(texts[last]) in _BETTER_WITH_THE_NEXT or texts[last].isdigit()
+        ):
+            cost += 2
+        return cost
+
+    best: list[tuple[float, int]] = [(0.0, 0)]  # up to word n: the price, and the last start
+    for end in range(1, len(words) + 1):
+        best.append(
+            min(
+                (best[first][0] + price(first, end - 1), first)
+                for first in range(max(0, end - MOST_WORDS), end)
+            )
+        )
+    groups: list[list[Any]] = []
+    end = len(words)
+    while end:
+        first = best[end][1]
+        groups.append(list(words[first:end]))
+        end = first
+    return groups[::-1]
+
+
 def group_caption_words(words: Sequence[Any], *, limit_s: float | None = None) -> list[list[Any]]:
-    """Build 3-6-word spoken phrases, favouring audible pauses."""
+    """Captions as they are read: at most six words, never across the end of a sentence.
+
+    Within a sentence a caption ends at a pause or a comma where it can, and small words
+    stay with the word they belong to. Only a sentence that is over before anybody has read
+    it ("Why?") shares a caption with the next one, or with the one before at the very end.
+    """
     words = repair_word_times(words, limit_s=limit_s)
     groups: list[list[Any]] = []
-    current: list[Any] = []
-    for index, word in enumerate(words):
-        current.append(word)
-        remaining = len(words) - index - 1
-        pause = (
-            float(_value(words[index + 1], "start_s")) - float(_value(word, "end_s"))
-            if remaining
-            else 0.0
-        )
-        if (
-            len(current) >= 3
-            and (pause >= 0.24 or len(current) >= 6 or remaining == 3)
-            and (remaining == 0 or remaining >= 3)
+    sentence: list[Any] = []
+    for word, following in zip(words, [*words[1:], None], strict=True):
+        sentence.append(word)
+        if following is None or (
+            _ends_a_sentence(str(_value(word, "word")))
+            and _value(following, "start_s") - _value(sentence[0], "start_s") >= READABLE_S
         ):
-            groups.append(current)
-            current = []
-    if current:
-        groups.append(current)
+            groups += _best_groups(sentence)
+            sentence = []
+    if (
+        len(groups) > 1
+        and len(groups[-2] + groups[-1]) <= MOST_WORDS
+        and _value(groups[-1][-1], "end_s") - _value(groups[-1][0], "start_s") < READABLE_S
+    ):
+        groups[-2:] = [groups[-2] + groups[-1]]
     return groups
 
 
