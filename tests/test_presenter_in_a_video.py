@@ -140,7 +140,6 @@ def set_up(tmp_path: Path, *, route: str = "video", **consent: Any) -> dict[str,
         "bucket": "private",
         "state": str(tmp_path / "state"),
         "library": str(tmp_path / "people"),
-        "model": "tbdub",
         "model_licence": {"licence": "Test-1.0", "evidence": "page", "checked_by": "Test Person"},
     }
     (tmp_path / "settings.json").write_text(json.dumps(settings))
@@ -378,10 +377,27 @@ def test_the_owners_word_opens_only_a_video_marked_as_a_test(
     # In the books it is the owner's word, never a cleared or signed permission.
     person.carry_over_rights(session, "t", VOICE)
     rows = session.query(RightsRecordRow).all()
-    face, model = real_lipsync_components("t", record["source_sha256"], rows, "KlingTeam/X-Dub")
+    face, model = real_lipsync_components("t", record["source_sha256"], rows, "TaoLiveAIGC/TBDub")
     assert (face["consent"], face["commercial_use_cleared"]) == ("owner_word", False)
     assert "nothing signed" in face["licence_type"] and "run the test" in face["evidence_ref"]
     assert model["commercial_use_cleared"] is True
+
+
+def test_the_owners_choice_is_the_lips_model_unless_another_one_is_named(tmp_path: Path) -> None:
+    lipsync = set_up(tmp_path)
+    file = Path(lipsync["settings"])
+    settings = json.loads(file.read_text())
+    for named, used in (
+        ({}, "TaoLiveAIGC/TBDub"),
+        ({"model": "tbdub"}, "TaoLiveAIGC/TBDub"),
+        ({"model": "latentsync"}, "ByteDance/LatentSync-1.6"),
+    ):
+        file.write_text(json.dumps(settings | named))
+        assert lipsync_person.MODELS[Person.of({"lipsync": lipsync}).settings["model"]] == used
+    for wrong in ("", None, "another"):
+        file.write_text(json.dumps(settings | {"model": wrong}))
+        with pytest.raises(PipelineFailure, match="the lips model is one of"):
+            Person.of({"lipsync": lipsync})
 
 
 @pytest.mark.parametrize(

@@ -46,7 +46,8 @@ AMOUNT = "presenter_max_minor"  # in the owner's spend file: cents the presenter
 PURPOSE = "own-videos"
 TEST_PURPOSE = "test-video"  # a video marked as a test, never publishable
 OWNER_WORD = "presenter-owner-word-1"  # the engine's record of the owner's word
-MODELS = {"tbdub": "KlingTeam/X-Dub", "latentsync": "ByteDance/LatentSync-1.6"}
+MODELS = {"tbdub": "TaoLiveAIGC/TBDub", "latentsync": "ByteDance/LatentSync-1.6"}
+STANDARD_MODEL = "tbdub"  # the owner's choice after the blind test of 30 Dec 2026
 ENDED = {"COMPLETED", "FAILED", "ERROR", "CANCELED", "CANCELLED", "EXPIRED", "DELETED"}
 ASK_EVERY_S = 20.0
 WAIT_IN_LINE_S = 45 * 60.0
@@ -145,9 +146,11 @@ class Person:
             settings = json.loads(Path(wanted["settings"]).read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise _stop("the presenter settings file cannot be read") from exc
-        needed = {"engine", "python", "account", "bucket", "state", "library", "model"}
+        needed = {"engine", "python", "account", "bucket", "state", "library"}
         if not isinstance(settings, dict) or (missing := needed - settings.keys()):
             raise _stop(f"the presenter settings lack: {sorted(missing) if settings else 'all'}")
+        # Another model only when the settings name it.
+        settings = {"model": STANDARD_MODEL, **settings}
         if settings["model"] not in MODELS:
             raise _stop(f"the lips model is one of {sorted(MODELS)}")
         presenter = Presenter(settings["library"], str(wanted.get("presenter", "")))
