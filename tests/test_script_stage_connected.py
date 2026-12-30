@@ -530,7 +530,8 @@ def test_the_number_of_paid_calls_has_a_fixed_upper_limit(
     checks = sum(step.startswith("You are a strict") for step in steps)
     # First check, two repair rounds, one after deleting, one after reading aloud.
     assert checks == 5
-    assert len(sent) <= 12
+    # The 13th is the picture note: at most 1 cent, in a stage that is switched off.
+    assert len(sent) <= 13
 
 
 def test_a_missing_second_key_stops_before_anything_is_paid(
