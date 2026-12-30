@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextvars
 import os
+import threading
 from collections import deque
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -58,9 +59,11 @@ class Ahead:
         if not self.on or len(waiting) < 2:
             return
         stopped = False
+        all_there = threading.Event()  # a stop while they start would leave one unwatched
 
         def work() -> None:
             nonlocal stopped
+            all_there.wait()
             while self.on and not stopped:
                 try:
                     job = waiting.popleft()
@@ -91,10 +94,12 @@ class Ahead:
                         pool.submit(contextvars.copy_context().run, work)
                         for _ in range(min(at_once, len(waiting)))
                     ]
+                    all_there.set()
                     while wait(threads, timeout=_LOOK_UP_S).not_done:
                         pass  # in short steps, or Windows hears Ctrl+C only at the very end
                 except BaseException:  # the user stops the run: only those on their way finish
                     stopped = True
+                    all_there.set()
                     raise
         except RuntimeError as exc:  # the PC gives us no more threads
             self._failures = _MOST_FAILURES

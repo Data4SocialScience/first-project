@@ -13,6 +13,7 @@ import os
 import threading
 import time
 from collections import Counter
+from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -215,7 +216,7 @@ def test_a_stop_by_the_user_sends_nothing_new() -> None:
 
     def job(number: int) -> None:
         began.append(number)
-        if number == 3:  # exactly one stop: a second one would not wait for the others
+        if number == 3:  # one stop only: after a second one nobody is waited for
             _thread.interrupt_main()
         time.sleep(0.6)
         finished.append(number)
@@ -223,6 +224,26 @@ def test_a_stop_by_the_user_sends_nothing_new() -> None:
     with pytest.raises(KeyboardInterrupt):
         Ahead(4).fetch([partial(job, n) for n in range(24)], 4)
     assert len(began) == 4 and sorted(began) == sorted(finished)
+
+
+@pytest.mark.parametrize("error", [KeyboardInterrupt, RuntimeError("no more threads")])
+def test_a_stop_while_the_threads_start_begins_nothing(monkeypatch, error) -> None:
+    submit = ahead_module.ThreadPoolExecutor.submit
+    started: list[int] = []
+
+    def stopped_at_the_third(pool, *work):
+        future = submit(pool, *work)
+        started.append(1)
+        if len(started) == 3:
+            raise error
+        return future
+
+    monkeypatch.setattr(ahead_module.ThreadPoolExecutor, "submit", stopped_at_the_third)
+    began: list[int] = []
+    with pytest.raises(KeyboardInterrupt) if error is KeyboardInterrupt else nullcontext():
+        Ahead(4).fetch([partial(began.append, n) for n in range(24)], 4)
+    time.sleep(0.3)
+    assert began == []
 
 
 def test_without_the_spend_record_nothing_is_asked_ahead(desk, monkeypatch) -> None:  # noqa: F811
