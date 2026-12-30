@@ -92,6 +92,28 @@ def test_it_stops_before_a_step_that_could_pass_the_limit(approved: Path) -> Non
     assert any(note.startswith("not started") for note in log["failed"].values())
 
 
+def test_the_urdu_test_compares_only_the_two_ways(
+    approved: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pots = real_scripts.TOPICS["pots"]
+    monkeypatch.setattr(real_scripts, "SPOKEN_TOPICS", {"one": pots, "two": pots})
+    log = real_scripts.run(
+        "run_eval", approved, 95, httpx.MockTransport(_service), spoken_urdu=True
+    )
+    assert log["failed"] == {} and log["checkers"] == []
+    key = json.loads((approved / "key.json").read_text(encoding="utf-8"))
+    assert sorted(row["written_by"] for row in key.values()) == ["new_luna"] * 2 + ["old_luna"] * 2
+    assert all(row["spoken_counts"]["words"] > 0 for row in key.values())
+    # The counts would give away who wrote what, so the reader does not see them.
+    assert "words" not in (approved / "scripts.md").read_text(encoding="utf-8")
+
+
+def test_the_urdu_test_changes_nothing_but_the_way() -> None:
+    models = {real_scripts.WRITERS[name][1] for name in real_scripts.SPOKEN_WRITERS}
+    assert models == {real_scripts.LUNA}
+    assert {brief["language"] for brief in real_scripts.SPOKEN_TOPICS.values()} == {"ur"}
+
+
 def test_two_checkers_together_refuse_what_either_refuses() -> None:
     _, sentences = real_scripts.load()[0]
     ok = [real_scripts.Outcome(s, True, "") for s in sentences]

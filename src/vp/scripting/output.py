@@ -7,6 +7,7 @@ from typing import Any
 from vp.contracts.capabilities import ScriptSegment, ScriptSentence
 from vp.scripting.length import spoken_seconds
 from vp.scripting.models import FinishedScript, ScriptBrief, Sentence
+from vp.scripting.spoken import spoken_counts
 
 # Voice and presenter cut at 40 seconds at the latest. Pictures need more, shorter segments.
 SEGMENT_SECONDS = 15.0
@@ -65,5 +66,7 @@ def script_payload(script: FinishedScript, brief: ScriptBrief) -> dict[str, Any]
         "cards": [card.model_dump(mode="json") for card in script.cards],
         "verdicts": [verdict.model_dump(mode="json") for verdict in script.verdicts],
         "spoken_seconds": script.seconds,
+        # Information for us. Nothing reads it to stop or change a script.
+        "spoken_counts": spoken_counts([s.text for s in script.sentences], brief.language),
         "warnings": list(script.messages),
     }
