@@ -119,7 +119,10 @@ def test_the_last_cents_are_never_given_twice(desk, monkeypatch, left: int) -> N
 
 @pytest.mark.parametrize("limit", ["run", "video", "day"])
 def test_only_one_of_four_gets_the_last_money(desk, targets, limit: str) -> None:  # noqa: F811
-    """What the owner approved for the run, the limit of a video, the limit of the day."""
+    """What the owner approved for the run, the limit of a video, the limit of the day.
+
+    Whoever passes the limit of the day also turns the kill switch on, so that one stops the rest.
+    """
     cost = 60
     approval = Path(os.environ["VP_RUN_APPROVALS_DIR"]) / f"{JOB}.json"
     if limit == "run":
@@ -133,7 +136,7 @@ def test_only_one_of_four_gets_the_last_money(desk, targets, limit: str) -> None
             amount_minor=day - cost - 1, daily_cap_minor=day,
         )  # fmt: skip
     start, others_done = threading.Barrier(AT_ONCE), threading.Event()
-    refused: list[str] = []
+    refused: list[FailureType] = []  # in this order: the booking lets one in at a time
     sent: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -153,14 +156,16 @@ def test_only_one_of_four_gets_the_last_money(desk, targets, limit: str) -> None
                 idempotency_key=f"pay {number}", provider_id="example",
             )  # fmt: skip
         except PipelineFailure as exc:
-            assert exc.failure_type is FailureType.BUDGET_BLOCKED
-            refused.append(exc.message)
+            refused.append(exc.failure_type)
             if len(refused) == AT_ONCE - 1:
                 others_done.set()
 
     with ThreadPoolExecutor(AT_ONCE) as pool:
         list(pool.map(pay, range(AT_ONCE)))
-    assert len(sent) == 1 and len(refused) == AT_ONCE - 1
+    after_the_first = FailureType.POLICY_BLOCKED if limit == "day" else FailureType.BUDGET_BLOCKED
+    assert len(sent) == 1
+    assert refused == [FailureType.BUDGET_BLOCKED] + [after_the_first] * (AT_ONCE - 2)
+    assert shared.kill_switch_enabled() is (limit == "day")
     assert json.loads(approval.read_text(encoding="utf-8"))["spent_minor"] == cost
 
 
