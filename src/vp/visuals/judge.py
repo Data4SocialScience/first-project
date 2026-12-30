@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from vp.visuals.subject import for_the_check
+
 FRAME_NAMES = ("start", "middle", "end")
 
 
@@ -121,9 +123,14 @@ def describe_request(pictures: Sequence[Picture]) -> list[Part]:
     return parts
 
 
-def judge_request(items: Sequence[Item], descriptions: dict[str, dict[str, Any]]) -> list[Part]:
-    """Step 2. The spoken words against the picture and its blind description."""
-    parts: list[Part] = [_JUDGE]
+def judge_request(
+    items: Sequence[Item], descriptions: dict[str, dict[str, Any]], topic: str = ""
+) -> list[Part]:
+    """Step 2. The spoken words against the picture and its blind description.
+
+    `topic` asks for one answer more, `subject_visible`. `decide` never uses it.
+    """
+    parts: list[Part] = [_JUDGE + (for_the_check(topic) if topic else "")]
     for item in items:
         seen = {k: v for k, v in descriptions.get(item.picture.id, {}).items() if k != "id"}
         spoken = {
