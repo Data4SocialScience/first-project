@@ -67,12 +67,15 @@ def _is_link(words: list[str], at: int) -> bool:
 
 
 def _longest_chain(words: list[str]) -> int:
-    """Nouns joined in one go: "the lack of the income of the farmers" is a chain of two."""
+    """Nouns joined in one go: "the lack of the income of the farmers" is a chain of two.
+
+    Exactly one word may stand between two links. With two, separate chains would be joined.
+    """
     longest = chain = 0
     last = -10
     for at in range(len(words)):
         if _is_link(words, at):
-            chain = chain + 1 if at - last <= 3 else 1
+            chain = chain + 1 if at - last == 2 else 1
             longest, last = max(longest, chain), at
     return longest
 
