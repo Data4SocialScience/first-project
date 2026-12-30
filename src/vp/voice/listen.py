@@ -3,6 +3,9 @@
 `compare` needs no model: it sets the heard words beside the words that were sent.
 A clear fault is a passage that was skipped, added or cannot be understood. Everything
 smaller is a doubt: recognisers mishear names and Urdu words too, so it is only reported.
+
+Whisper writes a passage that is said twice only once, and gives the time of the second
+one to a word beside it. So a word with far more sound than its letters need is a fault.
 """
 
 # ruff: noqa: RUF001 - Urdu letters
@@ -35,6 +38,10 @@ FAULT_LETTERS = 10  # about two words
 MIN_HEARD_SHARE = 0.5
 MIN_SURE = 0.5
 SAME_WORD = 0.6
+# Sound beyond what the letters need. Good recordings: at most 0.33 s for one word.
+# Three words said twice: 0.40 s and more.
+STRETCH_DOUBT_S = 0.4
+STRETCH_FAULT_S = 0.6
 
 _SAME_LETTER = str.maketrans(
     {"ي": "ی", "ى": "ی", "ك": "ک", "ه": "ہ", "ە": "ہ", "ھ": "ہ", "ة": "ہ", "ۃ": "ہ", "ں": "ن"}
@@ -97,6 +104,42 @@ def _differences(sent: str, heard: str) -> tuple[list[tuple[int, int, int, int]]
     return out, sum(b.size for b in kept)
 
 
+def _stretched(
+    said: Sequence[Heard],
+    changes: Sequence[tuple[int, int, int, int]],
+    pauses: Sequence[tuple[float, float]],
+    audio_s: float,
+) -> list[tuple[float, int]]:
+    """(seconds too many, index of the heard word), the pauses in the sound taken out."""
+
+    def sent_place(place: int, last: bool) -> int:
+        """Where a letter of the heard text stands in the sent text; in a difference, its edge."""
+        shift = 0
+        for a, a_end, b, b_end in changes:
+            if place < b or (place == b and not last):
+                break
+            if place < b_end or (place == b_end and last):
+                return a_end if last else a
+            shift = a_end - b_end
+        return place + shift
+
+    spans, letters = [], []
+    place = 0
+    for k, one in enumerate(said):
+        end = said[k + 1].start_s if k + 1 < len(said) else audio_s
+        quiet = sum(max(0.0, min(end, b) - max(one.start_s, a)) for a, b in pauses)
+        spans.append(max(0.0, end - one.start_s - quiet))
+        size = len(letters_of(one.word))
+        sent = sent_place(place + size, True) - sent_place(place, False)
+        letters.append(max(size, sent))  # words that were not recognised need time too
+        place += size
+    pace = sum(spans) / max(1, sum(letters))
+    # One letter more: short words take longer than their letters say.
+    return [
+        (span - pace * (n + 1), k) for k, (span, n) in enumerate(zip(spans, letters, strict=True))
+    ]
+
+
 def compare(
     text: str,
     heard: Sequence[Heard],
@@ -104,8 +147,13 @@ def compare(
     language: str,
     audio_s: float,
     chars_per_second: float,
+    pauses: Sequence[tuple[float, float]] | None = None,
 ) -> Verdict:
-    """`text` is what was sent to the voice, with its numbers written out."""
+    """`text` is what was sent to the voice, with its numbers written out.
+
+    `pauses` are the measured quiet places (Sound.quiet), also at both ends. Without them
+    nothing is said about words that are too long.
+    """
     words = text.split()
     said = _spoken_form(heard, language)
     sent_at = [i for i, word in enumerate(words) for _ in letters_of(word)]
@@ -148,6 +196,22 @@ def compare(
                     "heard": extra,
                     "start_s": round(begin, 3),
                     "end_s": round(max(begin, group[-1].end_s if group else after), 3),
+                }
+            )
+    for extra_s, k in _stretched(said, changes, pauses, audio_s) if pauses is not None else ():
+        if extra_s >= STRETCH_FAULT_S:
+            faults.append(
+                f'there is {extra_s:.1f}s too much sound at "{said[k].word}", '
+                "perhaps words said twice"
+            )
+        elif extra_s >= STRETCH_DOUBT_S:
+            end = said[k + 1].start_s if k + 1 < len(said) else audio_s
+            doubts.append(
+                {
+                    "written": said[k].word,
+                    "heard": f"{extra_s:.1f}s too much sound",
+                    "start_s": round(said[k].start_s, 3),
+                    "end_s": round(end, 3),
                 }
             )
     share = agreed / len(sent)

@@ -660,6 +660,7 @@ class ElevenLabsVoice:
                 if part is None:
                     not_heard = not_heard or "it was recorded before parts existed"
                 elif not problems and not not_heard:
+                    recorded = sound.read(reply["audio"])
                     try:
                         verdict = listen.compare(
                             chunk_text,
@@ -667,6 +668,7 @@ class ElevenLabsVoice:
                             language=str(request.language),
                             audio_s=reply["audio_s"],
                             chars_per_second=chars_per_second,
+                            pauses=recorded.quiet if recorded else None,
                         )
                     except listen.ListenerError as exc:
                         # The recording is paid and may be good: keep it and say it openly.

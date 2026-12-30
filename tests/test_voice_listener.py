@@ -74,6 +74,54 @@ def test_a_repeated_or_invented_passage_is_found(text: str, language: str) -> No
         assert any("adds" in f for f in _judge(text, _say(twice), language).faults), start
 
 
+def _merged(text: str, start: int, size: int) -> tuple[list[Heard], float]:
+    """`size` words are said twice, but Whisper writes them once and stretches the next word."""
+    words = text.split()
+    extra = sum(len(w) + 1 for w in words[start : start + size]) / 16
+    out = [
+        w._replace(
+            start_s=w.start_s + (extra if i > start + size else 0),
+            end_s=w.end_s + (extra if i >= start + size else 0),
+        )
+        for i, w in enumerate(_say(words))
+    ]
+    return out, extra
+
+
+@pytest.mark.parametrize(("text", "language"), [(ENGLISH, "en"), (URDU, "ur")])
+def test_a_repeat_that_the_recogniser_writes_once_is_found_by_its_time(
+    text: str, language: str
+) -> None:
+    for start in range(len(text.split()) - 5):
+        heard, extra = _merged(text, start, 4)
+        end = heard[-1].end_s
+        verdict = compare(
+            text, heard, language=language, audio_s=end, chars_per_second=16.0, pauses=()
+        )
+        assert extra > 0.6
+        assert any("said twice" in fault for fault in verdict.faults), start
+
+
+def test_a_long_word_is_no_repeat_when_a_pause_or_missed_words_explain_it() -> None:
+    heard, extra = _merged(ENGLISH, 9, 4)
+    long_word = heard[13]
+    middle = (long_word.start_s, long_word.start_s + extra)
+    end = heard[-1].end_s
+
+    def judge(said: list[Heard], pauses: Sequence[tuple[float, float]] | None) -> list[str]:
+        return compare(
+            ENGLISH, said, language="en", audio_s=end, chars_per_second=16.0, pauses=pauses
+        ).faults
+
+    assert judge(heard, ())
+    assert judge(heard, (middle,)) == []
+    assert judge(heard, None) == []  # nobody measured the pauses
+    # Four words were said, but the recogniser did not write them.
+    said = _say(ENGLISH.split())
+    end = said[-1].end_s
+    assert judge(said[:10] + said[14:], ()) == []
+
+
 def test_one_missing_small_word_is_a_doubt_with_its_place() -> None:
     words = ENGLISH.split()
     place = words.index("not")
@@ -142,9 +190,9 @@ class _Ear:
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
-        words = answer.split()
-        step = audio_s / len(words)
-        return [Heard(w, i * step, (i + 1) * step, 0.9) for i, w in enumerate(words)]
+        said = _say(answer.split())
+        scale = audio_s / said[-1].end_s
+        return [Heard(w, start * scale, end * scale, sure) for w, start, end, sure in said]
 
     def close(self) -> None:
         self.closed += 1
