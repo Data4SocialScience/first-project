@@ -43,9 +43,13 @@ UNDERSTAND = (
 
 CARDS = (
     "Read the saved pages and collect up to {count} fact cards that answer the questions. Prefer "
-    "facts that surprise, explain or can be pictured. Each card holds one fact in your own words "
-    "and one unbroken quote copied exactly from the page, in the page's language, that proves all "
-    "of the fact. Keep who said it, and keep words such as 'may' and 'not'.\n" + DATA_RULE + "\n"
+    "facts that surprise, explain or can be pictured. Each card holds one fact and one unbroken "
+    "quote copied exactly from the page, in the page's language, that proves all of the fact.\n"
+    "The fact is a bare note in plain English for a writer who never sees the page: who or what, "
+    "what happens, how much, where and when, as far as the quote says it. At most 15 words, no "
+    "phrase copied from the page. Keep who said it, and keep words such as 'may' and 'not'.\n"
+    + DATA_RULE
+    + "\n"
     'Shape: {{"cards": [{{"fact": "", "quote": "", "source_id": ""}}]}}'
 )
 
@@ -68,6 +72,7 @@ WRITE = (
     "Write the whole script as speech for one voice. Begin with the chosen opening line. Aim for "
     "about {chars} characters in total; shorter is right when the cards hold less. Never pad and "
     "never repeat.\n"
+    "The cards are notes, not wording: tell them the way a person would say them aloud. "
     "Every fact comes from a card, and the sentence lists the cards it uses. You may link, ask and "
     "invite without a card, but not claim. Keep the strength of the source: 'may' stays 'may'.\n"
     "Give each sentence an importance from 1 (can go) to 5 (the video fails without it), a short "
