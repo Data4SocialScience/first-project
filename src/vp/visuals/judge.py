@@ -12,6 +12,7 @@ in a reply counts as "not checked", never as "fits".
 from __future__ import annotations
 
 import json
+import os
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -109,6 +110,23 @@ _JUDGE = (
     '"brand":true/false,"reason":"..."}]}. One entry for every item id.'
 )
 
+NAMES_SETTING = "VP_NAMES_IN_USE"  # "ok": see `names_rule`. Not set: as always, a fault
+_NAMES_RULE = (
+    " One exception: the maker's mark on a device that somebody is using, and the name of a program "
+    "or service on a screen in use, are no fault, also when they are easy to read. Advertising, "
+    "company signs, flags, shop fronts and a product shown for its own sake stay a fault."
+)
+
+
+def names_rule(question: str) -> str:
+    """The owner decides whether names may be seen on things in use. Without a word: no."""
+    if os.environ.get(NAMES_SETTING, "").strip().lower() != "ok":
+        return question
+    place = "somebody is using.\n" if question is _JUDGE else "on a screen in use is no fault.\n"
+    assert question.count(place) == 1
+    return question.replace(place, place[:-1] + _NAMES_RULE + "\n")
+
+
 _FLAGS = ("different_thing", "against_words", "text_card", "brand")
 
 
@@ -129,13 +147,16 @@ def describe_request(pictures: Sequence[Picture]) -> list[Part]:
 
 
 def judge_request(
-    items: Sequence[Item], descriptions: dict[str, dict[str, Any]], topic: str = ""
+    items: Sequence[Item],
+    descriptions: dict[str, dict[str, Any]],
+    topic: str = "",
+    things: Sequence[str] = (),
 ) -> list[Part]:
     """Step 2. The spoken words against the picture and its blind description.
 
     `topic` asks for one answer more, `subject_visible`. `decide` never uses it.
     """
-    parts: list[Part] = [_JUDGE + (for_the_check(topic) if topic else "")]
+    parts: list[Part] = [names_rule(_JUDGE) + (for_the_check(topic, things) if topic else "")]
     for item in items:
         seen = {k: v for k, v in descriptions.get(item.picture.id, {}).items() if k != "id"}
         spoken = {

@@ -66,7 +66,7 @@ class Film(Studio):
                 rows.append({"id": shot, "reviews": [self.judged(shot, c) for c in clips]})
             return 200, json.dumps({"shots": rows})
         status, text = super().answer(prompt, images)
-        if '"subject_visible": true if' in prompt:
+        if '"subject_visible": true' in prompt:
             reply = json.loads(text)
             for number, row in enumerate(reply["items"]):
                 address = base64.b64decode(images[number * 3]).decode()
