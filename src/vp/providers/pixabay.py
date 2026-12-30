@@ -24,9 +24,12 @@ import math
 import os
 import re
 import tempfile
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import UTC, datetime
+from functools import partial
+from itertools import product
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import quote_plus, urlencode, urlsplit, urlunsplit
@@ -47,6 +50,7 @@ from vp.visual_story import _stock_tokens
 from vp.visuals import direct as picture_direct
 from vp.visuals import picture_questions
 from vp.visuals import subject as picture_subject
+from vp.visuals.ahead import Ahead, BusyError, questions_at_once
 from vp.visuals.frames import screen_crop, shot_frames
 from vp.visuals.judge import Line
 from vp.visuals.settle import (
@@ -207,6 +211,7 @@ _BUSY_WAITS_S: tuple[float, ...] = (5.0, 15.0, 40.0)
 
 # Rate limiter: tracks timestamps of requests in the last 60 seconds
 _REQUEST_TIMESTAMPS: list[float] = []
+_TIMESTAMPS_LOCK = threading.Lock()
 _MAX_REQUESTS_PER_MINUTE: int = 100
 
 _OWNER_MEDIA_TYPES: dict[str, str] = {
@@ -874,27 +879,31 @@ def directed_vision_text(ctx: AdapterRunContext, **question: Any) -> tuple[int, 
 
 
 def _check_rate_limit() -> None:
-    now = time.monotonic()
-    cutoff = now - 60.0
-    while _REQUEST_TIMESTAMPS and _REQUEST_TIMESTAMPS[0] < cutoff:
-        _REQUEST_TIMESTAMPS.pop(0)
-    if len(_REQUEST_TIMESTAMPS) >= _MAX_REQUESTS_PER_MINUTE:
-        raise PipelineFailure(
-            FailureType.RATE_LIMITED,
-            "Pixabay API rate limit reached (100 requests/minute)",
-            {"limit": _MAX_REQUESTS_PER_MINUTE, "provider": "pixabay"},
-        )
-    _REQUEST_TIMESTAMPS.append(now)
+    with _TIMESTAMPS_LOCK:
+        now = time.monotonic()
+        cutoff = now - 60.0
+        while _REQUEST_TIMESTAMPS and _REQUEST_TIMESTAMPS[0] < cutoff:
+            _REQUEST_TIMESTAMPS.pop(0)
+        if len(_REQUEST_TIMESTAMPS) >= _MAX_REQUESTS_PER_MINUTE:
+            raise PipelineFailure(
+                FailureType.RATE_LIMITED,
+                "Pixabay API rate limit reached (100 requests/minute)",
+                {"limit": _MAX_REQUESTS_PER_MINUTE, "provider": "pixabay"},
+            )
+        _REQUEST_TIMESTAMPS.append(now)
 
 
 def _wait_for_rate_limit() -> None:
     """Many shots need more than 100 requests: wait for a free place instead of stopping."""
-    while len(_REQUEST_TIMESTAMPS) >= _MAX_REQUESTS_PER_MINUTE:
-        left = _REQUEST_TIMESTAMPS[0] + 60.0 - time.monotonic()
-        if left < 0:
-            break
-        time.sleep(left + 0.05)
-    _check_rate_limit()
+    while True:
+        try:
+            return _check_rate_limit()  # looks and takes the place in one step
+        except PipelineFailure as exc:
+            if exc.failure_type is not FailureType.RATE_LIMITED:
+                raise
+        with _TIMESTAMPS_LOCK:
+            first = _REQUEST_TIMESTAMPS[0] if _REQUEST_TIMESTAMPS else 0.0
+        time.sleep(max(0.0, first + 60.0 - time.monotonic()) + 0.05)
 
 
 def _when_not_busy(ctx: AdapterRunContext, load: Callable[[], Any]) -> Any:
@@ -1382,17 +1391,47 @@ class PixabayStock:
         else:
             spoken_lines = picture_direct.lines_of(scenes)
 
-        def ask_pictures(prompt: str, pictures: Any, name: str) -> str:
+        paid_questions = os.environ.get("VP_M1_PROVIDER", "").strip().lower() == "openrouter"
+        ahead = Ahead(questions_at_once() if directed else 1)
+
+        def question(prompt: str, pictures: Any, name: str) -> dict[str, Any]:
             images = [base64.b64encode(picture).decode("ascii") for picture in pictures]
+            return {
+                "prompt": prompt,
+                "images": images,
+                "idempotency_key": f"picture_{name}:"
+                + canonical_hash({"prompt": prompt, "images": images}),
+                "max_tokens": 4000,
+            }
+
+        def ask_ahead(prompt: str, pictures: Any, name: str) -> str:
+            """Runs in a thread, while others ask too. Only a full answer counts, and no pauses."""
+            asked = question(prompt, pictures, name)
+            status, content = stock_vision_text(ctx, **asked)
+            if status == 429:
+                raise BusyError("the picture model has too many requests")
+            if status != 200 or not content:
+                refused = 400 <= status < 500  # the next one would be refused as well
+                kind = FailureType.FATAL if refused else FailureType.RETRYABLE
+                raise PipelineFailure(kind, f"no answer to {name}: HTTP {status}")
+            ahead.answers[asked["idempotency_key"]] = content
+            return content
+
+        def ask_all_ahead(jobs: Sequence[Callable[[Any], Any]], questions_each: int = 1) -> None:
+            """Each job asks its questions through the function that it gets."""
+            if ahead.on and paid_questions:
+                run_id = ctx.extra.get("run_id") or ctx.job_id
+                money_for = picture_questions.affordable(run_id, last_look=bool(last_look))
+                jobs = jobs[: money_for // questions_each]
+            ahead.fetch([partial(job, ask_ahead) for job in jobs], ahead.questions)
+
+        def ask_pictures(prompt: str, pictures: Any, name: str) -> str:
+            asked = question(prompt, pictures, name)
+            ready = ahead.answers.pop(asked["idempotency_key"], None)
+            if ready is not None:
+                return ready
             try:
-                status, content = directed_vision_text(
-                    ctx,
-                    prompt=prompt,
-                    images=images,
-                    idempotency_key=f"picture_{name}:"
-                    + canonical_hash({"prompt": prompt, "images": images}),
-                    max_tokens=4000,
-                )
+                status, content = directed_vision_text(ctx, **asked)
             except PipelineFailure as exc:
                 # A lost answer is not sent again, and this step only improves the choice:
                 # go on without it. Limits and refusals still stop the run.
@@ -1460,7 +1499,9 @@ class PixabayStock:
             editors_choice: bool = False,
             first_query: bool = False,
             animated: bool = False,
+            early: bool = False,
         ) -> list[dict[str, Any]]:
+            """`early`: in a thread, ahead of its need. Then it does not wait for the limit."""
             video_type = "all" if animated else "film"
             video_editors = editors_choice and kind == "video"
             cache_id = (
@@ -1479,7 +1520,10 @@ class PixabayStock:
             now = time.monotonic()
             if cached and now - cached[0] < _CACHE_TTL_S:
                 return cached[1]
-            _wait_for_rate_limit()
+            if early:
+                _check_rate_limit()
+            else:
+                _wait_for_rate_limit()
             endpoint = f"{base_url}/videos/" if kind == "video" else f"{base_url}/"
             params: dict[str, Any] = {
                 "key": key,
@@ -1549,7 +1593,7 @@ class PixabayStock:
 
         def can_ask() -> bool:
             """No search and no preview for a question that cannot be paid any more."""
-            if os.environ.get("VP_M1_PROVIDER", "").strip().lower() != "openrouter":
+            if not paid_questions:
                 return True
             run_id = ctx.extra.get("run_id") or ctx.job_id
             return picture_questions.money_left(run_id, last_look=bool(last_look))
@@ -1561,7 +1605,10 @@ class PixabayStock:
                 previews[clip] = load_preview(hit, kind)
             return previews[clip]
 
-        def load_preview(hit: dict[str, Any], kind: str) -> bytes | None:
+        def load_preview_ahead(hit: dict[str, Any], kind: str) -> None:
+            previews[(kind, str(hit.get("id") or ""))] = load_preview(hit, kind, early=True)
+
+        def load_preview(hit: dict[str, Any], kind: str, *, early: bool = False) -> bytes | None:
             library = str(hit.get("provider") or "")
             other_library = library in library_http
             thumb: Any
@@ -1597,12 +1644,20 @@ class PixabayStock:
             else:
                 # The 100 requests a minute are for the search. The picture server is another
                 # one and names no limit: 1,186 answers of the first test video, none with one.
-                if urlsplit(thumb).hostname != "cdn.pixabay.com":
-                    _wait_for_rate_limit()
-                preview = _when_not_busy(
-                    ctx,
-                    lambda: client.request("GET", thumb, estimated_minor=0, provider_id="pixabay"),
+                limited = urlsplit(thumb).hostname != "cdn.pixabay.com"
+                load = partial(
+                    client.request, "GET", thumb, estimated_minor=0, provider_id="pixabay"
                 )
+                if early:
+                    if limited:
+                        _check_rate_limit()
+                    preview = load()
+                    if preview.status == 429:
+                        raise BusyError("the picture server has too many requests")
+                else:
+                    if limited:
+                        _wait_for_rate_limit()
+                    preview = _when_not_busy(ctx, load)
             if preview.status != 200 or not preview.body:
                 return None
             return bytes(preview.body)
@@ -1900,9 +1955,6 @@ class PixabayStock:
             for more in (False, True):
                 if more:  # a look for the subject is one question; the shot has a picture
                     open_shots = [scene for scene in open_shots if not scene.get("must_show")]
-                group: list[
-                    tuple[dict[str, Any], dict[str, bytes], dict[str, tuple[dict[str, Any], str]]]
-                ] = []
                 if not open_shots or not can_ask():
                     return
                 (first, *others) = open_shots
@@ -1912,7 +1964,10 @@ class PixabayStock:
                     and not compared.get(question_of(first))
                 ):
                     return
-                for scene in open_shots:
+
+                def next_batch(
+                    scene: dict[str, Any], more: bool = more
+                ) -> tuple[dict[str, Any], list[tuple[dict[str, Any], str]]]:
                     shot = str(scene["scene_id"])
                     known = compared.setdefault(question_of(scene), {})
                     state: dict[str, Any] = {
@@ -1922,43 +1977,89 @@ class PixabayStock:
                         "stage_cache": stages.setdefault(shot, {}),
                         "reviewed_keys": {f"{kind}:{clip}" for kind, clip in known},
                     }
-                    batch = (
+                    return scene, (
                         second_batch(scene, **state)
                         if more
                         else take_batch(scene, [("video", 1)], **state)
                     )
-                    hits = {str(hit["id"]): (hit, kind) for hit, kind in batch}
-                    pictures = {
-                        str(hit["id"]): picture
+
+                # Lazy: with one at a time a shot is searched when the groups before it are done.
+                batches: Iterable[Any] = map(next_batch, open_shots)
+                groups: Iterable[Any] = groups_of(batches)
+                if ahead.on:
+                    search_ahead(open_shots, ("video", "photo") if more else ("video",))
+                    batches = list(batches)
+                    clips = {
+                        (kind, str(hit["id"])): partial(load_preview_ahead, hit, kind)
+                        for _, batch in batches
                         for hit, kind in batch
-                        if (picture := preview_of(hit, kind)) is not None
                     }
-                    if not pictures:
-                        continue
-                    waiting = [picture for _, old, _ in group for picture in old.values()]
-                    size = sum(map(len, waiting)) + sum(map(len, pictures.values()))
-                    if (
-                        len(waiting) + len(pictures) > picture_direct.COMPARE_PICTURES
-                        or size > _MOST_PREVIEW_BYTES
-                    ):
-                        compare_group(group)
-                        group = []
-                    group.append((scene, pictures, hits))
-                compare_group(group)
+                    ahead.fetch(
+                        [load for clip, load in clips.items() if clip not in previews],
+                        ahead.files,
+                    )
+                    groups = list(groups_of(batches))
+                    ask_all_ahead([partial(ask_group, group) for group in groups])
+                for group in groups:
+                    compare_group(group)
                 open_shots = [
                     scene for scene in open_shots if not unused_answers(scene, _GOOD_VISUAL_SCORE)
                 ]
+
+        def search_ahead(scenes: list[dict[str, Any]], kinds: tuple[str, ...]) -> None:
+            """The first searches of every shot. `load_stage` asks for exactly these."""
+            wanted: set[tuple[str, str, bool, bool]] = set()  # each search only once
+            for scene, kind in product(scenes, kinds):
+                clips = kind == "video"
+                ideas = [*scene.get("searches", ()), *scene.get("subject_searches", ())]
+                for number, idea in enumerate(ideas):
+                    for_coverr = clips and number == 0 and bool(coverr_key)
+                    wanted.add((idea, kind, for_coverr, clips and bool(scene.get("symbol"))))
+                if ideas and scene.get("local"):
+                    wanted.add((scene["local"], kind, False, False))
+            ahead.fetch(
+                [
+                    partial(search, idea, kind, 1, first_query=first, animated=drawn, early=True)
+                    for idea, kind, first, drawn in sorted(wanted)
+                ],
+                ahead.files,
+            )
+
+        def groups_of(batches: Iterable[Any]) -> Iterator[Any]:
+            """As many shots in one question as its pictures allow."""
+            group: list[Any] = []
+            for scene, batch in batches:
+                hits = {str(hit["id"]): (hit, kind) for hit, kind in batch}
+                pictures = {
+                    str(hit["id"]): picture
+                    for hit, kind in batch
+                    if (picture := preview_of(hit, kind)) is not None
+                }
+                if not pictures:
+                    continue
+                waiting = [picture for _, old, _ in group for picture in old.values()]
+                size = sum(map(len, waiting)) + sum(map(len, pictures.values()))
+                if group and (
+                    len(waiting) + len(pictures) > picture_direct.COMPARE_PICTURES
+                    or size > _MOST_PREVIEW_BYTES
+                ):
+                    yield group
+                    group = []
+                group.append((scene, pictures, hits))
+            if group:
+                yield group
+
+        def ask_group(group: Any, ask: Any) -> dict[str, list[dict[str, Any]]]:
+            return picture_direct.compare_together(
+                [(scene, pictures) for scene, pictures, _ in group], ask
+            )
 
         def compare_group(
             group: list[
                 tuple[dict[str, Any], dict[str, bytes], dict[str, tuple[dict[str, Any], str]]]
             ],
         ) -> None:
-            if not group:
-                return
-            answers = picture_direct.compare_together(
-                [(scene, pictures) for scene, pictures, _ in group], ask_softly
-            )
+            answers = ask_group(group, ask_softly)
             for scene, pictures, hits in group:
                 rows = answers.get(str(scene["scene_id"]))
                 try:
@@ -2412,6 +2513,7 @@ class PixabayStock:
                 ask=ask_softly,
                 find=find_again,
                 prepare=compare_shots,
+                ask_ahead=ask_all_ahead,
                 promise=promise,
             )
 
@@ -2448,6 +2550,7 @@ class PixabayStock:
                 ask=ask_softly,
                 find=find_again,
                 prepare=compare_shots,
+                ask_ahead=ask_all_ahead,
                 promise=promise,
             )
         for scene in scenes:
