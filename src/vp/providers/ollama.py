@@ -3590,6 +3590,13 @@ class OllamaCloudShotPlanner(OllamaCloudBase):
                     },
                 )
 
+        # The model may have planned the shots itself or left them to us; both ways end here.
+        from vp.visual_story import picture_notes
+
+        scenes = [
+            scene.model_copy(update={"picture_notes": picture_notes(script_data, scene.sentence)})
+            for scene in scenes
+        ]
         payload = {"scenes": [s.model_dump(mode="json") for s in scenes], "raw": text}
         art = ctx.write_artifact(
             json.dumps(payload, indent=2).encode("utf-8"),

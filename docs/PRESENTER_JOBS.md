@@ -87,6 +87,19 @@ The spend file `run_approvals/JOB.json` needs `presenter_max_minor`: the cents o
 (`max_budget_minor`) that the presenter may use. Without it no presenter is made. The highest cost
 counts under the video's own ledger entry until someone settles it: `vp ledger settle JOB ENTRY ...`.
 
+For a test video this part comes from the owner's amount: typed in a terminal, or written down from
+their message in the chat. Then both figures must stand in their words, and the part must be at
+least $0.75, the smallest job:
+
+```powershell
+uv run vp spend test-budget --amount 2.10 --presenter 1.00 --chat-words "<the message, word for word>" --chat-time <2026-12-31T10:00:00+05:00> --recorded-by "Platform lead"
+```
+
+The shared spend record counts the part once for all test videos together, in the same locked step
+as the whole amount. A stopped video goes on with a newer amount when that names a part for the
+person too: what it has counted for them stays counted, and the rest of the new part comes on top.
+When its lips are paid already, a newer amount without a part is enough, and no new lips are paid.
+
 ## Before a paid job starts, all of this must be true
 
 - The engine is the pinned, unchanged version (`config/presenter_engine.json`).

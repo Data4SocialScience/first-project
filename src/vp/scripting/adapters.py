@@ -24,6 +24,7 @@ from vp.hashing import sha256_hex
 from vp.scripting.check import refusal
 from vp.scripting.models import FactCard, Page, Plan, ScriptBrief
 from vp.scripting.output import script_payload
+from vp.scripting.pictures import with_picture_notes
 from vp.scripting.stage import understand, write_script
 from vp.source_gate import quote_is_in_source
 
@@ -274,7 +275,9 @@ class ScriptStage(_Adapter):
             # The client's own facts come from the brief, as cards of their own kind.
             if source.get("url") and source["content"] and source.get("status") == "verified"
         ]
-        script = write_script(brief, plan, pages, **_models(ctx))
+        models = _models(ctx)
+        script = write_script(brief, plan, pages, **models)
+        script = with_picture_notes(script, brief.request, models["reader"])
         payload = script_payload(script, brief)
         return _result(
             request,
