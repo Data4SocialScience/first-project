@@ -2350,7 +2350,8 @@ def spend_test_budget_cmd(
 
     In the test phase the owner's "run the test" in a lead's chat is a yes too
     (decision 19, 28 Dec 2026). The lead then writes it down with --chat-words,
-    --chat-time and --recorded-by, for at most one video's limit. The record
+    --chat-time and --recorded-by, for at most one video's limit. With --presenter
+    both figures must stand in the owner's words. The record
     says that it came from the chat; never give a name with --by for it.
     """
     from vp.failures import PipelineFailure
@@ -2391,11 +2392,13 @@ def spend_test_budget_cmd(
             typer.echo("The amount is not a clear USD figure, for example 5.00", err=True)
             raise typer.Exit(1) from None
         if chat_words.strip() or chat_time.strip() or recorded_by.strip():
-            if by.strip() or presenter.strip() or hours != shared.TEST_BUDGET_HOURS:
+            if by.strip() or hours != shared.TEST_BUDGET_HOURS:
                 raise ValueError(
-                    "a yes from the chat takes no --by, --presenter or --hours; "
-                    "those are for the owner to type"
+                    "a yes from the chat takes no --by or --hours; those are for the owner to type"
                 )
+            person = parse_dollars(presenter) if presenter.strip() else 0
+            if person is None or (presenter.strip() and person <= 0):
+                raise ValueError("the speaking person's part is not a clear USD figure")
             doc = load_targets_document(CONFIG_DIR / "targets.yaml")
             limits = [resolve_targets(doc, fmt=fmt) for fmt in ("long_form", "shorts")]
             _show(
@@ -2404,6 +2407,7 @@ def spend_test_budget_cmd(
                     words=chat_words,
                     said_at=chat_time,
                     recorded_by=recorded_by,
+                    presenter_minor=person,
                     video_cap_minor=min(
                         min(t.cost_cap_long_minor, t.cost_cap_short_minor) for t in limits
                     ),
