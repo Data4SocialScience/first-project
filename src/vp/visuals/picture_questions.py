@@ -12,16 +12,17 @@ question stays without an answer, which counts as "not checked" and never as "fi
 from __future__ import annotations
 
 import re
+import sqlite3
 from typing import Any
 
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
-from vp.ledger import booking
+from vp.ledger import booking, shared
 from vp.ledger.estimate import openrouter_picture_reserve_minor
 from vp.observability import get_logger
 from vp.providers import openrouter
 from vp.providers.config import get_provider_config
-from vp.providers.http import ProviderHTTPClient
+from vp.providers.http import ProviderHTTPClient, run_approval
 from vp.providers.secrets import resolve_secret
 
 PICTURE_MODEL = "openai/gpt-6-luna"
@@ -62,6 +63,38 @@ def money_left(run_id: str, *, last_look: bool = False) -> bool:
     cfg = get_provider_config(openrouter.PROVIDER)
     client = ProviderHTTPClient(allowed_hosts=cfg.allowed_hosts, run_id=run_id)
     return booked_minor(client, run_id) < _limit(last_look)
+
+
+@booking.one_at_a_time
+def affordable(run_id: str, *, last_look: bool = False) -> int:
+    """How many questions can be on their way at once without one taking another one's money.
+
+    Each holds its whole reserve until its answer is booked, though it costs a quarter of that.
+    So near a limit several at once would be refused where one after the other are not. Passing
+    the limit of the day would even turn the kill switch on, for every session.
+    """
+    cfg = get_provider_config(openrouter.PROVIDER)
+    client = ProviderHTTPClient(allowed_hosts=cfg.allowed_hosts, run_id=run_id)
+    approval = run_approval(run_id, for_run=run_id)
+    ledger = client._get_ledger()
+    if ledger is None or approval is None:
+        return 0
+    try:
+        day = int(shared.status(*ledger._owner_daily_limits())["left_minor"])
+    except (PipelineFailure, sqlite3.Error):
+        return 0  # the record cannot be read: the step meets that itself
+    left = min(
+        _limit(last_look) - booked_minor(client, run_id),
+        int(approval["max_budget_minor"]) - client.get_cumulative_spend(),
+        day,
+    )
+    if shared.is_test_run(run_id):  # what the owner approved for all test videos together
+        room = shared.test_budget()
+        left = min(left, 0 if room is None or room["expired"] else int(room["left_minor"]))
+    each = openrouter_picture_reserve_minor(  # as large as our questions get
+        model=PICTURE_MODEL, input_chars=12_000, pictures=32, output_tokens=MAX_OUTPUT_TOKENS
+    )
+    return max(0, left // each)
 
 
 def _limit(last_look: bool) -> int:
