@@ -5,6 +5,7 @@ Every answer of the model and of the library is fake; the threads are real.
 
 from __future__ import annotations
 
+import _thread
 import contextvars
 import json
 import math
@@ -23,7 +24,9 @@ from test_client_pictures_and_busy_library import _busy
 from test_film_shows_its_subject import ABOUT, Film, _numbers
 from test_picture_questions import JOB, _reply, desk  # noqa: F401
 from vp.failures import FailureType, PipelineFailure
+from vp.ledger import shared
 from vp.ledger.estimate import OPENROUTER_CREDIT_FEE
+from vp.ledger.service import LedgerService
 from vp.providers import pixabay
 from vp.visuals import ahead as ahead_module
 from vp.visuals import picture_questions
@@ -205,6 +208,29 @@ def test_nobody_is_left_behind_and_nobody_starts_after_a_stop() -> None:
     assert ahead.on  # a limit is no trouble of the service: the step itself decides
 
 
+def test_a_stop_by_the_user_sends_nothing_new() -> None:
+    """Ctrl+C reaches the main thread while it waits. Those on their way finish."""
+    began: list[int] = []
+    finished: list[int] = []
+
+    def job(number: int) -> None:
+        began.append(number)
+        if len(began) == 4:
+            _thread.interrupt_main()
+        time.sleep(0.6)
+        finished.append(number)
+
+    with pytest.raises(KeyboardInterrupt):
+        Ahead(4).fetch([partial(job, n) for n in range(24)], 4)
+    assert len(began) == 4 and sorted(began) == sorted(finished)
+
+
+def test_without_the_spend_record_nothing_is_asked_ahead(desk, monkeypatch) -> None:  # noqa: F811
+    assert picture_questions.affordable(JOB) > 4
+    monkeypatch.setattr(shared, "SPEND_DB_PATH", shared.path().with_name("gone.db"))
+    assert picture_questions.affordable(JOB) == 0
+
+
 @pytest.mark.parametrize(("error", "tries"), [(BusyError("slow down"), 1), (ValueError("x"), 3)])
 def test_trouble_switches_it_off_for_the_rest_of_the_step(error: Exception, tries: int) -> None:
     def broken() -> None:
@@ -224,7 +250,7 @@ def test_a_thread_knows_its_step() -> None:
     assert seen == ["stock"] * 8
 
 
-@pytest.mark.parametrize("limit", ["pictures", "run"])
+@pytest.mark.parametrize("limit", ["pictures", "run", "day", "test videos"])
 @pytest.mark.parametrize("cents", [1, 2, 3, 5])
 def test_near_a_limit_four_at_once_get_the_same_answers(
     desk,  # noqa: F811
@@ -237,6 +263,15 @@ def test_near_a_limit_four_at_once_get_the_same_answers(
     if limit == "pictures":
         monkeypatch.setattr(picture_questions, "MOST_FOR_A_VIDEO", cents)
         monkeypatch.setattr(picture_questions, "KEPT_FOR_THE_LAST_LOOK", 0)
+    elif limit == "day":
+        day = LedgerService.for_job(JOB)._owner_daily_limits()[0]
+        shared.reserve(
+            entry_key="another video", job_id="other", provider_id="x",
+            amount_minor=day - cents, daily_cap_minor=day,
+        )  # fmt: skip
+    elif limit == "test videos":
+        shared.approve_test_budget(amount_minor=cents, by="Test Person")
+        shared.register_test_run(JOB)
     else:
         approval = Path(os.environ["VP_RUN_APPROVALS_DIR"]) / f"{JOB}.json"
         text = approval.read_text(encoding="utf-8")
@@ -255,12 +290,13 @@ def test_near_a_limit_four_at_once_get_the_same_answers(
 
     ahead.fetch([partial(ask, n) for n in range(24)][: picture_questions.affordable(JOB)], 4)
     assert ahead._failures == 0 and len(ready) == (cents if cents > 1 else 0)
+    assert not shared.kill_switch_enabled()  # it would stop every session
     answered = 0
     for number in range(24):
         try:
             answered += bool(ready.get(number) or desk.ask(f"question {number}")[1])
         except PipelineFailure as exc:
-            assert limit == "run" and exc.failure_type is FailureType.BUDGET_BLOCKED
+            assert limit != "pictures" and exc.failure_type is FailureType.BUDGET_BLOCKED
             break
     each = 0.25 * OPENROUTER_CREDIT_FEE
     alone = next((n for n in range(24) if math.ceil(n * each - 1e-9) + 1 > cents), 24)

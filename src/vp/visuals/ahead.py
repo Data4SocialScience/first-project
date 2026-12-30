@@ -12,7 +12,7 @@ import contextvars
 import os
 from collections import deque
 from collections.abc import Callable, Iterable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Any
 
 from vp.failures import FailureType, PipelineFailure
@@ -22,6 +22,7 @@ SETTING = "VP_PICTURES_AT_ONCE"
 QUESTIONS_AT_ONCE = 4
 _MOST_QUESTIONS = 8
 _MOST_FAILURES = 3
+_LOOK_UP_S = 0.2
 
 _logger = get_logger("vp.visuals.ahead")
 
@@ -84,9 +85,17 @@ class Ahead:
 
         try:
             with ThreadPoolExecutor(min(at_once, len(waiting))) as pool:
-                for _ in range(min(at_once, len(waiting))):
+                try:
                     # A thread begins without the name of the step, which every cost needs.
-                    pool.submit(contextvars.copy_context().run, work)
+                    threads = [
+                        pool.submit(contextvars.copy_context().run, work)
+                        for _ in range(min(at_once, len(waiting)))
+                    ]
+                    while wait(threads, timeout=_LOOK_UP_S).not_done:
+                        pass  # in short steps, or Windows hears Ctrl+C only at the very end
+                except BaseException:  # the user stops the run: only those on their way finish
+                    stopped = True
+                    raise
         except RuntimeError as exc:  # the PC gives us no more threads
             self._failures = _MOST_FAILURES
             _logger.warning("pictures.one_at_a_time", reason=str(exc))
