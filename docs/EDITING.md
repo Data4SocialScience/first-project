@@ -91,6 +91,12 @@ steps closer on a word) or part of `windows_2` to `windows_5`. The choice comes
 from the narration itself: the same input always gives the same edit. The style
 limits the jump with `pacing.punch_in_max_zoom`; below 1.2 there is none.
 
+A picture belongs to its sentence. Every second it is shown away from that sentence costs
+in the search, more than an uneven length or a slow opening. Among plans that pass the
+finished-file check, the one with the most pictures on their own words wins; pace and a
+quick opening come after that. Only when no such plan changes its pace enough do later
+rounds make it cheaper to move a picture away.
+
 In the first 15 s the planner prefers plans in which no picture stands still for more
 than about 3.5 s, longer in a style with long shots. The first three pictures get the
 fewest words, so this needs no extra clips. It is a preference, not a check: a picture
@@ -140,6 +146,11 @@ This replaced the fixed "wide, medium, close" order (owner, 27 Dec 2026).
 | `unlike_recent_videos` | fewer than 80% of the changes in the first 20 s match an earlier video; compared with the client's last three approved videos |
 
 All four December 2026 videos fail the first and third check.
+
+The edit check also measures `pictures_with_their_words`, from the finished edit and not
+from the plan: how much of the time each picture is shown during its own sentence. Below
+75 % the owner gets a warning at the second approval, below 50 % the edit stops. The
+numbers are `OWN_WORDS_WANTED` and `OWN_WORDS_LEAST` in `vp/recipes.py`.
 
 The planner takes its limits from this check and aims a little inside them, so a
 picture is never planned longer than 7.5 s, whatever the style says. A style must
