@@ -38,17 +38,35 @@ The price booked for a call counts the spoken text, which is what the provider b
 
 A speech recogniser writes down what it hears in each part, and fixed rules set that beside the words that were sent. It is not told the script, because it would then hear what it expects.
 
-| Heard | Result |
-|---|---|
-| About two words or more are skipped, and no time is left for them | Fault: one retake, then the run stops |
-| About two words or more are added or repeated, and the recogniser is sure | Fault |
-| Less than half of the text can be understood | Fault |
-| A smaller difference, or words that were spoken but not recognised | Doubt: saved with its time under `listened`, no retake |
+**It only names places to check by ear.** It never orders a new recording, never stops or changes a video, and costs nothing. It listens after the recordings are chosen, and any failure of it is only noted.
 
-- Spelling is no difference: Arabic and Urdu letter forms, joined or separate words, figures or number words.
-- It cannot judge a wrong vowel, a name it does not know, or whether the voice is pleasant.
-- The limits come from made-up errors in one English and one Urdu text. **They are not measured on real recordings yet.**
-- When the listener is missing or fails, the paid recording is kept and `listened` says `done: false` and why.
+| Heard | Place |
+|---|---|
+| Two words or more are missing, and no time is left for them | Sure: words may be missing |
+| Two words or more are too many, and the recogniser is sure | Sure: words may be too many |
+| One word has 0.6 s more sound than its letters need, pauses taken out. The recogniser writes a passage that is said twice only once | Sure: words may be said twice, near that word |
+| Less than half of the text can be understood | Sure: hardly to be understood |
+| Less than that: a short gap, a few letters more, 0.4 s too much sound, words of another length | Less sure |
+| A word of about the same length: a name or word that is only spelled differently | Left out |
+
+The approval page for the finished preview and the final result (`qc.voice`) show at most five places with their time, the surest first. All of them stand in the word-time file.
+
+**Measured on 30 December 2026** with four older recordings in Urdu, one by Amjid and Amjid's trial (11 good parts, 79 clips with one planted mistake; 27 of them heard with an earlier, slower setting):
+
+| | A place is named | Of these sure |
+|---|---|---|
+| Good parts | 1 of 11 | 0 |
+| 5 words said twice | 12 of 12 | 12 |
+| 4 words missing | 7 of 7 | 7 |
+| 3 words missing | 12 of 12 | 8 |
+| 3 words said twice | 24 of 25 | 16 |
+| 2 words missing | 9 of 9 | 1 |
+| 2 words said twice | 8 of 14 | 0 |
+
+- The rule that leaves spelling out was made on these same clips, so other recordings can give more places that are nothing. As a judge that orders new recordings the listener failed two tests with marks fixed beforehand; that is why it only informs.
+- It takes 2 to 3 seconds for each second of speech on a free PC, and about 20 seconds to start.
+- It cannot judge a wrong vowel, a name it does not know, or whether the voice is pleasant. English is not measured.
+- When it is missing or fails, `listened` says `done: false` and why, and the report asks the person to listen.
 
 It runs as a separate program without our keys and needs no network. Install it once per computer with `scripts/get_voice_listener.py`. The voice step takes the nearest `models/listener` folder above the repository; `VP_VOICE_LISTENER` names another folder or `off`. Tests always run with `off`.
 
@@ -69,4 +87,4 @@ The key of a call holds the exact words, the voice, the model and the take, not 
 | `pauses` | Real pauses of 0.12 s or more, measured in the sound |
 | `parts` | Start and end of every part |
 | `retakes` | Which part was made again, and why |
-| `listened` | Whether every part was listened to, the lowest share of the text that was heard, and the doubts with their times |
+| `listened` | Whether every part was listened to, the lowest share of the text that was heard, and the places to check by ear with their times, the surest first |

@@ -135,6 +135,7 @@ from vp.stages import StageContext, StageRunner, _emit
 from vp.storage import ArtifactStore, ObjectStore
 from vp.visuals import shown
 from vp.visuals.last_look import shots_on_screen
+from vp.voice import listen
 
 _logger = get_logger("vp.pipeline")
 
@@ -1999,6 +2000,10 @@ class OfflinePipeline:
         word_timings: list[dict[str, Any]] = [
             w.model_dump(mode="json") for w in (voice_res.word_timings or ())
         ]
+        # Places to check by ear. They inform the owner; no check reads them.
+        by_ear = listen.for_report(self.store.get_bytes(timings_ref.artifact_id))
+        if by_ear:
+            report.qc["voice"] = by_ear
         if not voice_res.measured_duration_s:
             raise PipelineFailure(
                 FailureType.INTEGRITY_FAILED,
@@ -3243,6 +3248,7 @@ class OfflinePipeline:
                 "proxy": report.qc.get("proxy_technical"),
                 "edit": report.qc.get("edit"),
                 "policy": report.qc.get("policy"),
+                **({"voice": report.qc["voice"]} if "voice" in report.qc else {}),
             },
             "stock_clips": stock_clips_info,
             "visual_story": story_rows,
