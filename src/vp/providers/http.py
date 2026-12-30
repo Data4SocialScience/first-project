@@ -1234,6 +1234,7 @@ class ProviderHTTPClient:
                         resp = client.request(
                             method, str(target), content=body, headers=outbound_headers
                         )
+                    elapsed = time.monotonic() - t0  # without waiting for the others
             except httpx.HTTPError as exc:
                 exc_msg = redact_text(repr(exc))
                 if shared_key:
@@ -1249,7 +1250,6 @@ class ProviderHTTPClient:
                     f"provider call failed ambiguously: {exc_msg}",
                     {"url": redact_url(url), "method": method},
                 ) from exc
-            elapsed = time.monotonic() - t0
 
         if len(resp.content) > MAX_RESPONSE_BYTES:
             if ledger and ledger_entry:
