@@ -56,6 +56,7 @@ class Settled:
     reason: str
     rung: str  # where the clip came from
     shows_subject: bool = False  # the check saw in it what the video is about
+    closeness: int = 0  # of weak ones: 2 belongs to the words, 1 not to the film, 0 to neither
 
 
 def too_doubtful(settled: Sequence[Settled], shots: int) -> bool:
@@ -88,6 +89,7 @@ def settle(
     """
     enough = Rank.WEAK if only_wrong else Rank.FITS
     topic = subject.known(scenes[0], "topic") if scenes else ""
+    about = direction.subject
     best: dict[str, Settled] = {}
     ideas = dict(direction.ideas)
     open_scenes = {str(scene["scene_id"]): scene for scene in scenes}
@@ -98,11 +100,23 @@ def settle(
             prepare([scene for scene in asked.values() if not scene.get("photo_only")])
             new = {shot: clip for shot, scene in asked.items() if (clip := find(scene)) is not None}
         whole_film = rung == "first" and not only_wrong
-        looked = _look(new, rung, lines, direction.world, ask, frames, whole_film, topic, ask_ahead)
+        looked = _look(
+            new,
+            rung,
+            lines,
+            direction.world,
+            ask,
+            frames,
+            whole_film,
+            topic,
+            about.names,
+            ask_ahead,
+        )
         for shot, one in looked.items():
             note({"scene_id": shot, "rung": rung, "verdict": one.rank.name.lower(),
                   "reason": one.reason})  # fmt: skip
-            if shot not in best or one.rank > best[shot].rank:
+            old = best.get(shot)
+            if old is None or (one.rank, one.closeness) > (old.rank, old.closeness):
                 best[shot] = one
         if only_wrong and rung == "first":
             open_scenes = {s: x for s, x in open_scenes.items() if best[s].rank is Rank.WRONG}
@@ -121,6 +135,7 @@ def _look(
     frames: Callable[[Any], tuple[bytes, ...]],
     whole_film: bool,
     topic: str,
+    things: Sequence[str],
     ask_ahead: AskAhead,
 ) -> dict[str, Settled]:
     shown = {
@@ -130,15 +145,16 @@ def _look(
     }
     asked = [(shot, lines[shot], seen) for shot, seen in shown.items()]
     parts = [asked[at : at + direct.CHECK_BATCH] for at in range(0, len(asked), direct.CHECK_BATCH)]
-    ask_ahead([partial(direct.check, part, topic=topic) for part in parts], 2)
-    verdicts = direct.check(asked, ask, topic)
+    # The very same questions as below, word for word: else they would be paid twice.
+    ask_ahead([partial(direct.check, part, topic=topic, things=things) for part in parts], 2)
+    verdicts = direct.check(asked, ask, topic, things)
     lost = [  # an answer that got lost in a group is asked for once more
         (shot, lines[shot], seen)
         for shot, seen in shown.items()
         if shot not in verdicts or verdicts[shot].verdict is Verdict.UNCHECKED
     ]
     if lost:
-        verdicts |= direct.check(lost, ask, topic)
+        verdicts |= direct.check(lost, ask, topic, things)
     fitting = {s: shown[s][len(shown[s]) // 2] for s in shown if _verdict(verdicts, s) == "fits"}
     outside = direct.outsiders(fitting, world, ask) if whole_film else set()
     found: dict[str, Settled] = {}
@@ -149,13 +165,16 @@ def _look(
         judged = verdicts.get(shot)
         rank = _RANK[judged.verdict] if judged else Rank.UNCHECKED
         reason = judged.reason if judged else "no answer from the check"
+        closeness = 0
         if rank is Rank.FITS and shot in outside:
             rank, reason = Rank.WEAK, "it does not look like the other pictures of this video"
+            closeness = 1
         elif rank is Rank.FITS and clip.grade != "good":
             # The check is blind for mood; the comparison before it was not convinced.
             rank, reason = Rank.WEAK, "only related to the words, or the wrong light or mood"
+            closeness = 2
         shows = rank is not Rank.WRONG and direct.sees_subject(judged)
-        found[shot] = Settled(clip, rank, reason, rung, shows)
+        found[shot] = Settled(clip, rank, reason, rung, shows, closeness)
     return found
 
 
@@ -178,12 +197,14 @@ def show_subject(
     promise: Callable[[dict[str, Any]], float],
     note: Callable[[dict[str, Any]], None],
     ask_ahead: AskAhead = lambda jobs, each: None,
+    only_gaps: bool = False,
 ) -> None:
     """Exchange pictures in `settled` where the film shows for too long not what it is about.
 
     First real pictures of the subject, then at most a few symbols. A clip only comes in when it
     fits its own words as well as the old one did. Else the old one stays, and so does the gap.
     `promise` says how well the best such clip of a scene did in the comparison, 0 without one.
+    `only_gaps` is for a finished film: a picture that is seen and fits stays, unless a gap needs it.
     """
     by_id = {str(scene["scene_id"]): scene for scene in scenes}
     topic = subject.known(scenes[0], "topic") if scenes else ""
@@ -193,7 +214,10 @@ def show_subject(
         searches = about.symbols if rung == "symbol" else about.searches
         tried: set[str] = set()
         for _ in range(subject.ROUNDS if topic and searches else 0):
-            found = subject.gaps(film_of(order, settled))
+            film = film_of(order, settled)
+            found = subject.gaps(film)
+            if rung == "subject" and not only_gaps:  # symbols only fill gaps
+                found += subject.more_places(film)
             groups = [group for group in found if not tried.issuperset(group)]
             if rung == "symbol" and not symbols_left:
                 break
@@ -224,7 +248,18 @@ def show_subject(
                         break
             if not new:
                 break
-            looked = _look(new, rung, lines, direction.world, ask, frames, False, topic, ask_ahead)
+            looked = _look(
+                new,
+                rung,
+                lines,
+                direction.world,
+                ask,
+                frames,
+                False,
+                topic,
+                about.names,
+                ask_ahead,
+            )
             for shot, one in looked.items():
                 better = one.rank is Rank.FITS and one.shows_subject
                 note({"scene_id": shot, "rung": rung, "verdict": one.rank.name.lower(),
@@ -239,7 +274,7 @@ def _with_subject(
 ) -> dict[str, Any]:
     about = direction.subject
     symbol = rung == "symbol"
-    see = "a symbol of the subject" if symbol else about.see or "the subject itself"
+    see = "a symbol of the subject" if symbol else subject.looks_for(about, place)
     searches = about.symbols if symbol else subject.searches_for(about, place)
     asked = directed_scene(scene, Idea(see, "", searches), line, direction.world)
     score = float(getattr(old.clip, "visual_score", None) or 0)

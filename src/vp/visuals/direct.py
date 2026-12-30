@@ -20,7 +20,7 @@ from typing import Any
 
 from vp.visual_story import proper_noun_tokens
 from vp.visuals import judge, subject
-from vp.visuals.judge import Item, Judgement, Line, Part, Picture
+from vp.visuals.judge import Item, Judgement, Line, Part, Picture, names_rule
 from vp.visuals.subject import Subject, known
 
 # (prompt, base64-free JPEG pictures, name of the call) -> the model's text
@@ -185,9 +185,9 @@ def direct(scenes: Sequence[dict[str, Any]], ask: Ask) -> Direction:
         payload = _payload(ask(prompt, (), f"direct_{start}"))
         world = world or str(payload.get("world") or "").strip()[:400]
         anywhere = anywhere or _searches(payload.get("anywhere"), spoken)
-        ideas |= _ideas(payload, part)
-        if known(scenes[0], "topic") and not about.searches:
-            about = _subject(payload.get("subject"), spoken)
+        said = _subject(payload.get("subject"), spoken) if known(scenes[0], "topic") else Subject()
+        ideas |= _ideas(payload, part, said)
+        about = about if about.searches else said
     if known(scenes[0], "topic") and not about.searches:  # not said: then what the shots say
         marked = [
             search for idea in ideas.values() if idea.shows_subject for search in idea.searches
@@ -199,14 +199,58 @@ def direct(scenes: Sequence[dict[str, Any]], ask: Ask) -> Direction:
 def _subject(raw: Any, spoken: str) -> Subject:
     row = raw if isinstance(raw, dict) else {}
     see = row.get("see")
+    names: dict[str, str] = {}
+    things = row.get("things")
+    for thing in things if isinstance(things, list) else []:
+        name = thing.get("name") if isinstance(thing, dict) else None
+        search = _searches([thing.get("search")], spoken) if isinstance(name, str) else ()
+        if search and name and name.strip():
+            names.setdefault(search[0], " ".join(name.split())[:80])
+    names = dict(list(names.items())[: subject.SEARCHES])
     return Subject(
         " ".join(see.split())[:300] if isinstance(see, str) else "",
-        _searches(row.get("searches"), spoken, subject.SEARCHES),
+        tuple(names) or _searches(row.get("searches"), spoken, subject.SEARCHES),
         _searches(row.get("symbols"), spoken),
+        tuple(names.values()),
     )
 
 
-def _ideas(payload: dict[str, Any], scenes: Sequence[dict[str, Any]]) -> dict[str, Idea]:
+def _thing(row: dict[str, Any], raw: Any, spoken: str) -> tuple[str, ...]:
+    """The search of the thing that this shot shows. The number counts in the editor's own list."""
+    number = row.get("thing")
+    things = raw.get("things") if isinstance(raw, dict) else None
+    if isinstance(number, bool) or not isinstance(number, int) or not isinstance(things, list):
+        return ()
+    if not 1 <= number <= len(things) or not isinstance(things[number - 1], dict):
+        return ()
+    return _searches([things[number - 1].get("search")], spoken)
+
+
+def in_stock(
+    direction: Direction, topic: str, count: Callable[[str], int], ask: Ask, spoken: str
+) -> Direction:
+    """The ideas with only those things of the subject that the library has."""
+
+    def others(missing: Sequence[str]) -> Subject:
+        reply = ask(subject.for_other_things(topic, missing), (), "other_things")
+        return _subject(_payload(reply), spoken)
+
+    about = subject.things_in_stock(direction.subject, count, others)
+    gone = set(direction.subject.searches) - set(about.searches)
+    ideas = {
+        shot: replace(
+            idea,
+            searches=tuple(s for s in idea.searches if s not in gone) or idea.searches,
+            shows_subject=idea.shows_subject and not gone.intersection(idea.searches),
+        )
+        for shot, idea in direction.ideas.items()
+    }
+    return replace(direction, subject=about, ideas=ideas)
+
+
+def _ideas(
+    payload: dict[str, Any], scenes: Sequence[dict[str, Any]], about: Subject = _NO_SUBJECT
+) -> dict[str, Idea]:
     sentences = {str(s["scene_id"]): str(s.get("sentence") or "") for s in scenes}
     found: dict[str, Idea] = {}
     shots = payload.get("shots")
@@ -214,12 +258,19 @@ def _ideas(payload: dict[str, Any], scenes: Sequence[dict[str, Any]]) -> dict[st
         shot = str(row.get("id")) if isinstance(row, dict) else ""
         if shot not in sentences or not str(row.get("see") or "").strip():
             continue
+        own = _searches(row.get("searches"), sentences[shot])
+        thing = tuple(
+            search
+            for search in _thing(row, payload.get("subject"), sentences[shot])
+            if search in about.searches
+        )
         found[shot] = Idea(
             str(row["see"]).strip()[:300],
             str(row.get("wrong") or "").strip()[:300],
-            _searches(row.get("searches"), sentences[shot]),
+            tuple(dict.fromkeys(thing + own))[:_SEARCHES],
             _local(row.get("local")) if any(known(s, "audience") for s in scenes) else "",
-            row.get("shows_subject") is True,
+            # With a list of things a bare "it shows the subject" is not believed.
+            bool(thing) if about.names else row.get("shows_subject") is True,
         )
     return found
 
@@ -249,6 +300,7 @@ def from_data(data: dict[str, Any]) -> Direction:
             str(about.get("see") or ""),
             tuple(about.get("searches") or ()),
             tuple(about.get("symbols") or ()),
+            tuple(about.get("names") or ()),
         ),
     )
 
@@ -292,7 +344,7 @@ def compare_prompt(scene: dict[str, Any], ids: Sequence[str]) -> str:
         f"You choose one clip for a video. You see {len(ids)} candidates, one picture each.\n"
         f"Candidate ids in image order: {json.dumps(list(ids))}.\n"
         f"World of the whole video: {scene['world'] or 'not given'}\n"
-        f"{_shot(scene)}{_COMPARE}{_wishes(scene)}"
+        f"{_shot(scene)}{names_rule(_COMPARE)}{_wishes(scene)}"
         f'Return JSON {{"reviews":[{_review(scene)}]}} best first, one entry for every id.'
     )
 
@@ -304,7 +356,7 @@ def compare_together(
     parts: list[Part] = [
         "You choose the clips for several shots of one video. Judge every shot alone, and compare "
         "only its own candidates with each other. Each candidate is one picture.\n"
-        f"World of the whole video: {shots[0][0]['world'] or 'not given'}\n{_COMPARE}"
+        f"World of the whole video: {shots[0][0]['world'] or 'not given'}\n{names_rule(_COMPARE)}"
         f"{_wishes(shots[0][0])}"
         f'Return JSON {{"shots":[{{"id":"the shot id","reviews":[{_review(shots[0][0])}]}}]}}: one entry for '
         "every shot, and in it one review for every candidate id of that shot."
@@ -372,7 +424,7 @@ def _wishes(scene: dict[str, Any]) -> str:
     topic, audience = known(scene, "topic"), known(scene, "audience")
     text = ""
     if topic:
-        text += subject.for_the_comparison(topic)
+        text += subject.for_the_comparison(topic, scene.get("subject_things") or ())
     if audience:
         text += (
             '- "suits_viewers": true if places, clothes and people look as viewers in '
@@ -417,7 +469,10 @@ def _flat(parts: Sequence[Part]) -> tuple[str, list[bytes]]:
 
 
 def check(
-    shots: Sequence[tuple[str, Line, tuple[bytes, ...]]], ask: Ask, topic: str = ""
+    shots: Sequence[tuple[str, Line, tuple[bytes, ...]]],
+    ask: Ask,
+    topic: str = "",
+    things: Sequence[str] = (),
 ) -> dict[str, Judgement]:
     """The checker of Test A on the seconds that will be shown: (shot id, words, pictures).
 
@@ -432,7 +487,7 @@ def check(
         pictures = [item.picture for item in items]
         text, frames = _flat(judge.describe_request(pictures))
         seen = judge.read_descriptions(ask(text, frames, "describe"), pictures)
-        text, frames = _flat(judge.judge_request(items, seen, topic))
+        text, frames = _flat(judge.judge_request(items, seen, topic, things))
         found |= judge.read_judgements(ask(text, frames, "judge"), items)
     return found
 
