@@ -157,7 +157,9 @@ shots slower and the quickest three quicker, at the lowest price that is enough 
 the change happens inside the sentences where possible. A wish of the AI director for pace or
 treatment is left out when the pictures stay clearly better with their words without it; the
 note in the plan says so. A film that the edit check has stopped keeps its paid voice and
-pictures: `vp resume` plans the edit again after the repair.
+pictures: `vp resume` plans the edit again after the repair
+(`tests/test_a_stopped_film_goes_on.py`). Only the short model calls that belong to the edit are
+made again, and with a presenter in a wide film the person's seconds, when the new edit moves them.
 
 The planner takes its limits from this check and aims a little inside them, so a
 picture is never planned longer than 7.5 s, whatever the style says. A style must
