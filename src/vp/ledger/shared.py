@@ -762,6 +762,20 @@ def _read_only() -> sqlite3.Connection | None:
         return None
 
 
+def booked_by_job() -> dict[str, int]:
+    """Cents each job has booked, over all days. Empty when there is no record."""
+    conn = _read_only()
+    if conn is None:
+        return {}
+    marks = ",".join("?" for _ in COUNTED_STATES)
+    with closing(conn):
+        rows = conn.execute(
+            f"SELECT job_id, SUM(amount_minor) FROM spend WHERE state IN ({marks}) GROUP BY job_id",
+            COUNTED_STATES,
+        ).fetchall()
+    return {str(job): int(cents) for job, cents in rows}
+
+
 def _has_table(conn: sqlite3.Connection, name: str) -> bool:
     row = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)

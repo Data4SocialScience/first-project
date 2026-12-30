@@ -92,6 +92,11 @@ switch. Making the record writable by a second Windows account is one
 administrator command, which `vp spend init` prints. While the record is
 missing, damaged, locked or unwritable, no paid call is made.
 
+`vp spend videos <runs folder>` shows what each video cost and how long each step took,
+with the runs that stopped, and `--out` writes it as a table with one line per video. It
+is made anew each time from what the runs saved and compared with the shared record;
+it changes neither. Rehearsals are left out.
+
 The owner can raise the daily cap for one day with one sentence in the chat (owner
 decision, 28 Dec 2026), for example "you can use $7.50 today". Whoever got the message
 writes it down with `vp spend raise-day --to 7.50 --chat-words "<the message>"
