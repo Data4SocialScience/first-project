@@ -18,6 +18,7 @@ from test_every_style_passes_its_own_check import _narration, _scenes, _seen
 from test_r13_b2_narration_duration import _make_pipeline_with_mocks
 from test_recipes_and_rhythm import MemoryContext, _edit
 from vp.contracts.base import ArtifactRef
+from vp.contracts.capabilities import WordTiming
 from vp.db.base import utcnow
 from vp.db.models import Approval, Job, TimelineVersionRow
 from vp.db.session import session_scope
@@ -122,6 +123,31 @@ def test_an_old_style_stops_before_footage_and_voice(bench: Bench) -> None:
 
 
 # --- what the style says reaches the editing --------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("fmt", "voice_s", "film_s"),
+    [("long_form", 57.0, 57.7), ("shorts", 57.0, 57.7), ("shorts", 59.8, 60.0)],
+)
+def test_the_film_stays_a_moment_after_the_last_word(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, fmt: str, voice_s: float, film_s: float
+) -> None:
+    """Planner and compiler get the same length; a Short at its longest does not pass it."""
+    monkeypatch.setattr("vp.pipeline.calm_end_s", lambda _recording: voice_s + 0.7)
+    bench.voice_length = voice_s
+    spoken = bench.setup["mock_run"]
+
+    def run(ctx: Any, *args: Any, **kwargs: Any) -> Any:
+        result = spoken(ctx, *args, **kwargs)
+        if ctx.stage == "voice":
+            result.word_timings = [WordTiming(word="w", start_s=0.0, end_s=voice_s)]
+        return result
+
+    bench.setup["mock_run"] = run
+    bench.build(StyleProfile(name="s"), fmt=fmt, strict=False)
+    for stage in ("edit_planning", "timeline_building"):
+        assert bench.requests[stage].params["total_duration_s"] == pytest.approx(film_s)
+    assert bench.requests["timeline_building"].params["narration_duration_s"] == voice_s
 
 
 def test_the_zoom_limit_of_the_style_reaches_the_planner(bench: Bench) -> None:
