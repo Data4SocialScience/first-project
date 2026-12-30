@@ -1,17 +1,21 @@
 """Hear whether the voice said the script. The recogniser runs in its own program.
 
-`compare` needs no model: it sets the heard words beside the words that were sent.
-A clear fault is a passage that was skipped, added or cannot be understood. Everything
-smaller is a doubt: recognisers mishear names and Urdu words too, so it is only reported.
+It only points at places a person should check by ear. It never orders a new recording,
+never stops or changes a video, and its own failure is only noted: in two tests on real
+recordings it named about half of the short mistakes for certain (docs/VOICE.md, part 4).
+
+`compare` needs no model: it sets the heard words beside the words that were sent. Words
+of about the same length are the same word spelled differently, so they are left out.
 
 Whisper writes a passage that is said twice only once, and gives the time of the second
-one to a word beside it. So a word with far more sound than its letters need is a fault.
+one to a word beside it. So a word with far more sound than its letters need is a place.
 """
 
 # ruff: noqa: RUF001 - Urdu letters
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import queue
@@ -31,21 +35,25 @@ from vp.voice.spoken import prepare
 # above this repository. The folder is made by scripts/get_voice_listener.py.
 FOLDER_VARIABLE = "VP_VOICE_LISTENER"
 START_LIMIT_S = 300.0
-LIMIT_PER_AUDIO_S = 30.0
+LIMIT_PER_AUDIO_S = 10.0  # it needs 2 to 3 seconds for each second of speech
 
 ANCHOR_LETTERS = 4  # shorter agreements between two differences are chance
-FAULT_LETTERS = 10  # about two words
+SURE_LETTERS = 10  # about two words
+OTHER_LENGTH = 3  # a name that is only spelled differently has about as many letters
 MIN_HEARD_SHARE = 0.5
 MIN_SURE = 0.5
 SAME_WORD = 0.6
 # Sound beyond what the letters need. Good recordings: at most 0.33 s for one word.
 # Three words said twice: 0.40 s and more.
-STRETCH_DOUBT_S = 0.4
-STRETCH_FAULT_S = 0.6
+STRETCH_S = 0.4
+STRETCH_SURE_S = 0.6
+REPORTED_PLACES = 5
 
 _SAME_LETTER = str.maketrans(
     {"ي": "ی", "ى": "ی", "ك": "ک", "ه": "ہ", "ە": "ہ", "ھ": "ہ", "ة": "ہ", "ۃ": "ہ", "ں": "ن"}
 )
+# A recogniser writes "2.8", which becomes the second word; a script may have the first.
+_SAME_SPEECH = {"پوائنٹ": "اعشاریہ"}
 
 
 class Heard(NamedTuple):
@@ -62,14 +70,15 @@ class ListenerError(Exception):
 @dataclass(frozen=True)
 class Verdict:
     share: float  # of the letters that were sent and also heard
-    faults: list[str] = field(default_factory=list)
-    doubts: list[dict[str, Any]] = field(default_factory=list)
+    # The surest first: what (missing, extra, twice, other, unclear), sure, written, heard,
+    # start_s, end_s
+    places: list[dict[str, Any]] = field(default_factory=list)
 
 
 def letters_of(word: str) -> str:
     """Only what can be heard: no marks, no capitals, one form for each Urdu letter."""
     out = []
-    for char in unicodedata.normalize("NFKD", word.casefold()):
+    for char in unicodedata.normalize("NFKD", _SAME_SPEECH.get(word, word).casefold()):
         if char.isdigit():
             out.append(str(unicodedata.digit(char)))
         elif char.isalnum():
@@ -162,11 +171,24 @@ def compare(
     got = "".join(letters_of(one.word) for one in said)
     if not sent:
         return Verdict(1.0)
-    if not got:
-        return Verdict(0.0, ["no words can be heard in it"])
+    places: list[dict[str, Any]] = []
 
-    faults: list[str] = []
-    doubts: list[dict[str, Any]] = []
+    def note(what: str, sure: bool, written: str, hears: str, begin: float, end: float) -> None:
+        places.append(
+            {
+                "what": what,
+                "sure": sure,
+                "written": written,
+                "heard": hears,
+                "start_s": round(begin, 3),
+                "end_s": round(max(begin, end), 3),
+            }
+        )
+
+    if not got:
+        note("unclear", True, "", "", 0.0, audio_s)
+        return Verdict(0.0, places)
+
     changes, agreed = _differences(sent, got)
     for a, a_end, b, b_end in changes:
         before = said[heard_at[b - 1]].end_s if b else 0.0
@@ -175,49 +197,81 @@ def compare(
         group = said[heard_at[b] : heard_at[b_end - 1] + 1] if b_end > b else []
         passage = " ".join(written)
         extra = " ".join(one.word for one in group)
-        if (a_end - a) - (b_end - b) >= FAULT_LETTERS:
+        begin = group[0].start_s if group else before
+        end = group[-1].end_s if group else after
+        fewer = (a_end - a) - (b_end - b)
+        if fewer >= SURE_LETTERS:
             # Skipped words leave no time. With time there, they were said but not recognised.
             if after - before < 0.5 * len(passage) / chars_per_second:
-                faults.append(f'it skips "{passage}"')
+                note("missing", True, passage, extra, begin, end)
                 continue
-        elif (b_end - b) - (a_end - a) >= FAULT_LETTERS and (
-            sum(one.sure for one in group) / len(group) >= MIN_SURE
-        ):
-            faults.append(f'it adds "{extra}"')
+        elif -fewer >= SURE_LETTERS and sum(one.sure for one in group) / len(group) >= MIN_SURE:
+            note("extra", True, passage, extra, begin, end)
             continue
         alike = SequenceMatcher(None, sent[a:a_end], got[b:b_end], autojunk=False).ratio()
-        # Two letters for two others is spelling; two letters gone can be "no".
-        shortest, longest = sorted((a_end - a, b_end - b))
-        if alike < SAME_WORD and longest > (2 if shortest else 1):
-            begin = group[0].start_s if group else before
-            doubts.append(
-                {
-                    "written": passage,
-                    "heard": extra,
-                    "start_s": round(begin, 3),
-                    "end_s": round(max(begin, group[-1].end_s if group else after), 3),
-                }
-            )
+        if alike >= SAME_WORD or max(a_end - a, b_end - b) < 2:
+            continue
+        if b_end == b:  # two letters gone can be "no"
+            if not _written_once(words, sent_at[a], sent_at[a_end - 1], a_end - a):
+                note("missing", False, passage, "", begin, end)
+        elif a_end == a:
+            note("extra", False, "", extra, begin, end)
+        elif abs(fewer) >= OTHER_LENGTH:
+            note("other", False, passage, extra, begin, end)
     for extra_s, k in _stretched(said, changes, pauses, audio_s) if pauses is not None else ():
-        if extra_s >= STRETCH_FAULT_S:
-            faults.append(
-                f'there is {extra_s:.1f}s too much sound at "{said[k].word}", '
-                "perhaps words said twice"
-            )
-        elif extra_s >= STRETCH_DOUBT_S:
+        if extra_s >= STRETCH_S:
             end = said[k + 1].start_s if k + 1 < len(said) else audio_s
-            doubts.append(
-                {
-                    "written": said[k].word,
-                    "heard": f"{extra_s:.1f}s too much sound",
-                    "start_s": round(said[k].start_s, 3),
-                    "end_s": round(end, 3),
-                }
-            )
+            sure = extra_s >= STRETCH_SURE_S
+            note("twice", sure, said[k].word, f"{extra_s:.1f}s too much", said[k].start_s, end)
     share = agreed / len(sent)
-    if share < MIN_HEARD_SHARE and len(sent) >= 4 * FAULT_LETTERS:
-        faults.append(f"only {share:.0%} of its text can be understood")
-    return Verdict(round(share, 3), faults, doubts)
+    if share < MIN_HEARD_SHARE and len(sent) >= 4 * SURE_LETTERS:
+        note("unclear", True, "", "", 0.0, audio_s)
+    return Verdict(round(share, 3), surest_first(places))
+
+
+def surest_first(places: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(places, key=lambda one: (not one["sure"], one["start_s"]))
+
+
+def _written_once(words: Sequence[str], first: int, last: int, gone: int) -> bool:
+    """The script says a word twice on purpose ("ساتھ ساتھ") and the recogniser wrote one."""
+    near = words[max(0, first - 1) : last + 2]
+    return any(one == two and len(letters_of(one)) == gone for one, two in itertools.pairwise(near))
+
+
+_SAYS = {
+    "missing": "words may be missing: “{written}”",
+    "extra": "words may be too many: “{heard}”",
+    "twice": "words may be said twice, near “{written}”",
+    "other": "other words may be said: “{written}” sounds like “{heard}”",
+    "unclear": "hardly to be understood until {end}",
+}
+
+
+def _clock(seconds: float) -> str:
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
+
+
+def for_report(timings: bytes) -> dict[str, Any] | None:
+    """What the owner's report says about the voice, from the word-time file. Never raises.
+
+    None when the file says nothing about listening, as with a client's own recording.
+    """
+    try:
+        listened = json.loads(timings).get("listened")
+        if not listened:
+            return None
+        if not listened["done"]:
+            return {"listened": False, "why": str(listened["why"])}
+        places = listened.get("places", [])
+        shown = [
+            f"{_clock(one['start_s'])} {'' if one['sure'] else 'less sure: '}"
+            + _SAYS[one["what"]].format(**{**one, "end": _clock(one["end_s"])})
+            for one in places[:REPORTED_PLACES]
+        ]
+        return {"listened": True, "check_by_ear": shown, "more": len(places) - len(shown)}
+    except Exception:  # a note for a person must never stop a film
+        return {"listened": False, "why": "its notes could not be read"}
 
 
 def find() -> Listener | None:

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import vp.pipeline
 from vp.adapters.builtins import BUILTIN_ADAPTERS
 from vp.adapters.registry import AdapterRegistry
 from vp.domain.timeline import Timeline, timeline_hash
@@ -22,9 +23,18 @@ from vp.pipeline import OfflinePipeline, PipelinePaths
 from vp.profiles.style_profile import load_style_profile
 from vp.stages import content_view
 from vp.storage import ArtifactStore, FilesystemObjectStore
+from vp.voice import listen
 
 ROOT = Path(__file__).resolve().parents[1]
 TENANT = "tenant_default"
+HEARD_PLACE = {
+    "what": "missing",
+    "sure": True,
+    "written": "paper planes",
+    "heard": "",
+    "start_s": 3.2,
+    "end_s": 3.4,
+}
 
 
 @pytest.fixture(scope="module")
@@ -36,7 +46,25 @@ def registry() -> AdapterRegistry:
 
 
 @pytest.fixture(scope="module")
-def e2e(tmp_path_factory: pytest.TempPathFactory, registry: AdapterRegistry):
+def heard():
+    """The listener names one place in the voice; keeps what each approval was asked about."""
+    notes = {"done": True, "share": 1.0, "places": [HEARD_PLACE]}
+    for_report, create_approval, bundles = listen.for_report, vp.pipeline.create_approval, {}
+
+    def ask(*args, kind, bundle, **kwargs):
+        bundles[kind] = bundle
+        return create_approval(*args, kind=kind, bundle=bundle, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            listen, "for_report", lambda _: for_report(json.dumps({"listened": notes}).encode())
+        )
+        patch.setattr(vp.pipeline, "create_approval", ask)
+        yield bundles
+
+
+@pytest.fixture(scope="module")
+def e2e(tmp_path_factory: pytest.TempPathFactory, registry: AdapterRegistry, heard):
     """One full offline run shared by the e2e assertions (media work is slow)."""
     work = tmp_path_factory.mktemp("e2e")
     url = f"sqlite:///{(work / 'e2e.db').as_posix()}"
@@ -187,6 +215,13 @@ def test_e2e_qc_measured_not_faked(e2e) -> None:
     # policy verified: genuine fixture rights and disclosure acknowledged; publishing permitted
     assert report.qc["policy"]["publishing_blocked"] is False
     assert report.qc["policy"]["overall"] == "pass"
+
+
+def test_e2e_names_the_places_in_the_voice_and_is_not_stopped_by_them(e2e, heard) -> None:
+    report = e2e["report"]
+    assert report.status == "completed"
+    assert report.qc["voice"]["check_by_ear"] == ["0:03 words may be missing: “paper planes”"]
+    assert heard["approval2"]["qc"]["voice"] == report.qc["voice"]
 
 
 def test_e2e_timings_against_targets(e2e) -> None:
