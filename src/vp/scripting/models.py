@@ -6,6 +6,8 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from vp.contracts.capabilities import PictureNote
+
 
 class TextModel(Protocol):
     """One paid text model. The caller owns keys, prices and the spend record."""
@@ -76,6 +78,7 @@ class Sentence(_Frozen):
     tone: str = ""
     stress: tuple[str, ...] = ()
     on_camera: bool = False
+    picture: PictureNote | None = None
 
 
 class Refusal(_Frozen):

@@ -174,6 +174,8 @@ TEST_BUDGET_HOURS = 24
 CHAT_YES_WORDS = "run the test"
 CHAT_YES_TOTAL_MINOR = 1000
 CHAT_YES_APPROVER = "the owner, in the chat"
+# The smallest job for a speaking person: about twelve seconds, counted as 75 cents.
+SMALLEST_PERSON_MINOR = 75
 _CLOCK_SLACK = timedelta(minutes=2)
 # Who spends the owner's figure for the speaking person: every lips job goes
 # through this provider, and nothing else uses it.
@@ -374,7 +376,7 @@ def reserve(
                 # amount the owner approved in advance is what holds it back.
                 # Checked before the day's limit, because running out of test
                 # money must not turn the kill switch on for everybody else.
-                if shortfall := _test_room_problem(conn, job_id, amount_minor):
+                if shortfall := _test_room_problem(conn, job_id, amount_minor, provider_id):
                     conn.execute("COMMIT")
                     raise PipelineFailure(
                         FailureType.BUDGET_BLOCKED,
@@ -798,7 +800,9 @@ def _test_tables(conn: sqlite3.Connection) -> None:
             conn.execute(column)  # already there in a newer record
 
 
-def _test_room_problem(conn: sqlite3.Connection, job_id: str, amount_minor: int) -> str:
+def _test_room_problem(
+    conn: sqlite3.Connection, job_id: str, amount_minor: int, provider_id: str
+) -> str:
     """Why this reservation does not fit the owner's approved test amount.
 
     Runs on the caller's open connection, inside its transaction, so the check
@@ -811,7 +815,8 @@ def _test_room_problem(conn: sqlite3.Connection, job_id: str, amount_minor: int)
     if known is None:
         return ""
     row = conn.execute(
-        "SELECT amount_minor, expires_at, counted_before_minor FROM test_budget WHERE id = 1"
+        "SELECT amount_minor, expires_at, counted_before_minor, presenter_minor, "
+        "presenter_before_minor FROM test_budget WHERE id = 1"
     ).fetchone()
     if row is None:
         # A marked test video with no amount at all spends nothing. It may still
@@ -826,6 +831,15 @@ def _test_room_problem(conn: sqlite3.Connection, job_id: str, amount_minor: int)
             f"test videos have {amount - spent} cents left of the {amount} the owner "
             f"approved, and this call needs {amount_minor}"
         )
+    if provider_id in PRESENTER_PROVIDERS:
+        # Each run's spend file holds the person's part as it was when the run began,
+        # so two stopped videos could each have used it whole. Here it is one figure.
+        person = max(0, int(row[3]) - _test_spent(conn, int(row[4]), presenter_only=True))
+        if amount_minor > person:
+            return (
+                f"the speaking person has {person} cents left of the {int(row[3])} the owner "
+                f"approved for them, and this job needs {amount_minor}"
+            )
     return ""
 
 
@@ -967,8 +981,44 @@ def _chat_time(said_at: str, now: datetime) -> datetime:
     return said
 
 
+def _person_part_problem(presenter_minor: int, amount_minor: int, quoted: str) -> str:
+    """Why these words of the owner do not give this part to the speaking person."""
+    if presenter_minor > amount_minor:
+        return (
+            f"the speaking person's part (${presenter_minor / 100:.2f}) is more than the whole "
+            f"amount (${amount_minor / 100:.2f})"
+        )
+    if presenter_minor < SMALLEST_PERSON_MINOR:
+        return (
+            f"${presenter_minor / 100:.2f} is too little for even the shortest appearance of a "
+            f"speaking person (about ${SMALLEST_PERSON_MINOR / 100:.2f}); ask the owner again"
+        )
+    if not re.search(r"\b(person|speak(s|ing|er)?|presenter)\b", quoted, re.IGNORECASE):
+        return "the owner's words must say that a part is for the speaking person"
+    # Only figures of money count: the 1 of "test video 1" is not a dollar.
+    figures = [
+        round(float(a or b or c) * 100)
+        for a, b, c in re.findall(
+            r"\$\s?(\d+(?:\.\d+)?)|\b(\d+(?:\.\d+)?)\s?(?:dollars?|usd)\b|\b(\d+\.\d\d)\b",
+            quoted,
+            re.IGNORECASE,
+        )
+    ]
+    for name, minor in (("whole amount", amount_minor), ("person's part", presenter_minor)):
+        if minor not in figures:
+            return f"the {name}, ${minor / 100:.2f}, does not stand in the owner's words"
+        figures.remove(minor)  # one figure said once is not both
+    return ""
+
+
 def record_chat_yes(
-    *, amount_minor: int, words: str, said_at: str, recorded_by: str, video_cap_minor: int
+    *,
+    amount_minor: int,
+    words: str,
+    said_at: str,
+    recorded_by: str,
+    video_cap_minor: int,
+    presenter_minor: int = 0,
 ) -> dict[str, Any]:
     """Write down the owner's "run the test" from a chat, as exactly that.
 
@@ -979,6 +1029,9 @@ def record_chat_yes(
     most one video's limit, inside the total for all test videos, for 24 hours
     from the message, once for each message, and never in place of an amount
     that still has enough room or that sets money aside for a speaking person.
+
+    `presenter_minor` is the part a speaking person may use. That figure is the
+    owner's alone, so it and the whole amount must both stand in their words.
     """
     quoted = " ".join(words.split())
     if CHAT_YES_WORDS not in quoted.lower():
@@ -992,6 +1045,8 @@ def record_chat_yes(
             f"a yes from the chat covers at most ${video_cap_minor / 100:.2f}, the limit for one "
             "video; the owner approves more themself, in a terminal"
         )
+    if presenter_minor and (problem := _person_part_problem(presenter_minor, amount_minor, quoted)):
+        raise ValueError(problem)
     now = datetime.now(UTC)
     said = _chat_time(said_at, now)
     until = (said + timedelta(hours=TEST_BUDGET_HOURS)).isoformat(timespec="seconds")
@@ -1045,13 +1100,14 @@ def record_chat_yes(
                 conn.execute(
                     "INSERT OR REPLACE INTO test_budget (id, amount_minor, approved_by, "
                     "approved_at, expires_at, counted_before_minor, presenter_minor, "
-                    "presenter_before_minor, chat_yes_id) VALUES (1, ?, ?, ?, ?, ?, 0, ?, ?)",
+                    "presenter_before_minor, chat_yes_id) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         amount_minor,
                         CHAT_YES_APPROVER,
                         stamp,
                         until,
                         used,
+                        presenter_minor,
                         _test_spent(conn, presenter_only=True),
                         yes_id,
                     ),
