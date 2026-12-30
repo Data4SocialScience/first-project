@@ -1,0 +1,106 @@
+"""The first 15 seconds change in time, without extra pictures and without unrest."""
+
+from __future__ import annotations
+
+import random
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from tests.test_every_style_passes_its_own_check import STYLES, _narration, _seen
+
+from vp.recipes import OPENING_S, OPENING_STILL_S, beat_starts, opening_still_s
+from vp.visual_story import _contiguous_groups, _sentence_groups, fitted_beat_count, story_plan
+
+NEWS = {"min_shot_s": 2.0, "max_shot_s": 6.0, "punch_in_max_zoom": 1.42}
+
+
+def _planned(
+    pacing: dict[str, Any], words: list[dict[str, Any]], total: float, **wish: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    spoken = " ".join(w["word"] for w in words)
+    sentences = [s for s in re.split(r"(?<=[.])\s+", spoken) if s]
+    beats = fitted_beat_count(total, pacing, len(sentences))
+    assert beats
+    groups = _sentence_groups(sentences, beats)
+    scenes = [
+        {
+            "scene_id": f"s{i}", "beat_id": f"b{i // 3}", "section_id": f"part{i // 12}",
+            "shot_size": ("wide", "medium", "close")[i % 3],
+            "sentence": " ".join(groups[i // 3]), "visual_source": "stock", **wish,
+        }
+        for i in range(beats * 3)
+    ]  # fmt: skip
+    params = {"total_duration_s": total, "pacing": pacing, "word_timings": words}
+    return scenes, story_plan(scenes, params)
+
+
+def _opening(plan: list[dict[str, Any]], total: float) -> list[float]:
+    """How long each picture that starts in the first seconds stands still."""
+    rhythm = _seen(plan, total)
+    starts = (0.0, *rhythm.changes_s)
+    return [s for at, s in zip(starts, rhythm.shots_s, strict=True) if at < OPENING_S]
+
+
+# --- which sentences share three pictures -----------------------------------------
+
+
+def test_the_first_pictures_do_not_carry_the_extra_sentences() -> None:
+    # Word counts of test video 1: the first beat had 35 of 155 words and lasted 13.7 s.
+    sentences = [" ".join(["w"] * n) + "." for n in (12, 23, 14, 20, 19, 20, 26, 21)]
+    groups = _sentence_groups(sentences, 6)
+    assert [s for g in groups for s in g] == sentences and all(groups)
+    assert len(groups) == 6 and groups[0] == sentences[:1]
+    assert len(_contiguous_groups(sentences, 6)[0]) == 2
+
+
+@pytest.mark.parametrize("count", [1, 3, 5])
+def test_every_sentence_stays_once_and_in_order(count: int) -> None:
+    sentences = ["one two.", "three.", "four five six."]
+    assert _sentence_groups(sentences, 3) == [[s] for s in sentences]
+    groups = _sentence_groups(sentences, count)
+    assert len(groups) == count
+    assert [s for g in groups for s in g][:3] == sentences
+
+
+# --- the plan ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", STYLES, ids=lambda p: p.stem)
+def test_no_picture_stands_still_for_long_at_the_start(path: Path) -> None:
+    pacing = yaml.safe_load(path.read_text(encoding="utf-8"))["pacing"]
+    wished = opening_still_s(pacing["max_shot_s"])
+    late, stood = 0, []
+    for seed in range(6):
+        words = _narration(60.0, random.Random(seed))
+        stood = _opening(_planned(pacing, words, 60.0)[1], 60.0)
+        late += max(stood) > 1.1 * wished
+        assert max(stood) <= 1.45 * wished
+        # Not restless either: on average at least as long as the style's shortest shot.
+        assert sum(stood) / len(stood) >= pacing["min_shot_s"]
+    assert late <= 2
+
+
+def test_a_calm_style_gets_more_time_and_the_news_do_not() -> None:
+    assert opening_still_s(10.0) > OPENING_STILL_S + 0.5
+    assert opening_still_s(6.0) == pytest.approx(OPENING_STILL_S, abs=0.2)
+    assert opening_still_s(4.0) == OPENING_STILL_S
+
+
+def test_the_director_may_keep_an_opening_calm() -> None:
+    words = _narration(60.0, random.Random(1))
+    _, plan = _planned(NEWS, words, 60.0, wanted_pace="calm", wanted_treatment="full")
+    first = [s for s in plan if s["timeline_start_s"] < OPENING_S]
+    assert all(s["recipe"] == "full" for s in first)
+
+
+def test_pictures_stay_near_their_sentences() -> None:
+    for seed in range(6):
+        words = _narration(60.0, random.Random(seed))
+        scenes, plan = _planned(NEWS, words, 60.0)
+        away = [
+            abs(plan[i]["timeline_start_s"] - at) for i, at in beat_starts(scenes, words).items()
+        ]
+        assert sum(away) / len(away) < 3.0
