@@ -160,6 +160,9 @@ from the plan: how much of the time each picture is shown during its own sentenc
 75 % the owner gets a warning at the second approval, below 50 % the edit stops. The
 numbers are `OWN_WORDS_WANTED` and `OWN_WORDS_LEAST` in `vp/recipes.py`.
 
+The planner measures its own plan in the same way and stops there below 50 %. That is before the
+lips of a speaking person are bought; voice and pictures are kept for `vp resume`.
+
 When a cut is too even for `pace_changes`, the planner aims for it: it makes the slowest three
 shots slower and the quickest three quicker, at the lowest price that is enough (`_leans`), so
 the change happens inside the sentences where possible. A wish of the AI director for pace or

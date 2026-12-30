@@ -45,7 +45,7 @@ from vp.domain.timeline import (
 )
 from vp.failures import FailureType, PipelineFailure
 from vp.framing import with_people_in_view
-from vp.recipes import beside_a_face
+from vp.recipes import OWN_WORDS_LEAST, beside_a_face, planned_share
 
 
 def pause_aligned_cut_times(
@@ -123,6 +123,14 @@ class FakeEditPlanner:
                 scenes_in, direction = direct(scenes_in, {**params, "language": language}, ask)
             else:
                 scenes_in = story_plan(scenes_in, params)
+            # The edit check would stop this film, but only after the person's lips are paid.
+            if (share := planned_share(scenes_in, params)) < OWN_WORDS_LEAST:
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    f"In this edit plan the pictures are with their own words only {share:.0%} of "
+                    f"the time (at least {OWN_WORDS_LEAST:.0%} is needed). Nothing was bought for "
+                    "it; the voice and the pictures are kept.",
+                )
         if available_stock is not None and scenes_in and not visual_story:
             required = max(
                 len(scenes_in),
@@ -249,7 +257,7 @@ class FakeEditPlanner:
 
 class EditPlanner(FakeEditPlanner):
     adapter_id = "edit_planner"
-    version = "1.6.0"
+    version = "1.7.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
