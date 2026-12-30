@@ -12,8 +12,8 @@ Documentation source:
   Voice when a request names none: EYuRJHRGEiUhUtCLc33A
 
 The script is sent in parts of at most 40 seconds with its numbers written out
-(vp.voice). A part with a clear fault is made once more, never more than once; when the
-listener is installed (vp.voice.listen), skipped and added words are faults too. The
+(vp.voice). A part with a clear fault is made once more, never more than once. When the
+listener is installed (vp.voice.listen), it names places to check by ear, nothing more. The
 word times carry the script's own words, so captions show "$1.2" as it is written.
 
 Secrets come only from environment variables read at call time (ELEVENLABS_API_KEY).
@@ -22,6 +22,7 @@ Secrets come only from environment variables read at call time (ELEVENLABS_API_K
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -565,15 +566,46 @@ class ElevenLabsVoice:
         heard = sound.read(reply["audio"]) if part else None
         return sound.faults(heard, len(text), chars_per_second) if heard else []
 
-    def execute(self, request: Any) -> dict[str, Any]:
-        listener = _need_ctx(self.ctx).extra.get("voice_listener") or listen.find()
+    def _listen(
+        self,
+        chunks: list[tuple[str, Part | None, list[str]]],
+        replies: list[dict[str, Any]],
+        language: str,
+        chars_per_second: float,
+    ) -> tuple[list[listen.Verdict], str]:
+        """What a listener doubts in each part, or why nobody listened. Never raises.
+
+        It only informs: the recordings are paid and chosen before it hears them.
+        """
+        if any(part is None for _, part, _ in chunks):
+            return [], "it was recorded before parts existed"
+        listener = None
+        verdicts = []
         try:
-            return self._execute(request, listener)
+            listener = _need_ctx(self.ctx).extra.get("voice_listener") or listen.find()
+            if listener is None:
+                return [], "the listener is not installed"
+            for (text, _, _), reply in zip(chunks, replies, strict=True):
+                recorded = sound.read(reply["audio"])
+                verdicts.append(
+                    listen.compare(
+                        text,
+                        listener.hear(reply["audio"], language, reply["audio_s"]),
+                        language=language,
+                        audio_s=reply["audio_s"],
+                        chars_per_second=chars_per_second,
+                        pauses=recorded.quiet if recorded else None,
+                    )
+                )
+        except Exception as exc:  # whatever breaks in it, the film goes on
+            return [], f"the listener failed: {exc or type(exc).__name__}"
         finally:
             if listener is not None:
-                listener.close()
+                with contextlib.suppress(Exception):
+                    listener.close()
+        return verdicts, ""
 
-    def _execute(self, request: Any, listener: Any) -> dict[str, Any]:
+    def execute(self, request: Any) -> dict[str, Any]:
         ctx = _need_ctx(self.ctx)
         cfg = get_provider_config("elevenlabs")
         key = resolve_secret(cfg.secret_env or "ELEVENLABS_API_KEY")
@@ -636,7 +668,6 @@ class ElevenLabsVoice:
         total_billed_chars = 0
         total_cost_minor = 0
         retakes: list[dict[str, Any]] = []
-        not_heard = "" if listener is not None else "the listener is not installed"
 
         for chunk_idx, (chunk_text, part, keys) in enumerate(chunks):
             for take, call_key in enumerate(keys, start=1):
@@ -657,23 +688,6 @@ class ElevenLabsVoice:
                     provider_request_ids.append(call.provider_request_id)
 
                 problems = self._problems(reply, chunk_text, part, chars_per_second)
-                if part is None:
-                    not_heard = not_heard or "it was recorded before parts existed"
-                elif not problems and not not_heard:
-                    try:
-                        verdict = listen.compare(
-                            chunk_text,
-                            listener.hear(reply["audio"], str(request.language), reply["audio_s"]),
-                            language=str(request.language),
-                            audio_s=reply["audio_s"],
-                            chars_per_second=chars_per_second,
-                        )
-                    except listen.ListenerError as exc:
-                        # The recording is paid and may be good: keep it and say it openly.
-                        not_heard = f"the listener failed: {exc}"
-                    else:
-                        reply["verdict"] = verdict
-                        problems = verdict.faults
                 if not problems:
                     break
                 if take == len(keys):
@@ -692,6 +706,8 @@ class ElevenLabsVoice:
                 retakes.append({"part": chunk_idx + 1, "problems": problems})
             replies.append(reply)
 
+        verdicts, not_heard = self._listen(chunks, replies, str(request.language), chars_per_second)
+
         sounds = [sound.read(reply["audio"]) for reply in replies]
         readable = [one for one in sounds if one is not None]
         if len(readable) == len(replies) and len({one.rate for one in readable}) == 1:
@@ -705,11 +721,11 @@ class ElevenLabsVoice:
         all_char_starts: list[float] = []
         all_char_ends: list[float] = []
         part_times: list[dict[str, float]] = []
-        doubts: list[dict[str, Any]] = []
+        places: list[dict[str, Any]] = []
         captions_as_written = True
         time_offset_s = 0.0
 
-        for reply, (_, part, _keys) in zip(replies, chunks, strict=True):
+        for idx, (reply, (_, part, _keys)) in enumerate(zip(replies, chunks, strict=True)):
             spoken = repair_word_times(reply["words"], reply["audio_s"])
             words = caption_words(part, spoken) if part else None
             if words is None:
@@ -737,9 +753,9 @@ class ElevenLabsVoice:
             # The next part starts where this part's audio ends, not at its last word.
             audio_chunks.append(reply["audio"])
             begin = time_offset_s
-            for doubt in reply["verdict"].doubts if "verdict" in reply else ():
-                times = {k: round(doubt[k] + begin, 3) for k in ("start_s", "end_s")}
-                doubts.append({**doubt, **times})
+            for place in verdicts[idx].places if verdicts else ():
+                times = {k: round(place[k] + begin, 3) for k in ("start_s", "end_s")}
+                places.append({**place, **times})
             time_offset_s += reply.get("joined_s", reply["audio_s"])
             part_times.append({"start_s": round(begin, 6), "end_s": round(time_offset_s, 6)})
 
@@ -784,8 +800,8 @@ class ElevenLabsVoice:
                 if not_heard
                 else {
                     "done": True,
-                    "share": min(reply["verdict"].share for reply in replies),
-                    "doubts": doubts,
+                    "share": min(verdict.share for verdict in verdicts),
+                    "places": listen.surest_first(places),
                 }
             ),
         }
