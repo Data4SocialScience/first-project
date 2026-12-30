@@ -64,18 +64,34 @@ def _another_film_is_approved(session: Any, job: Job, starts: list[float]) -> No
     session.flush()
 
 
-def _a_new_planner(pipe: Any, monkeypatch: pytest.MonkeyPatch, pace: dict[str, float]) -> list[int]:
-    """A planner of a later version that cuts in another way, so the person has other seconds."""
+def _new_version(pipe: Any, adapter: str) -> None:
+    old = pipe.registry._by_id[adapter]
+    new = old.manifest.model_copy(update={"version": "99.0.0"})
+    pipe.registry._by_id[adapter] = replace(old, manifest=new, version=new.version)
+
+
+def _paid_plan(pipe: Any, job_id: str) -> dict[str, Any]:
+    note = json.loads(pipe.store.objects.get(f"checkpoints/{job_id}.lips.json"))
+    return dict(json.loads(pipe.store.get_bytes(note["edit_plan_ref"]["artifact_id"])))
+
+
+def _starts(plan: dict[str, Any]) -> list[float]:
+    return [s["timeline_start_s"] for s in plan["scenes"]]
+
+
+def _a_new_planner(
+    pipe: Any, monkeypatch: pytest.MonkeyPatch, paid_plan: dict[str, Any]
+) -> list[int]:
+    """A planner of a later version that cuts in another way than it did for the paid lips."""
     story, asked = visual_story.story_plan, []
 
     def other_story(scenes: Any, params: Any) -> Any:
         asked.append(1)
-        return story(scenes, {**params, "pacing": {**params["pacing"], **pace}})
+        unlike = [*params["recent_changes_s"], _starts(paid_plan)[1:]]
+        return story(scenes, {**params, "recent_changes_s": unlike})
 
     monkeypatch.setattr(visual_story, "story_plan", other_story)
-    planner = pipe.registry._by_id["edit_planner"]
-    new = planner.manifest.model_copy(update={"version": "99.0.0"})
-    pipe.registry._by_id["edit_planner"] = replace(planner, manifest=new, version=new.version)
+    _new_version(pipe, "edit_planner")
     return asked
 
 
@@ -106,20 +122,19 @@ def test_a_film_with_paid_lips_never_buys_them_again(
     _stops_after_the_lips(approve, job_id, monkeypatch)
 
     # Meanwhile another film of this client is approved and the planner has a new version.
-    note = json.loads(pipe.store.objects.get(f"checkpoints/{job_id}.lips.json"))
-    paid_plan = json.loads(pipe.store.get_bytes(note["edit_plan_ref"]["artifact_id"]))
-    starts = [s["timeline_start_s"] for s in paid_plan["scenes"]]
-    _another_film_is_approved(session, session.get(Job, job_id), starts)
-    asked = _a_new_planner(pipe, monkeypatch, {"min_shot_s": 1.2, "max_shot_s": 3.0})
+    paid_plan = _paid_plan(pipe, job_id)
+    _another_film_is_approved(session, session.get(Job, job_id), _starts(paid_plan))
+    asked = _a_new_planner(pipe, monkeypatch, paid_plan)
     report = pipe.resume(job_id)
-    assert report.status == "waiting_approval" and report.approvals["approval2"], report.errors
     assert (len(FakeEngine.sent), person._total()) == (1, 90)
+    assert report.status == "waiting_approval" and report.approvals["approval2"], report.errors
     assert _seconds(pipe, report) == appearances_in(paid_plan, 1000.0) and asked == []
     assert report.qc["edit"]["overall"] == report.qc["proxy_technical"]["overall"] == "pass"
 
     # The owner looks at the preview and wants other pictures: only the pictures are new.
     before, film = _pictures(pipe, report), person.film
     monkeypatch.setattr(person, "film", lambda path, frames, *_: film(path, frames, "0x806020"))
+    _new_version(pipe, "pixabay_stock")  # the stand-in has no clip numbers that could be refused
     report = pipe.resume(job_id, retry_edit=True)
     assert report.status == "waiting_approval" and report.approvals["approval2"], report.errors
     assert not before & _pictures(pipe, report)
@@ -146,7 +161,7 @@ def test_a_fault_in_the_paid_plan_is_the_owners_decision(
 
     # The plan the lips were made for is found to be wrong, and a right one needs other seconds.
     monkeypatch.setattr("vp.pipeline.planned_share", lambda *_: 0.34)
-    asked = _a_new_planner(pipe, monkeypatch, {"min_shot_s": 1.2, "max_shot_s": 3.0})
+    asked = _a_new_planner(pipe, monkeypatch, _paid_plan(pipe, job_id))
     with pytest.raises(PipelineFailure) as told:
         pipe.resume(job_id)
     assert asked and told.value.failure_type == FailureType.POLICY_BLOCKED

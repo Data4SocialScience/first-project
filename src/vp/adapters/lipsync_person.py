@@ -354,7 +354,7 @@ def lips_sent(session: Any, run_id: str) -> dict[str, LedgerEntry]:
                 (LedgerState.SUBMITTED, LedgerState.RECONCILING, LedgerState.SETTLED)
             ),
         )
-    )
+    ).all()
     return {
         row.idempotency_key.partition(":")[2]: row
         for row in rows
