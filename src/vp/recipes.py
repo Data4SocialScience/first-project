@@ -14,8 +14,9 @@ import math
 import random
 import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from operator import add
 from typing import Any
 
 from vp.client_clips import Span, fixed_spans, planned_spans
@@ -68,6 +69,7 @@ SENTENCE_TOLERANCE_S = 0.3  # nobody sees that a picture comes this much early o
 # the edit stops.
 OWN_WORDS_WANTED, OWN_WORDS_LEAST = 0.75, 0.5
 _TRIES = 40
+_NO_WINDOWS_FROM = 34
 _LOOSE_FROM, _VERY_LOOSE_FROM = 14, 26
 _MOST_TRIES = len(_AWAY_PRICE) * _TRIES
 _FEW_STRAYS = 3  # in steps of 2.5 percent of the film
@@ -75,7 +77,7 @@ _FEW_STRAYS = 3  # in steps of 2.5 percent of the film
 # the fastest one faster, at the lowest of these prices per second that gives enough change.
 _LEANS = (1.0, 2.0, 4.0, 8.0)
 _LEAN_ON = 2  # how many of the slowest, and of the fastest stretches are tried
-_LEAN_TRIES = 8  # of each round of tries
+_LEAN_TRIES = 3  # of each round, besides those without clips side by side, which find most
 # In a very short film the first seconds are most of it. When no plan with a quick opening has
 # enough change of pace, the later tries plan without that wish: the check comes first.
 _WISH_TRIES = _TRIES
@@ -244,7 +246,7 @@ def _short_around_fades(
     return limited
 
 
-def _cut(
+def _search(
     units: list[Unit],
     bounds: list[tuple[float, float]],
     total_s: float,
@@ -255,15 +257,16 @@ def _cut(
     near_s: float = math.inf,
     opening_s: Sequence[float] = (),
     away_price: float = 0.0,
-    lean: Sequence[float] = (),
-) -> list[Unit] | None:
-    """Cheapest set of cuts: near the wanted length, in a pause, with the sentence.
+) -> Callable[[Sequence[float]], list[Unit] | None]:
+    """A search for the cheapest cuts: near the wanted length, in a pause, with the sentence.
 
     `near_s` keeps every cut that close to its own sentence, so a long film is not
     searched from end to end for each picture. `opening_s` is how long each shot may be
     when it starts in the first seconds; longer costs extra. `away_price` is what each second
-    away from the sentence costs, however many there are. `lean` is what each second of a shot
-    costs; below zero, a longer shot is wanted there.
+    away from the sentence costs, however many there are.
+
+    The search takes a `lean`: what each second of a shot costs; below zero, a longer shot is
+    wanted there. All other prices are worked out once and serve every lean.
     """
     scale = total_s / sum(u.weight for u in units)
     moments = sorted({0.0, total_s, *quality, *forced.values()})
@@ -281,18 +284,16 @@ def _cut(
         firsts.append(first)
         logs.append([math.log(max(end - at, 0.05)) for at in moments[first:last]])
 
-    unreached = math.inf
-    costs = [unreached] * len(moments)
-    costs[0] = 0.0
-    # Which start was best for each end, one table per shot; the path is read back at the end.
-    # Copying the whole path at every step made a 20-minute film take minutes to plan.
-    came_from: list[dict[int, int]] = []
     rest_lo = rest_hi = 0.0
     rest: list[tuple[float, float]] = []
     for low, high in reversed(bounds):
         rest.append((rest_lo, rest_hi))
         rest_lo, rest_hi = rest_lo + low, rest_hi + high
     rest.reverse()
+
+    # For every shot: where it may end, and for each end the possible starts, the price of each
+    # length, the length itself and the price of the end.
+    steps: list[list[tuple[int, int, int, list[float], list[float], float]]] = []
     for i, unit in enumerate(units):
         lo, hi = bounds[i]
         target = math.log(min(hi, max(lo, unit.weight * scale)))
@@ -304,52 +305,62 @@ def _cut(
             ends = offered
         sentence = wanted_starts.get(units[i + 1].first) if i + 1 < len(units) else None
         early, late = _around_its_sentence(units, i + 1, wanted_starts, near_s)
-        reached = [unreached] * len(moments)
-        came: dict[int, int] = {}
         early = max(early, total_s - rest[i][1] - 1e-6)  # the rest must still fit
         late = min(late, total_s - rest[i][0] + 1e-6)
         possible = bisect_left(moments, early), bisect_right(moments, late)
+        steps.append([])
         for n in ends[bisect_left(ends, possible[0]) : bisect_left(ends, possible[1])]:
             end = moments[n]
             a = bisect_left(moments, end - hi - 1e-6)
             b = bisect_right(moments, end - lo + 1e-6)
-            before = costs[a:b]
-            if not before or min(before) == unreached:
+            if a >= b:
                 continue
-            lengths = logs[n][a - firsts[n] : b - firsts[n]]
-            values = [
-                cost + 4.0 * (length - target) ** 2
-                for cost, length in zip(before, lengths, strict=True)
-            ]
+            prices = [4.0 * (x - target) ** 2 for x in logs[n][a - firsts[n] : b - firsts[n]]]
             if opening_s and moments[a] < OPENING_S:
-                values = [
-                    value
+                prices = [
+                    price
                     + (_STILL_PRICE * max(0.0, end - at - opening_s[i]) if at < OPENING_S else 0.0)
-                    for value, at in zip(values, moments[a:b], strict=True)
+                    for price, at in zip(prices, moments[a:b], strict=True)
                 ]
-            if lean and lean[i]:
-                values = [
-                    value + lean[i] * (end - at)
-                    for value, at in zip(values, moments[a:b], strict=True)
-                ]
-            value = min(values)
-            came[n] = a + values.index(value)
+            extra = extras[n]
             if sentence is not None:
-                value += pull * min(8.0, 2.0 * abs(end - sentence))
-                value += away_price * max(0.0, abs(end - sentence) - SENTENCE_TOLERANCE_S)
-            reached[n] = value + extras[n]
-        if not came:
-            return None
-        costs = reached
-        came_from.append(came)
-    path = [number[total_s]]
-    for came in reversed(came_from):
-        path.append(came[path[-1]])
-    path.reverse()
-    return [
-        replace(u, start_s=moments[s], end_s=moments[e])
-        for u, (s, e) in zip(units, itertools.pairwise(path), strict=True)
-    ]
+                extra += pull * min(8.0, 2.0 * abs(end - sentence))
+                extra += away_price * max(0.0, abs(end - sentence) - SENTENCE_TOLERANCE_S)
+            steps[-1].append((n, a, b, prices, [end - at for at in moments[a:b]], extra))
+
+    def cut(lean: Sequence[float]) -> list[Unit] | None:
+        costs = [math.inf] * len(moments)
+        costs[0] = 0.0
+        # Which start was best for each end, one table per shot; the path is read back at the
+        # end. Copying the whole path at every step made a 20-minute film take minutes to plan.
+        came_from: list[dict[int, int]] = []
+        for i, step in enumerate(steps):
+            reached = [math.inf] * len(moments)
+            came: dict[int, int] = {}
+            side = lean[i] if lean else 0.0
+            for n, a, b, prices, lengths, extra in step:
+                values = list(map(add, costs[a:b], prices))
+                if side:
+                    values = [v + side * x for v, x in zip(values, lengths, strict=True)]
+                value = min(values)
+                if value == math.inf:
+                    continue
+                came[n] = a + values.index(value)
+                reached[n] = value + extra
+            if not came:
+                return None
+            costs = reached
+            came_from.append(came)
+        path = [number[total_s]]
+        for came in reversed(came_from):
+            path.append(came[path[-1]])
+        path.reverse()
+        return [
+            replace(u, start_s=moments[s], end_s=moments[e])
+            for u, (s, e) in zip(units, itertools.pairwise(path), strict=True)
+        ]
+
+    return cut
 
 
 def _leans(cut: list[Unit]) -> Iterator[list[float]]:
@@ -667,7 +678,7 @@ def plan_edit(
         rng = random.Random(f"{seed}:{number}")
         strong = attempt >= _LOOSE_FROM
         limit = still if number < _WISH_TRIES else math.inf
-        grouped = allow_recipes and attempt < _TRIES - 6
+        grouped = allow_recipes and attempt < _NO_WINDOWS_FROM
         units = _group(scenes, rng, total, hi) if grouped else [Unit(i) for i in range(len(scenes))]
         units = _weigh(units, scenes, rng, strong=strong)
         overlap = [_fades_after(scenes, u.first + u.count - 1) for u in units]
@@ -696,28 +707,25 @@ def plan_edit(
             for u in units
         ]  # fmt: skip
         away = _AWAY_PRICE[number // _TRIES]
-        cut = _cut(
-            units, bounds, total, quality, sentences, forced, pull, NEAR_SENTENCE_S, opening, away
-        )
-        if cut is None:  # a voice that leaves no legal cut there: look everywhere
-            cut = _cut(
-                units, bounds, total, quality, sentences, forced, pull, math.inf, opening, away
+        for near in (NEAR_SENTENCE_S, math.inf):
+            search = _search(
+                units, bounds, total, quality, sentences, forced, pull, near, opening, away
             )
+            cut = search(())
+            if cut is not None:
+                break  # else a voice that leaves no legal cut there: look everywhere
         if cut is None:
             continue
         judge(cut, number, rng, limit, strong=strong)
         # Too little change of pace, or bought with pictures away from their sentences: aim for it.
         if (
-            attempt < _LEAN_TRIES
+            (attempt < _LEAN_TRIES or attempt >= _NO_WINDOWS_FROM)
             and len(cut) >= MIN_SHOTS_FOR_PACE
             and (best is None or best[0][0] or best[0][1] > _FEW_STRAYS)
         ):
             for lean in _leans(cut):
                 for price in _LEANS:
-                    leaned = _cut(
-                        units, bounds, total, quality, sentences, forced, pull, NEAR_SENTENCE_S,
-                        opening, away, [price * side for side in lean],
-                    )  # fmt: skip
+                    leaned = search([price * side for side in lean])
                     if leaned and judge(leaned, number, rng, limit, strong=strong) == 0.0:
                         break
         # The later tries loosen pictures from their sentences, so stop before them if possible.

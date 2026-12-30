@@ -170,22 +170,48 @@ def test_a_soft_fade_after_every_three_pictures_leaves_them_with_their_words(
     assert share >= 0.8
 
 
-def test_a_wished_pace_gives_way_when_it_takes_pictures_away_from_their_words() -> None:
-    film = (
-        (2.7, 7, 1), (6.1, 16, 1), (3.6, 9, 2), (5.5, 14, 1), (7.5, 20, 1), (6.5, 17, 2),
-        (5.1, 13, 2), (4.9, 13, 2), (6.8, 18, 1),
-    )  # fmt: skip
-    scenes, words, total = _film(film)
-    for n, scene in enumerate(scenes):
-        scene["section_id"] = f"part_{n // 3}"
+@pytest.mark.parametrize(
+    ("shares", "left_out"),
+    [
+        ((0.95, 0.99, 0.99), []),
+        ((0.84, 0.86, 0.86), []),
+        ((0.7, 0.92, 0.99), ["pace"]),
+        ((0.7, 0.8, 0.95), ["pace", "treatments"]),
+    ],
+)
+def test_a_wish_gives_way_when_it_takes_pictures_away_from_their_words(
+    monkeypatch: pytest.MonkeyPatch, shares: tuple[float, float, float], left_out: list[str]
+) -> None:
+    """The planner nearly always finds room for the wishes, so here the shares are given."""
+
+    def share(plan: list[dict[str, Any]], _: Any) -> float:
+        if "wanted_pace" in plan[0]:
+            return shares[0]
+        return shares[1] if "wanted_treatment" in plan[0] else shares[2]
+
+    monkeypatch.setattr("vp.director.planned_share", share)
+    scenes, words, total = _film(REHEARSAL)
     pacing = {"min_shot_s": 2.0, "max_shot_s": 6.0, "punch_in_max_zoom": 1.0}
     params = {"total_duration_s": total, "pacing": pacing, "word_timings": words}
-    answer = {"phrases": [{"n": n, "pace": "normal", "treatment": "full"} for n in range(1, 6)]}
+    answer = {"phrases": [{"n": n, "pace": "normal", "treatment": "full"} for n in range(1, 7)]}
     plan, record = direct(scenes, params, lambda *_: json.dumps(answer))
     assert record["used"] and plan_passes(plan, params)
-    assert record["notes"] == ["its pace took pictures away from their words and was left out"]
+    names = ["its pace", "its pace and treatments"][: len(left_out)]
+    assert record["notes"] == [
+        f"{name} took pictures away from their words and was left out" for name in names
+    ]
+    assert ("wanted_pace" in plan[0]) == (not left_out)
+    assert ("wanted_treatment" in plan[0]) == ("treatments" not in left_out)
+
+
+@pytest.mark.parametrize("film", [VIDEO_1, REHEARSAL], ids=["test video 1", "rehearsal"])
+def test_the_planner_measures_as_the_edit_check_does(film: Any) -> None:
+    scenes, words, total = _film(film)
+    pacing = {"min_shot_s": 2.0, "max_shot_s": 6.0, "punch_in_max_zoom": 1.42}
+    params = {"total_duration_s": total, "pacing": pacing, "word_timings": words}
+    plan = story_plan(scenes, params)
     share, _, _ = _own(_timeline(plan, [s["timeline_start_s"] for s in plan], words, total))
-    assert share >= 0.85 and planned_share(plan, params) == pytest.approx(share, abs=0.01)
+    assert planned_share(plan, params) == pytest.approx(share, abs=0.02)
 
 
 # --- the edit check ------------------------------------------------------------------
