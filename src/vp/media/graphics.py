@@ -69,6 +69,10 @@ class _Box:
     h: int
 
 
+# The part above the captions; a smaller picture also draws faster.
+_TEXT_WIDE, _TEXT_TALL = _Box(0, 0, 1920, 760), _Box(0, 160, 1080, 960)
+
+
 def needs_browser(timeline: Timeline) -> bool:
     return any(g.spec for g in timeline.graphics_clips) or any(
         c.animation in CAPTION_TEMPLATES for c in timeline.caption_clips
@@ -233,9 +237,7 @@ def _hook(template: str, clip: GraphicsClip, t: float, face: str, lines: int) ->
         css = _style(
             opacity=f"{_clamp(p * 1.6):.3f}", transform=f"scale({1 + 0.9 * (1 - _out(p)):.3f})"
         )
-        glow = _style(opacity=f"{max(0.0, 0.55 - max(0.0, t - 0.2) * 2.4) if t >= 0.2 else 0:.3f}")
         return (
-            f'<div class="flash" style="{glow}"></div>'
             f'<div class="fit big slam" data-lines="{lines}" style="{css}">'
             f"{_words(spec.text, spec.accent)}</div>"
         )
@@ -322,10 +324,32 @@ def _graphic(clip: GraphicsClip, t: float, tall: bool) -> str:
             f'<div class="fit" data-lines="1">{_words(spec.text, spec.accent)}</div></div>'
         )
     kind = spec.template.partition("_")[0]
-    shade = f'<div class="shade" style="opacity:{_clamp(t / 0.2):.3f}"></div>'
+    where, name = "", "in"
+    if spec.place and kind != "chapter":
+        box = _TEXT_TALL if tall else _TEXT_WIDE
+        screen_w, screen_h = (1080, 1920) if tall else (1920, 1080)
+        x, y, w, h = spec.place
+        name = "in placed"
+        where = _style(
+            left=f"{x * screen_w - box.x:.1f}px", top=f"{y * screen_h - box.y:.1f}px",
+            width=f"{w * screen_w / spec.size:.1f}px", height=f"{h * screen_h / spec.size:.1f}px",
+            transform=f"scale({spec.size:g})",
+        )  # fmt: skip
+    behind = ""  # over the whole picture
+    if kind in ("hook", "number"):
+        dark = f'style="opacity:{_clamp(t / 0.2):.3f}"'
+        if not where:
+            behind = f'<div class="shade" {dark}></div>'
+        elif spec.template != "hook_band":  # only behind the words: it dims no face beside them
+            body = f'<div class="ground" {dark}></div>{body}'
+    if spec.template == "hook_slam":
+        glow = max(0.0, 0.55 - max(0.0, t - 0.2) * 2.4) if t >= 0.2 else 0
+        behind += f'<div class="flash" style="opacity:{glow:.3f}"></div>'
+    if kind != "chapter":
+        body = f'<div class="hold">{body}</div>'
     return (
         f'<div class="g k-{kind} {face}{" tall" if tall else ""}" style="opacity:{out:.3f}">'
-        f'{shade if kind in ("hook", "number") else ""}<div class="in">{body}</div></div>'
+        f'{behind}<div class="{name}" style="{where}">{body}</div></div>'
     )
 
 
@@ -358,6 +382,10 @@ _CSS = """
 .g .in{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
  justify-content:center}
 .g.tall .in{padding:0 5%}
+.g .in.placed{right:auto;bottom:auto;padding:0;transform-origin:0 0}
+.hold{position:relative;width:100%;flex:none;display:flex;flex-direction:column;align-items:center}
+.placed .list{max-width:100%}.placed .fit.big,.placed .label{width:100%}
+.ground{position:absolute;inset:6% 4%;z-index:-1;background:#0009;border-radius:40px;box-shadow:0 0 50px 40px #0009}
 .g .shade{position:absolute;inset:0;
  background:linear-gradient(#0000,#0009 28%,#0009 72%,#0000)}
 .g .fit{width:88%;text-shadow:0 .03em .12em #000a}
@@ -374,12 +402,12 @@ _CSS = """
 .list .fit{text-align:start;width:auto;white-space:nowrap}
 .list .head{font-size:64px;color:YELLOW;margin-bottom:6px;text-shadow:0 .04em .14em #000c}
 .row{background:#0b0d12e6;border-inline-start:16px solid RED;border-radius:6px;padding:16px 48px 16px 40px;box-shadow:0 10px 30px #0007}
-.item{font-size:84px;line-height:1.25}.tall .item{font-size:72px}.ur .item{line-height:1.9}.ur .row{padding:0 40px 8px 48px}
+.item{font-size:84px;line-height:1.25}.tall .item{font-size:72px}.ur .item{line-height:2.1}.ur .row{padding:14px 40px 6px 48px}
 .chapter{position:absolute;bottom:0;inset-inline-start:0;display:flex;align-items:stretch;
  background:#0b0d12e0;max-width:100%}
 .chapter b{background:RED;font:700 62px/1 latin;padding:0 34px;display:flex;align-items:center}
 .chapter .fit{width:auto;font-size:58px;padding:0 38px;white-space:nowrap}
-.en .chapter .fit{line-height:1.9}.ur .chapter .fit{line-height:2.1}
+.en .chapter .fit{line-height:1.9}.ur .chapter .fit{line-height:2.2;padding-top:12px}
 """
 
 # Shrink until the text has its allowed number of lines and no word is too wide.
@@ -389,8 +417,11 @@ for(const e of document.querySelectorAll('.fit')){const n=+e.dataset.lines;
   const w=[...e.querySelectorAll('.w')];
   return new Set(w.map(x=>x.offsetTop)).size<=n&&e.scrollWidth<=e.clientWidth+1
    &&w.every(x=>x.offsetWidth<=e.clientWidth)
-   &&(!e.closest('.cap')||e.offsetHeight<=e.closest('.cell').clientHeight-30)};
+   &&(!e.closest('.cap')||e.offsetHeight<=e.closest('.cell').clientHeight-30)
+   &&(!e.closest('.hold')||(e.closest('.row')||e).offsetWidth<=e.closest('.hold').clientWidth)};
  while(s>24&&!ok()){s-=2;e.style.fontSize=s+'px'}}
+for(const e of document.querySelectorAll('.hold')){
+ const k=e.parentElement.clientHeight/e.offsetHeight;if(k<1)e.style.transform=`scale(${k})`}
 """
 
 
@@ -563,12 +594,14 @@ def draw_text_layers(
         for n, graphic in enumerate(timeline.graphics_clips):
             if graphic.spec is None:
                 continue
-            # The part above the captions; a smaller picture also draws faster.
-            box = _Box(0, 160, 1080, 960) if tall else _Box(0, 0, 1920, 760)
+            box = _TEXT_TALL if tall else _TEXT_WIDE
             if graphic.spec.template == "chapter":
                 box = _Box(0, 304, 1080, 160) if tall else _Box(0, 96, 1200, 160)
                 if _face(graphic.spec.language) == "ur" and not tall:
                     box = _Box(720, 96, 1200, 160)
+                if graphic.spec.place:
+                    top = round(graphic.spec.place[1] * (1920 if tall else 1080))
+                    box = _Box(box.x, top, box.w, box.h)
             layers.append(
                 _film(
                     _graphic_states(graphic, tall, timeline.fps), graphic.timeline_end_s, box,

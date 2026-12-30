@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import time
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -47,6 +48,8 @@ from vp.script_styles import outline_spec_for
 from vp.source_gate import (
     UNCHECKED,
     ascii_digits,
+    has_real_text,
+    independent_source_groups,
     is_question,
     numbers_in,
     overrule_verdict,
@@ -1388,6 +1391,20 @@ def _read_cited_page(client: ProviderHTTPClient, url: str) -> tuple[str, str | N
     return text, page_date
 
 
+# Reading a page is free, the search is what costs. The first pages are read as always. Only when
+# too few of them have real text does the reading go on through the results already paid for.
+_FIRST_READS = 8
+_MOST_READS = 20
+_ENOUGH_PAGES = 4
+_NO_MORE_READS_AFTER_S = 100.0  # the whole step is stopped at 180 seconds
+
+
+def _enough_to_write_from(pages: list[dict[str, Any]]) -> bool:
+    if len(pages) >= _FIRST_READS:
+        return True  # never more pages for the fact check, and so no higher cost, than before
+    return len(pages) >= _ENOUGH_PAGES and len(independent_source_groups(pages)) >= 2
+
+
 def _research_with_selected_provider(
     research: Any,
     ctx: AdapterRunContext,
@@ -1404,6 +1421,11 @@ def _research_with_selected_provider(
 ) -> dict[str, Any]:
     """News and explainer research via Gemini or OpenAI search, then the cited pages."""
     provider = resolve_m1_provider()
+    started = time.monotonic()
+    # A second search asks about one refused sentence. There the fact check gets every page, also a
+    # thin one: it may speak against the sentence.
+    recheck = bool(getattr(request, "is_supplemental", False))
+    dated_only = bool((getattr(request, "format_policy", None) or {}).get("time_sensitive"))
     text, hits, search_call, model = web_search(
         client,
         base_url,
@@ -1421,6 +1443,7 @@ def _research_with_selected_provider(
     per_domain: dict[str, int] = {}
     seen_copy: set[str] = set()
     unresolved: list[str] = []
+    usable: list[dict[str, Any]] = []
     reads = 0
     for hit in hits:
         url = str(hit.get("url") or "")
@@ -1429,7 +1452,13 @@ def _research_with_selected_provider(
         domain = source_domain(url)
         if per_domain.get(domain, 0) >= 2:
             continue
-        if reads >= 8:
+        further = reads >= _FIRST_READS
+        if further and (
+            recheck
+            or reads >= _MOST_READS
+            or _enough_to_write_from(usable)
+            or time.monotonic() - started > _NO_MORE_READS_AFTER_S
+        ):
             break
         reads += 1
         read = _read_cited_page(client, url)
@@ -1441,7 +1470,14 @@ def _research_with_selected_provider(
         if copy_key in seen_copy:
             continue
         seen_copy.add(copy_key)
+        if not recheck and not has_real_text(excerpt):
+            unresolved.append(f"no real text on cited page {url}")
+            continue
+        page_date = fetched_date or normalize_publication_date(hit.get("publication_date"))
+        if further and dated_only and not page_date:
+            continue  # news needs a date on every source, so this page could only stop the run
         per_domain[domain] = per_domain.get(domain, 0) + 1
+        usable.append({"url": url, "excerpt": excerpt})
         content_bytes = excerpt.encode("utf-8")
         sha = sha256_hex(content_bytes)
         art_dict = ctx.write_artifact(
@@ -1451,7 +1487,6 @@ def _research_with_selected_provider(
             adapter_version=research.version,
             exact_params={"source_url": url, "content_sha256": sha},
         )
-        page_date = fetched_date or normalize_publication_date(hit.get("publication_date"))
         inferred = url_inferred_date(url)
         origin = "page" if page_date else ("url" if inferred else "unknown")
         identifier = f"src_{sha[:12]}"

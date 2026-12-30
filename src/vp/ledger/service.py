@@ -358,6 +358,8 @@ class LedgerService:
                     f"{job_daily} minor (the ${owner_cap / 100:.2f} daily cap is not)",
                     {"job_id": entry.job_id, "cap_minor": job_daily},
                 )
+        # The owner may have raised the limit for today; `shared` says so and counts by it.
+        owner_cap = shared.daily_cap_today(owner_cap)
         if self.committed_for_provider_day(entry.tenant_id, entry.provider_id) + amount > owner_cap:
             raise PipelineFailure(
                 FailureType.BUDGET_BLOCKED,
@@ -391,6 +393,7 @@ class LedgerService:
         if day_total_minor <= warn or self._warned_day == today:
             return
         self._warned_day = today
+        cap = shared.daily_cap_today(cap)
         message = (
             f"WARNING: today's spend reaches ${day_total_minor / 100:.2f} of the "
             f"${cap / 100:.2f} daily cap (warning at ${warn / 100:.2f}); "
