@@ -113,6 +113,8 @@ def best_view(seen: Seen, shape: float, closer: float = 1.0) -> Rect | None:
             # The whole head and some air. A head too large for the view belongs in its middle.
             first, length = first + length / 2, min(1.7 * length, 0.98 * size)
             first -= length / 2
+            # At the edge of the clip there is no more air to keep.
+            first, length = max(0.0, first), min(1.0, first + length) - max(0.0, first)
             inside = min(first + length, edge + size) - max(first, edge)
             part = max(0.0, inside / length)
             # Half a face at the edge looks worse than nobody there.

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import cv2
@@ -100,10 +102,11 @@ def test_in_an_upright_film_the_first_clip_is_also_checked_alone(tall: bool) -> 
 
 @pytest.fixture(scope="module")
 def media(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
-    """Drawn people: `middle` in the middle, `side` at the edge of the picture."""
+    """Drawn people: two about in the middle, `side` at the edge of the picture."""
     folder = tmp_path_factory.mktemp("split")
-    films = {"middle": folder / "middle.mp4", "side": folder / "side.mp4"}
+    films = {name: folder / f"{name}.mp4" for name in ("middle", "other", "side")}
     _film(films["middle"], 480)
+    _film(films["other"], 520)
     _film(films["side"], 90)
     return films
 
@@ -139,8 +142,8 @@ def test_the_same_pictures_follow_each_other_at_the_same_moments(
     out = tmp_path / "out.mp4"
     execute_plan(build_render_plan(after, media, out, preset="proxy"))
     shown = _picture(out, 2.0)
-    assert np.abs(shown - _picture(media["middle"], 1.0)).mean() < 6
-    assert np.abs(shown - _picture(media["side"], 1.0)).mean() > 12, "the measure sees a change"
+    right, wrong = (np.abs(shown - _picture(media[n], 1.0)).mean() for n in ("middle", "side"))
+    assert right < 2 < 6 < wrong
 
 
 def test_without_the_face_finder_there_is_no_split_screen(
@@ -150,5 +153,15 @@ def test_without_the_face_finder_there_is_no_split_screen(
         raise FaceFinderError("not installed")
 
     monkeypatch.setattr(framing, "check_ready", broken)
-    after = _made(media, ("middle", "middle"))
+    after = _made(media, ("middle", "other"))
     assert all(c.window is None for c in after.video_clips) and "not installed" in after.notes
+
+
+def test_the_face_finder_can_be_started_by_several_threads_at_once() -> None:
+    code = (
+        "from concurrent.futures import ThreadPoolExecutor as P\n"
+        "from vp.media.people import _tools\n"
+        "assert len(list(P(4).map(lambda _: _tools(), range(4)))) == 4"
+    )
+    runs = [subprocess.Popen([sys.executable, "-c", code]) for _ in range(3)]
+    assert [run.wait(timeout=120) for run in runs] == [0, 0, 0]
