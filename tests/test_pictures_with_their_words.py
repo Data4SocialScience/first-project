@@ -148,6 +148,26 @@ def test_the_wishes_of_the_director_do_not_pull_pictures_away(film: Any, first: 
     assert share >= 0.8
 
 
+@pytest.mark.parametrize("paces", ["cnqcnq", "cnncnn", "nnnnnn", "cccccc", "qqqqqq", "      "])
+@pytest.mark.parametrize("sentences", [VIDEO_1, REHEARSAL], ids=["test video 1", "rehearsal"])
+def test_a_soft_fade_after_every_three_pictures_leaves_them_with_their_words(
+    sentences: Any, paces: str
+) -> None:
+    """As in a real film: there every beat is a section of its own, and no picture jumps closer."""
+    scenes, words, total = _film(sentences)
+    names = {"c": "calm", "n": "normal", "q": "quick"}
+    for n, scene in enumerate(scenes):
+        scene["section_id"] = f"part_{n // 3}"
+        if pace := names.get(paces[n // 3]):
+            scene |= {"wanted_pace": pace, "wanted_treatment": "full"}
+    pacing = {"min_shot_s": 2.0, "max_shot_s": 6.0, "punch_in_max_zoom": 1.0}
+    params = {"total_duration_s": total, "pacing": pacing, "word_timings": words}
+    plan = story_plan(scenes, params)
+    assert plan_passes(plan, params)
+    share, _, _ = _own(_timeline(plan, [s["timeline_start_s"] for s in plan], words, total))
+    assert share >= 0.8
+
+
 # --- the edit check ------------------------------------------------------------------
 
 

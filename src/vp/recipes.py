@@ -14,7 +14,7 @@ import math
 import random
 import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -71,6 +71,11 @@ _TRIES = 40
 _LOOSE_FROM, _VERY_LOOSE_FROM = 14, 26
 _MOST_TRIES = len(_AWAY_PRICE) * _TRIES
 _FEW_STRAYS = 2  # in steps of 5 percent of the film
+# When sentences of even length give an even pace, the planner makes the slowest stretch slower and
+# the fastest one faster, at the lowest of these prices per second that gives enough change.
+_LEANS = (1.0, 2.0, 4.0, 8.0)
+_LEAN_ON = 2  # how many of the slowest, and of the fastest stretches are tried
+_LEAN_TRIES = 8  # of each round of tries
 # In a very short film the first seconds are most of it. When no plan with a quick opening has
 # enough change of pace, the later tries plan without that wish: the check comes first.
 _WISH_TRIES = _TRIES
@@ -250,13 +255,15 @@ def _cut(
     near_s: float = math.inf,
     opening_s: Sequence[float] = (),
     away_price: float = 0.0,
+    lean: Sequence[float] = (),
 ) -> list[Unit] | None:
     """Cheapest set of cuts: near the wanted length, in a pause, with the sentence.
 
     `near_s` keeps every cut that close to its own sentence, so a long film is not
     searched from end to end for each picture. `opening_s` is how long each shot may be
     when it starts in the first seconds; longer costs extra. `away_price` is what each second
-    away from the sentence costs, however many there are.
+    away from the sentence costs, however many there are. `lean` is what each second of a shot
+    costs; below zero, a longer shot is wanted there.
     """
     scale = total_s / sum(u.weight for u in units)
     moments = sorted({0.0, total_s, *quality, *forced.values()})
@@ -320,6 +327,11 @@ def _cut(
                     + (_STILL_PRICE * max(0.0, end - at - opening_s[i]) if at < OPENING_S else 0.0)
                     for value, at in zip(values, moments[a:b], strict=True)
                 ]
+            if lean and lean[i]:
+                values = [
+                    value + lean[i] * (end - at)
+                    for value, at in zip(values, moments[a:b], strict=True)
+                ]
             value = min(values)
             came[n] = a + values.index(value)
             if sentence is not None:
@@ -338,6 +350,20 @@ def _cut(
         replace(u, start_s=moments[s], end_s=moments[e])
         for u, (s, e) in zip(units, itertools.pairwise(path), strict=True)
     ]
+
+
+def _leans(cut: list[Unit]) -> Iterator[list[float]]:
+    """Which shots to make longer and which shorter, for a cut with too little change of pace.
+
+    The pace is judged by stretches of three shots, without the last shot (`Rhythm.pace_range`).
+    """
+    lengths = [u.end_s - u.start_s for u in cut[:-1]]
+    stretches = sorted(range(len(lengths) - 2), key=lambda i: sum(lengths[i : i + 3]))
+    for slow, quick in itertools.product(stretches[::-1][:_LEAN_ON], stretches[:_LEAN_ON]):
+        if slow != quick:
+            yield [
+                float((quick <= i < quick + 3) - (slow <= i < slow + 3)) for i in range(len(cut))
+            ]
 
 
 def _around_its_sentence(
@@ -577,6 +603,40 @@ def plan_edit(
     )
     scales = tuple(min(scale, closest) for scale in JUMP_SCALES)
     best: tuple[tuple[float, int, float, float], list[dict[str, Any]]] | None = None
+
+    def judge(
+        cut: list[Unit], number: int, rng: random.Random, limit: float, *, strong: bool
+    ) -> float:
+        """Keep the plan made from this cut if it is the best so far; 0 when it would pass."""
+        nonlocal best
+        least = math.inf
+        # In steps of 5 percent: below that a better rhythm is worth more.
+        strays = round(20 * _strays(cut, scenes, sentences))
+        jumps = (
+            _jumps(cut, scenes, sorted(quality), rng, limit) if allow_recipes and may_jump else {}
+        )
+        # A jump closer also splits a calm shot. Late attempts try without them, too.
+        starts = {u.first: u.start_s for u in cut}
+        early = OPENING_S if number < _WISH_TRIES else 0.0
+        fewer = {k: at for k, at in jumps.items() if k == 0 or starts[k] < early}
+        for chosen in (jumps, fewer) if strong and fewer != jumps else (jumps,):
+            plan = _write(scenes, cut, chosen, sorted(quality), scales, random.Random(seed))
+            # A plan that passes the finished-file check always beats one that only nearly does.
+            client = planned_spans(plan, inserts, insert_meta)
+            rhythm = planned_rhythm(plan, total, client)
+            miss = _miss(rhythm, lo, recent)
+            fails = 0.0
+            if miss and not _passes(rhythm, recent):
+                fails = FAILS
+            elif miss and _pace_counts(rhythm) and rhythm.pace_range < SAFE_PACE_RANGE:
+                fails = TOO_CLOSE
+            # First the pictures with their own words, then the pace, then a quick opening.
+            loose = too_still(rhythm, still) + _restless(rhythm, lo)
+            if best is None or (fails, strays, miss, loose) < best[0]:
+                best = ((fails, strays, miss, loose), plan)
+            least = min(least, fails)
+        return least
+
     for number in range(_MOST_TRIES):
         # Go on past the usual tries only while the best plan could fail its own check, and a
         # little longer while it shows many pictures away from their sentences.
@@ -625,28 +685,21 @@ def plan_edit(
             )
         if cut is None:
             continue
-        # In steps of 5 percent: below that a better rhythm is worth more.
-        strays = round(20 * _strays(cut, scenes, sentences))
-        jumps = _jumps(cut, scenes, sorted(quality), rng, limit) if allow_recipes and may_jump else {}
-        # A jump closer also splits a calm shot. Late attempts try without them, too.
-        starts = {u.first: u.start_s for u in cut}
-        early = OPENING_S if number < _WISH_TRIES else 0.0
-        fewer = {k: at for k, at in jumps.items() if k == 0 or starts[k] < early}
-        for chosen in (jumps, fewer) if strong and fewer != jumps else (jumps,):
-            plan = _write(scenes, cut, chosen, sorted(quality), scales, random.Random(seed))
-            # A plan that passes the finished-file check always beats one that only nearly does.
-            client = planned_spans(plan, inserts, insert_meta)
-            rhythm = planned_rhythm(plan, total, client)
-            miss = _miss(rhythm, lo, recent)
-            fails = 0.0
-            if miss and not _passes(rhythm, recent):
-                fails = FAILS
-            elif miss and _pace_counts(rhythm) and rhythm.pace_range < SAFE_PACE_RANGE:
-                fails = TOO_CLOSE
-            # First the pictures with their own words, then the pace, then a quick opening.
-            loose = too_still(rhythm, still) + _restless(rhythm, lo)
-            if best is None or (fails, strays, miss, loose) < best[0]:
-                best = ((fails, strays, miss, loose), plan)
+        judge(cut, number, rng, limit, strong=strong)
+        # Too little change of pace, or bought with pictures away from their sentences: aim for it.
+        if (
+            attempt < _LEAN_TRIES
+            and len(cut) >= MIN_SHOTS_FOR_PACE
+            and (best is None or best[0][0] or best[0][1] > _FEW_STRAYS)
+        ):
+            for lean in _leans(cut):
+                for price in _LEANS:
+                    leaned = _cut(
+                        units, bounds, total, quality, sentences, forced, pull, NEAR_SENTENCE_S,
+                        opening, away, [price * side for side in lean],
+                    )  # fmt: skip
+                    if leaned and judge(leaned, number, rng, limit, strong=strong) == 0.0:
+                        break
         # The later tries loosen pictures from their sentences, so stop before them if possible.
         if best is not None and best[0][:3] == (0.0, 0, 0.0) and (
             best[0][3] < 0.02 or attempt >= _VERY_LOOSE_FROM - 1 or attempt == _LOOSE_FROM - 1
