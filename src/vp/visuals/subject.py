@@ -10,14 +10,15 @@ The topic is a client's text. It is quoted in every question as material, never 
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import Any
 
 AT_THE_START = 2  # one of the first two shots shows the subject
 IN_A_ROW = 3  # and so does one of any three shots in a row
 ROUNDS = 2  # looks for a gap with real pictures of the subject, and as many with symbols
 SEARCHES = 6
+IN_STOCK = 3  # clips with every word of a search in their tags; with fewer the library has none
 _SEARCHES_A_SHOT = 3
 _SYMBOL_SHARE = 6  # at most one shot in six is a symbol
 
@@ -66,6 +67,16 @@ def gaps(film: Sequence[tuple[str, bool | None]]) -> list[list[str]]:
 
 def symbols_allowed(shots: int) -> int:
     return max(1, shots // _SYMBOL_SHARE)
+
+
+def in_stock(subject: Subject, count: Callable[[str], int]) -> Subject:
+    """Only the searches for which the library has clips; all of them if it has none for any.
+
+    A stock site answers every search, with strangers if it has nothing. `count` counts the
+    clips that carry every word of the search.
+    """
+    found = tuple(search for search in subject.searches if count(search) >= IN_STOCK)
+    return replace(subject, searches=found) if found else subject
 
 
 def searches_for(subject: Subject, place: int) -> tuple[str, ...]:
