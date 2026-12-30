@@ -150,6 +150,12 @@ def test_the_wishes_of_the_director_do_not_pull_pictures_away(film: Any, first: 
     assert share >= 0.8
 
 
+def _news_pacing() -> dict[str, Any]:
+    [path] = [p for p in STYLES if p.stem == "task15_news"]
+    pacing: dict[str, Any] = yaml.safe_load(path.read_text(encoding="utf-8"))["pacing"]
+    return pacing
+
+
 @pytest.mark.parametrize("paces", ["cnqcnq", "cnncnn", "nnnnnn", "cccccc", "qqqqqq", "      "])
 @pytest.mark.parametrize("sentences", [VIDEO_1, REHEARSAL], ids=["test video 1", "rehearsal"])
 def test_a_soft_fade_after_every_three_pictures_leaves_them_with_their_words(
@@ -157,7 +163,8 @@ def test_a_soft_fade_after_every_three_pictures_leaves_them_with_their_words(
 ) -> None:
     """As in a real film: there every beat is a section of its own, and no picture jumps closer.
 
-    The timing may not be bought with two pictures that stand too long beside a fade.
+    The timing may not be bought with two pictures that stand too long beside a fade. A section
+    begins with a cut only where the words of these two pictures alone last longer than that.
     """
     scenes, words, total = _film(sentences)
     names = {"c": "calm", "n": "normal", "q": "quick"}
@@ -173,9 +180,26 @@ def test_a_soft_fade_after_every_three_pictures_leaves_them_with_their_words(
     share, _, _ = _own(_timeline(plan, starts, words, total))
     assert share >= 0.8
     ends = [*starts[1:], total]
-    beside = [ends[n] - starts[n - 1] for n, s in enumerate(plan) if s.get("section_start")]
-    assert len(beside) == len(scenes) // 3 - 1
-    assert max(beside) <= AROUND_A_FADE_S + 0.1
+    begins = [n for n in range(1, len(plan)) if n % 3 == 0]
+    fades = [n for n in begins if plan[n]["section_start"]]
+    assert max(ends[n] - starts[n - 1] for n in fades) <= AROUND_A_FADE_S + 0.1
+    assert fades
+    own = [length / count for length, _, count in sentences for _ in range(count)]
+    for n in set(begins) - set(fades):
+        assert own[n - 1] + own[n] > AROUND_A_FADE_S - 0.2
+        # No overlap is left either.
+        assert plan[n - 1]["target_duration_s"] == pytest.approx(ends[n - 1] - starts[n - 1])
+
+
+def test_a_section_begins_with_a_cut_only_where_its_pictures_are_too_long_for_a_fade() -> None:
+    scenes, words, total = _film(HARD[0])  # one new section, between sentences of 5.9 and 5.8 s
+    params = {"total_duration_s": total, "pacing": _news_pacing(), "word_timings": words}
+    plan = story_plan(scenes, params)
+    assert not any(s["section_start"] for s in plan)
+    short = ((3.0, 9, 1), (3.4, 9, 1)) * 9
+    scenes, words, total = _film(short)
+    params |= {"total_duration_s": total, "word_timings": words}
+    assert [n for n, s in enumerate(story_plan(scenes, params)) if s["section_start"]] == [9]
 
 
 @pytest.mark.parametrize(

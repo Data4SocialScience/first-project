@@ -97,6 +97,11 @@ finished-file check, the one with the most pictures on their own words wins; pac
 quick opening come after that. Only when no such plan changes its pace enough do later
 rounds make it cheaper to move a picture away.
 
+Two pictures beside a soft fade last at most 7.5 s together, because such a fade is easily
+missed. Where their own words last longer and many pictures would otherwise leave their
+sentences, the new section begins with a plain cut instead. A plan without this limit
+counts only when no other plan passes.
+
 In the first 15 s the planner prefers plans in which no picture stands still for more
 than about 3.5 s, longer in a style with long shots. The first three pictures get the
 fewest words, so this needs no extra clips. It is a preference, not a check: a picture

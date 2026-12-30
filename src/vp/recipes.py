@@ -14,7 +14,7 @@ import math
 import random
 import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from operator import add
 from typing import Any
@@ -643,6 +643,7 @@ def plan_edit(
     recent = params.get("recent_changes_s") or ()
     forced = _card_starts(scenes, words)
     sentences = beat_starts(scenes, words)
+    too_long = _too_long_beside_a_fade(scenes, sentences, total)
     seed = sha256_hex(
         " ".join(
             [str(w.get("word", "")) for w in words] + [str(s["scene_id"]) for s in scenes]
@@ -652,7 +653,13 @@ def plan_edit(
     best: tuple[tuple[float, int, float, float], list[dict[str, Any]]] | None = None
 
     def judge(
-        cut: list[Unit], number: int, rng: random.Random, limit: float, *, strong: bool
+        cut: list[Unit],
+        number: int,
+        rng: random.Random,
+        limit: float,
+        plain: Collection[int],
+        *,
+        strong: bool,
     ) -> float:
         """Keep the plan made from this cut if it is the best so far; 0 when it would pass."""
         nonlocal best
@@ -667,7 +674,7 @@ def plan_edit(
         early = OPENING_S if number < _WISH_TRIES else 0.0
         fewer = {k: at for k, at in jumps.items() if k == 0 or starts[k] < early}
         for chosen in (jumps, fewer) if strong and fewer != jumps else (jumps,):
-            plan = _write(scenes, cut, chosen, sorted(quality), scales, random.Random(seed))
+            plan = _write(scenes, cut, chosen, sorted(quality), scales, random.Random(seed), plain)
             # A plan that passes the finished-file check always beats one that only nearly does.
             client = planned_spans(plan, inserts, insert_meta)
             rhythm = planned_rhythm(plan, total, client)
@@ -704,7 +711,9 @@ def plan_edit(
         grouped = allow_recipes and attempt < _NO_WINDOWS_FROM and not _TRIES <= number < 3 * _TRIES
         units = _group(scenes, rng, total, hi) if grouped else [Unit(i) for i in range(len(scenes))]
         units = _weigh(units, scenes, rng, strong=strong)
-        overlap = [_fades_after(scenes, u.first + u.count - 1) for u in units]
+        # Pictures still away from their words: a cut where they are too long for a soft fade.
+        plain = too_long if number >= _TRIES else set()
+        overlap = [_fades_after(scenes, u.first + u.count - 1, plain) for u in units]
         bounds = [
             (
                 max(lo, MIN_WINDOW_S * u.count if u.count > 1 else 0.0) - overlap[i],
@@ -740,7 +749,7 @@ def plan_edit(
                 break
         if cut is None:
             continue
-        judge(cut, number, rng, limit, strong=strong)
+        judge(cut, number, rng, limit, plain, strong=strong)
         # Too little change of pace, or bought with pictures away from their sentences: aim for it.
         if (
             (attempt < _LEAN_TRIES or number >= _TRIES or attempt >= _NO_WINDOWS_FROM)
@@ -751,7 +760,7 @@ def plan_edit(
             for lean in _leans(cut):
                 for price in _LEANS:
                     leaned = search([price * side for side in lean])
-                    if leaned and judge(leaned, number, rng, limit, strong=strong) == 0.0:
+                    if leaned and judge(leaned, number, rng, limit, plain, strong=strong) == 0.0:
                         break
         # The later tries loosen pictures from their sentences, so stop before them if possible.
         if (
@@ -766,10 +775,31 @@ def plan_edit(
     return best[1]
 
 
-def _fades_after(scenes: list[dict[str, Any]], index: int) -> float:
+def _fades_after(scenes: list[dict[str, Any]], index: int, plain: Collection[int] = ()) -> float:
+    """How long the picture fades into the next one. `plain`: pictures that begin with a cut."""
     last = index + 1 >= len(scenes)
     same = last or scenes[index].get("section_id") == scenes[index + 1].get("section_id")
-    return 0.0 if same else SECTION_FADE_S
+    return 0.0 if same or index + 1 in plain else SECTION_FADE_S
+
+
+def _too_long_beside_a_fade(
+    scenes: list[dict[str, Any]], sentences: Mapping[int, float], total_s: float
+) -> set[int]:
+    """Pictures that cannot fade in: with the one before, their own words last too long.
+
+    Such a fade is easily missed, and shorter pictures would leave their sentences. A cut is not.
+    """
+    known = sorted({0: 0.0, **sentences, len(scenes): total_s}.items())
+    own = {
+        first + k: at + k * (until - at) / (after - first)
+        for (first, at), (after, until) in itertools.pairwise(known)
+        for k in range(after - first)
+    } | {len(scenes): total_s}
+    return {
+        n
+        for n in range(1, len(scenes))
+        if _fades_after(scenes, n - 1) and own[n + 1] - own[n - 1] > AROUND_A_FADE_S
+    }
 
 
 def _card_starts(scenes: list[dict[str, Any]], words: list[dict[str, Any]]) -> dict[int, float]:
@@ -801,11 +831,12 @@ def _write(
     times: list[float],
     scales: tuple[float, ...],
     rng: random.Random,
+    plain: Collection[int] = (),
 ) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     for number, unit in enumerate(units):
         length = unit.end_s - unit.start_s
-        fade = _fades_after(scenes, unit.first + unit.count - 1)
+        fade = _fades_after(scenes, unit.first + unit.count - 1, plain)
         for k in range(unit.count):
             index = unit.first + k
             # The first clip fills the picture; on a word the others join it.
@@ -820,7 +851,7 @@ def _write(
                 "target_duration_s": round(length - opens + fade, 3),
                 "section_start": index > 0
                 and k == 0
-                and scenes[index].get("section_id") != scenes[index - 1].get("section_id"),
+                and _fades_after(scenes, index - 1, plain) > 0,
                 "source_policy": {"primary": "stock"},
                 "recipe": "full",
             }
