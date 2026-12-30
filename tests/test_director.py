@@ -46,10 +46,12 @@ def test_a_quote_may_not_say_more_than_its_sentence(
     assert why in problem if why else problem == ""
 
 
-def _job(path: Path = STYLES[-1]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def _job(
+    path: Path = STYLES[-1], names_at: int = 60
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     rng = random.Random(5)
     words = _narration(60.0, rng)
-    for word, name in zip(words[60:65], ("Abu", "Dhabi", "and", "Dubai", "wait"), strict=True):
+    for word, name in zip(words[names_at:], ("Abu", "Dhabi", "and", "Dubai", "wait"), strict=False):
         word["word"] = name
     pacing = load_style_profile(path).pacing.model_dump()
     beats = fitted_beat_count(60, pacing, 6)
@@ -82,6 +84,18 @@ def test_good_choices_reach_the_plan() -> None:
     spoken = [w["start_s"] for w in params["word_timings"][60:64]]
     assert row["timeline_start_s"] + text["at_s"] == pytest.approx(spoken[0], abs=0.01)
     assert text["item_times_s"] == [0.0, pytest.approx(spoken[3] - spoken[0], abs=0.01)]
+
+
+@pytest.mark.parametrize(("opening_text", "shown"), [("Two cities, one road", 0), (None, 1)])
+def test_an_early_list_gives_way_only_to_an_opening_text_that_is_there(
+    opening_text: str | None, shown: int
+) -> None:
+    scenes, params = _job(names_at=5)
+    count = len({s["beat_id"] for s in scenes})
+    answer = _answer(count, p1={"list": ["Abu Dhabi", "Dubai"]})
+    plan, record = direct(scenes, {**params, "opening_text": opening_text}, lambda *_: answer)
+    assert sum(len(row.get("graphics") or []) for row in plan) == shown
+    assert record["notes"] == (["phrase 1: no list, too close to another text"] * (1 - shown))
 
 
 @pytest.mark.parametrize("path", STYLES, ids=lambda p: p.stem)
