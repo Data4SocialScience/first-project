@@ -131,7 +131,8 @@ def test_research_searches_a_fixed_number_of_times_and_reads_the_pages(
         if request.method == "GET":
             if request.url.host == "broken.example.org":
                 return httpx.Response(500)  # a page that fails is skipped, not a lost paid call
-            page = "<html><body><article><p>Port output rose 4% in May, the ministry said on Monday, and the figure was the highest since the count began.</p></article></body></html>"
+            said = "Port output rose 4% in May, the ministry said on Monday, and the figure was the highest since the count began. "
+            page = f"<html><body><article><p>{said * 4}</p></article></body></html>"
             return httpx.Response(200, headers={"content-type": "text/html"}, text=page)
         assert request.url.path == "/api/v1/responses"
         bodies.append(json.loads(request.content))

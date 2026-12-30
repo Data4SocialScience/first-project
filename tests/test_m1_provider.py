@@ -240,7 +240,7 @@ def _article_html(sentence: str, when: str = "2026-12-08T10:00:00Z") -> bytes:
         f'<meta property="article:published_time" content="{when}">'
         "<title>Dispatch</title></head><body>"
         "<nav>Home</nav>"
-        f"<article><p>{sentence}</p></article>"
+        f"<article><p>{' '.join([sentence] * 9)}</p></article>"  # a page needs real text
         "</body></html>"
     ).encode()
 
