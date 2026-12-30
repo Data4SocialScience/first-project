@@ -13,6 +13,7 @@ import math
 from itertools import pairwise
 from typing import Any, Literal
 
+from vp.adapters.builtins.media_adapters import _ext_for
 from vp.adapters.builtins.text_adapters import LIC_MIT, _need_ctx, _result
 from vp.adapters.context import AdapterRunContext
 from vp.adapters.manifest import AdapterManifest
@@ -43,6 +44,7 @@ from vp.domain.timeline import (
     timeline_hash,
 )
 from vp.failures import FailureType, PipelineFailure
+from vp.framing import with_people_in_view
 
 
 def pause_aligned_cut_times(
@@ -244,7 +246,7 @@ class FakeEditPlanner:
 
 class EditPlanner(FakeEditPlanner):
     adapter_id = "edit_planner"
-    version = "1.2.0"
+    version = "1.3.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -308,6 +310,24 @@ def _jump_closer(
     return tuple(keys) if len(keys) > 1 else ()
 
 
+# A still photo is never dead: closer, back, or along it. Edges stay outside the screen.
+_PHOTO_MOVES = (  # (size, place across) at the beginning and at the end
+    ((1.0, 0.0), (1.12, 0.0)),
+    ((1.12, -0.05), (1.12, 0.05)),
+    ((1.12, 0.0), (1.0, 0.0)),
+    ((1.12, 0.05), (1.12, -0.05)),
+)
+
+
+def _photo_movement(number: int, dur: float) -> tuple[Transform, ...]:
+    """One slow, even movement over the whole shot; the next photo gets another one."""
+    (size, across), (last_size, last_across) = _PHOTO_MOVES[number % len(_PHOTO_MOVES)]
+    return (
+        Transform(t_s=0.0, scale=size, x=across),
+        Transform(t_s=max(dur, 0.1), scale=last_size, x=last_across),
+    )
+
+
 def _graphics_clips(
     scenes: list[dict[str, Any]], language: str, total_s: float, conflicts: list[str]
 ) -> tuple[GraphicsClip, ...]:
@@ -353,7 +373,7 @@ class EditPlanCompiler:
     """edit plan + assets → canonical timeline v1 (`timeline_building`)."""
 
     adapter_id = "edit_plan_compiler"
-    version = "1.2.0"
+    version = "1.3.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -450,6 +470,7 @@ class EditPlanCompiler:
 
         clip_reuse_counts: dict[str, int] = {}
         prev_aid: str | None = None
+        photos_moved = 0
         used_provider_ids: set[str] = set()
         story_previous = None
 
@@ -626,6 +647,9 @@ class EditPlanCompiler:
                 common["speed"] = speed
             if scene.get("recipe") == "jump_closer":
                 common["transforms"] = _jump_closer(scene, dur, keep_head=primary == "avatar")
+            elif ref.get("media_kind") == "photo" and is_still and ref.get("provider") != "owner":
+                common["transforms"] = _photo_movement(photos_moved, dur)
+                photos_moved += 1
             if is_still:
                 clip: VideoClip | StillClip = StillClip(
                     kind="still", pan_zoom=ref.get("media_kind") != "card", artifact=_as_ref(ref), **common
@@ -810,6 +834,7 @@ class EditPlanCompiler:
             pinned_inserts=tuple(pinned),
             duration_s=round(float(total), 3),
         )
+        timeline = with_people_in_view(timeline, ctx.read_bytes, _ext_for)
         art = ctx.write_artifact(
             json.dumps(timeline.model_dump(mode="json"), indent=2).encode("utf-8"),
             media_type="application/json",
@@ -835,7 +860,7 @@ class FakeReframing:
     """16:9 → 9:16 derived timeline: separate crops + caption layout (§5.13)."""
 
     adapter_id = "fake_reframing"
-    version = "1.1.0"
+    version = "1.2.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -858,7 +883,7 @@ class FakeReframing:
             json.loads(ctx.read_bytes(request.timeline_ref.artifact_id).decode("utf-8"))
         )
         # Derived edit, not a crop of the master: per-clip reframe fit, larger
-        # captions; subject-aware framing flags arrive with M3 face tracking.
+        # captions. `with_people_in_view` chooses the part of each clip and the places of text.
         data = timeline.model_dump(mode="json")
         data.update({"width": 1080, "height": 1920, "aspect_ratio": "9:16"})
         video_clips = []
@@ -907,6 +932,7 @@ class FakeReframing:
                 parents.append(presenter.artifact_id)
             except ValueError as exc:
                 raise PipelineFailure(FailureType.USER_INPUT, str(exc)) from exc
+        derived = with_people_in_view(derived, ctx.read_bytes, _ext_for)
         art = ctx.write_artifact(
             json.dumps(derived.model_dump(mode="json"), indent=2).encode("utf-8"),
             media_type="application/json",

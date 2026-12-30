@@ -15,6 +15,7 @@ import math
 import re
 import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -94,6 +95,7 @@ from vp.media.graphics import (
     require_caption_browser,
 )
 from vp.media.rhythm import timeline_rhythm
+from vp.media.voice_check import calm_end_s
 from vp.observability import bind_correlation_id, get_logger
 from vp.profiles.stack_profile import (
     StackProfileDocument,
@@ -108,7 +110,19 @@ from vp.profiles.targets import (
     resolve_targets,
     targets_hash,
 )
+from vp.providers import coverr
+from vp.providers.pixabay import picture_direction_on
 from vp.recipes import pacing_problem
+from vp.script_repair import (
+    IMPROVE_ROUNDS,
+    improvement_note,
+    keep_what_passed,
+    refused_sentences,
+    search_queries,
+    spoken_length,
+    useful_sources,
+    without_refused,
+)
 from vp.script_styles import load_script_style_guide
 from vp.scripting.adapters import (
     EVIDENCE,
@@ -119,12 +133,18 @@ from vp.scripting.adapters import (
 )
 from vp.stages import StageContext, StageRunner, _emit
 from vp.storage import ArtifactStore, ObjectStore
+from vp.visuals import shown
+from vp.visuals.last_look import shots_on_screen
 
 _logger = get_logger("vp.pipeline")
 
 
 def _as_ref(data: dict[str, Any]) -> ArtifactRef:
     return ArtifactRef.model_validate(data)
+
+
+def _first_ref(store: Any, result: Any) -> ArtifactRef:
+    return _as_ref(store.ref_dict(result.artifacts[0].artifact_id))
 
 
 _STOCK_CLIP_FIELDS = (
@@ -160,7 +180,20 @@ def _stock_clip_dict(ref: ArtifactRef, candidate: Any) -> dict[str, Any]:
 def _stock_stage_identity() -> dict[str, bool]:
     from vp.providers import pixabay as pixabay_mod
 
-    return {"pexels_enabled": bool(pixabay_mod.pexels_api_key())}
+    identity = {"pexels_enabled": bool(pixabay_mod.pexels_api_key())}
+    if coverr.coverr_api_key():
+        identity["coverr_enabled"] = True
+    return identity
+
+
+def _video_about(brief: dict[str, Any]) -> dict[str, dict[str, str]]:
+    """The topic and the viewers' region for the picture step; nothing when the brief has none."""
+    named = {"topic": brief.get("topic"), "audience": brief.get("audience_region")}
+    about = {
+        name: " ".join(value.split()) for name, value in named.items() if isinstance(value, str)
+    }
+    about = {name: value for name, value in about.items() if value}
+    return {"video_about": about} if about else {}
 
 
 def _next_timeline_revision(session: Session, job_id: str) -> tuple[int, int | None]:
@@ -201,6 +234,32 @@ def pair_repaired_segments(
         if original != updated:
             changes.append({"before": original, "after": updated})
     return changes
+
+
+# Characters of each saved page that the writer reads. The first 2,000 of a long page were
+# often only its introduction.
+_WRITER_READS = 5_000
+
+
+def _refused(result: Any) -> list[Any]:
+    """The claims this fact check did not accept."""
+    return [
+        claim
+        for claim in getattr(result, "claim_map", ()) or ()
+        if str(getattr(claim.status, "value", claim.status)).lower()
+        in ("unsupported", "conflicting")
+    ]
+
+
+@dataclass
+class _CheckedScript:
+    """A rewritten script after the fact check, without the sentences it refused."""
+
+    ref: ArtifactRef
+    result: Any
+    segments: list[dict[str, Any]]
+    dropped: list[str]
+    left: list[Any]  # refused again in the last check: this script must not be used
 
 
 @dataclass
@@ -648,7 +707,7 @@ class OfflinePipeline:
             extract_source_claims,
             needs_one_shorten,
             sourced_material_failure,
-            write_char_budget,
+            why_too_little,
         )
 
         material_failure = sourced_material_failure(
@@ -660,20 +719,29 @@ class OfflinePipeline:
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED,
                 material_failure,
-                {"script_style": script_style_name, "sources": len(gate_sources)},
+                {
+                    "why": why_too_little(gate_sources),
+                    "script_style": script_style_name,
+                    "sources": len(gate_sources),
+                },
             )
         source_claims = extract_source_claims(gate_sources)
         if source_claims:
             script_params["source_claims"] = source_claims
         target_s = float(brief.get("target_duration_s") or 0.0)
         if target_s:
-            _needed, _min_chars, max_chars = spoken_char_budget(
+            asked_chars, _min_chars, max_chars = spoken_char_budget(
                 target_s,
                 speech_rate,
                 float(targets.spoken_duration_tolerance_pct or 0.15),
             )
-            script_params["spoken_char_cap"] = max_chars
-            script_params["max_spoken_chars"] = write_char_budget(max_chars)
+            # The tolerance is for the voice. The words are planned for the asked length at most.
+            script_params["spoken_char_cap"] = asked_chars
+            script_params["max_spoken_chars"] = round(asked_chars * 0.95)
+            script_params["excerpt_chars"] = _WRITER_READS
+            script_params["excerpt_chars_total"] = 4 * _WRITER_READS
+
+        writer_sources = research_art  # the fact check always reads every page
 
         def _run_script(params: dict[str, Any]) -> Any:
             return self._run(
@@ -682,7 +750,7 @@ class OfflinePipeline:
                     tenant_id=tenant_id,
                     job_id=job.id,
                     brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
-                    research_ref=research_art,
+                    research_ref=writer_sources,
                     strict_checks=strict_checks,
                     params=params,
                 ),
@@ -727,6 +795,29 @@ class OfflinePipeline:
             if w not in pipeline_relaxed_warnings:
                 pipeline_relaxed_warnings.append(w)
         script_ref = _as_ref(self.store.ref_dict(script_res.artifacts[0].artifact_id))
+        if not supplied and not new_script:
+            first_draft = json.loads(self.store.get_bytes(script_ref.artifact_id).decode("utf-8"))
+            script_params["outline"] = first_draft.get("outline")
+
+        def _rewrite(note: str) -> Any:
+            return _run_script(
+                {**script_params, "repair_instruction": note, "repair_instructions": note}
+            )
+
+        def _check_facts(ref: ArtifactRef, attempt: int) -> Any:
+            return self._run(
+                C("evidence"),
+                request=EvidenceReviewRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    claims_ref=ref,
+                    sources_ref=research_art,
+                    allow_repair=False,
+                    repair_attempt=attempt,
+                    allow_search=evidence_allows_search,
+                ),
+                result_type=EvidenceReviewResult,
+            )
 
         # Evidence review runs on the script's factual claims against fetched sources
         evidence_res = self._run(
@@ -775,6 +866,9 @@ class OfflinePipeline:
             in ("unsupported", "conflicting")
         ]
         repaired_sentences: list[dict[str, str]] = []
+        repaired_segs: list[dict[str, Any]] = []
+        never: set[str] = set()  # sentences that were refused and have no source
+        length_as_written = 0  # of the writer's repair, before anything was cut from it
         supplemental_sources: list[dict[str, Any]] = []
 
         if unsupported:
@@ -810,13 +904,8 @@ class OfflinePipeline:
                     _emit("claim", stmt)
                 if len(claims_to_recheck) > 8:
                     _emit("claim", f"... and {len(claims_to_recheck) - 8} more")
-                supp_queries: list[str] = []
-                for c in unsupported:
-                    stmt = getattr(c, "statement", "") or ""
-                    if stmt:
-                        supp_queries.append(stmt)
-                        # Disconfirming / neutral query (§A4.1)
-                        supp_queries.append(f"{stmt} controversy fact check refuted false debunked")
+                # One neutral and one disconfirming query for each claim (§A4.1)
+                supp_queries = search_queries(str(brief.get("topic", "")), claims_to_recheck)
 
                 supp_res = self._run(
                     C("research"),
@@ -898,6 +987,26 @@ class OfflinePipeline:
                     in ("unsupported", "conflicting")
                 ]
 
+                useful = useful_sources(supplemental_sources, claim_map_entries)
+                if len(useful) < len(supplemental_sources):
+                    supplemental_sources = [dict(source) for source in useful]
+                    for_writer = {
+                        **orig_research_data,
+                        "sources": [*orig_research_data.get("sources", []), *supplemental_sources],
+                    }
+                    writer_row = self.store.put(
+                        tenant_id=tenant_id,
+                        job_id=job.id,
+                        data=json.dumps(for_writer, ensure_ascii=False, indent=2).encode("utf-8"),
+                        media_type="application/json; charset=utf-8",
+                        adapter_id="offline_pipeline",
+                        adapter_version="1.0.0",
+                        exact_params={"job_id": job.id, "useful_sources": len(useful)},
+                    )
+                    writer_sources = _as_ref(self.store.ref_dict(writer_row.artifact_id))
+                else:
+                    writer_sources = research_art
+
             # 4. If it is still unsupported, rewrite, qualify or remove the sentence. Then re-extract and re-check the claims it affects.
             if still_unsupported:
                 initial_script_raw = self.store.get_bytes(script_res.artifacts[0].artifact_id)
@@ -905,6 +1014,7 @@ class OfflinePipeline:
                     json.loads(initial_script_raw.decode("utf-8")) if initial_script_raw else {}
                 )
                 initial_segs = initial_script_data.get("segments", [])
+                never |= refused_sentences(initial_segs, still_unsupported)
 
                 unsupported_stmts = [
                     getattr(c, "statement", "") or getattr(c, "claim_id", "")
@@ -922,32 +1032,44 @@ class OfflinePipeline:
                     "Remove or qualify only the unsupported sentences; keep the rest. "
                     f"Current script JSON:\n{current_script_json}\n"
                     "Please rewrite, qualify, or remove the sentences containing these claims "
-                    "so the script strictly aligns with verified facts."
+                    "so the script strictly aligns with verified facts. "
+                    "Where a refused sentence only opened a new part, write an opening that claims "
+                    "no order and no number, or a short question."
                     f"{length_repair_note}"
                 )
-                script_res = self._run(
-                    C("script"),
-                    request=ScriptWritingRequest(
-                        tenant_id=tenant_id,
-                        job_id=job.id,
-                        brief_ref=_as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id)),
-                        research_ref=research_art,
-                        strict_checks=strict_checks,
-                        params={
-                            **script_params,
-                            "repair_instruction": repair_msg,
-                            "repair_instructions": repair_msg,
-                            "unsupported_claims": [
-                                {
-                                    "claim_id": getattr(c, "claim_id", ""),
-                                    "statement": getattr(c, "statement", ""),
-                                }
-                                for c in still_unsupported
-                            ],
-                        },
-                    ),
-                    result_type=ScriptWritingResult,
-                )
+                # A repair that nobody can use costs the refused sentences, not the run.
+                try:
+                    script_res = self._run(
+                        C("script"),
+                        request=ScriptWritingRequest(
+                            tenant_id=tenant_id,
+                            job_id=job.id,
+                            brief_ref=_as_ref(
+                                self.store.ref_dict(brief_res.artifacts[0].artifact_id)
+                            ),
+                            research_ref=writer_sources,
+                            strict_checks=strict_checks,
+                            params={
+                                **script_params,
+                                "repair_instruction": repair_msg,
+                                "repair_instructions": repair_msg,
+                                "unsupported_claims": [
+                                    {
+                                        "claim_id": getattr(c, "claim_id", ""),
+                                        "statement": getattr(c, "statement", ""),
+                                    }
+                                    for c in still_unsupported
+                                ],
+                            },
+                        ),
+                        result_type=ScriptWritingResult,
+                    )
+                except PipelineFailure as exc:
+                    if exc.failure_type != FailureType.INTEGRITY_FAILED:
+                        raise
+                    _emit(
+                        "script_repair", f"not usable, the refused sentences are cut: {exc.message}"
+                    )
                 for w in getattr(script_res, "warnings", ()) or ():
                     if w not in pipeline_relaxed_warnings:
                         pipeline_relaxed_warnings.append(w)
@@ -957,9 +1079,13 @@ class OfflinePipeline:
                 repaired_script_data = (
                     json.loads(repaired_script_raw.decode("utf-8")) if repaired_script_raw else {}
                 )
-                repaired_segs = repaired_script_data.get("segments", [])
-                cleaned_segs = drop_short_spoken_segments(repaired_segs)
-                if cleaned_segs != repaired_segs:
+                as_written = repaired_script_data.get("segments", [])
+                repaired_segs = keep_what_passed(
+                    initial_segs, as_written, still_unsupported, longest=needed_chars
+                )
+                length_as_written = spoken_length(repaired_segs)
+                cleaned_segs = drop_short_spoken_segments(without_refused(repaired_segs, never))
+                if cleaned_segs != as_written:
                     repaired_script_data = dict(repaired_script_data)
                     repaired_script_data["segments"] = cleaned_segs
                     cleaned_row = self.store.put(
@@ -971,7 +1097,7 @@ class OfflinePipeline:
                         media_type="application/json; charset=utf-8",
                         adapter_id="offline_pipeline",
                         adapter_version="1.0.0",
-                        exact_params={"job_id": job.id, "drop_short_segments": True},
+                        exact_params={"job_id": job.id, "kept_what_passed": True},
                     )
                     script_ref = _as_ref(self.store.ref_dict(cleaned_row.artifact_id))
                     repaired_segs = cleaned_segs
@@ -1004,24 +1130,17 @@ class OfflinePipeline:
                     ).lower()
                     in ("unsupported", "conflicting")
                 ]
+                never |= refused_sentences(repaired_segs, final_unsupported)
                 if len(final_unsupported) > len(still_unsupported):
-                    earlier = [
-                        getattr(c, "statement", "") or getattr(c, "claim_id", "")
-                        for c in still_unsupported
-                    ]
-                    raise PipelineFailure(
-                        FailureType.POLICY_BLOCKED,
-                        "EVIDENCE_UNVERIFIED: the repair added unsupported claims, so the run "
-                        f"stopped on the earlier {len(still_unsupported)} claim(s). "
-                        + "; ".join(earlier),
-                        {
-                            "code": "EVIDENCE_UNVERIFIED",
-                            "repair_regressed": True,
-                            "unsupported_count": len(still_unsupported),
-                        },
+                    # The repair made it worse. Go back and cut the refused sentences instead.
+                    repaired_segs = initial_segs
+                    repaired_sentences = []
+                    length_as_written = spoken_length(initial_segs)
+                    final_unsupported = still_unsupported
+                if final_unsupported:
+                    stripped_segs = without_refused(
+                        drop_unsupported_clauses(repaired_segs, final_unsupported), never
                     )
-                elif final_unsupported:
-                    stripped_segs = drop_unsupported_clauses(repaired_segs, final_unsupported)
                     before_keys = [
                         (str(s.get("segment_id")), str(s.get("text") or ""))
                         for s in repaired_segs
@@ -1117,17 +1236,61 @@ class OfflinePipeline:
                             evidence_report,
                         )
 
-        review_res = self._run(
-            C("script_review"),
-            request=ScriptReviewRequest(
-                tenant_id=tenant_id,
-                job_id=job.id,
-                script_ref=script_ref,
-                evidence_ref=evidence_art,
-                strict_checks=strict_checks,
-            ),
-            result_type=ScriptReviewResult,
-        )
+            if (
+                still_unsupported
+                and strict_checks
+                and 0 < spoken_length(repaired_segs) < min_chars <= length_as_written
+            ):
+                # Refused sentences were cut and too little is left to say. Settle it here:
+                # the voice comes later, is paid by the character, and a recording that is
+                # too short stops the run for good.
+                longer = self._lengthen_after_cutting(
+                    repaired_segs,
+                    [str(getattr(c, "statement", "") or "") for c in still_unsupported],
+                    (min_chars, needed_chars, max_chars),
+                    write=_rewrite,
+                    check=_check_facts,
+                    job=job,
+                    never=never,
+                )
+                script_ref, evidence_res = longer.ref, longer.result
+                evidence_art = evidence_res.artifacts[0]
+                repaired_sentences.extend(pair_repaired_segments(repaired_segs, longer.segments))
+
+        def _review(ref: ArtifactRef, evidence: ArtifactRef) -> Any:
+            return self._run(
+                C("script_review"),
+                request=ScriptReviewRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    script_ref=ref,
+                    evidence_ref=evidence,
+                    strict_checks=strict_checks,
+                    topic=str(brief.get("topic") or ""),
+                ),
+                result_type=ScriptReviewResult,
+            )
+
+        review_res = _review(script_ref, evidence_art)
+        if not review_res.approved and not supplied and not new_script:
+            before_the_no = self._segments(script_ref)
+            better = self._improve_after_no(
+                script_ref,
+                review_res,
+                topic=str(brief.get("topic") or ""),
+                limits=(_min_chars, asked_chars, asked_chars) if target_s else (0, 0, 0),
+                write=_rewrite,
+                check=_check_facts,
+                review_again=_review,
+                job=job,
+                never=never,
+            )
+            if better is not None:
+                script_ref, evidence_res, review_res = better
+                evidence_art = evidence_res.artifacts[0]
+                repaired_sentences.extend(
+                    pair_repaired_segments(before_the_no, self._segments(script_ref))
+                )
         if not review_res.approved:
             reasons = list(getattr(review_res, "reasons", ()) or getattr(review_res, "issues", ()))
             reasons_str = "; ".join(reasons)
@@ -1692,7 +1855,11 @@ class OfflinePipeline:
                 **(stock_rules if isinstance(stock_rules, dict) else {}),
                 "allowed_pixabay_ids": curated_ids,
             }
-        excluded = [str(item) for item in dict.fromkeys(excluded_clip_ids or []) if str(item)]
+        # The client's last videos must not lend their clips to this one.
+        earlier = shown.earlier_clips(tenant_id, job.id) if real_pixabay and not curated_ids else []
+        excluded = [
+            str(item) for item in dict.fromkeys([*(excluded_clip_ids or []), *earlier]) if str(item)
+        ]
         if excluded:
             stock_rules = {
                 **(stock_rules if isinstance(stock_rules, dict) else {}),
@@ -1729,7 +1896,7 @@ class OfflinePipeline:
             "queries": tuple(stock_queries),
             "aspect_ratio": "16:9" if fmt == "long_form" else "9:16",
             "max_candidates": stock_limit,
-            "params": _stock_stage_identity(),
+            "params": {**_stock_stage_identity(), **_video_about(brief)},
             "representation_rules": stock_rules,
             "scenes": ranked_scenes if ranked_reuse else (),
             "language": language,
@@ -2083,6 +2250,12 @@ class OfflinePipeline:
             narration_duration,
             last_caption_end,
             float(getattr(targets, "spoken_duration_tolerance_pct", 0.15) or 0.15),
+            # A presenter film made before the edit is only as long as the voice, so it has
+            # no picture for a moment after the last word.
+            0.0
+            if assets.get("avatar")
+            else calm_end_s(self.store.get_bytes(narration_ref.artifact_id)),
+            (targets.shorts_max_duration_s, targets.long_max_duration_s),
         )
         # `model: script` at edit_planning switches the AI director on, with the script's model.
         bindings = self.resolved_bindings
@@ -2173,40 +2346,78 @@ class OfflinePipeline:
             synthetic_components.append("presenter_person")
         timeline_version, parent_version = _next_timeline_revision(self.session, job.id)
 
-        timeline_res = self._run(
-            C("timeline_building"),
-            request=TimelineBuildingRequest(
-                tenant_id=tenant_id,
-                job_id=job.id,
-                edit_plan_ref=edit_plan_ref,
-                style_profile_hash=profile_hashes["style_profile"],
-                format=fmt,
-                params={
-                    "assets": assets,
-                    "media_meta": media_meta,
-                    "timeline_id": new_id("tl"),
-                    "timeline_version": timeline_version,
-                    "parent_version": parent_version,
-                    "style_transitions": list(style.transitions),
-                    "transition_duration_s": 0.5,
-                    "job_id": job.id,
-                    "tenant_id": tenant_id,
-                    "width": targets.long_width if fmt == "long_form" else targets.shorts_width,
-                    "height": targets.long_height if fmt == "long_form" else targets.shorts_height,
-                    "fps": targets.long_fps if fmt == "long_form" else targets.shorts_fps,
-                    "language": language,
-                    "narration_duration_s": narration_duration,
-                    "total_duration_s": total_duration,
-                    "word_timings": word_timings,
-                    "captions_burned": fmt == "shorts" or drawn or look.style == "word_highlight",
-                    "caption_style": look.style if drawn else "word_highlight",
-                    "font_size_px": style.captions.font_size_px,
-                    "font_asset": style.captions.font,
-                    "color_look": style.color_look,
-                },
-            ),
-            result_type=TimelineBuildingResult,
-        )
+        def build_timeline() -> Any:
+            return self._run(
+                C("timeline_building"),
+                request=TimelineBuildingRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    edit_plan_ref=edit_plan_ref,
+                    style_profile_hash=profile_hashes["style_profile"],
+                    format=fmt,
+                    params={
+                        "assets": assets,
+                        "media_meta": media_meta,
+                        "timeline_id": new_id("tl"),
+                        "timeline_version": timeline_version,
+                        "parent_version": parent_version,
+                        "style_transitions": list(style.transitions),
+                        "transition_duration_s": 0.5,
+                        "job_id": job.id,
+                        "tenant_id": tenant_id,
+                        "width": targets.long_width if fmt == "long_form" else targets.shorts_width,
+                        "height": targets.long_height
+                        if fmt == "long_form"
+                        else targets.shorts_height,
+                        "fps": targets.long_fps if fmt == "long_form" else targets.shorts_fps,
+                        "language": language,
+                        "narration_duration_s": narration_duration,
+                        "total_duration_s": total_duration,
+                        "word_timings": word_timings,
+                        "captions_burned": fmt == "shorts"
+                        or drawn
+                        or look.style == "word_highlight",
+                        "caption_style": look.style if drawn else "word_highlight",
+                        "font_size_px": style.captions.font_size_px,
+                        "font_asset": style.captions.font,
+                        "color_look": style.color_look,
+                    },
+                ),
+                result_type=TimelineBuildingResult,
+            )
+
+        timeline_res = build_timeline()
+        if real_pixabay and visual_story and picture_direction_on():
+            built = self.store.get_bytes(timeline_res.artifacts[0].artifact_id)
+            better = self._last_look(
+                C("last_look"),
+                report=report,
+                timeline=json.loads(built.decode("utf-8")),
+                words=word_timings,
+                scenes=ranked_scenes,
+                stock_res=stock_res,
+                stock_params=stock_params,
+            )
+            if better:
+                stock_cands = [better.get(str(c.scene_id), c) for c in stock_cands]
+                stock_refs = [_as_ref(c["clip"]) for c in stock_cands]
+                stock_res = stock_res.model_copy(
+                    update={"candidates": tuple(stock_cands), "artifacts": tuple(stock_refs)}
+                )
+                assets["stock_clips"] = [
+                    _stock_clip_dict(ref, clip)
+                    for ref, clip in zip(stock_refs, stock_cands, strict=True)
+                ]
+                assets["stock"] = assets["stock_clips"][0]
+                for clip in better.values():
+                    media_meta[clip.clip.artifact_id] = {
+                        "duration_s": float(clip.duration_s or 6.0),
+                        "kind": "video" if clip.clip.media_type.startswith("video/") else "photo",
+                    }
+                report.metrics["stock_selection"] = [
+                    clip.model_dump(mode="json") for clip in stock_cands
+                ]
+                timeline_res = build_timeline()
         timeline_ref = _as_ref(self.store.ref_dict(timeline_res.artifacts[0].artifact_id))
         tl_hash = timeline_res.timeline_hash
         assert tl_hash is not None, "compiler produced no timeline hash"
@@ -2564,6 +2775,167 @@ class OfflinePipeline:
                 render_shorts=render_shorts,
             )
             raise
+
+    def _segments(self, script_ref: ArtifactRef) -> list[dict[str, Any]]:
+        payload = json.loads(self.store.get_bytes(script_ref.artifact_id).decode("utf-8"))
+        return list(payload.get("segments") or [])
+
+    def _saved_script(self, payload: dict[str, Any], job: Job) -> ArtifactRef:
+        row = self.store.put(
+            tenant_id=job.tenant_id,
+            job_id=job.id,
+            data=json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8"),
+            media_type="application/json; charset=utf-8",
+            adapter_id="offline_pipeline",
+            adapter_version="1.0.0",
+            exact_params={"job_id": job.id, "without_refused": True},
+        )
+        return _as_ref(self.store.ref_dict(row.artifact_id))
+
+    def _checked(
+        self,
+        script_ref: ArtifactRef,
+        least: int,
+        check: Callable[[ArtifactRef, int], Any],
+        attempt: int,
+        job: Job,
+        never: set[str],
+    ) -> _CheckedScript:
+        """Check a rewritten script whole, cut what is refused, and check the rest again.
+
+        Every sentence has then passed the fact check in the words that will be spoken. What
+        was refused before (``never``) is taken out first and does not get a second chance.
+        """
+        from vp.providers.ollama import drop_unsupported_clauses
+
+        payload = json.loads(self.store.get_bytes(script_ref.artifact_id).decode("utf-8"))
+        written = list(payload.get("segments") or [])
+        segments = without_refused(written, never)
+        if segments != written:
+            script_ref = self._saved_script({**payload, "segments": segments}, job)
+        result = check(script_ref, attempt)
+        left = _refused(result)
+        dropped = [str(getattr(claim, "statement", "") or "") for claim in left]
+        if left:
+            never |= refused_sentences(segments, left)
+            segments = without_refused(drop_unsupported_clauses(segments, left), never)
+            if segments and spoken_length(segments) >= least:
+                script_ref = self._saved_script({**payload, "segments": segments}, job)
+                result = check(script_ref, attempt + 1)
+                left = _refused(result)
+                dropped += [str(getattr(claim, "statement", "") or "") for claim in left]
+        return _CheckedScript(script_ref, result, segments, dropped, left)
+
+    def _lengthen_after_cutting(
+        self,
+        segments: list[dict[str, Any]],
+        refused: list[str],
+        limits: tuple[int, int, int],
+        *,
+        write: Callable[[str], Any],
+        check: Callable[[ArtifactRef, int], Any],
+        job: Job,
+        never: set[str],
+    ) -> _CheckedScript:
+        """One more try at a script that became too short, or a stop before the voice is paid."""
+        from vp.providers.ollama import script_json_for_repair
+
+        least, needed, most = limits
+        had = spoken_length(segments)
+        _emit("script_too_short", f"{had} characters left, {least} needed; one more try")
+        written = write(
+            f"The fact check refused sentences and they were removed. {had} characters are left, "
+            f"and the video needs {least} to {most} (target {needed}). "
+            "Edit the current script; do not start from scratch. Keep every sentence that is there. "
+            "Add only what the saved sources say in so many words, and cite the source of each new "
+            "sentence. Do not add a name, number, place or consequence that no source states. "
+            f"Never bring these back in any wording: {'; '.join(refused)}. "
+            f"Current script JSON:\n{script_json_for_repair(segments)}"
+        )
+        longer = self._checked(_first_ref(self.store, written), least, check, 3, job, never)
+        length = spoken_length(longer.segments)
+        if length < least:
+            raise PipelineFailure(
+                FailureType.INTEGRITY_FAILED,
+                f"SCRIPT_TOO_SHORT: {length} characters are left after the fact "
+                f"check, and the video needs at least {least}. One more try did not help. "
+                "The voice was not recorded and not paid.",
+                {"code": "SCRIPT_TOO_SHORT", "characters": length, "least": least},
+            )
+        if longer.left:
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                "EVIDENCE_UNVERIFIED: the script was too short after refused sentences were "
+                f"removed, and the longer one still has {len(longer.left)} unsupported claim(s).",
+                {"code": "EVIDENCE_UNVERIFIED", "unsupported_count": len(longer.left)},
+            )
+        return longer
+
+    def _improve_after_no(
+        self,
+        script_ref: ArtifactRef,
+        review: Any,
+        *,
+        topic: str,
+        limits: tuple[int, int, int],
+        write: Callable[[str], Any],
+        check: Callable[[ArtifactRef, int], Any],
+        review_again: Callable[[ArtifactRef, ArtifactRef], Any],
+        job: Job,
+        never: set[str],
+    ) -> tuple[ArtifactRef, Any, Any] | None:
+        """The editor said no: give the reasons to the writer, at most IMPROVE_ROUNDS times.
+
+        The same editor reads the new script, after the fact check has passed all of it. A
+        draft that is refused, too short, too long or unchanged never reaches the editor.
+        None means that no draft got that far, and the first no stands. A spending limit or an
+        unclear payment stops the run as always.
+        """
+        from vp.providers.ollama import script_json_for_repair
+
+        least, _target, most = limits
+        best: tuple[ArtifactRef, Any, Any] | None = None
+        refused: list[str] = []
+        problem = ""
+        for turn in range(IMPROVE_ROUNDS):
+            reasons = [str(r) for r in (review.reasons or review.issues)]
+            _emit("script_review", f"the editor said no ({turn + 1}): {'; '.join(reasons)}")
+            segments = self._segments(script_ref)
+            note = improvement_note(
+                topic=topic,
+                reasons=reasons,
+                scores=review.rubric_scores,
+                refused=refused,
+                limits=limits,
+                script_json=script_json_for_repair(segments),
+                problem=problem,
+            )
+            try:
+                written = _first_ref(self.store, write(note))
+                found = self._checked(written, least, check, 5 + 2 * turn, job, never)
+            except PipelineFailure as exc:
+                if exc.failure_type != FailureType.INTEGRITY_FAILED:
+                    raise
+                problem = exc.message[:300]
+                continue
+            refused += [text for text in found.dropped if text not in refused]
+            length = spoken_length(found.segments)
+            if found.left or not found.segments:
+                problem = "the fact check refused it"
+            elif length < least:
+                problem = f"it had {length} characters after the fact check, {least} are needed"
+            elif most and length > most:
+                problem = f"it had {length} characters, at most {most} fit"
+            elif [seg.get("text") for seg in found.segments] == [s.get("text") for s in segments]:
+                problem = "nothing was changed"
+            else:
+                problem = ""
+                script_ref = found.ref
+                review = review_again(script_ref, found.result.artifacts[0])
+                best = (script_ref, found.result, review)
+                if review.approved:
+                    break
+        return best
 
     def _record_job_failure(
         self,
@@ -3111,7 +3483,9 @@ class OfflinePipeline:
                 ),
                 result_type=MetadataResult,
             )
-            metadata_ref = _as_ref(self.store.ref_dict(meta_res.artifacts[0].artifact_id))
+            metadata_ref = self._with_library_credit(
+                job, _as_ref(self.store.ref_dict(meta_res.artifacts[0].artifact_id)), timeline_ref
+            )
             captions_ref = (
                 _as_ref(self.store.ref_dict(report.artifacts["captions"]))
                 if "captions" in report.artifacts
@@ -3182,7 +3556,6 @@ class OfflinePipeline:
         )
         if not tl_obj.caption_clips and word_timings:
             from vp.domain.timeline import CaptionClip, CaptionWord, Track, TrackKind
-
             from vp.media.captions import caption_typeface, group_caption_words
 
             face, face_px = caption_typeface(
@@ -3231,6 +3604,8 @@ class OfflinePipeline:
             job.state = "delivered_dry_run"
             report.status = "completed"
         self.session.flush()
+        if self.resolved_bindings.get("stock_broll", {}).get("adapter") == "pixabay_stock":
+            shown.remember(tenant_id, job.id, shown.library_clips(tl_obj.model_dump(mode="json")))
         try:
             from vp.providers.http import finish_run_approval
 
@@ -3497,6 +3872,87 @@ class OfflinePipeline:
             adapter_id="script_stage",
             adapter_version="1.0.0",
             exact_params={"opening_text": text, "template": look},
+        )
+        return _as_ref(self.store.ref_dict(row.artifact_id))
+
+    def _last_look(
+        self,
+        stage_ctx: StageContext,
+        *,
+        report: PipelineReport,
+        timeline: dict[str, Any],
+        words: list[dict[str, Any]],
+        scenes: tuple[dict[str, Any], ...],
+        stock_res: Any,
+        stock_params: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Check every picture against the words now spoken over it. Better clips by scene id.
+
+        The voice is paid by now. So a search or a model that does not answer leaves the
+        pictures as they are, with a warning; only a limit or a refusal stops the run.
+        """
+        on_screen = shots_on_screen(timeline, words)
+        clips = {str(clip.scene_id): clip for clip in stock_res.candidates}
+        looked_at = tuple(s for s in scenes if {str(s["scene_id"])} <= on_screen.keys() & clips)
+        if not looked_at:
+            return {}
+        rules = dict(stock_params["representation_rules"] or {})
+        in_use = [str(clip.provider_clip_id) for clip in clips.values() if clip.provider_clip_id]
+        rules["excluded_pixabay_ids"] = [*rules.get("excluded_pixabay_ids", []), *in_use]
+        directions = [m.detail for m in stock_res.metrics if m.code == "picture_direction"]
+        shots = {
+            shot: {**on_screen[shot], "clip": clips[shot].model_dump(mode="json")}
+            for shot in (str(scene["scene_id"]) for scene in looked_at)
+        }
+        try:
+            result = self._run(
+                stage_ctx,
+                request=StockSearchRequest(
+                    **{
+                        **stock_params,
+                        "scenes": looked_at,
+                        "representation_rules": rules,
+                        "params": {
+                            **stock_params["params"],
+                            "last_look": {
+                                "direction": directions[0] if directions else {},
+                                "shots": shots,
+                            },
+                        },
+                    }
+                ),
+                result_type=StockSearchResult,
+            )
+        except PipelineFailure as exc:
+            if exc.failure_type in (FailureType.POLICY_BLOCKED, FailureType.BUDGET_BLOCKED):
+                raise
+            report.warnings.append(f"The last look at the pictures was not finished: {exc.message}")
+            return {}
+        report.metrics["last_look"] = [m.detail for m in result.metrics]
+        return {str(clip.scene_id): clip for clip in result.candidates}
+
+    def _with_library_credit(
+        self, job: Job, metadata_ref: ArtifactRef, timeline_ref: ArtifactRef
+    ) -> ArtifactRef:
+        """The post text with the credit that a library in the video asks for."""
+        timeline = json.loads(self.store.get_bytes(timeline_ref.artifact_id).decode("utf-8"))
+        providers = {
+            str((clip.get("visual_intent") or {}).get("provider") or "")
+            for clip in timeline.get("video_clips") or ()
+        }
+        metadata = json.loads(self.store.get_bytes(metadata_ref.artifact_id).decode("utf-8"))
+        text = str(metadata.get("description") or "")
+        credited = coverr.with_post_credit(text, providers)
+        if credited == text:
+            return metadata_ref
+        row = self.store.put(
+            tenant_id=job.tenant_id,
+            job_id=job.id,
+            data=json.dumps({**metadata, "description": credited}, ensure_ascii=False).encode(),
+            media_type="application/json",
+            adapter_id="library_credit",
+            adapter_version="1",
+            exact_params={"credit": coverr.POST_CREDIT, "of": metadata_ref.artifact_id},
         )
         return _as_ref(self.store.ref_dict(row.artifact_id))
 
@@ -3905,14 +4361,25 @@ def effective_timeline_duration(
     narration_s: float,
     last_caption_end_s: float,
     spoken_tolerance_pct: float = 0.0,
+    calm_end_s: float = 0.0,
+    limits_s: tuple[float, ...] = (),
 ) -> float:
     """Keep every spoken caption inside the video without relaxing duration QC.
 
     A voice that reads faster than the target, but within the spoken-duration
     tolerance the script already met, sets the video length: a fixed target
     would leave a silent tail that fails the audio/video length check.
+
+    The film may stay until `calm_end_s`, a moment after the last sound; the renderer
+    fills the sound for that moment. A film within one of `limits_s` stays within it.
+    The length is in whole thousandths of a second and never shorter than the last word.
     """
     speech_s = max(narration_s, last_caption_end_s)
     if 0 < speech_s < target_s and speech_s >= target_s * (1 - spoken_tolerance_pct):
-        return speech_s
-    return max(target_s, speech_s)
+        length_s = speech_s
+    else:
+        length_s = max(target_s, speech_s)
+    limit_s = min((limit for limit in limits_s if limit >= length_s), default=calm_end_s)
+    # The timeline keeps thousandths, word times are finer: round up, or the last word
+    # (60.600333 s) would end after the film (60.600 s).
+    return math.ceil(max(length_s, min(calm_end_s, limit_s)) * 1000 - 1e-5) / 1000

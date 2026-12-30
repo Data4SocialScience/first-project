@@ -19,7 +19,7 @@ measured from the intended narration voice can be set for that job:
 
 ```yaml
 target_overrides:
-  urdu_chars_per_second: 16.0
+  urdu_chars_per_second: 13.5
 ```
 
 The resolved rate is passed to script generation and used again after narration.
@@ -61,8 +61,8 @@ The resolved target configuration is frozen, hashed, and stored alongside the jo
 | `max_repairs_per_scene` | count | 2 | Generation Lifecycle | Max repair attempts before fallback/review. |
 | `loudness_lufs` | LUFS | -14.0 | Audio / Technical QC | Target integrated loudness per EBU R128. |
 | `true_peak_dbtp` | dBTP | -1.0 | Audio / Technical QC | Maximum true peak level. |
-| `urdu_chars_per_second` | characters/sec | 16.0 | Script, Narration check | Speed used to size an Urdu script. Four real narrations (262 s) measured 15.5, 15.9, 15.9 and 16.1. |
-| `english_chars_per_second` | characters/sec | 16.0 | Script, Narration check | Speed used to size an English script. One real narration measured 17.0. |
+| `urdu_chars_per_second` | characters/sec | 13.5 | Script, Narration check | Speed used to size an Urdu script. It belongs to the voice in the profiles: Amjid spoke a trial of 20.6 s at 13.2; longer sentences give up to 13.9. |
+| `english_chars_per_second` | characters/sec | 16.0 | Script, Narration check | Speed used to size an English script. The voice before Amjid measured 17.0; Amjid's English is not measured. |
 | `retention_master_days` | days | 90 | Retention Service | Lifecycle retention for master renders. |
 | `retention_proxy_days` | days | 14 | Retention Service | Lifecycle retention for proxies & intermediates. |
 | `retention_failed_days` | days | 30 | Retention Service | Lifecycle retention for failed attempt artifacts. |
@@ -91,6 +91,21 @@ Windows account on the computer counts against the same $4.00 and the same kill
 switch. Making the record writable by a second Windows account is one
 administrator command, which `vp spend init` prints. While the record is
 missing, damaged, locked or unwritable, no paid call is made.
+
+`vp spend videos <runs folder>` shows what each video cost and how long each step took,
+with the runs that stopped, and `--out` writes it as a table with one line per video. It
+is made anew each time from what the runs saved and compared with the shared record;
+it changes neither. Rehearsals are left out.
+
+The owner can raise the daily cap for one day with one sentence in the chat (owner
+decision, 28 Dec 2026), for example "you can use $7.50 today". Whoever got the message
+writes it down with `vp spend raise-day --to 7.50 --chat-words "<the message>"
+--chat-time <when> --recorded-by <who>`. The figure is the day's new limit in all, at
+most $10.00, and has to stand in the owner's words. It counts for the UTC day of the
+message (05:00 to 05:00 in Pakistan), or with `--day` for the next one, and ends by
+itself. It stands in the shared record and is read in the same locked step as the day's
+total. The limit for one video, the amount for test videos and a kill switch that is
+already on do not change.
 
 Money counts on the UTC day a call is **sent**, not the day it was reserved. A
 reservation that waited overnight — for the kill switch, for an approval, or

@@ -7,7 +7,8 @@ still require a separate yes after the script or the preview is on screen.
 
 The one exception, the owner's decision of 28 December: a test video. Its
 owner profile says ``test_run: true``, the owner has approved one total amount
-for test videos in advance (``vp spend test-budget``), and then the session
+for test videos in advance (``vp spend test-budget``) or said "run the test" in
+a lead's chat, which that command writes down as such, and then the session
 asks nothing at all and passes ``--auto-approve``. Such a video is marked as a
 test and can never be published. The pipeline and the shared spend record check
 that again, so the flag by itself decides nothing.
@@ -129,6 +130,9 @@ class _Resolved:
     # figure: from the amount they approved for test videos, or typed by them
     # for a real one. Never worked out here.
     presenter_minor: int = 0
+    # The owner's "run the test" when it came from the chat. Read from the spend
+    # record only, never from the sentence or the settings file.
+    chat_yes: Mapping[str, str] | None = None
     # A test video: it runs through without waiting at approval 1 and 2, against
     # the one total amount the owner approved beforehand. Never publishable.
     test_run: bool = False
@@ -457,6 +461,7 @@ def run_once(
         assert budget is not None  # test_run_problem would have said so
         resolved.cap_minor = min(resolved.cap_minor or budget["left_minor"], budget["left_minor"])
         resolved.approver = str(budget["approved_by"])
+        resolved.chat_yes = budget["chat"]
         # What is LEFT of the owner's one figure for the speaking person, not
         # the figure itself: they approved it once, for all the test videos
         # together, so an earlier video's lips job lowers what this one may use.
@@ -900,7 +905,7 @@ def _run_job(
             file=sys.stdout,
             flush=True,
         )
-        confirmed_with = "test-budget"
+        confirmed_with = "test-budget-chat" if resolved.chat_yes else "test-budget"
     else:
         confirm = answers.ask(shown_brief)
         if not exact_yes(confirm):
@@ -994,11 +999,10 @@ def _run_job(
             "--work-dir",
             str(work_dir),
         ]
-        if unattended:
-            # The pipeline refuses this for anything but a job written into the
-            # spend record as a test video, so the flag alone decides nothing.
-            create_argv.append("--auto-approve")
-    created = _vp(runner, calls, create_argv, env, audit, allow_auto=unattended)
+        # Never --auto-approve here, also not for a test video: with it `vp run`
+        # goes straight on to the first paid call, before this session knows the
+        # job's id and can write its spend file. `vp resume` below carries it.
+    created = _vp(runner, calls, create_argv, env, audit)
     if created.returncode != 0:
         return SessionResult("failed", _with_stage_spend(work_dir, _failure_text(created)))
     job_match = _JOB_ID.search(created.stdout)
@@ -1018,6 +1022,7 @@ def _run_job(
             text_provider=env.get("VP_M1_PROVIDER", ""),
             text_model=env.get("VP_M1_MODEL", ""),
             confirmed_with=confirmed_with,
+            chat=resolved.chat_yes,
             presenter_minor=min(resolved.presenter_minor, cap),
             expires_at=_test_budget_expiry() if unattended else "",
         )
@@ -1226,6 +1231,7 @@ def _write_spend_file(
     confirmed_with: str,
     presenter_minor: int = 0,
     expires_at: str = "",
+    chat: Mapping[str, str] | None = None,
 ) -> Path:
     """The run's own spend file. `expires_at` overrides the usual three hours.
 
@@ -1247,17 +1253,87 @@ def _write_spend_file(
         "text_provider": text_provider,
         "text_model": text_model,
         "confirmed_with": confirmed_with,
-        "tty": True,
+        "tty": chat is None,  # a yes from the chat was not typed in a terminal
         "created_at": _stamp(now),
         "expires_at": expires_at or _stamp(now + _SPEND_TTL),
         "consumed": False,
     }
+    if chat is not None:
+        payload["owner_message"] = dict(chat)
     if presenter_minor:
         # The presenter step refuses to send without this figure (see
         # docs/PRESENTER_JOBS.md, "Inside vp run").
         payload["presenter_max_minor"] = presenter_minor
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return path
+
+
+def renew_test_spend_file(folder: Path, job_id: str) -> str:
+    """Let a stopped test video go on with an amount the owner approved after its start.
+
+    The spend file keeps the limit and the end time of the moment the job began, so a
+    stopped job could never use a later yes. This reads that yes from the shared spend
+    record, which only the approval command writes, and never adds anything of its own:
+    what the job has spent stays counted, the new limit is that plus what is left of the
+    amount, and the earlier limits are kept in the file. The record itself still refuses
+    every call beyond the owner's total, the video's own limit and the day's.
+
+    Returns a line for the screen, or "" when nothing was changed: no newer amount, not
+    a test video, a finished file, or a file this code cannot read for certain.
+    """
+    from vp.ledger import shared
+
+    path = folder / f"{job_id}.json"
+    budget = shared.test_budget()
+    if budget is None or budget["expired"] or budget["left_minor"] <= 0:
+        return ""
+    if not path.is_file() or not shared.is_test_run(job_id):
+        return ""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        known = _moment(data.get("amount_approved_at") or data["created_at"])
+        approved, until = _moment(budget["approved_at"]), _moment(budget["expires_at"])
+        spent, limit = data.get("spent_minor", 0), data["max_budget_minor"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return ""
+    if type(spent) is not int or type(limit) is not int or spent < 0:
+        return ""
+    if approved <= known or data.get("finished", False) or data.get("consumed_by_run") != job_id:
+        return ""
+    if not str(data.get("confirmed_with", "")).startswith("test-budget"):
+        return ""
+    if data.get("presenter_max_minor"):
+        return (
+            "A newer amount for test videos is approved, but this video shows a person, whose "
+            "part is a figure of its own. It goes on with the limit it started with."
+        )
+    chat = budget["chat"]
+    fields = ["max_budget_minor", "approved_by", "confirmed_with", "created_at", "expires_at"]
+    fields += ["amount_approved_at", "owner_message"]
+    data.setdefault("earlier_limits", []).append({k: data[k] for k in fields if k in data})
+    data.pop("owner_message", None)
+    data |= {
+        "max_budget_minor": spent + budget["left_minor"],
+        "approved_by": budget["approved_by"],
+        "confirmed_with": "test-budget-chat" if chat else "test-budget",
+        "tty": chat is None,
+        "expires_at": _stamp(until),
+        "amount_approved_at": _stamp(approved),
+    }
+    if chat:
+        data["owner_message"] = dict(chat)
+    new = path.with_suffix(".new")
+    new.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    new.replace(path)  # whole or not at all: a half-written limit would stop the job for good
+    return (
+        f"A newer amount for test videos is approved by {budget['approved_by']}. This video has "
+        f"used ${spent / 100:.2f} and may now use up to ${data['max_budget_minor'] / 100:.2f} in all."
+    )
+
+
+def _moment(text: object) -> datetime:
+    when = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
 
 
 def _brief_yaml(resolved: _Resolved, topic: str) -> str:

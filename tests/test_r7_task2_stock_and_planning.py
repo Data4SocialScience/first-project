@@ -495,6 +495,8 @@ def test_real_clip_durations_recorded_in_media_meta(tmp_path: Path):
         cost_cap_short_minor=10000,
         daily_spend_cap_minor=100000,
         daily_spend_warn_minor=100000,
+        shorts_max_duration_s=60,
+        long_max_duration_s=1200,
     )
 
     pipeline._run_step5_to_7(

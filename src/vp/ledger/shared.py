@@ -23,10 +23,14 @@ so two jobs cannot both pass the cap.
   given back after the call had gone out.
 - Money counts on the day it is sent. A reservation made on an earlier UTC day
   is moved onto today by `mark_submitted` and has to fit today's limit.
+- The owner may raise the limit for one day (`record_day_raise`). It stands here,
+  under that day's date, and is read in the same locked step as the total, so it
+  ends by itself when the day does. Nothing else can raise the limit.
 """
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import sys
 from contextlib import closing, suppress
@@ -120,12 +124,26 @@ _TEST_BUDGET_SCHEMA = (
     # cost, and the presenter step refuses to send without it.
     "presenter_minor INTEGER NOT NULL DEFAULT 0, "
     # The same mark as `counted_before_minor`, for the person's own figure.
-    "presenter_before_minor INTEGER NOT NULL DEFAULT 0)"
+    "presenter_before_minor INTEGER NOT NULL DEFAULT 0, "
+    # Which chat message the yes came from; 0 when the owner typed it.
+    "chat_yes_id INTEGER NOT NULL DEFAULT 0)"
 )
 _TEST_BUDGET_COLUMNS = (
     "ALTER TABLE test_budget ADD COLUMN counted_before_minor INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE test_budget ADD COLUMN presenter_minor INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE test_budget ADD COLUMN presenter_before_minor INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE test_budget ADD COLUMN chat_yes_id INTEGER NOT NULL DEFAULT 0",
+)
+# Every yes that came from the chat, in the owner's words. Never changed and
+# never deleted, so one message cannot be used twice.
+_CHAT_YES_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS test_chat_yes ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+    "said_at TEXT NOT NULL UNIQUE, "
+    "words TEXT NOT NULL, "
+    "recorded_by TEXT NOT NULL, "
+    "recorded_at TEXT NOT NULL, "
+    "amount_minor INTEGER NOT NULL)"
 )
 _TEST_RUNS_SCHEMA = (
     "CREATE TABLE IF NOT EXISTS test_runs ("
@@ -133,7 +151,30 @@ _TEST_RUNS_SCHEMA = (
     "approved_at TEXT NOT NULL, "
     "registered_at TEXT NOT NULL)"
 )
+# The owner's word that one day may cost more (28 Dec 2026). One row for each
+# message, never changed and never deleted; the day is in the row, so a raise can
+# only ever count on that day.
+_DAY_RAISE_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS day_raise ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+    "day TEXT NOT NULL, "
+    "cap_minor INTEGER NOT NULL, "
+    "said_at TEXT NOT NULL UNIQUE, "
+    "words TEXT NOT NULL, "
+    "recorded_by TEXT NOT NULL, "
+    "recorded_at TEXT NOT NULL)"
+)
+# A slip such as 75.0 for 7.50 must not open the day. More than this is a change
+# of `config/targets.yaml`, not one sentence.
+DAY_RAISE_MOST_MINOR = 1000
 TEST_BUDGET_HOURS = 24
+# The owner's decision 19 (28 Dec 2026): in the test phase these words in a
+# lead's chat are the yes. The limits did not change: what one video may cost,
+# and this total for all test videos ever.
+CHAT_YES_WORDS = "run the test"
+CHAT_YES_TOTAL_MINOR = 1000
+CHAT_YES_APPROVER = "the owner, in the chat"
+_CLOCK_SLACK = timedelta(minutes=2)
 # Who spends the owner's figure for the speaking person: every lips job goes
 # through this provider, and nothing else uses it.
 PRESENTER_PROVIDERS: tuple[str, ...] = ("huggingface_jobs",)
@@ -149,6 +190,39 @@ def today() -> str:
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _day_raise(conn: sqlite3.Connection, day: str) -> dict[str, Any] | None:
+    """The owner's newest word about this one day, or None. Never makes a table."""
+    if not _has_table(conn, "day_raise"):
+        return None
+    row = conn.execute(
+        "SELECT day, cap_minor, said_at, words, recorded_by FROM day_raise "
+        "WHERE day = ? ORDER BY said_at DESC LIMIT 1",
+        (day,),
+    ).fetchone()
+    if row is None:
+        return None
+    names = ("day", "cap_minor", "said_at", "words", "recorded_by")
+    return dict(zip(names, row, strict=True))
+
+
+def _cap_on(conn: sqlite3.Connection, day: str, normal_minor: int) -> int:
+    """The limit that holds on `day`: the normal one, or the owner's raise for that day."""
+    raised = _day_raise(conn, day)
+    return max(normal_minor, int(raised["cap_minor"])) if raised else normal_minor
+
+
+def daily_cap_today(normal_minor: int) -> int:
+    """Today's limit, for a check outside this record. The normal one when in doubt."""
+    conn = _read_only()
+    if conn is None:
+        return normal_minor
+    try:
+        with closing(conn):
+            return _cap_on(conn, today(), normal_minor)
+    except sqlite3.Error:
+        return normal_minor
 
 
 def write_access_problem() -> str:
@@ -274,6 +348,9 @@ def reserve(
     A reservation that was given back (`release`) and is reserved again goes
     through the cap check once more, so the day is never oversold by counting
     it a second time, and a call that really is sent is always counted.
+
+    `daily_cap_minor` is the normal limit. A raise by the owner for this one day
+    is looked up here, not by the caller.
     """
     if amount_minor <= 0:
         return 0
@@ -304,6 +381,7 @@ def reserve(
                         f"no paid call is made: {shortfall}.",
                         {"job_id": job_id, "entry_key": entry_key},
                     )
+                daily_cap_minor = _cap_on(conn, day, daily_cap_minor)
                 if total + amount_minor > daily_cap_minor:
                     _set_kill(
                         conn,
@@ -460,6 +538,7 @@ def mark_submitted(entry_key: str, *, daily_cap_minor: int, sending_now: bool = 
                 # Counted on an earlier day: the money leaves today, so it is
                 # counted today and has to fit today's limit.
                 total = _total(conn, day)
+                daily_cap_minor = _cap_on(conn, day, daily_cap_minor)
                 if total + amount > daily_cap_minor:
                     _set_kill(
                         conn,
@@ -683,6 +762,20 @@ def _read_only() -> sqlite3.Connection | None:
         return None
 
 
+def booked_by_job() -> dict[str, int]:
+    """Cents each job has booked, over all days. Empty when there is no record."""
+    conn = _read_only()
+    if conn is None:
+        return {}
+    marks = ",".join("?" for _ in COUNTED_STATES)
+    with closing(conn):
+        rows = conn.execute(
+            f"SELECT job_id, SUM(amount_minor) FROM spend WHERE state IN ({marks}) GROUP BY job_id",
+            COUNTED_STATES,
+        ).fetchall()
+    return {str(job): int(cents) for job, cents in rows}
+
+
 def _has_table(conn: sqlite3.Connection, name: str) -> bool:
     row = conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
@@ -812,14 +905,15 @@ def approve_test_budget(
                 stamp = now.isoformat(timespec="seconds")
                 conn.execute(
                     "INSERT INTO test_budget (id, amount_minor, approved_by, approved_at, "
-                    "expires_at, counted_before_minor, presenter_minor, presenter_before_minor) "
-                    "VALUES (1, ?, ?, ?, ?, ?, ?, ?) "
+                    "expires_at, counted_before_minor, presenter_minor, presenter_before_minor, "
+                    "chat_yes_id) VALUES (1, ?, ?, ?, ?, ?, ?, ?, 0) "
                     "ON CONFLICT(id) DO UPDATE SET amount_minor = excluded.amount_minor, "
                     "approved_by = excluded.approved_by, approved_at = excluded.approved_at, "
                     "expires_at = excluded.expires_at, "
                     "counted_before_minor = excluded.counted_before_minor, "
                     "presenter_minor = excluded.presenter_minor, "
-                    "presenter_before_minor = excluded.presenter_before_minor",
+                    "presenter_before_minor = excluded.presenter_before_minor, "
+                    "chat_yes_id = 0",
                     (
                         amount_minor,
                         by.strip(),
@@ -855,6 +949,196 @@ def approve_test_budget(
     }
 
 
+def _chat_time(said_at: str, now: datetime) -> datetime:
+    """When the owner wrote it, checked. A yes is used the day it is given."""
+    try:
+        said = datetime.fromisoformat(said_at.strip())
+    except ValueError:
+        raise ValueError(
+            "the time of the owner's message is not clear; write it like 2026-12-28T21:40:00+05:00"
+        ) from None
+    if said.tzinfo is None:
+        raise ValueError("the time of the owner's message needs its time zone, for example +05:00")
+    said = said.astimezone(UTC)
+    if said > now + _CLOCK_SLACK:
+        raise ValueError("the owner's message cannot be from the future")
+    if said <= now - timedelta(hours=TEST_BUDGET_HOURS):
+        raise ValueError(f"the owner's message is older than {TEST_BUDGET_HOURS} hours; ask again")
+    return said
+
+
+def record_chat_yes(
+    *, amount_minor: int, words: str, said_at: str, recorded_by: str, video_cap_minor: int
+) -> dict[str, Any]:
+    """Write down the owner's "run the test" from a chat, as exactly that.
+
+    A lead calls this, so the record never claims that the owner typed the
+    amount or gave a name: it keeps their words, when they wrote them and who
+    wrote it down. This code cannot see the chat. It takes the lead's word for
+    the message, which is why it is narrower than the owner's own command: at
+    most one video's limit, inside the total for all test videos, for 24 hours
+    from the message, once for each message, and never in place of an amount
+    that still has enough room or that sets money aside for a speaking person.
+    """
+    quoted = " ".join(words.split())
+    if CHAT_YES_WORDS not in quoted.lower():
+        raise ValueError(f'the owner\'s words must be given as written, with "{CHAT_YES_WORDS}"')
+    if not recorded_by.strip():
+        raise ValueError("say who wrote the owner's yes down")
+    if amount_minor <= 0:
+        raise ValueError("the approved amount must be more than nothing")
+    if amount_minor > video_cap_minor:
+        raise ValueError(
+            f"a yes from the chat covers at most ${video_cap_minor / 100:.2f}, the limit for one "
+            "video; the owner approves more themself, in a terminal"
+        )
+    now = datetime.now(UTC)
+    said = _chat_time(said_at, now)
+    until = (said + timedelta(hours=TEST_BUDGET_HOURS)).isoformat(timespec="seconds")
+    stamp = now.isoformat(timespec="seconds")
+    try:
+        with closing(_connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                _test_tables(conn)
+                conn.execute(_CHAT_YES_SCHEMA)
+                row = conn.execute(
+                    "SELECT amount_minor, expires_at, counted_before_minor, presenter_minor, "
+                    "presenter_before_minor FROM test_budget WHERE id = 1"
+                ).fetchone()
+                if row is not None and stamp <= str(row[1]):
+                    left = int(row[0]) - _test_spent(conn, int(row[2]))
+                    person = int(row[3]) - _test_spent(conn, int(row[4]), presenter_only=True)
+                    if left >= amount_minor:
+                        raise ValueError(
+                            f"${left / 100:.2f} is already approved and still good; "
+                            "start the test video on that"
+                        )
+                    if left > 0 and person > 0:
+                        raise ValueError(
+                            "the amount in force sets money aside for the speaking person; "
+                            "only the owner replaces it, in a terminal"
+                        )
+                used = _test_spent(conn)
+                if used + amount_minor > CHAT_YES_TOTAL_MINOR:
+                    raise ValueError(
+                        f"all test videos together may use ${CHAT_YES_TOTAL_MINOR / 100:.2f}, and "
+                        f"${used / 100:.2f} is used; ${amount_minor / 100:.2f} more does not fit"
+                    )
+                try:
+                    yes_id = conn.execute(
+                        "INSERT INTO test_chat_yes "
+                        "(said_at, words, recorded_by, recorded_at, amount_minor) "
+                        "VALUES (?, ?, ?, ?, ?)",
+                        (
+                            said.isoformat(timespec="seconds"),
+                            words.strip(),
+                            recorded_by.strip(),
+                            stamp,
+                            amount_minor,
+                        ),
+                    ).lastrowid
+                except sqlite3.IntegrityError:
+                    raise ValueError(
+                        "this message was already used for a test; ask the owner again"
+                    ) from None
+                conn.execute(
+                    "INSERT OR REPLACE INTO test_budget (id, amount_minor, approved_by, "
+                    "approved_at, expires_at, counted_before_minor, presenter_minor, "
+                    "presenter_before_minor, chat_yes_id) VALUES (1, ?, ?, ?, ?, ?, 0, ?, ?)",
+                    (
+                        amount_minor,
+                        CHAT_YES_APPROVER,
+                        stamp,
+                        until,
+                        used,
+                        _test_spent(conn, presenter_only=True),
+                        yes_id,
+                    ),
+                )
+                # Carried over for the reason given in `approve_test_budget`.
+                conn.execute("UPDATE test_runs SET approved_at = ?", (stamp,))
+                conn.execute("COMMIT")
+            except (sqlite3.Error, ValueError):
+                conn.execute("ROLLBACK")
+                raise
+    except sqlite3.OperationalError as exc:
+        raise _unavailable(f"locked or unwritable: {exc}") from exc
+    state = test_budget()
+    assert state is not None  # it was written a moment ago
+    return state
+
+
+def record_day_raise(
+    *, cap_minor: int, words: str, said_at: str, recorded_by: str, normal_minor: int, day: str = ""
+) -> dict[str, Any]:
+    """Write down that the owner allows more for one day, in their own words.
+
+    `cap_minor` is the new limit of that day in all, not an amount on top. The day
+    is the UTC day (05:00 to 05:00 in Pakistan) in which the owner wrote it, or
+    the next one if they said so. The limit for one video, the amount for test
+    videos and the kill switch stay as they are.
+
+    This code cannot see the chat, as in `record_chat_yes`. It therefore asks that
+    the amount stands in the owner's words, and takes each message once.
+    """
+    quoted = " ".join(words.split())
+    if not re.search(r"\b(limit|day|daily|today|tonight|tomorrow)\b", quoted, re.IGNORECASE):
+        raise ValueError("the owner's words must say that they are about the day or its limit")
+    if cap_minor not in {round(float(n) * 100) for n in re.findall(r"\d+(?:\.\d+)?", quoted)}:
+        raise ValueError(f"${cap_minor / 100:.2f} does not stand in the owner's words")
+    if not recorded_by.strip():
+        raise ValueError("say who wrote the owner's words down")
+    if cap_minor <= normal_minor:
+        raise ValueError(f"the normal limit is already ${normal_minor / 100:.2f} a day")
+    if cap_minor > DAY_RAISE_MOST_MINOR:
+        raise ValueError(
+            f"one sentence raises a day to at most ${DAY_RAISE_MOST_MINOR / 100:.2f}; "
+            "for more, the limit in config/targets.yaml has to be changed"
+        )
+    said = _chat_time(said_at, datetime.now(UTC))
+    said_day = said.date()
+    wanted = day.strip() or said_day.isoformat()
+    if wanted not in (said_day.isoformat(), (said_day + timedelta(days=1)).isoformat()):
+        raise ValueError(
+            "a raise is for the day (UTC, from 05:00 in Pakistan) of the owner's message or the "
+            f"next one: {said_day.isoformat()} or {(said_day + timedelta(days=1)).isoformat()}"
+        )
+    if wanted < today():
+        raise ValueError(f"the day {wanted} (UTC) is over; ask the owner again")
+    try:
+        with closing(_connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(_DAY_RAISE_SCHEMA)
+                conn.execute(
+                    "INSERT INTO day_raise (day, cap_minor, said_at, words, recorded_by, "
+                    "recorded_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (
+                        wanted,
+                        cap_minor,
+                        said.isoformat(timespec="seconds"),
+                        words.strip(),
+                        recorded_by.strip(),
+                        _now(),
+                    ),
+                )
+                written = _day_raise(conn, wanted)
+                conn.execute("COMMIT")
+            except sqlite3.IntegrityError:
+                conn.execute("ROLLBACK")
+                raise ValueError(
+                    "this message was already used to raise a day; ask the owner again"
+                ) from None
+            except sqlite3.Error:
+                conn.execute("ROLLBACK")
+                raise
+    except sqlite3.OperationalError as exc:
+        raise _unavailable(f"locked or unwritable: {exc}") from exc
+    assert written is not None  # it was written a moment ago
+    return written
+
+
 def test_budget() -> dict[str, Any] | None:
     """The approved amount, what the test videos have used of it, and what is left.
 
@@ -876,13 +1160,23 @@ def test_budget() -> dict[str, Any] | None:
             presenter_before = (
                 "presenter_before_minor" if "presenter_before_minor" in columns else "0"
             )
+            chat_column = "chat_yes_id" if "chat_yes_id" in columns else "0"
             row = conn.execute(
                 "SELECT amount_minor, approved_by, approved_at, expires_at, "
-                f"{before_column}, {presenter_column}, {presenter_before} "
+                f"{before_column}, {presenter_column}, {presenter_before}, {chat_column} "
                 "FROM test_budget WHERE id = 1"
             ).fetchone()
             if row is None:
                 return None
+            chat = None
+            if int(row[7]):
+                said = conn.execute(
+                    "SELECT words, said_at, recorded_by FROM test_chat_yes WHERE id = ?",
+                    (int(row[7]),),
+                ).fetchone()
+                if said is None:
+                    return None  # a yes whose words are gone is no yes
+                chat = dict(zip(("words", "said_at", "recorded_by"), said, strict=True))
             spent = _test_spent(conn, int(row[4]))
             presenter_spent = _test_spent(conn, int(row[6]), presenter_only=True)
             runs = 0
@@ -906,6 +1200,7 @@ def test_budget() -> dict[str, Any] | None:
         # presenter step, so two videos with a person cannot each have it whole.
         "presenter_left_minor": max(0, int(row[5]) - presenter_spent),
         "test_runs": runs,
+        "chat": chat,  # the owner's message, or None when they typed the amount
     }
 
 
@@ -1025,6 +1320,8 @@ def status(daily_cap_minor: int, warn_minor: int) -> dict[str, Any]:
     day = today()
     with closing(_connect()) as conn:
         total = _total(conn, day)
+        daily_cap_minor = _cap_on(conn, day, daily_cap_minor)
+        raised = _day_raise(conn, day)
         row = conn.execute(
             "SELECT enabled, reason, changed_by, changed_at FROM kill_switch WHERE id = 1"
         ).fetchone()
@@ -1045,6 +1342,7 @@ def status(daily_cap_minor: int, warn_minor: int) -> dict[str, Any]:
         "day_utc": day,
         "total_minor": total,
         "cap_minor": daily_cap_minor,
+        "raised": raised,  # the owner's words for today, or None
         "warn_minor": warn_minor,
         "left_minor": max(daily_cap_minor - total, 0),
         "paid_calls_today": int(calls),
@@ -1088,6 +1386,8 @@ def status_line(daily_cap_minor: int, warn_minor: int) -> str:
         f"of ${s['cap_minor'] / 100:.2f}, ${s['left_minor'] / 100:.2f} left; "
         f"warning at ${s['warn_minor'] / 100:.2f}."
     )
+    if s["raised"]:
+        line += " The owner raised the limit for this day only."
     if s["kill_switch"]:
         line += f" KILL SWITCH ON ({s['kill_reason']}): no paid call will be made."
     return line

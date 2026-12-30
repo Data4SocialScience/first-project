@@ -7,10 +7,13 @@ is dry-run only (§5.15) and writes an auditable intent record (§4).
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import re
 import tempfile
+import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from itertools import pairwise
 from pathlib import Path
@@ -22,7 +25,10 @@ from vp.adapters.context import AdapterRunContext
 from vp.adapters.manifest import AdapterManifest, NetworkPolicy
 from vp.client_clips import timeline_spans
 from vp.contracts.base import Capability
+from vp.domain.lipsync_rights import CONSENT_BY_WORD
 from vp.domain.timeline import Timeline
+from vp.framing import NO_FACE
+from vp.ledger import shared
 from vp.media.ffmpeg import ffprobe, growing_limit_s, run_ffmpeg
 from vp.media.graphics import GraphicsError, draw_text_layers
 from vp.media.renderer import (
@@ -44,9 +50,31 @@ def _time_limit_s(duration_s: float, drawn_text: bool) -> float:
     return min(5400.0, limit)
 
 
+CLEAN_UP_S = 5.0
+
+
+@contextlib.contextmanager
+def _render_folder() -> Iterator[Path]:
+    """The folder of one render. Emptying it never hides an error or loses a finished film.
+
+    On Windows a file that a program still holds cannot be deleted, and a browser that was
+    stopped may hold its own small files a moment longer. Everything else goes at once; the
+    held files are tried again for a short time.
+    """
+    folder = tempfile.TemporaryDirectory(prefix="vp_render_", ignore_cleanup_errors=True)
+    try:
+        yield Path(folder.name)
+    finally:
+        until = time.monotonic() + CLEAN_UP_S
+        folder.cleanup()
+        while Path(folder.name).exists() and time.monotonic() < until:
+            time.sleep(0.2)
+            folder.cleanup()
+
+
 class FFmpegRenderer:
     adapter_id = "ffmpeg_renderer"
-    version = "1.2.0"
+    version = "1.3.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -77,11 +105,8 @@ class FFmpegRenderer:
         timeline = Timeline.model_validate(
             json.loads(ctx.read_bytes(request.timeline_ref.artifact_id).decode("utf-8"))
         )
-        import time
-
         started = time.monotonic()
-        with tempfile.TemporaryDirectory(prefix="vp_render_") as td:
-            work = Path(td)
+        with _render_folder() as work:
             media_paths: dict[str, Path] = {}
             needed = {c.artifact.artifact_id for c in timeline.video_clips}
             needed |= {c.artifact.artifact_id for c in timeline.audio_clips}
@@ -568,7 +593,7 @@ class FFMpegTechnicalQC:
 
 class EditQCChecker:
     adapter_id = "edit_qc_checker"
-    version = "1.1.0"
+    version = "1.2.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -809,6 +834,9 @@ class EditQCChecker:
             elif not duration_ok:
                 msg = f"caption {cap.clip_id} exceeds timeline end ({cap.timeline_end_s:.2f}s > {timeline.duration_s:.2f}s)"
             check(f"caption_safe:{cap.clip_id}", passed, msg)
+        if timeline.notes:  # what the look for faces could not do; never a reason to fail
+            serious = any(not n.startswith(NO_FACE) for n in timeline.notes.splitlines())
+            check("people_in_view", True, timeline.notes, warning=serious)
         overall = "pass" if all(c["passed"] for c in checks) else "fail"
         return _result(
             request,
@@ -827,6 +855,8 @@ def _stock_licence_allowed(provider: str, licence_type: str) -> bool:
         return True
     if name == "pexels":
         return licence == "pexels license"
+    if name == "coverr":  # its credit is added to the post text by the pipeline
+        return licence == "coverr license"
     if name == "pixabay":
         return not licence or licence in {
             "pixabay content license",
@@ -893,8 +923,12 @@ class PolicyChecker:
 
             # Commercial use clearance requires commercial_use_cleared=True and valid consent
             passed = cleared and (consent in ("granted", "not_applicable")) and licence_ok
+            # Nothing signed: only a job marked as a test in the shared spend record passes,
+            # and such a video can never be published. No readable record means no mark.
+            if kind == "face" and consent == CONSENT_BY_WORD:
+                passed = shared.is_test_run(ctx.job_id)
             if passed:
-                msg = ""
+                msg = "" if cleared else f"PRIVATE TEST ONLY: {licence_type}"
             elif kind == "stock_footage" and not licence_ok:
                 msg = (
                     f"BLOCKED: stock licence not cleared for provider "

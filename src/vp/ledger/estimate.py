@@ -57,6 +57,7 @@ OPENROUTER_RATES: dict[str, dict[str, float]] = {
 # Input that the maker writes to its cache costs 25% more. Seen in real bills on 28 December,
 # without asking for a cache, so every estimate counts all input at this price.
 OPENROUTER_CACHE_WRITE = 1.25
+OPENROUTER_PICTURE_TOKENS = 900  # the most gpt-6-luna counts for one picture is 850
 OPENROUTER_CREDIT_FEE = 1.055  # OpenRouter takes 5.5% when credit is bought by card
 # As much answer as before (8,192), and room for the hidden thinking, which is paid too.
 OPENROUTER_MAX_OUTPUT_TOKENS = 12_288
@@ -73,7 +74,8 @@ ELEVENLABS_LIST_USD_PER_1000_CHARS = {"eleven_v3": 0.08, "eleven_v4": 0.08}
 # but the price of the owner's own plan is not confirmed, so the higher one stays: a
 # booked price must never be lower than what is really paid.
 ELEVENLABS_RATE_PER_CHAR = 0.00030
-# Characters a second of real narration (docs/TARGETS.md), Urdu and English.
+# Characters a second, only to price a narration: the faster of Urdu and English in
+# config/targets.yaml, so the estimate is never too low.
 VOICE_CHARS_PER_SECOND = 16.0
 ELEVENLABS_STARTER_MONTHLY_USD = 5.00
 ELEVENLABS_STARTER_INCLUDED_CHARS = 30_000
@@ -183,6 +185,11 @@ def openrouter_minor(dollars: float) -> int:
     return max(1, _ceil_cents(dollars * OPENROUTER_CREDIT_FEE))
 
 
+def openrouter_units(dollars: float) -> int:
+    """Millionths of a cent with the credit fee, rounded up. See `vp.ledger.added_up`."""
+    return max(1, math.ceil(dollars * OPENROUTER_CREDIT_FEE * 100 * 1_000_000))
+
+
 def openrouter_reserve_minor(*, model: str, input_chars: int, searches: int) -> int:
     """The most one call can cost. After each search the model reads all results so far again."""
     rates = openrouter_rate(model)
@@ -193,6 +200,17 @@ def openrouter_reserve_minor(*, model: str, input_chars: int, searches: int) -> 
     tokens = tokens_in * rates["input_per_million"] * OPENROUTER_CACHE_WRITE
     tokens += turns * limit * rates["output_per_million"]
     return openrouter_minor(tokens / 1_000_000 + searches * OPENROUTER_SEARCH_USD)
+
+
+def openrouter_picture_reserve_minor(
+    *, model: str, input_chars: int, pictures: int, output_tokens: int
+) -> int:
+    """The most one question with pictures can cost."""
+    rates = openrouter_rate(model)
+    tokens_in = (max(0, input_chars) + 1) // 2 + pictures * OPENROUTER_PICTURE_TOKENS
+    dollars = tokens_in * rates["input_per_million"] * OPENROUTER_CACHE_WRITE
+    dollars += output_tokens * rates["output_per_million"]
+    return openrouter_minor(dollars / 1_000_000)
 
 
 def _token_cents(rates: dict[str, float], prompt_tokens: int, completion_tokens: int) -> int:

@@ -22,6 +22,9 @@ The proven route in `LIPSYNC_INTEGRATION.md` keeps working beside it (`avatar: l
 uv run python -m vp.adapters.lipsync_presenters video NAME --settings SETTINGS.json --video RECORDING.mp4
 ```
 
+The check takes minutes, on a busy PC much longer (limit 3 hours). It takes out repeated pictures and
+brings the recording to 25 pictures a second without jumps.
+
 It prints problems, the clip to `watch` and its fingerprint (`seen`). The owner watches the clip and
 says yes; then: `approve NAME --settings SETTINGS.json --by "THEIR NAME" --seen FINGERPRINT`.
 
@@ -57,6 +60,17 @@ Permissions lie in `library/NAME/consents/*.json`, in the engine's form with the
 `own-videos`, and also `covers_new_videos: true`, `commercial_use: true` and `voice_ids: [...]`.
 Write these only after reading the signed paper. For a photo, the person in the photo and the person
 whose head movement is used must both have signed.
+
+In the test phase the owner's "run the test" is enough (owner's decision 19). It is recorded as the
+owner's word (`presenter-owner-word-1`, `signed_paper: false`), never as a signature, for:
+
+- a private test outside `vp run`: purpose `lips-test` or `photo-test`;
+- a video marked as a test: purpose `test-video`, also with `covers_new_videos: true` and
+  `voice_ids: [...]`. The mark in the shared spend record decides, and such a video can never be
+  published. The rights record says `owner_word`, not cleared.
+
+Every real video is refused before the script, and again in the final rights check. The same happens
+when the spend record is missing or cannot be read.
 
 The spend file `run_approvals/JOB.json` needs `presenter_max_minor`: the cents of the whole amount
 (`max_budget_minor`) that the presenter may use. Without it no presenter is made. The highest cost

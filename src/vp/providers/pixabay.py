@@ -25,6 +25,7 @@ import os
 import re
 import tempfile
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -33,7 +34,7 @@ from urllib.parse import quote_plus, urlencode, urlsplit, urlunsplit
 from vp.adapters.builtins.text_adapters import LIC_MIT, _need_ctx, _result
 from vp.adapters.context import AdapterRunContext
 from vp.adapters.manifest import AdapterManifest, NetworkPolicy, ProviderIdentity
-from vp.contracts.base import ArtifactRef, Capability, CostUsage
+from vp.contracts.base import ArtifactRef, Capability, CostUsage, MetricValue
 from vp.contracts.capabilities import StockCandidate
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
@@ -42,9 +43,21 @@ from vp.observability import get_logger
 from vp.providers.config import get_provider_config
 from vp.providers.http import MAX_RESPONSE_BYTES, ProviderHTTPClient
 from vp.providers.secrets import resolve_secret
+from vp.visual_story import _stock_tokens
 from vp.visuals import direct as picture_direct
-from vp.visuals.frames import shot_frames
-from vp.visuals.settle import Rank, directed_scene, settle, too_doubtful
+from vp.visuals import picture_questions
+from vp.visuals import subject as picture_subject
+from vp.visuals.frames import screen_crop, shot_frames
+from vp.visuals.judge import Line
+from vp.visuals.settle import (
+    Rank,
+    Settled,
+    directed_scene,
+    film_of,
+    settle,
+    show_subject,
+    too_doubtful,
+)
 
 _logger = get_logger("vp.providers.pixabay")
 
@@ -173,6 +186,7 @@ _CACHE_TTL_S: float = 24 * 3600.0
 # below the first three results. Review up to this many candidates in one comparison call.
 _MAX_VISUAL_REVIEWS_PER_SCENE: int = 6
 _VISUAL_BATCH_SIZE: int = 8
+_IDEA_BATCH_SIZE: int = 10  # with picture direction: three shots go in one question
 
 # A strict match is a clear subject at the planned shot size, and is preferred.
 _STRICT_VISUAL_SCORE: int = 8
@@ -180,12 +194,16 @@ _STRICT_VISUAL_SCORE: int = 8
 _GOOD_VISUAL_SCORE: int = 7
 # Floor: below this the scene cannot be rescued and is reported as a miss.
 _FLOOR_VISUAL_SCORE: int = 6
-# With picture direction: good enough to stop looking after the first page.
+# With picture direction: taken at once, before the other candidates of the shot are compared.
 _STRONG_VISUAL_SCORE: int = 9
 # Only related to the words. Better than a text card, and always marked as weak.
 _HARMLESS_VISUAL_SCORE: int = 4
+# Previews in one comparison call. Base64 makes them a third larger; a request may have 8 MB.
+_MOST_PREVIEW_BYTES: int = 5 * 1024 * 1024
 # The longest part of a clip that the checker looks at.
 _SHOWN_SECONDS: float = 7.0
+# Pauses after "too many requests" from the picture model, for all questions of a video together.
+_BUSY_WAITS_S: tuple[float, ...] = (5.0, 15.0, 40.0)
 
 # Rate limiter: tracks timestamps of requests in the last 60 seconds
 _REQUEST_TIMESTAMPS: list[float] = []
@@ -372,6 +390,34 @@ def setting_tag_overlap(hit: dict[str, Any], scene: dict[str, Any]) -> int:
     return len(tags & spoken)
 
 
+def idea_hits(
+    hits: list[dict[str, Any]], query: str, scene: dict[str, Any], aspect_ratio: str = ""
+) -> list[dict[str, Any]]:
+    """The hits of one search that can show the idea, the most telling first.
+
+    Stock sites answer "job applicants" with ants. A clip with every search word in its tags is
+    in. Else it needs one of them and a second word of the idea. The pictures decide the rest.
+    """
+    asked = _stock_tokens(query)
+    idea = _stock_tokens(" ".join([str(scene["see"]), *scene["searches"]])) - _SETTING_STOP_WORDS
+    unwanted = [_stock_tokens(term) for term in scene.get("exclude_terms") or ()]
+    found: list[tuple[bool, int, dict[str, Any]]] = []
+    for hit in hits:
+        tags = _stock_tokens(hit.get("tags", ""))
+        if any(term and term <= tags for term in unwanted) or hit.get("isAiGenerated"):
+            continue
+        size = (hit.get("videos") or {}).get("tiny") or {}
+        width = size.get("width") or hit.get("imageWidth") or 0
+        height = size.get("height") or hit.get("imageHeight") or 0
+        if aspect_ratio == "16:9" and height > width:
+            continue  # an upright clip would lose most of its picture
+        every, shared = asked <= tags, len((idea | asked) & tags)
+        if every or (asked & tags and shared > 1):
+            found.append((every, shared, hit))
+    found.sort(key=lambda row: row[:2], reverse=True)
+    return [hit for _, _, hit in found]
+
+
 def _spread_query_hits(query_hits: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
     """Round-robin the tag-passing hits so every query gets a turn first."""
     spread: list[dict[str, Any]] = []
@@ -395,17 +441,20 @@ def picture_direction_on() -> bool:
     return os.environ.get("VP_PICTURE_DIRECTION", "on").strip().lower() != "off"
 
 
-def _shown_frames(data: bytes, kind: str, duration_s: float) -> tuple[bytes, ...]:
-    """Pictures from the seconds that will be shown. A clip always starts at its first second."""
+def _shown_frames(
+    data: bytes, kind: str, to_s: float, from_s: float = 0.0, aspect_ratio: str = ""
+) -> tuple[bytes, ...]:
+    """Pictures from the seconds that will be shown, cut to the shape of the video."""
     with tempfile.TemporaryDirectory() as folder:
         source = Path(folder) / ("clip.mp4" if kind == "video" else "photo.jpg")
         source.write_bytes(data)
         try:
             if kind != "video":
-                run_ffmpeg(["-i", str(source), "-vf", "scale=768:-2", "-frames:v", "1",
+                shape = f"{screen_crop(aspect_ratio)}scale=768:-2"
+                run_ffmpeg(["-i", str(source), "-vf", shape, "-frames:v", "1",
                             "-q:v", "4", str(Path(folder) / "one.jpg")])  # fmt: skip
                 return ((Path(folder) / "one.jpg").read_bytes(),)
-            return shot_frames(source, 0.0, min(duration_s, _SHOWN_SECONDS), Path(folder))
+            return shot_frames(source, from_s, to_s, Path(folder), aspect_ratio=aspect_ratio)
         except (FFmpegError, OSError, ValueError) as exc:
             _logger.warning("stock.frames_failed", error=str(exc))
             return ()
@@ -515,6 +564,12 @@ def _parse_scene_reviews(
             "mood_ok": _scene_review_flag(
                 item.get("mood_ok"), default=not directed, name="mood verdict"
             ),
+            # Wishes, not verdicts: they only order the clips that fit.
+            **{
+                name: item[name] is True
+                for name in ("shows_subject", "suits_viewers", "drawn")
+                if directed and name in item
+            },
         }
 
     if legacy:
@@ -700,10 +755,22 @@ def stock_vision_text(
     idempotency_key: str,
     max_tokens: int = 400,
 ) -> tuple[int, str]:
-    """Judge stock frames with the session text provider. Ollama stays the default."""
+    """Judge stock frames with the session text provider. Ollama stays the default.
+
+    With OpenRouter one fixed model answers, `picture_questions.PICTURE_MODEL`.
+    """
     provider = os.environ.get("VP_M1_PROVIDER", "ollama").strip().lower() or "ollama"
     transport = ctx.extra.get("http_transport")
     run_id = ctx.extra.get("run_id") or ctx.job_id
+    if provider == "openrouter":
+        return picture_questions.ask(
+            prompt=prompt,
+            images=images,
+            idempotency_key=idempotency_key,
+            run_id=run_id,
+            transport=transport,
+            last_look=bool(ctx.extra.get("last_look")),
+        )
     if provider == "openai":
         cfg = get_provider_config("openai")
         model = os.environ.get("VP_M1_MODEL", "gpt-4o").strip() or "gpt-4o"
@@ -777,6 +844,35 @@ def stock_vision_text(
     return response.status, content
 
 
+def directed_vision_text(ctx: AdapterRunContext, **question: Any) -> tuple[int, str]:
+    """`stock_vision_text` for a run that nobody watches: one refusal does not end it.
+
+    "Too many requests" is asked again after a pause. The pauses are shared by all questions, so
+    a model that refuses everything cannot hold up the run. Without credit, a valid key or the
+    model no question can be answered: stop and say so. Any other refusal is no answer.
+    """
+    waits: list[float] = ctx.extra.setdefault("picture_waits", list(_BUSY_WAITS_S))
+    status, content = stock_vision_text(ctx, **question)
+    while status == 429 and waits:
+        _logger.warning("stock.picture_model_busy", wait_s=waits[0])
+        time.sleep(waits.pop(0))
+        status, content = stock_vision_text(ctx, **question)
+    if status == 402:
+        raise PipelineFailure(
+            FailureType.BUDGET_BLOCKED,
+            "The account of the picture model has no credit left (HTTP 402). Add credit, then "
+            "continue this job; nothing that is finished is paid again.",
+        )
+    if status in (401, 404):
+        raise PipelineFailure(
+            FailureType.FATAL,
+            f"The picture model cannot be used (HTTP {status}); check its key and its name",
+        )
+    if status != 200:
+        ctx.extra.setdefault("picture_refusals", []).append(status)
+    return status, content
+
+
 def _check_rate_limit() -> None:
     now = time.monotonic()
     cutoff = now - 60.0
@@ -799,6 +895,21 @@ def _wait_for_rate_limit() -> None:
             break
         time.sleep(left + 0.05)
     _check_rate_limit()
+
+
+def _when_not_busy(ctx: AdapterRunContext, load: Callable[[], Any]) -> Any:
+    """A file of the picture server. "Too many requests" is asked again after a pause.
+
+    Its answers name no limit, so this is the brake. The pauses are shared by all files of a
+    step: a server that refuses everything costs a minute, and those clips are left out.
+    """
+    waits: list[float] = ctx.extra.setdefault("library_waits", list(_BUSY_WAITS_S))
+    answer = load()
+    while answer is not None and answer.status == 429 and waits:
+        _logger.warning("stock.picture_server_busy", wait_s=waits[0])
+        time.sleep(waits.pop(0))
+        answer = load()
+    return answer
 
 
 _DOWNLOAD_ATTEMPTS = 3
@@ -918,6 +1029,14 @@ def _pexels_http_client(ctx: AdapterRunContext) -> Any:
     if pexels_mod.ProviderHTTPClient is pexels_default and ProviderHTTPClient is not pexels_default:
         factory = ProviderHTTPClient
     return pexels_client(run_id, client_factory=factory, transport=transport)
+
+
+def _picture_direction_metric(direction: picture_direct.Direction) -> MetricValue:
+    return MetricValue(code="picture_direction", detail=picture_direct.as_data(direction))
+
+
+def _picture_checks_metric(rows: Any) -> MetricValue:
+    return MetricValue(code="picture_checks", value=len(rows), detail={"rows": list(rows)})
 
 
 class PixabayStock:
@@ -1248,12 +1367,25 @@ class PixabayStock:
         from vp.visual_story import hard_tag_match, require
 
         directed = picture_direction_on()
-        spoken_lines = picture_direct.lines_of(scenes)
+        about = (request.params or {}).get("video_about") or {}
+        if directed and about:
+            wanted = {name: about.get(name) or "" for name in ("topic", "audience")}
+            scenes = [{**scene, **wanted} for scene in scenes]
+        # The last look at a finished edit: the clips are there, and the words are known exactly.
+        last_look = (request.params or {}).get("last_look")
+        if last_look:
+            ctx.extra["last_look"] = True
+            spoken_lines = {
+                shot: Line(row["words"], row["before"], row["after"])
+                for shot, row in last_look["shots"].items()
+            }
+        else:
+            spoken_lines = picture_direct.lines_of(scenes)
 
         def ask_pictures(prompt: str, pictures: Any, name: str) -> str:
             images = [base64.b64encode(picture).decode("ascii") for picture in pictures]
             try:
-                status, content = stock_vision_text(
+                status, content = directed_vision_text(
                     ctx,
                     prompt=prompt,
                     images=images,
@@ -1281,13 +1413,19 @@ class PixabayStock:
 
         direction = picture_direct.Direction("", {})
         if directed:
-            direction = self._direction(scenes, ask_pictures)
+            direction = (
+                picture_direct.from_data(last_look["direction"])
+                if last_look
+                else self._direction(scenes, ask_pictures)
+            )
             scenes = [
                 directed_scene(scene, direction.ideas[shot], spoken_lines[shot], direction.world)
                 if (shot := str(scene["scene_id"])) in direction.ideas
                 else scene
                 for scene in scenes
             ]
+            if not last_look:
+                scenes = self._with_subject_searches(scenes, direction)
 
         used: set[tuple[str, str]] = set()
         used_owner: set[str] = set()
@@ -1321,10 +1459,12 @@ class PixabayStock:
             *,
             editors_choice: bool = False,
             first_query: bool = False,
+            animated: bool = False,
         ) -> list[dict[str, Any]]:
+            video_type = "all" if animated else "film"
             video_editors = editors_choice and kind == "video"
             cache_id = (
-                f"visual16:{kind}:{page}:vt={'film' if kind == 'video' else ''}:"
+                f"visual16:{kind}:{page}:vt={video_type if kind == 'video' else ''}:"
                 f"ec={'true' if video_editors else ''}:{query}"
             )
             if pexels_key:
@@ -1349,7 +1489,7 @@ class PixabayStock:
                 "safesearch": "true",
             }
             if kind == "video":
-                params["video_type"] = "film"
+                params["video_type"] = video_type
                 if video_editors:
                     params["editors_choice"] = "true"
             url = endpoint + "?" + urlencode(params)
@@ -1376,6 +1516,97 @@ class PixabayStock:
             _SEARCH_CACHE[cache_id] = (now, hits)
             return hits
 
+        # Answers from the comparison of several shots together: question -> clip -> its review.
+        compared: dict[str, dict[tuple[str, str], tuple[dict[str, Any], str, dict[str, Any]]]] = {}
+
+        def question_of(scene: dict[str, Any]) -> str:
+            asked = ("scene_id", "line", "world", "see", "wrong", "symbol")
+            return repr([scene.get(name) for name in asked])
+
+        def unused_answers(
+            scene: dict[str, Any], at_least: float = 0
+        ) -> list[tuple[dict[str, Any], str, dict[str, Any]]]:
+            """Clips already compared for this very question. `at_least`: only without a fault."""
+            rows = [
+                row
+                for key, row in compared.get(question_of(scene), {}).items()
+                if key not in used and key[1] not in excluded
+            ]
+            return [
+                row
+                for row in rows
+                if not at_least
+                or (
+                    row[2]["score"] >= at_least
+                    and row[2]["setting_ok"]
+                    and row[2]["mood_ok"]
+                    and not row[2]["obviously_else"]
+                    and not row[2]["against_words"]
+                )
+            ]
+
+        previews: dict[tuple[str, str], bytes | None] = {}
+
+        def can_ask() -> bool:
+            """No search and no preview for a question that cannot be paid any more."""
+            if os.environ.get("VP_M1_PROVIDER", "").strip().lower() != "openrouter":
+                return True
+            run_id = ctx.extra.get("run_id") or ctx.job_id
+            return picture_questions.money_left(run_id, last_look=bool(last_look))
+
+        def preview_of(hit: dict[str, Any], kind: str) -> bytes | None:
+            """Several shots often look at the same clip: every preview is loaded once."""
+            clip = (kind, str(hit.get("id") or ""))
+            if clip not in previews:
+                previews[clip] = load_preview(hit, kind)
+            return previews[clip]
+
+        def load_preview(hit: dict[str, Any], kind: str) -> bytes | None:
+            library = str(hit.get("provider") or "")
+            other_library = library in library_http
+            thumb: Any
+            if other_library:
+                thumb = str(hit.get("thumbnail") or "")
+            else:
+                videos = hit.get("videos") or {}
+                variant = stock_rendition(videos, aspect) if kind == "video" else {}
+                small = (videos.get("tiny") or {}).get("thumbnail") if directed else ""
+                thumb = (
+                    small or variant.get("thumbnail")
+                    if kind == "video"
+                    else hit.get("webformatURL") or hit.get("previewURL")
+                )
+            if not thumb:
+                return None
+            if other_library:
+                if library_http[library] is None:
+                    return None
+                try:
+                    preview = library_http[library].request(
+                        "GET", thumb, estimated_minor=0, provider_id=library
+                    )
+                except PipelineFailure:
+                    raise
+                except Exception as exc:
+                    _logger.warning(
+                        f"{library}.preview_failed",
+                        clip_id=str(hit.get("id") or ""),
+                        error=str(exc),
+                    )
+                    return None
+            else:
+                # The 100 requests a minute are for the search. The picture server is another
+                # one and names no limit: 1,186 answers of the first test video, none with one.
+                if urlsplit(thumb).hostname != "cdn.pixabay.com":
+                    _wait_for_rate_limit()
+                preview = _when_not_busy(
+                    ctx,
+                    lambda: client.request("GET", thumb, estimated_minor=0, provider_id="pixabay"),
+                )
+            if preview.status != 200 or not preview.body:
+                return None
+            return bytes(preview.body)
+
         def review_batch(
             batch: list[tuple[dict[str, Any], str]], scene: dict[str, Any]
         ) -> tuple[
@@ -1383,6 +1614,15 @@ class PixabayStock:
             bool,
             dict[str, tuple[dict[str, Any], str]],
         ]:
+            if known := unused_answers(scene):
+                order = sorted(known, key=lambda row: row[2]["score"], reverse=True)
+                return (
+                    [(str(hit["id"]), review) for hit, _, review in order],
+                    False,
+                    {str(hit["id"]): (hit, kind) for hit, kind, _ in order},
+                )
+            if not can_ask():
+                return [], False, {}
             images: list[str] = []
             ids: list[str] = []
             by_id: dict[str, tuple[dict[str, Any], str]] = {}
@@ -1390,42 +1630,10 @@ class PixabayStock:
                 clip_id = str(hit.get("id") or "")
                 if not clip_id or clip_id in by_id:
                     continue
-                library = str(hit.get("provider") or "")
-                other_library = library in library_http
-                thumb: Any
-                if other_library:
-                    thumb = str(hit.get("thumbnail") or "")
-                else:
-                    variant = (
-                        stock_rendition(hit.get("videos") or {}, aspect) if kind == "video" else {}
-                    )
-                    thumb = (
-                        variant.get("thumbnail")
-                        if kind == "video"
-                        else hit.get("webformatURL") or hit.get("previewURL")
-                    )
-                if not thumb:
+                picture = preview_of(hit, kind)
+                if picture is None:
                     continue
-                if other_library:
-                    if library_http[library] is None:
-                        continue
-                    try:
-                        preview = library_http[library].request(
-                            "GET", thumb, estimated_minor=0, provider_id=library
-                        )
-                    except PipelineFailure:
-                        raise
-                    except Exception as exc:
-                        _logger.warning(
-                            f"{library}.preview_failed", clip_id=clip_id, error=str(exc)
-                        )
-                        continue
-                else:
-                    _wait_for_rate_limit()
-                    preview = client.request("GET", thumb, estimated_minor=0, provider_id="pixabay")
-                if preview.status != 200 or not preview.body:
-                    continue
-                images.append(base64.b64encode(preview.body).decode("ascii"))
+                images.append(base64.b64encode(picture).decode("ascii"))
                 ids.append(clip_id)
                 by_id[clip_id] = (hit, kind)
             if not ids:
@@ -1435,13 +1643,16 @@ class PixabayStock:
             # One unreadable answer must not end a run that nobody watches: ask once more, then
             # go on without these clips. The older way stops, as before.
             for again in ("", ":again") if directed else ("",):
-                status, content = stock_vision_text(
+                ask_model = directed_vision_text if directed else stock_vision_text
+                status, content = ask_model(
                     ctx,
                     prompt=prompt,
                     images=images,
                     idempotency_key=f"visual16:{asked}{again}",
                     **({"max_tokens": 1500} if directed else {}),
                 )
+                if directed and status != 200:
+                    break  # no answer: none of these clips counts as fitting
                 require(
                     status == 200,
                     "Strict visual review unavailable; cannot verify subject/context",
@@ -1472,16 +1683,52 @@ class PixabayStock:
             stage_key = (kind, page)
             if stage_key in stage_cache:
                 return stage_cache[stage_key]
-            editor_passes = (True, False) if kind == "video" and page == 1 else (False,)
             ordered: list[tuple[dict[str, Any], str]] = []
+            if scene.get("searches"):
+                # Only the ideas count here. The plain planned subject ("woman") and the site's
+                # own favourites would push the clips that show the idea off the short list.
+                by_idea: list[list[dict[str, Any]]] = []
+                ideas = [*scene["searches"], *scene.get("subject_searches", ())]
+                for number, idea in enumerate(ideas):
+                    fresh = []
+                    found = search(
+                        idea,
+                        kind,
+                        page,
+                        first_query=number == 0,
+                        animated=bool(scene.get("symbol")),
+                    )
+                    for hit in idea_hits(found, idea, scene, aspect):
+                        key_id = (kind, str(hit.get("id")))
+                        if key_id in used or key_id in scene_seen or key_id[1] in excluded:
+                            continue
+                        scene_seen.add(key_id)
+                        fresh.append(hit)
+                    by_idea.append(fresh)
+                if scene.get("local") and page == 1:
+                    # Clips from the viewers' own region compete with the others. Only with
+                    # every word in the tags, or they would be the same clips again.
+                    asked = _stock_tokens(scene["local"])
+                    fresh = []
+                    for hit in idea_hits(
+                        search(scene["local"], kind, page), scene["local"], scene, aspect
+                    ):
+                        key_id = (kind, str(hit.get("id")))
+                        known_clip = key_id in used or key_id in scene_seen
+                        if known_clip or key_id[1] in excluded:
+                            continue
+                        if asked <= _stock_tokens(hit.get("tags", "")):
+                            scene_seen.add(key_id)
+                            fresh.append(hit)
+                    by_idea.append(fresh)
+                ordered = [(hit, kind) for hit in _spread_query_hits(by_idea)]
+                stage_cache[stage_key] = ordered
+                return ordered
+            editor_passes = (True, False) if kind == "video" and page == 1 else (False,)
             for editors_choice in editor_passes:
                 query_hits: list[list[dict[str, Any]]] = []
                 subject = scene["main_subject"]
-                # The director's ideas come first and compete with the planned subject.
-                wanted = [(idea, idea) for idea in scene.get("searches") or ()]
-                planned = scene["visual_queries"][:1] if wanted else scene["visual_queries"]
-                wanted += [(query, subject) for query in planned]
-                for number, (query, tagged) in enumerate(wanted):
+                for number, query in enumerate(scene["visual_queries"]):
                     hits: list[dict[str, Any]] = []
                     for hit in search(
                         query,
@@ -1497,7 +1744,7 @@ class PixabayStock:
                             or str(hit.get("id") or "") in excluded
                             or not hard_tag_match(
                                 hit,
-                                tagged,
+                                subject,
                                 list(scene.get("exclude_terms", [])),
                             )
                         ):
@@ -1525,7 +1772,11 @@ class PixabayStock:
             scene_seen: set[tuple[str, str]],
             stage_cache: dict[tuple[str, int], list[tuple[dict[str, Any], str]]],
             reviewed_keys: set[str],
+            most: int | None = None,
         ) -> list[tuple[dict[str, Any], str]]:
+            if scene.get("see") and not can_ask():
+                return []
+            most = most or (_IDEA_BATCH_SIZE if scene.get("see") else _VISUAL_BATCH_SIZE)
             batch: list[tuple[dict[str, Any], str]] = []
             batch_ids: set[str] = set()
             for kind, page in stage_keys:
@@ -1544,9 +1795,18 @@ class PixabayStock:
                         continue
                     batch.append((hit, hit_kind))
                     batch_ids.add(clip_id)
-                    if len(batch) >= _VISUAL_BATCH_SIZE:
+                    if len(batch) >= most:
                         return batch
             return batch
+
+        def second_batch(scene: dict[str, Any], **state: Any) -> list[tuple[dict[str, Any], str]]:
+            """More clips. With an idea: half of them the next best clips, the rest photos."""
+            if not scene.get("see"):
+                return take_batch(scene, [("video", 2), ("photo", 1), ("photo", 2)], **state)
+            half = _IDEA_BATCH_SIZE // 2
+            clips = take_batch(scene, [("video", 1)], **state, most=half)
+            rest = _IDEA_BATCH_SIZE - len(clips)
+            return clips + take_batch(scene, [("photo", 1), ("video", 2)], **state, most=rest)
 
         def select_good(
             scene: dict[str, Any],
@@ -1567,7 +1827,14 @@ class PixabayStock:
                     continue
                 if review["score"] < at_least:
                     continue
+                if (least := scene.get("must_show")) and not (
+                    picture_direct.real_subject(review, symbol=bool(scene.get("symbol")))
+                    and review["score"] >= least
+                ):
+                    continue
                 hit, kind = by_id[clip_id]
+                if kind != "video" and scene.get("see") and at_least > _GOOD_VISUAL_SCORE:
+                    continue  # a photo has to wait until no clip fits
                 eligible.append((clip_id, hit, review, kind))
             if not eligible:
                 return None
@@ -1580,6 +1847,16 @@ class PixabayStock:
             ]
             preferred_ids = {item[0] for item in preferred}
             attempts = preferred + [item for item in eligible if item[0] not in preferred_ids]
+            # Of clips that fit about equally well, first the ones that show the subject of the
+            # video and suit its viewers.
+            attempts.sort(
+                key=lambda item: (
+                    picture_direct.wishes_met(item[2]) if item[2]["score"] >= best_score - 1 else 0
+                ),
+                reverse=True,
+            )
+            if scene.get("see"):  # a photo only when no clip fits
+                attempts.sort(key=lambda item: item[3] != "video")
             for _clip_id, hit, review, kind in attempts:
                 chosen = accept_fn(hit, kind, review, scene)
                 if chosen is not None:
@@ -1605,6 +1882,120 @@ class PixabayStock:
                 hit, kind = by_id[clip_id]
                 items.append((clip_id, hit, review, kind))
             return items
+
+        def compare_shots(wanted: list[dict[str, Any]]) -> None:
+            """Compare the clips of all these shots in few calls, before each shot chooses.
+
+            First the best clips of every shot. A shot without a good one there gets more clips
+            and photos, also when it is the only one. A shot without any answer asks alone later,
+            as strictly as before; so does a single shot that was never compared.
+            """
+            open_shots = [
+                scene
+                for scene in wanted
+                if scene.get("see") and not unused_answers(scene, _GOOD_VISUAL_SCORE)
+            ]
+            seen: dict[str, set[tuple[str, str]]] = {}
+            stages: dict[str, dict[tuple[str, int], list[tuple[dict[str, Any], str]]]] = {}
+            for more in (False, True):
+                if more:  # a look for the subject is one question; the shot has a picture
+                    open_shots = [scene for scene in open_shots if not scene.get("must_show")]
+                group: list[
+                    tuple[dict[str, Any], dict[str, bytes], dict[str, tuple[dict[str, Any], str]]]
+                ] = []
+                if not open_shots or not can_ask():
+                    return
+                (first, *others) = open_shots
+                if (
+                    not others
+                    and not first.get("must_show")
+                    and not compared.get(question_of(first))
+                ):
+                    return
+                for scene in open_shots:
+                    shot = str(scene["scene_id"])
+                    known = compared.setdefault(question_of(scene), {})
+                    state: dict[str, Any] = {
+                        "used": used,
+                        "excluded": excluded,
+                        "scene_seen": seen.setdefault(shot, set()),
+                        "stage_cache": stages.setdefault(shot, {}),
+                        "reviewed_keys": {f"{kind}:{clip}" for kind, clip in known},
+                    }
+                    batch = (
+                        second_batch(scene, **state)
+                        if more
+                        else take_batch(scene, [("video", 1)], **state)
+                    )
+                    hits = {str(hit["id"]): (hit, kind) for hit, kind in batch}
+                    pictures = {
+                        str(hit["id"]): picture
+                        for hit, kind in batch
+                        if (picture := preview_of(hit, kind)) is not None
+                    }
+                    if not pictures:
+                        continue
+                    waiting = [picture for _, old, _ in group for picture in old.values()]
+                    size = sum(map(len, waiting)) + sum(map(len, pictures.values()))
+                    if (
+                        len(waiting) + len(pictures) > picture_direct.COMPARE_PICTURES
+                        or size > _MOST_PREVIEW_BYTES
+                    ):
+                        compare_group(group)
+                        group = []
+                    group.append((scene, pictures, hits))
+                compare_group(group)
+                open_shots = [
+                    scene for scene in open_shots if not unused_answers(scene, _GOOD_VISUAL_SCORE)
+                ]
+
+        def compare_group(
+            group: list[
+                tuple[dict[str, Any], dict[str, bytes], dict[str, tuple[dict[str, Any], str]]]
+            ],
+        ) -> None:
+            if not group:
+                return
+            answers = picture_direct.compare_together(
+                [(scene, pictures) for scene, pictures, _ in group], ask_softly
+            )
+            for scene, pictures, hits in group:
+                rows = answers.get(str(scene["scene_id"]))
+                try:
+                    reviews, _ = _parse_scene_reviews(
+                        json.dumps({"reviews": rows}), list(pictures), directed=True
+                    )
+                except (ValueError, KeyError, TypeError):
+                    _logger.warning("stock.review_unreadable", scene_id=scene.get("scene_id"))
+                    if not compared[question_of(scene)]:
+                        continue  # it asks alone later
+                    # Its earlier answers would keep it from asking for these clips later.
+                    reviews = compare_alone(scene, pictures)
+                known = compared[question_of(scene)]
+                known.update({(hits[c][1], c): (*hits[c], review) for c, review in reviews})
+
+        def compare_alone(
+            scene: dict[str, Any], pictures: dict[str, bytes]
+        ) -> list[tuple[str, dict[str, Any]]]:
+            ids = list(pictures)
+            reply = ask_softly(_scene_vision_prompt(scene, ids), list(pictures.values()), "alone")
+            try:
+                return _parse_scene_reviews(reply, ids, directed=True)[0]
+            except (ValueError, KeyError, TypeError):
+                return []
+
+        def promise(scene: dict[str, Any]) -> float:
+            """The best score of a clip that fits this shot and shows the subject, else 0."""
+            return max(
+                (
+                    float(row[2]["score"])
+                    for row in unused_answers(
+                        scene, max(_GOOD_VISUAL_SCORE, float(scene["must_show"]))
+                    )
+                    if picture_direct.real_subject(row[2], symbol=bool(scene.get("symbol")))
+                ),
+                default=0.0,
+            )
 
         # Related and harmless clips of a directed shot, for when nothing better is found.
         harmless: dict[str, list[Any]] = {}
@@ -1645,9 +2036,8 @@ class PixabayStock:
                         return None
                 else:
                     _wait_for_rate_limit()
-                    download = _download_media(
-                        client, _append_download_param(url) if kind == "video" else url
-                    )
+                    address = _append_download_param(url) if kind == "video" else url
+                    download = _when_not_busy(ctx, lambda: _download_media(client, address))
                 if download is None or download.status != 200 or not download.body:
                     return None
                 if kind == "video" and (
@@ -1709,7 +2099,9 @@ class PixabayStock:
             stage_cache: dict[tuple[str, int], list[tuple[dict[str, Any], str]]] = {}
             reviewed_keys: set[str] = set()
 
-            first_batch = take_batch(
+            # Compared together with other shots before: nothing to search for.
+            known = unused_answers(scene)
+            first_batch = [(hit, kind) for hit, kind, _ in known] or take_batch(
                 scene,
                 [("video", 1)],
                 used=used,
@@ -1735,11 +2127,10 @@ class PixabayStock:
             seen_by_id: dict[str, tuple[dict[str, Any], str]] = {}
             for batch_index in range(2):
                 if batch_index == 1:
-                    if selected is not None or last_legacy or review_calls >= 2:
+                    if selected is not None or last_legacy or review_calls >= 2 or known:
                         break
-                    batch = take_batch(
+                    batch = second_batch(
                         scene,
-                        [("video", 2), ("photo", 1), ("photo", 2)],
                         used=used,
                         excluded=excluded,
                         scene_seen=scene_seen,
@@ -1754,7 +2145,7 @@ class PixabayStock:
                     (hit, kind)
                     for hit, kind in batch
                     if f"{kind}:{hit.get('id')}" not in reviewed_keys
-                ][:_VISUAL_BATCH_SIZE]
+                ]
                 if not batch:
                     continue
                 for hit, kind in batch:
@@ -1768,7 +2159,7 @@ class PixabayStock:
                 # there is strong, and else the best of both pages.
                 first_look = bool(scene.get("see")) and batch_index == 0
                 if scene.get("see"):
-                    seen_ranked += ranked
+                    seen_ranked += [row for row in ranked if row[0] not in seen_by_id]
                     seen_by_id.update(by_id)
                 else:
                     seen_ranked, seen_by_id = ranked, by_id
@@ -1785,6 +2176,8 @@ class PixabayStock:
                 floor_hold.extend(collect_floor(ranked, by_id))
             if selected is None and scene.get("see"):
                 selected = select_good(scene, seen_ranked, seen_by_id, accept_fn=accept, used=used)
+            if scene.get("must_show"):
+                return selected  # a clip that only comes near is no reason for an exchange
             if scene.get("see"):
                 harmless[str(scene["scene_id"])] = [
                     (review["score"], accept, *seen_by_id[clip_id], review)
@@ -1892,10 +2285,32 @@ class PixabayStock:
             _logger.info("stock.ladder_grounded", **metric)
             return chosen
 
+        def free_photo(scene: dict[str, Any]) -> StockCandidate | None:
+            from vp.providers.openverse import find_openverse_candidate
+
+            found = find_openverse_candidate(
+                request,
+                ctx,
+                scene,
+                adapter_id=self.adapter_id,
+                adapter_version=self.version,
+            )
+            if directed and found is not None:
+                photo = ("photo", str(found.provider_clip_id))
+                found = None if photo in used or photo[1] in excluded else found
+                used.add(photo)
+            return found
+
+        def find_again(scene: dict[str, Any]) -> StockCandidate | None:
+            if not can_ask():
+                return None
+            return free_photo(scene) if scene.get("photo_only") else select_scene(scene)
+
         def find_stock(scene: dict[str, Any]) -> StockCandidate | None:
             grade: str | None = None
             selected = select_scene(scene)
-            if selected is None:
+            # A shot with an idea goes on in `settle`, with new ideas and then a photo.
+            if selected is None and not scene.get("see"):
                 original_subject = str(scene.get("main_subject") or "").strip()
                 alternates = [
                     subject
@@ -1964,20 +2379,8 @@ class PixabayStock:
                             probes.extend(ground_probes)
                             if ground_subject is not None:
                                 selected = rerun_scene_subject(scene, ground_subject, "grounding")
-            if not selected:
-                from vp.providers.openverse import find_openverse_candidate
-
-                selected = find_openverse_candidate(
-                    request,
-                    ctx,
-                    scene,
-                    adapter_id=self.adapter_id,
-                    adapter_version=self.version,
-                )
-                if directed and selected is not None:
-                    photo = ("photo", str(selected.provider_clip_id))
-                    selected = None if photo in used else selected
-                    used.add(photo)
+            if not selected and not scene.get("see"):
+                selected = free_photo(scene)
             if not selected:
                 # A related clip that disturbs nobody is better than a text card. It is marked.
                 rest = harmless.get(str(scene["scene_id"]), [])
@@ -1998,6 +2401,22 @@ class PixabayStock:
                 return None
             return selected.model_copy(update={"grade": selected.grade or grade})
 
+        if last_look:
+            return self._last_look(
+                request,
+                ctx,
+                scenes,
+                last_look["shots"],
+                lines=spoken_lines,
+                direction=direction,
+                ask=ask_softly,
+                find=find_again,
+                prepare=compare_shots,
+                promise=promise,
+            )
+
+        if directed and not str(getattr(request, "owner_media_dir", "") or ""):
+            compare_shots(list(scenes))
         owned: set[str] = set()
         picked: dict[str, StockCandidate] = {}
         for scene in scenes:
@@ -2023,11 +2442,13 @@ class PixabayStock:
                 ctx,
                 [s for s in scenes if str(s["scene_id"]) not in owned | quoted],
                 picked,
-                len(scenes),
+                [str(scene["scene_id"]) for scene in scenes],
                 lines=spoken_lines,
                 direction=direction,
                 ask=ask_softly,
-                find=select_scene,
+                find=find_again,
+                prepare=compare_shots,
+                promise=promise,
             )
         for scene in scenes:
             chosen = picked.get(str(scene["scene_id"]))
@@ -2056,6 +2477,17 @@ class PixabayStock:
                     billing_unit="call",
                     evidence="Pixabay/local visuals",
                 ),
+                **(
+                    {
+                        "metrics": [
+                            _picture_direction_metric(direction),
+                            _picture_checks_metric(ctx.extra.get("stock_picture_checks", [])),
+                            *ctx.extra.get("stock_subject", ()),
+                        ]
+                    }
+                    if directed
+                    else {}
+                ),
             },
         )
 
@@ -2065,6 +2497,11 @@ class PixabayStock:
         direction = picture_direct.Direction("", {})
         try:
             direction = picture_direct.direct(scenes, ask_pictures)
+            if not direction.ideas:  # unreadable: everything after it depends on this answer
+                direction = picture_direct.direct(
+                    scenes,
+                    lambda prompt, pictures, name: ask_pictures(prompt, pictures, f"again_{name}"),
+                )
         except PipelineFailure:
             raise
         except ValueError as exc:
@@ -2074,13 +2511,42 @@ class PixabayStock:
         )
         return direction
 
+    @staticmethod
+    def _with_subject_searches(
+        scenes: list[dict[str, Any]], direction: picture_direct.Direction
+    ) -> list[dict[str, Any]]:
+        """Where the editor planned too few pictures of the subject, search for it as well.
+
+        Its clips compete with the clips of the shot's own ideas; the words decide.
+        """
+        ideas = direction.ideas
+        film: list[tuple[str, bool | None]] = [
+            (
+                shot,
+                None
+                if scene.get("card_kind") in ("map", "number")
+                else shot in ideas and ideas[shot].shows_subject,
+            )
+            for scene in scenes
+            if (shot := str(scene["scene_id"]))
+        ]
+        without = {shot for gap in picture_subject.gaps(film) for shot in gap}
+        found = direction.subject.searches
+        return [
+            {**scene, "subject_searches": (found[place % len(found)],)}
+            if found and scene.get("searches") and str(scene["scene_id"]) in without
+            else scene
+            for place, scene in enumerate(scenes)
+        ]
+
     def _settle_pictures(
         self,
         request: Any,
         ctx: AdapterRunContext,
         scenes: list[dict[str, Any]],
         picked: dict[str, StockCandidate],
-        shots: int,
+        order: list[str],
+        promise: Any,
         **parts: Any,
     ) -> None:
         """Look at every chosen clip and settle the doubtful ones without a person."""
@@ -2089,13 +2555,19 @@ class PixabayStock:
             if clip.clip is None:
                 return ()
             data = ctx.read_bytes(clip.clip.artifact_id)
-            return _shown_frames(data, clip.media_kind, float(clip.duration_s or 0))
+            to_s = min(float(clip.duration_s or 0), _SHOWN_SECONDS)
+            return _shown_frames(data, clip.media_kind, to_s, 0.0, str(request.aspect_ratio or ""))
 
         def note(row: dict[str, Any]) -> None:
             _logger.info("stock.checked", **row)
             ctx.extra.setdefault("stock_picture_checks", []).append(row)
 
+        shots = len(order)
         settled = settle(scenes, picked, frames=frames, note=note, **parts)
+        if not too_doubtful(list(settled.values()), shots):
+            self._show_subject(
+                order, settled, scenes, frames=frames, note=note, promise=promise, **parts
+            )
         by_id = {str(scene["scene_id"]): scene for scene in scenes}
         for shot, found in settled.items():
             clip = found.clip
@@ -2107,12 +2579,124 @@ class PixabayStock:
             picked[shot] = clip.model_copy(update={"grade": grade})
         if too_doubtful(list(settled.values()), shots):
             doubtful = {s: f.reason for s, f in settled.items() if f.rank < Rank.FITS}
+            refusals = ctx.extra.get("picture_refusals") or []
+            codes = ", ".join(str(code) for code in sorted(set(refusals)))
+            refused = f" ({len(refusals)} picture questions were refused: HTTP {codes})"
             raise PipelineFailure(
                 FailureType.INTEGRITY_FAILED,
                 f"{len(doubtful)} of {shots} shots have no picture that fits; "
-                "stopping before the voice is paid",
+                f"stopping before the voice is paid{refused if refusals else ''}",
                 {"doubtful_scenes": doubtful},
             )
+        self._report_subject(ctx, scenes, order, settled)
+
+    @staticmethod
+    def _show_subject(*args: Any, **parts: Any) -> None:
+        """Every shot has its picture by now. A library that does not answer ends only this look;
+        a limit, a refusal or a wrong key still stops the run."""
+        try:
+            show_subject(*args, **parts)
+        except PipelineFailure as exc:
+            if exc.failure_type in (
+                FailureType.POLICY_BLOCKED,
+                FailureType.BUDGET_BLOCKED,
+                FailureType.FATAL,
+            ):
+                raise
+            _logger.warning("stock.subject_search_failed", error=exc.message)
+
+    @staticmethod
+    def _report_subject(
+        ctx: AdapterRunContext,
+        scenes: list[dict[str, Any]],
+        order: list[str],
+        settled: dict[str, Settled],
+    ) -> None:
+        """In how many shots the subject is seen. Too few is a warning and stops nothing."""
+        if not scenes or not picture_subject.known(scenes[0], "topic"):
+            return
+        film = film_of(order, settled)
+        gaps = picture_subject.gaps(film)
+        shown = [shot for shot, shows in film if shows]
+        row = {
+            "of": sum(shows is not None for _, shows in film),
+            "shots": shown,
+            "symbols": [shot for shot, one in settled.items() if one.rung == "symbol"],
+            "gaps": gaps,
+        }
+        ctx.extra["stock_subject"] = [
+            MetricValue(code="subject_shown", value=len(shown), detail=row)
+        ]
+        log = _logger.warning if gaps else _logger.info
+        log("stock.subject_shown", shown=len(shown), **row)
+
+    def _last_look(
+        self,
+        request: Any,
+        ctx: AdapterRunContext,
+        scenes: list[dict[str, Any]],
+        shots: dict[str, dict[str, Any]],
+        promise: Any,
+        **parts: Any,
+    ) -> dict[str, Any]:
+        """Replace what goes against the words that are really spoken over it.
+
+        A person or a client's clip can hide just the shots that show the subject. Then the film
+        that is really seen is looked at once more for it.
+
+        The result holds only the replacements. The voice is paid by now, so nothing here stops
+        the run because of doubtful pictures.
+        """
+        picked = {shot: StockCandidate.model_validate(row["clip"]) for shot, row in shots.items()}
+
+        def frames(clip: StockCandidate) -> tuple[bytes, ...]:
+            shot = str(clip.scene_id)
+            if clip.clip is None:
+                return ()
+            from_s, to_s = 0.0, min(float(clip.duration_s or 0), shots[shot]["length_s"])
+            if clip.clip == picked[shot].clip:
+                from_s, to_s = shots[shot]["from_s"], shots[shot]["to_s"]
+            data = ctx.read_bytes(clip.clip.artifact_id)
+            return _shown_frames(
+                data, clip.media_kind, to_s, from_s, str(request.aspect_ratio or "")
+            )
+
+        rows: list[dict[str, Any]] = []
+
+        def note(row: dict[str, Any]) -> None:
+            _logger.info("stock.last_look", **row)
+            rows.append(row)
+
+        settled = settle(scenes, picked, frames=frames, note=note, only_wrong=True, **parts)
+        order = [str(scene["scene_id"]) for scene in scenes]
+        if parts["direction"].ideas.keys() - settled.keys():
+            self._show_subject(
+                order, settled, scenes, frames=frames, note=note, promise=promise, **parts
+            )
+        self._report_subject(ctx, scenes, order, settled)
+        by_id = {str(scene["scene_id"]): scene for scene in scenes}
+        better: list[StockCandidate] = []
+        for shot, found in settled.items():
+            clip = found.clip
+            if found.rank is Rank.WRONG:
+                clip = self._title_card(request, ctx, by_id[shot])
+            if clip is None or clip.clip is None or clip.clip == picked[shot].clip:
+                continue
+            grade = "good" if found.rank is Rank.FITS else "weak"
+            better.append(
+                clip.model_copy(update={"grade": "card" if clip.media_kind == "card" else grade})
+            )
+        return _result(
+            request,
+            ctx,
+            adapter_id=self.adapter_id,
+            version=self.version,
+            artifacts=[clip["clip"] for clip in better],
+            extra={
+                "candidates": better,
+                "metrics": [_picture_checks_metric(rows), *ctx.extra.get("stock_subject", ())],
+            },
+        )
 
     def _title_card(
         self, request: Any, ctx: AdapterRunContext, scene: dict[str, Any]

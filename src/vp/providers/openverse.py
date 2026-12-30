@@ -271,7 +271,8 @@ def _find_candidate(
     auth_headers = _signed_in_headers(client, base_url)
 
     aspect = str(getattr(request, "aspect_ratio", "") or "")
-    for query in _scene_queries(scene):
+    # In the search for a doubtful shot, the best idea only: every query is a paid question.
+    for query in _scene_queries(scene)[: 1 if scene.get("photo_only") else None]:
         url = _search_url(base_url, query, aspect)
         response = client.request_json(
             "GET", url, headers=auth_headers, estimated_minor=0, provider_id="openverse"
@@ -315,7 +316,12 @@ def _find_candidate(
         candidate_ids = [photo_id for _, photo_id, _, _ in thumbnails]
         prompt = _review_prompt(scene, candidate_ids)
         images = [base64.b64encode(bytes(thumb)).decode("ascii") for _, _, _, thumb in thumbnails]
-        status, content = pixabay_mod.stock_vision_text(
+        ask_model = (
+            pixabay_mod.directed_vision_text
+            if scene.get("photo_only")
+            else pixabay_mod.stock_vision_text
+        )
+        status, content = ask_model(
             ctx,
             prompt=prompt,
             images=images,

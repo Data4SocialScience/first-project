@@ -36,6 +36,40 @@ frozen timeline version.
 | Captions `box_word`, `pop_word`, `calm_plate` | `CaptionClip(animation=...)` | same way; `word_highlight` stays with libass |
 | Graphics with a ready picture | `GraphicsClip(artifact=...)` | refused with `RenderPlanError`, never skipped |
 
+## People stay in the picture, and no text covers a face
+
+`vp/framing.py` looks at the finished edit once more, in 16:9 and again in 9:16. It is free:
+a small face model (`config/models/`) runs on this computer.
+
+- **Upright picture:** each wide clip shows the part with the important people
+  (`crop_fit.rect`), not always the middle. If captions would lie on a face, the picture is up
+  to 1.25x closer, which lifts the face. A clip without a face shows the middle as before.
+- **Text on screen:** the first good place without a face, for the whole time the text is
+  seen, smaller if needed (`GraphicSpec.place`, `size`). With no such place the text is left
+  out; the timeline's `notes` and a warning in the log say which one.
+- **Jump closer:** goes to the people instead of the middle.
+- Without the finder (package or model missing or broken) the video is still made as before, and
+  the edit check shows a warning, `people_in_view`. The same check says how many clips had no face.
+
+`vp/media/people.py` can be used by any part: `check_ready()`, `faces_in(picture)` and
+`faces_shown(media, start_s, length_s)`. It says where a face may be, never who it is. `Face.maybe`
+marks the unsure ones, and no face found is no proof that nobody is there. Licences:
+`config/models/ASSETS.md`.
+
+## Films with many clips are made in parts
+
+One FFmpeg keeps every clip of its graph open. 41 stock clips at once took over 5 GB of
+memory, and the time grows much faster than the number of clips. So a film with more than
+`MOST_CLIPS_AT_ONCE` clips is drawn in parts of about `CLIPS_PER_PART` (`vp/media/renderer.py`)
+and joined without a second encoding. Good to know:
+
+- A part ends only at a clean cut, never inside a client's clip, a fade or a window group.
+  A film whose clips all fade into each other can therefore not be divided.
+- Every part works on the clock of the whole film. The sound is made in one go.
+- `tests/test_long_films_are_made_in_parts.py` compares every picture with a film made in
+  one go. Run it after each change to the graph; the technical check does not see a clip
+  that is one picture early.
+
 ## Golden edit
 
 `tests/test_golden_edit.py::golden_timeline` is the documented golden edit:
@@ -56,6 +90,12 @@ calm stretches follow each other. A shot is `full`, `jump_closer` (one clip that
 steps closer on a word) or part of `windows_2` to `windows_5`. The choice comes
 from the narration itself: the same input always gives the same edit. The style
 limits the jump with `pacing.punch_in_max_zoom`; below 1.2 there is none.
+
+In the first 15 s the planner prefers plans in which no picture stands still for more
+than about 3.5 s, longer in a style with long shots. The first three pictures get the
+fewest words, so this needs no extra clips. It is a preference, not a check: a picture
+near its sentence and an opening without unrest count too, and a director who asks for
+a calm shot gets one.
 
 The planner also gets the changes of the client's last three approved videos and
 cuts differently, also when the text is the same. The finished file is compared
@@ -126,6 +166,9 @@ paid. `tests/test_every_style_passes_its_own_check.py` plans narrations of 30 to
 - A video with a lip-synced presenter runs at 25 pictures per second, whatever the
   target says, so each presenter picture is shown exactly once. All other videos,
   and the offline template presenter, keep the target's rate.
+- The film ends 0.7 s after the last sound of the voice, not on the last word. The
+  renderer fills the sound for that moment. A film never passes the longest length of
+  its format because of it, and one with a presenter made before the edit has no pause.
 - The voice is heard to its end. The compiler refuses to work without the length of
   the recording. The technical check always compares sound and picture length, and
   looks up the last half second of the recording in the finished sound, so music

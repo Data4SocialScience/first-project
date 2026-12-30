@@ -1307,6 +1307,12 @@ def resume_job(
                 store,
                 PipelinePaths(work_dir=work, font_dir=ROOT / "config" / "fonts"),
             )
+            spend_files = os.environ.get("VP_RUN_APPROVALS_DIR", "").strip()
+            if auto_approve and spend_files:
+                from vp.session_driver import renew_test_spend_file
+
+                if renewed := renew_test_spend_file(Path(spend_files), job_id):
+                    typer.echo(renewed, err=True)
             report = pipeline.resume(
                 job_id, auto_approve=auto_approve, approver=by, retry_edit=retry_edit
             )
@@ -1504,6 +1510,10 @@ def run_job(
     if not isinstance(strict_checks, bool):
         typer.echo("Error: 'strict_checks' must be boolean", err=True)
         raise typer.Exit(1)
+    test_run = data.get("test_run", False)
+    if not isinstance(test_run, bool):
+        typer.echo("Error: 'test_run' must be boolean", err=True)
+        raise typer.Exit(1)
     audience_region = str(data.get("audience_region") or "").strip()
     target_overrides = data.get("target_overrides") or {}
     if not isinstance(target_overrides, dict):
@@ -1668,6 +1678,10 @@ def run_job(
                 if field in data:
                     brief_payload[field] = data[field]
             brief_payload.update(brief_check.fields())
+            if test_run:
+                # The pipeline reads this to write the job into the spend record
+                # as a test video. Without it the job is an ordinary one.
+                brief_payload["test_run"] = True
             if audience_region:
                 brief_payload["audience_region"] = audience_region
             if target_overrides:
@@ -2316,6 +2330,15 @@ def spend_test_budget_cmd(
             "planned ones. Below 0.75 no such video starts at all"
         ),
     ),
+    chat_words: str = typer.Option(
+        "", "--chat-words", help='The owner\'s own message with "run the test", word for word'
+    ),
+    chat_time: str = typer.Option(
+        "", "--chat-time", help="When they wrote it, like 2026-12-28T21:40:00+05:00"
+    ),
+    recorded_by: str = typer.Option(
+        "", "--recorded-by", help="Who writes it down, for example 'Platform lead'"
+    ),
 ) -> None:
     """Approve one total amount for test videos, which run without the two approvals.
 
@@ -2324,6 +2347,11 @@ def spend_test_budget_cmd(
     runs out of time, no further test video starts. The day's limit and the kill
     switch go on applying on top of it. Without `--amount` it only shows what is
     approved now.
+
+    In the test phase the owner's "run the test" in a lead's chat is a yes too
+    (decision 19, 28 Dec 2026). The lead then writes it down with --chat-words,
+    --chat-time and --recorded-by, for at most one video's limit. The record
+    says that it came from the chat; never give a name with --by for it.
     """
     from vp.failures import PipelineFailure
     from vp.ledger import shared
@@ -2346,6 +2374,11 @@ def spend_test_budget_cmd(
                 f"${state['presenter_spent_minor'] / 100:.2f} used, "
                 f"${state['presenter_left_minor'] / 100:.2f} left"
             )
+        if state["chat"]:
+            typer.echo(
+                f'Their message:    "{state["chat"]["words"]}" ({state["chat"]["said_at"]} UTC), '
+                f"written down by {state['chat']['recorded_by']}"
+            )
         word = "ran out at" if state["expired"] else "good until"
         typer.echo(f"Time:             {word} {state['expires_at']} (UTC)")
 
@@ -2357,9 +2390,31 @@ def spend_test_budget_cmd(
         if minor is None or minor <= 0:
             typer.echo("The amount is not a clear USD figure, for example 5.00", err=True)
             raise typer.Exit(1) from None
+        if chat_words.strip() or chat_time.strip() or recorded_by.strip():
+            if by.strip() or presenter.strip() or hours != shared.TEST_BUDGET_HOURS:
+                raise ValueError(
+                    "a yes from the chat takes no --by, --presenter or --hours; "
+                    "those are for the owner to type"
+                )
+            doc = load_targets_document(CONFIG_DIR / "targets.yaml")
+            limits = [resolve_targets(doc, fmt=fmt) for fmt in ("long_form", "shorts")]
+            _show(
+                shared.record_chat_yes(
+                    amount_minor=minor,
+                    words=chat_words,
+                    said_at=chat_time,
+                    recorded_by=recorded_by,
+                    video_cap_minor=min(
+                        min(t.cost_cap_long_minor, t.cost_cap_short_minor) for t in limits
+                    ),
+                )
+            )
+            typer.echo("Test videos are marked as tests and can never be published.")
+            typer.echo(spend_line())
+            raise typer.Exit(0)
         # This is the owner's yes for every test video, and test videos are
         # asked nothing afterwards. So it is given here, by the person at the
-        # keyboard, and no script, session or agent can give it: a pipe cannot
+        # keyboard, and nothing that claims to be them can give it: a pipe cannot
         # type the amount back, and it is not accepted outside a terminal.
         if not interactive_terminal(sys.stdin, sys.stdout):
             typer.echo(
@@ -2445,6 +2500,11 @@ def spend_status_cmd() -> None:
     typer.echo(f"Spent today:      ${spent:.2f} across {s['paid_calls_today']} paid calls")
     cap, warn = s["cap_minor"] / 100, s["warn_minor"] / 100
     typer.echo(f"Daily cap:        ${cap:.2f}  (warning at ${warn:.2f})")
+    if s["raised"]:
+        typer.echo(
+            f'Raised today:     by the owner, for this day only: "{s["raised"]["words"]}" '
+            f"({s['raised']['said_at']} UTC), written down by {s['raised']['recorded_by']}"
+        )
     typer.echo(f"Left today:       ${s['left_minor'] / 100:.2f}")
     if s["kill_switch"]:
         typer.echo(
@@ -2487,6 +2547,70 @@ def spend_status_cmd() -> None:
                 f"  {u['entry_key']}  ${u['amount_minor'] / 100:.2f}  "
                 f"{u['provider_id']}  job {u['job_id']}  reserved on {u['day']} (UTC)"
             )
+
+
+@spend_app.command("raise-day")
+def spend_raise_day_cmd(
+    to: str = typer.Option(..., "--to", help="The day's new limit in all, in USD, e.g. 7.50"),
+    chat_words: str = typer.Option(
+        ..., "--chat-words", help="The owner's own message, word for word, with the amount in it"
+    ),
+    chat_time: str = typer.Option(
+        ..., "--chat-time", help="When they wrote it, like 2026-12-30T21:40:00+05:00"
+    ),
+    recorded_by: str = typer.Option(
+        ..., "--recorded-by", help="Who writes it down, for example 'Platform lead'"
+    ),
+    day: str = typer.Option(
+        "", "--day", help="The UTC day, if the owner means the next one, like 2026-12-31"
+    ),
+) -> None:
+    """Write down that the owner allows more spending for one day.
+
+    Only on the owner's own words in the chat. The raise counts for that UTC day
+    (05:00 to 05:00 in Pakistan) and ends by itself; then the normal limit holds
+    again. The limit for one video, the amount for test videos and the kill
+    switch do not change.
+    """
+    from datetime import date, timedelta
+
+    from vp.failures import PipelineFailure
+    from vp.ledger import shared
+    from vp.session_driver import parse_dollars
+
+    minor = parse_dollars(to)
+    if minor is None or minor <= 0:
+        typer.echo("The limit is not a clear USD figure, for example 7.50", err=True)
+        raise typer.Exit(1)
+    normal, _ = _spend_limits()
+    try:
+        written = shared.record_day_raise(
+            cap_minor=minor,
+            words=chat_words,
+            said_at=chat_time,
+            recorded_by=recorded_by,
+            normal_minor=normal,
+            day=day,
+        )
+    except ValueError as exc:
+        typer.echo(f"Not raised: {exc}", err=True)
+        raise typer.Exit(1) from None
+    except PipelineFailure as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    first = date.fromisoformat(written["day"])
+    typer.echo(
+        f"The limit is ${written['cap_minor'] / 100:.2f} in all from {first:%d %b} 05:00 to "
+        f"{first + timedelta(days=1):%d %b} 05:00 Pakistan time (UTC day {written['day']}). "
+        f"Then ${normal / 100:.2f} a day holds again."
+    )
+    typer.echo(f'Their message: "{written["words"]}" ({written["said_at"]} UTC)')
+    if shared.kill_switch_enabled():
+        typer.echo(
+            "The kill switch is still on, so nothing is paid. A raise does not turn it off; "
+            "a person does, with `vp spend kill-switch off --by <name> --reason <why>`."
+        )
+    typer.echo(spend_line())
 
 
 @spend_app.command("kill-switch")
@@ -2558,6 +2682,45 @@ def spend_release_cmd(
         err=True,
     )
     raise typer.Exit(1)
+
+
+@spend_app.command("videos")
+def spend_videos_cmd(
+    runs: Path = typer.Argument(..., help="The folder with one folder per video"),
+    out: Path = typer.Option(None, "--out", help="Also write the table here, one line per video"),
+) -> None:
+    """What each video cost and how long each step took, with the runs that stopped.
+
+    Made from what the runs saved; nothing in them or in the spend record changes.
+    """
+    from vp.ledger import cost_table, shared
+
+    if not runs.is_dir():
+        typer.echo(f"There is no folder {runs}", err=True)
+        raise typer.Exit(1)
+    videos, problems = cost_table.read_videos(runs)
+    for video in videos:
+        typer.echo(cost_table.as_text(video) + "\n")
+    in_table = {run.job_id: run.booked for video in videos for run in video.runs}
+    recorded = shared.booked_by_job()
+    elsewhere = {job: cents for job, cents in recorded.items() if job not in in_table}
+    if elsewhere:
+        typer.echo(
+            f"In the spend record but in no video here: ${sum(elsewhere.values()) / 100:.2f} "
+            f"({', '.join(sorted(elsewhere))})"
+        )
+    for job, cents in in_table.items():
+        if cents != recorded.get(job, 0):
+            problems.append(
+                f"{job}: its folder has {cents} cents, the spend record {recorded.get(job, 0)}"
+            )
+    if out is not None:
+        cost_table.write_csv(videos, out)
+        typer.echo(f"Table: {out}")
+    for problem in problems:
+        typer.echo(f"NOT RIGHT: {problem}", err=True)
+    if problems:
+        raise typer.Exit(1)
 
 
 @providers_app.command("check")

@@ -214,6 +214,7 @@ class ScriptReviewRequest(BaseRequest):
     script_ref: ArtifactRef
     evidence_ref: ArtifactRef | None = None
     strict_checks: bool = True
+    topic: str = ""  # what the client asked for; the script must answer it
 
 
 class ScriptReviewResult(BaseResult):

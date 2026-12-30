@@ -39,7 +39,7 @@ def _old_reply(system: str, user: str) -> Any:
 def _service(request: httpx.Request) -> httpx.Response:
     if request.method == "GET":
         text = PAGES["p1" if "one" in str(request.url) else "p2"]
-        page = f"<html><body><article><p>{text} {text}</p></article></body></html>"
+        page = f"<html><body><article><p>{' '.join([text] * 6)}</p></article></body></html>"
         return httpx.Response(200, headers={"content-type": "text/html"}, text=page)
     body = json.loads(request.content)
     usage = {"cost": 0.004}
@@ -100,3 +100,8 @@ def test_two_checkers_together_refuse_what_either_refuses() -> None:
     assert together["caught_share"] == 1.0
     assert together["true_refused_share"] == 0.0
     assert real_scripts.both_together([(ok, []), (ok, ["g1"])])["passed"] is False
+
+
+def test_each_language_is_planned_at_the_speed_of_a_real_video() -> None:
+    assert real_scripts.rate("ur") == 13.5
+    assert real_scripts.rate("en") == 16.0

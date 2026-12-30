@@ -317,4 +317,5 @@ def test_thin_research_never_reaches_the_script_adapter(
             render_shorts=False,
         )
     assert caught.value.message == "not enough sourced material"
+    assert "only one independent source" in caught.value.detail["why"]
     assert called["script"] == 0
