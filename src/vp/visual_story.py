@@ -114,6 +114,37 @@ def narration_sentences(script: dict[str, Any]) -> list[str]:
     ]
 
 
+def picture_notes(script: dict[str, Any], shown: str) -> tuple[dict[str, Any], ...]:
+    """The script's picture notes for the words of one shot, in the order of the sentences.
+
+    A shot can carry several sentences or a part of one. Every sentence it touches is named with
+    its text, also one that needs no note. Words that are spoken twice count as the first place.
+    Empty when the script has no notes, or when its saved
+    sentences are no longer the spoken text.
+    """
+    lines = [
+        line
+        for segment in script.get("segments", [])
+        if isinstance(segment, dict)
+        for line in segment.get("sentences") or []
+        if isinstance(line, dict) and str(line.get("text") or "").strip()
+    ]
+    texts = [" ".join(str(line["text"]).split()) for line in lines]
+    spoken = " ".join(narration_text(script).split())
+    shown = " ".join(shown.split())
+    at = spoken.find(shown) if shown else -1
+    if at < 0 or " ".join(texts) != spoken or not any(line.get("picture") for line in lines):
+        return ()
+    found: list[dict[str, Any]] = []
+    start = 0
+    for line, text in zip(lines, texts, strict=True):
+        if start < at + len(shown) and at < start + len(text):
+            note = line.get("picture") or {}
+            found.append({"sentence_id": line.get("sentence_id"), "text": text, **note})
+        start += len(text) + 1
+    return tuple(found)
+
+
 def shot_bounds(pacing: dict[str, Any] | None) -> tuple[float, float] | None:
     """The style's shortest and longest usable shot; None when it has no legal length."""
     from vp.recipes import longest_shot_s

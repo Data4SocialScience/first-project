@@ -39,6 +39,7 @@ def script_payload(script: FinishedScript, brief: ScriptBrief) -> dict[str, Any]
                 tone=s.tone,
                 stress=s.stress,
                 on_camera=s.on_camera,
+                picture=s.picture,
             )
             for s in sentences
         ]

@@ -44,7 +44,9 @@ If 1 fails, the stage stays off for every video that nobody reads first.
 ## Does the new way sound more spoken? (`real_scripts.py --spoken-urdu`)
 Only Urdu, three topics (AI and society, solar panels, floods in cities). Both ways get the same pages and the same writing
 model, `gpt-6-luna`, so only the way of writing differs. Six scripts of one minute, no voice, no pictures.
-Needs an approval file for at most $1.00 and stops itself at 95 cents. Estimate: 55 to 85 cents booked, less on the real bill.
+Needs an approval file for at most $1.00 and stops itself at 95 cents. Estimate: 58 to 88 cents booked, less on the real bill.
+The new way also makes its picture notes here, one call for each script (at most 3 cents together). They are saved in
+`scripts.json` and not shown to the reader, because they would give away the writer.
 
 **The new way is better for spoken Urdu when (written on 30 December, before any paid run):**
 1. A person who speaks Urdu reads `scripts.md` without knowing the writer and prefers the new script in at least 2 of 3 topics.
