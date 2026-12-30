@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from vp.adapters.builtins.edit_adapters import EditPlanCompiler
-from vp.adapters.builtins.render_adapters import FFMpegTechnicalQC
+from vp.adapters.builtins.render_adapters import EditQCChecker, FFMpegTechnicalQC
 from vp.adapters.context import AdapterRunContext, StageContext
 from vp.contracts.base import ArtifactRef, Capability
 from vp.contracts.capabilities import QCRequest, TimelineBuildingRequest
@@ -15,7 +15,8 @@ from vp.domain.timeline import AudioClip, CaptionClip, CaptionWord, Timeline, Tr
 from vp.failures import PipelineFailure
 from vp.media.ffmpeg import run_ffmpeg
 from vp.media.renderer import build_render_plan, execute_plan
-from vp.media.voice_check import voice_to_the_end
+from vp.media.voice_check import CALM_END_S, calm_end_s, voice_to_the_end
+from vp.pipeline import effective_timeline_duration
 from vp.storage import ArtifactStore, FilesystemObjectStore
 
 LENGTH_S = 8.0
@@ -29,7 +30,7 @@ def media(tmp_path_factory) -> dict[str, Path]:
         "voice.wav": f"anoisesrc=d={LENGTH_S}:c=pink:a=0.6:seed=7:r=48000,"
         "bandpass=f=500:w=600,volume=43dB,tremolo=f=4:d=0.8",
         "music.wav": f"sine=f=220:d={LENGTH_S}:r=48000,volume=6dB,tremolo=f=2:d=0.5",
-        "picture.mp4": f"testsrc2=s=320x180:r=30:d={LENGTH_S}",
+        "picture.mp4": f"testsrc2=s=320x180:r=30:d={LENGTH_S + 2}",
     }
     for name, source in sources.items():
         run_ffmpeg(["-f", "lavfi", "-i", source, str(folder / name)], timeout_s=60)
@@ -51,7 +52,7 @@ def bench(session, tmp_path):
 
 
 def _checks(bench, media, *, music=False, planned_end_s=LENGTH_S, heard_s=LENGTH_S, words_s=None,
-            checks=(), voice="voice", with_voice=True):  # fmt: skip
+            checks=(), voice="voice", with_voice=True, film_s=LENGTH_S):  # fmt: skip
     """Render an edit and judge it as the pipeline does.
 
     `planned_end_s` is where the edit cuts the voice; `heard_s` breaks only the
@@ -86,14 +87,14 @@ def _checks(bench, media, *, music=False, planned_end_s=LENGTH_S, heard_s=LENGTH
             )  # fmt: skip
         return Timeline(
             timeline_id="tl", job_id="j", tenant_id="t", width=320, height=180,
-            aspect_ratio="16:9", duration_s=LENGTH_S,
+            aspect_ratio="16:9", duration_s=film_s,
             tracks=tuple(
                 Track(track_id=t, kind=k)
                 for t, k in (("V1", "video"), ("A1", "audio"), ("A2", "music"), ("C1", "caption"))
             ),
             video_clips=(
                 VideoClip(clip_id="v", track_id="V1", artifact=refs["picture"], source_in_s=0,
-                          source_out_s=LENGTH_S, timeline_start_s=0),
+                          source_out_s=film_s, timeline_start_s=0),
             ),
             audio_clips=tuple(sounds), caption_clips=words,
         )  # fmt: skip
@@ -221,3 +222,99 @@ def test_the_compiler_never_guesses_the_length_of_the_voice(bench, length):
                 },
             )
         )  # fmt: skip
+
+
+# --- the film closes a moment after the last word ---------------------------------
+
+
+def test_the_calm_end_counts_from_the_last_sound(media, tmp_path):
+    padded, silent = tmp_path / "padded.wav", tmp_path / "silent.wav"
+    run_ffmpeg(["-i", str(media["voice"]), "-af", "apad=pad_dur=2", str(padded)])
+    run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "2", str(silent)])
+    voice_s = calm_end_s(media["voice"].read_bytes())
+    # The silence at the end of a recording is not another pause on top.
+    assert calm_end_s(padded.read_bytes()) == pytest.approx(voice_s, abs=0.1)
+    assert voice_s == pytest.approx(LENGTH_S + CALM_END_S, abs=0.15)
+    assert calm_end_s(silent.read_bytes()) == 0.0 and calm_end_s(b"not a sound") == 0.0
+
+
+def test_a_calm_end_passes_and_the_sound_is_as_long_as_the_picture(bench, media):
+    # The voice stops 0.7 s before the picture. Too long a pause is still stopped.
+    _, calm = _checks(bench, media, planned_end_s=LENGTH_S, film_s=LENGTH_S + CALM_END_S)
+    assert calm["voice_to_the_end"]["passed"], calm["voice_to_the_end"]
+    assert calm["stream_duration_match"]["passed"], calm["stream_duration_match"]
+    assert "diff 0.0" in calm["stream_duration_match"]["message"]
+    assert calm["no_long_silence"]["passed"]
+    _, late = _checks(bench, media, planned_end_s=LENGTH_S, film_s=LENGTH_S + 1.4)
+    assert not late["voice_to_the_end"]["passed"]
+
+
+def test_the_pause_never_shortens_a_film_nor_passes_a_limit():
+    def length(target_s, voice_s, calm_s):
+        return effective_timeline_duration(target_s, voice_s, voice_s, 0.15, calm_s, (60, 1200))
+
+    assert length(60, 57.0, 57.7) == 57.7
+    assert length(60, 59.8, 60.5) == 60  # a Short at its limit gets the part that fits
+    assert length(60, 60.0, 60.7) == 60
+    assert length(60, 63.0, 63.7) == 63.7  # already longer than a Short: not the pause's doing
+    assert length(1200, 1199.9, 1200.6) == 1200
+    assert length(1200, 1210.0, 1210.7) == 1210.7
+    assert length(45, 30.0, 30.7) == 45  # a voice that is far too short is still found
+    assert length(60, 57.0, 0.0) == 57.0  # nothing known about the sound: as before
+    assert length(60, 57.0, 56.2) == 57.0  # a recording with a long silence at its end
+
+
+@pytest.mark.parametrize("calm_s", [0.0, 61.300333])
+def test_the_film_is_never_a_part_of_a_thousandth_shorter_than_the_last_word(calm_s):
+    """A rehearsal stopped after the voice: the last word ended at 60.600333, the film at 60.6."""
+    voice_s = 60.600333
+    film_s = effective_timeline_duration(60, voice_s, voice_s, 0.15, calm_s, (60, 1200))
+    assert round(film_s, 3) == film_s >= voice_s
+    assert film_s - max(voice_s, calm_s) <= 0.001
+    assert effective_timeline_duration(45, 42.966001, 42.966001, 0.15) == 42.967
+    for exact in (38.4, 47.0, 58.02):
+        assert effective_timeline_duration(exact, exact, exact, 0.15) == exact
+    # A Short held at its limit does not pass it either.
+    assert effective_timeline_duration(60, 59.999667, 59.999667, 0.15, 60.7, (60, 1200)) == 60
+
+
+@pytest.mark.parametrize(
+    ("way", "voice_s", "calm_s", "limits_s", "film_s"),
+    [
+        ("normal", 60.600333, 61.300333, (60, 1200), 61.301),
+        ("presenter made before the edit", 60.600333, 0.0, (60, 1200), 60.601),
+        ("longest length just above the voice", 60.600333, 61.300333, (61, 1200), 61.0),
+        ("Short near its limit", 59.600333, 60.300333, (60, 1200), 60.0),
+        ("Short a hair below its limit", 59.999667, 60.7, (60, 1200), 60.0),
+    ],
+)
+def test_the_last_caption_fits_the_film_in_every_way(
+    bench, media, way, voice_s, calm_s, limits_s, film_s
+):
+    """The real edit check, which stopped the rehearsal, on a film of the length we choose."""
+    length_s = effective_timeline_duration(60, voice_s, voice_s, 0.15, calm_s, limits_s)
+    assert length_s == film_s
+    ctx, put, _ = bench
+    picture = put(media["picture"].read_bytes(), "video/mp4")
+    word = CaptionWord(word="end", start_s=voice_s - 0.5, end_s=voice_s)
+    timeline = Timeline(
+        timeline_id="tl", job_id="j", tenant_id="t", width=320, height=180, aspect_ratio="16:9",
+        duration_s=round(length_s, 3),  # as the compiler writes it
+        tracks=(Track(track_id="V1", kind="video"), Track(track_id="C1", kind="caption")),
+        video_clips=(
+            VideoClip(clip_id="v", track_id="V1", artifact=picture, source_in_s=0,
+                      source_out_s=round(length_s, 3), timeline_start_s=0),
+        ),
+        caption_clips=(
+            CaptionClip(clip_id="cap_33", track_id="C1", language="en", text="end", words=(word,),
+                        timeline_start_s=voice_s - 0.5, timeline_end_s=voice_s),
+        ),
+    )  # fmt: skip
+    result = EditQCChecker(ctx).execute(
+        QCRequest(
+            capability=Capability.EDIT_QC, tenant_id="t", job_id="j",
+            subject_ref=put(timeline.model_dump_json().encode(), "application/json"), checks=(),
+        )
+    )  # fmt: skip
+    (caption,) = [c for c in result["checks"] if c["check"] == "caption_safe:cap_33"]
+    assert caption["passed"], caption

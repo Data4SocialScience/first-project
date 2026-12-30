@@ -36,6 +36,7 @@ from vp.hashing import canonical_hash, sha256_hex
 from vp.ledger import shared
 from vp.ledger.service import LedgerService
 from vp.media.ffmpeg import ffprobe, run_ffmpeg
+from vp.media.voice_check import calm_end_s
 from vp.pipeline import OfflinePipeline, PipelinePaths
 from vp.profiles.stack_profile import load_stack_profile, validate_profile
 from vp.profiles.style_profile import load_style_profile
@@ -528,6 +529,8 @@ def studio(session: Any, tmp_path: Path, allowed: Path, monkeypatch: pytest.Monk
     for cls in (*BUILTIN_ADAPTERS.values(), PresenterPerson, Library):
         registry.register(cls.manifest(), cls)
 
+    treatments: dict[str, str] = {}  # what a test asks the edit for; empty: the edit chooses
+
     def plan(self: Any, request: Any) -> Any:
         script = json.loads(self.ctx.read_bytes(request.script_ref.artifact_id))
         segments = script["segments"]
@@ -543,6 +546,11 @@ def studio(session: Any, tmp_path: Path, allowed: Path, monkeypatch: pytest.Monk
                 "shot_size": size,
                 "beat_id": f"b{beat}",
                 "section_id": "all",
+                **(
+                    {"wanted_treatment": treatments.get(f"s{beat}{size}", "full")}
+                    if treatments
+                    else {}
+                ),
             }
             for beat in range(3)
             for size in ("wide", "medium", "close")
@@ -604,6 +612,8 @@ def studio(session: Any, tmp_path: Path, allowed: Path, monkeypatch: pytest.Monk
             render_shorts=True,
         )
 
+    start.treatments = treatments  # type: ignore[attr-defined]
+
     def approve(job_id: str, kind: str) -> Any:
         row = latest(session, job_id=job_id, kind=kind)
         decide(
@@ -624,6 +634,7 @@ def test_a_whole_video_with_the_speaking_person(
     studio: Any, session: Any, tmp_path: Path, allowed: Path
 ) -> None:
     pipe, start, approve = studio
+    start.treatments.update(s1wide="jump_closer", s2wide="windows_2", s2medium="windows_2")
     lipsync = set_up(tmp_path)
     report = start(lipsync)
     assert report.status == "waiting_approval" and FakeEngine.sent == []
@@ -641,6 +652,10 @@ def test_a_whole_video_with_the_speaking_person(
     timeline = json.loads(pipe.store.get_bytes(report.artifacts["timeline"]))
     shown = [c for c in timeline["video_clips"] if c["clip_id"] in ("clip_s0wide", "clip_s2close")]
     assert len(shown) == 2 and timeline["fps"] == 25
+    # The film stays a moment after the last word, also with a person.
+    voice = next(c for c in timeline["audio_clips"] if c["track_id"] == "A1")
+    calm = calm_end_s(pipe.store.get_bytes(voice["artifact"]["artifact_id"]))
+    assert calm > 0 and timeline["duration_s"] >= calm - 0.01
     assert all(c["source_in_s"] == pytest.approx(c["timeline_start_s"]) for c in shown)
     # The planned step closer is really made, and the head stays in the picture.
     closer = [

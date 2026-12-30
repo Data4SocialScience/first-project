@@ -95,6 +95,7 @@ from vp.media.graphics import (
     require_caption_browser,
 )
 from vp.media.rhythm import timeline_rhythm
+from vp.media.voice_check import calm_end_s
 from vp.observability import bind_correlation_id, get_logger
 from vp.profiles.stack_profile import (
     StackProfileDocument,
@@ -2249,6 +2250,12 @@ class OfflinePipeline:
             narration_duration,
             last_caption_end,
             float(getattr(targets, "spoken_duration_tolerance_pct", 0.15) or 0.15),
+            # A presenter film made before the edit is only as long as the voice, so it has
+            # no picture for a moment after the last word.
+            0.0
+            if assets.get("avatar")
+            else calm_end_s(self.store.get_bytes(narration_ref.artifact_id)),
+            (targets.shorts_max_duration_s, targets.long_max_duration_s),
         )
         # `model: script` at edit_planning switches the AI director on, with the script's model.
         bindings = self.resolved_bindings
@@ -4354,14 +4361,25 @@ def effective_timeline_duration(
     narration_s: float,
     last_caption_end_s: float,
     spoken_tolerance_pct: float = 0.0,
+    calm_end_s: float = 0.0,
+    limits_s: tuple[float, ...] = (),
 ) -> float:
     """Keep every spoken caption inside the video without relaxing duration QC.
 
     A voice that reads faster than the target, but within the spoken-duration
     tolerance the script already met, sets the video length: a fixed target
     would leave a silent tail that fails the audio/video length check.
+
+    The film may stay until `calm_end_s`, a moment after the last sound; the renderer
+    fills the sound for that moment. A film within one of `limits_s` stays within it.
+    The length is in whole thousandths of a second and never shorter than the last word.
     """
     speech_s = max(narration_s, last_caption_end_s)
     if 0 < speech_s < target_s and speech_s >= target_s * (1 - spoken_tolerance_pct):
-        return speech_s
-    return max(target_s, speech_s)
+        length_s = speech_s
+    else:
+        length_s = max(target_s, speech_s)
+    limit_s = min((limit for limit in limits_s if limit >= length_s), default=calm_end_s)
+    # The timeline keeps thousandths, word times are finer: round up, or the last word
+    # (60.600333 s) would end after the film (60.600 s).
+    return math.ceil(max(length_s, min(calm_end_s, limit_s)) * 1000 - 1e-5) / 1000

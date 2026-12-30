@@ -91,6 +91,12 @@ steps closer on a word) or part of `windows_2` to `windows_5`. The choice comes
 from the narration itself: the same input always gives the same edit. The style
 limits the jump with `pacing.punch_in_max_zoom`; below 1.2 there is none.
 
+In the first 15 s the planner prefers plans in which no picture stands still for more
+than about 3.5 s, longer in a style with long shots. The first three pictures get the
+fewest words, so this needs no extra clips. It is a preference, not a check: a picture
+near its sentence and an opening without unrest count too, and a director who asks for
+a calm shot gets one.
+
 The planner also gets the changes of the client's last three approved videos and
 cuts differently, also when the text is the same. The finished file is compared
 with the same videos: what was approved after the timeline was built does not count.
@@ -160,6 +166,9 @@ paid. `tests/test_every_style_passes_its_own_check.py` plans narrations of 30 to
 - A video with a lip-synced presenter runs at 25 pictures per second, whatever the
   target says, so each presenter picture is shown exactly once. All other videos,
   and the offline template presenter, keep the target's rate.
+- The film ends 0.7 s after the last sound of the voice, not on the last word. The
+  renderer fills the sound for that moment. A film never passes the longest length of
+  its format because of it, and one with a presenter made before the edit has no pause.
 - The voice is heard to its end. The compiler refuses to work without the length of
   the recording. The technical check always compares sound and picture length, and
   looks up the last half second of the recording in the finished sound, so music
