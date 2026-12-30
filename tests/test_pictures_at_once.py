@@ -146,7 +146,8 @@ def test_a_busy_picture_server_makes_it_slower_and_not_worse(monkeypatch) -> Non
     film = Watched(monkeypatch, 6, 4)
     _, paused = _busy(film, monkeypatch, {"thumb-1": 2, "thumb-3": 1})
     assert [clip.provider_clip_id for clip in film.make()] == wanted
-    assert len(paused) <= len(pixabay._BUSY_WAITS_S)
+    pauses = [seconds for seconds in paused if seconds != film.pause_s]  # not those of the film
+    assert pauses == list(pixabay._BUSY_WAITS_S)[: len(pauses)]
 
 
 def test_without_threads_the_video_is_still_made(monkeypatch) -> None:
