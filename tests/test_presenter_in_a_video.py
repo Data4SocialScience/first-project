@@ -459,6 +459,56 @@ def test_the_person_opens_each_thought_and_says_the_last_words() -> None:
     ], "a number card stays, and two scenes with the person never touch"
 
 
+def _places(notes: dict[str, Any]) -> list[str]:
+    scenes = [
+        _scene(b, s, visual_source="stock", picture_notes=notes.get(f"{b}{s}", ()))
+        for b in range(4)
+        for s in ("wide", "medium", "close")
+    ]
+    return [s["scene_id"] for s in show_the_person(scenes) if s["visual_source"] == "avatar"]
+
+
+FARMER = {"sentence_id": "s4", "text": "A poor farmer grows cotton.", "people": "man"}
+ONLINE = {"sentence_id": "s5", "text": "45 of 100 are online.", "numbers": [{"value": 45}]}
+MACHINE = {"sentence_id": "s6", "text": "A machine helps.", "things": ["robot arm"]}
+USUAL = ["0wide", "1wide", "2wide", "3close"]
+
+
+@pytest.mark.parametrize("named", [FARMER, ONLINE, {**FARMER, "people": "", "who": "farmer"}])
+def test_the_person_does_not_stand_in_front_of_people_or_numbers(named: Any) -> None:
+    assert _places({"1wide": [named], "1medium": [MACHINE], "1close": [MACHINE]}) == [
+        "0wide",
+        "1medium",
+        "2wide",
+        "3close",
+    ], "the close shot would touch the person's next appearance"
+
+
+@pytest.mark.parametrize(
+    "notes",
+    [
+        {},
+        {"1wide": [MACHINE]},
+        {"1wide": [FARMER], "1close": [FARMER]},  # the close shot still shows the farmer
+        {"1wide": [FARMER], "1medium": [ONLINE], "1close": [ONLINE | {"sentence_id": "s9"}]},
+        {"0wide": [FARMER], "3close": [ONLINE]},  # the first and the last words stay the person's
+    ],
+)
+def test_otherwise_the_person_stays_where_it_was(notes: dict[str, Any]) -> None:
+    assert _places(notes) == USUAL
+
+
+def test_a_medium_shot_does_not_count_as_showing_the_people() -> None:
+    notes = {"1wide": [FARMER], "1medium": [FARMER], "1close": [MACHINE]}
+    assert _places(notes) == USUAL  # nothing better in this thought
+    assert _places({"2wide": [FARMER], "2medium": [FARMER], "2close": [MACHINE]}) == [
+        "0wide",
+        "1wide",
+        "2close",
+        "3close",
+    ], "before the last thought there is room for the close shot"
+
+
 def test_only_the_seconds_of_the_edit_are_ordered() -> None:
     def scene(source: str, start: float, length: float) -> dict[str, Any]:
         return {
