@@ -11,6 +11,7 @@ A style is live only after three different topics reach Approval 1. English news
 
 ## Changed
 
+- **30 Dec 2026.** Presenter: TBDub is the standard lips model. The owner chose it in a blind test on real people (three clips of three, 41 s, both models on a rented computer). LatentSync runs only when the settings name it. The rights record now names TBDub itself; before, it named the project from which one part comes.
 - **30 Dec 2026.** Several paid calls may be on their way at once: limits, reserve and price are booked one at a time (`ledger/booking.py`), and only the sending overlaps. A question that is still open no longer counts twice in the exact cost of picture questions. Nothing sends several calls yet. Offline tests with real threads and a real stop in the middle.
 - **30 Dec 2026.** Presenter: the movement of a recording stays smooth when a person is prepared. A recording with 30 pictures a second no longer gets five small jumps a second, and repeated pictures are found, taken out and named (engine pull request 8, new engine version pinned). Checking a recording may take up to 3 hours instead of 30 minutes, and a slow PC is never reported as a bad recording. Free work only; new lips on such a clip are not tested.
 - **30 Dec 2026.** When the picture server of Pixabay answers "too many requests", the clip search pauses and asks again (at most one minute for the step). Before, the refused clip was dropped at once. New tests: this, and a film with pictures of the client. Offline tests only.

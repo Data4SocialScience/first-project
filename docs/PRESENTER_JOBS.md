@@ -1,6 +1,7 @@
 # Presenter: set up once, new lips per video
 
-Status 28 Dec 2026: built, connected to `vp run` and tested offline. Never run on a GPU.
+Status 30 Dec 2026: built, connected to `vp run` and tested offline. The lips job has run on a rented
+computer (three clips, 41 s of speech); a whole video and the photo job have not.
 The proven route in `LIPSYNC_INTEGRATION.md` keeps working beside it (`avatar: lipsync_avatar`).
 
 ## Flow
@@ -53,8 +54,11 @@ The brief says who speaks: `presenter: footage` (or `photo`) and
 5. A job that was sent is never sent again; a resumed video only fetches its clips.
 
 `SETTINGS.json` has the fields of `CONFIG.json` below and also `library` (folder of the presenters),
-`model` (`tbdub` or `latentsync`), `hourly_usd` and
-`model_licence: {licence, evidence, checked_by}`.
+`hourly_usd` and `model_licence: {licence, evidence, checked_by}`.
+
+The lips model is TBDub: the owner chose it in a blind test on 30 Dec 2026, three clips of three.
+`"model": "latentsync"` takes the other one, only when it is written there; then `model_licence` must
+be about that model. Its files carry no colour label, so some players show the skin too pink.
 
 Permissions lie in `library/NAME/consents/*.json`, in the engine's form with the purpose
 `own-videos`, and also `covers_new_videos: true`, `commercial_use: true` and `voice_ids: [...]`.
