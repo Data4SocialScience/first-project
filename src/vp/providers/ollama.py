@@ -43,6 +43,7 @@ from vp.providers.m1_backend import (
     text_client,
     web_search,
 )
+from vp.script_keep import Wanted, next_to_go, wanted_from
 from vp.script_styles import outline_spec_for
 from vp.source_gate import (
     UNCHECKED,
@@ -812,32 +813,33 @@ def apply_default_segment_kinds(
 
 
 def trim_segments_to_max_chars(
-    segments: list[ScriptSegment], max_chars: int
+    segments: list[ScriptSegment], max_chars: int, wanted: Wanted | None = None
 ) -> list[ScriptSegment]:
-    """Drop whole trailing sentences from narration until ``max_chars``.
+    """Drop whole sentences from narration until ``max_chars``.
 
     Only a narration (or other non hook/CTA) segment with more than one sentence
-    loses its last sentence, so no line is cut mid-sentence and no segment, hook
-    or call to action disappears. The part with the most sentences gives first, and the
-    script's own last sentence always stays: cutting from the end left the last steps as
-    bare headings and took the closing sentence away (two runs of 28 December 2026). When that is not enough the text stays over the
-    cap and the caller's length repair or check decides (job_fbdf36b791fd: a word
-    cut left "... making them even more" in an approved script).
+    loses one, so no line is cut mid-sentence and no segment, hook or call to action
+    disappears. A sentence that repeats the others goes first, then the last one of the part
+    with the most sentences. What the plan wants and the closing part go last (``next_to_go``): the
+    first test video lost what should be done and kept a repetition (30 December 2026).
+    When that is not enough the text stays over the cap and the caller's length repair or
+    check decides (job_fbdf36b791fd: a word cut left "... making them even more" in an
+    approved script).
     """
     if max_chars < 1 or not segments:
         return segments
     texts = [s.text for s in segments]
     if sum(len(t) for t in texts) <= max_chars:
         return list(segments)
-    trimmable = [i for i, s in enumerate(segments) if s.kind not in {"hook", "cta"}]
-    while sum(len(t) for t in texts) > max_chars and trimmable:
-        fullest = max(trimmable, key=lambda i: (len(_spoken_sentences(texts[i])), i))
-        sentences = _spoken_sentences(texts[fullest])
-        if len(sentences) < 2:
+    fixed = {i for i, s in enumerate(segments) if s.kind in {"hook", "cta"}}
+    while sum(len(t) for t in texts) > max_chars:
+        parts = [_spoken_sentences(text) for text in texts]
+        goes = next_to_go(parts, fixed, wanted or Wanted())
+        if goes is None:
             break
-        closing = 0 < fullest == len(texts) - 1
-        del sentences[-2 if closing else -1]
-        texts[fullest] = " ".join(sentences)
+        part, at = goes
+        del parts[part][at]
+        texts[part] = " ".join(parts[part])
     return [
         seg if text == seg.text else seg.model_copy(update={"text": text})
         for seg, text in zip(segments, texts, strict=True)
@@ -1170,6 +1172,7 @@ def recover_shortened_script(
     short_segments: list[ScriptSegment] | None,
     min_chars: int,
     max_chars: int,
+    wanted: Wanted | None = None,
 ) -> list[ScriptSegment] | None:
     """Keep a shorten that lands in the window. If it cuts too far, trim the longer draft."""
 
@@ -1182,7 +1185,7 @@ def recover_shortened_script(
     if short_segments and min_chars <= short_n <= max_chars:
         return list(short_segments)
     if nchars(long_segments) > max_chars and short_n < min_chars:
-        trimmed = trim_segments_to_max_chars(long_segments, max_chars)
+        trimmed = trim_segments_to_max_chars(long_segments, max_chars, wanted)
         trimmed_n = nchars(trimmed)
         if min_chars <= trimmed_n <= max_chars:
             return trimmed
@@ -1977,6 +1980,19 @@ class OllamaCloudScript(OllamaCloudBase):
         "adjectives. Never use abstract ideas, logos, text, or brand names. These entries are only "
         "search hints and are never spoken."
     )
+    PLACE_AND_EXAMPLE_RULE = (
+        "PLACE AND EXAMPLE: When a source found something in one country, city or group, say so "
+        "in that sentence, or in one before it that clearly covers it. Never tell it as true "
+        "everywhere. Name a study only when you also say where or by whom it was made. When the "
+        "outline has an example, tell it, only as the excerpts state it. A claim id stands for "
+        "the whole saved excerpt of its sources, so a fact or example may come from any part of "
+        "that excerpt."
+    )
+    WHAT_GOES_FIRST = (
+        "Cut what is said twice first, then side remarks and long wording. Keep the country or "
+        "place that findings come from, the concrete example, and the whole ending: what should "
+        "be done and the closing sentence. "
+    )
     VISUALS_EXAMPLE = (
         '["<object>", "<place>", "<person with object>", "<object detail>", "<setting>"]'
     )
@@ -2153,7 +2169,14 @@ class OllamaCloudScript(OllamaCloudBase):
                 "drawn from the supplied verified sources. A factual hook needs source_ids; a question may be uncited. "
                 "Do not add facts that the excerpts do not support. "
                 "key_points is an array of exactly 3 objects. "
-                "Each source_ids value is a src_ id from the excerpts."
+                "Each source_ids value is a src_ id from the excerpts. "
+                "Add 'place' when nearly all findings in the excerpts come from one country or "
+                "place: its name in the language of the narration. Omit it when they are general "
+                "or come from several places. "
+                "Add 'example' when an excerpt tells one concrete case that a viewer can picture, "
+                "such as a named school, clinic, company, town, person or object and what "
+                "happened there: the case in one or two sentences, with source_ids. Omit it when "
+                "no excerpt has one; never make one up."
             )
             if script_style:
                 narration_label = "Urdu" if lang == "ur" else "English"
@@ -2236,6 +2259,7 @@ class OllamaCloudScript(OllamaCloudBase):
             f"6. Every sentence must be complete. The last sentence must end with a full stop, question mark, or exclamation mark.\n"
             f"7. {self.FILMABLE_LINE_RULE}\n"
             f"8. {self.VISUALS_RULE}\n"
+            f"9. {self.PLACE_AND_EXAMPLE_RULE}\n"
             f"You must output strict JSON with a list of segments. Each segment must specify 'segment_id', "
             f"'text', 'target_duration_s', 'source_ids' (list of cited source IDs), "
             f"'is_opinion' (boolean), "
@@ -2265,6 +2289,10 @@ class OllamaCloudScript(OllamaCloudBase):
                     cid = uc.get("claim_id") or ""
                     stmt = uc.get("statement") or ""
                     repair_context_str += f"- [{cid}] {stmt}\n"
+                repair_context_str += (
+                    "If the source says this only of one country or place and the script never "
+                    "names it, keep the sentence and name that place in it.\n"
+                )
 
         style_lines = ""
         if script_style:
@@ -2284,10 +2312,13 @@ class OllamaCloudScript(OllamaCloudBase):
             f"HARD LIMIT: spoken text across all segments must stay at or under {hard_cap} characters.\n"
             f"Audience region: {audience_region or 'not specified'}\n"
             + (
-                "Do not name that region in the narration unless a saved excerpt names it; "
+                ""
+                if not audience_region
+                else f"The saved excerpts name {audience_region}. Name it wherever a finding "
+                "comes from there.\n"
+                if audience_region.strip().lower() in "\n".join(number_corpus_parts).lower()
+                else "Do not name that region in the narration unless a saved excerpt names it; "
                 "say viewers instead. A sentence naming it is removed before Approval 1.\n"
-                if audience_region
-                else ""
             )
             + f"Source-grounded outline: {json.dumps(outline, ensure_ascii=False) if outline else 'not supplied'}\n"
             f"{sources_context_str}"
@@ -2299,7 +2330,8 @@ class OllamaCloudScript(OllamaCloudBase):
         if params.get("shorten_only"):
             user = (
                 "SHORTEN ONLY. Do not add facts or claims. "
-                f"Cut the spoken text to at most {hard_cap} characters and keep each claim_id.\n"
+                f"Cut the spoken text to at most {hard_cap} characters and keep each claim_id. "
+                f"{self.WHAT_GOES_FIRST}\n"
                 f"Previous script:\n{params.get('previous_script') or ''}\n\n" + user
             )
 
@@ -2511,14 +2543,59 @@ class OllamaCloudScript(OllamaCloudBase):
                 dropped_grounding
                 + f"The remaining text is {char_count} characters; one length repair was started."
             )
+        wanted = wanted_from(outline)
         if char_count > max_chars:
-            trimmed = trim_segments_to_max_chars(segments, max_chars)
+            trimmed = trim_segments_to_max_chars(segments, max_chars, wanted)
             trimmed_count = sum(len(s.text) for s in trimmed)
             # A little too much is cut here. More than that is the writer's work.
             if _in_char_band(trimmed_count) and char_count - trimmed_count <= max_chars // 10:
                 segments = trimmed
                 char_count = trimmed_count
                 length_shortened = True
+        # A repair works on named sentences only, so the first draft is where this is put right.
+        missing = (
+            []
+            if repair_inst or params.get("shorten_only")
+            else wanted.left_out(" ".join(s.text for s in segments))
+        )
+        missing_note = "".join(f"ALSO MISSING: {order}\n" for order in missing)
+        if missing and _in_char_band(char_count):
+            # One more call at most. A reply that is no better changes nothing.
+            missing_user = (
+                f"{user}\n\nSOMETHING IS MISSING FROM THE SCRIPT:\n{missing_note}"
+                "Edit this current script JSON; do not start from scratch, and keep every part "
+                f"and its segment_id:\n{script_json_for_repair(segments)}\n"
+                f"Stay between {min_chars} and {min(max_chars, hard_cap)} characters. To make "
+                f"room: {self.WHAT_GOES_FIRST}\n"
+                "Return the whole script as strict JSON in the same format."
+            )
+            text_more, call_more = _call_ollama_chat(
+                client,
+                base_url,
+                key,
+                system,
+                missing_user,
+                model,
+                idempotency_key=(
+                    f"ollama_script_missing:{sha256_hex(missing_user.encode('utf-8'))[:24]}"
+                ),
+                format="json",
+            )
+            better = _merge_previous_visuals(segments, _try_parse(text_more) or [])
+            if better and number_corpus:
+                better = drop_unsourced_number_sentences(better, number_corpus)
+            if better and audience_region:
+                better = drop_unsourced_region_sentences(better, number_corpus, audience_region)
+            better = trim_segments_to_max_chars(better, max_chars, wanted)
+            better_count = sum(len(s.text) for s in better)
+            still = wanted.left_out(" ".join(s.text for s in better))
+            if (
+                [s.segment_id for s in better] == [s.segment_id for s in segments]
+                and _in_char_band(better_count)
+                and len(still) < len(missing)
+            ):
+                segments, char_count = better, better_count
+                text, call = text_more, call_more
         if not _in_char_band(char_count):
             # Send ONE repair request stating current length and length needed (§B1)
             first_text = text
@@ -2532,8 +2609,8 @@ class OllamaCloudScript(OllamaCloudBase):
             current_script_json = script_json_for_repair(segments)
             if action == "shorten":
                 length_rule = (
-                    "Shorten only. Do not add facts or claims. Keep every part and the closing "
-                    "sentence; cut repeated points, side examples and long wording first. "
+                    "Shorten only. Do not add facts or claims. Keep every part. "
+                    f"{self.WHAT_GOES_FIRST}"
                     f"{self.FILMABLE_LINE_RULE} "
                     f"{self.VISUALS_RULE} "
                 )
@@ -2551,6 +2628,7 @@ class OllamaCloudScript(OllamaCloudBase):
                 f"at {rate:.1f} characters/second. This misses the target duration of {target_s:.1f} seconds "
                 f"(allowed range: {min_allowed_s:.1f}s - {max_allowed_s:.1f}s, or {min_chars} - {max_chars} characters).\n"
                 f"Edit this current script JSON; do not start from scratch:\n{current_script_json}\n"
+                f"{missing_note}"
                 f"Please {action} the script text so that it contains approximately {needed_chars} characters "
                 f"{length_rule}"
                 f"({target_s:.1f} seconds of natural spoken narration in {lang}). "
@@ -2586,11 +2664,11 @@ class OllamaCloudScript(OllamaCloudBase):
                         {"provider": "ollama_cloud", "model": model, "added": added},
                     )
             if segments2 and sum(len(s.text) for s in segments2) > max_chars:
-                segments2 = trim_segments_to_max_chars(segments2, max_chars)
+                segments2 = trim_segments_to_max_chars(segments2, max_chars, wanted)
             char_count2 = sum(len(s.text) for s in segments2) if segments2 else 0
             est_duration2 = round(char_count2 / rate, 1) if (segments2 and rate > 0) else 0.0
 
-            recovered = recover_shortened_script(segments, segments2, min_chars, max_chars)
+            recovered = recover_shortened_script(segments, segments2, min_chars, max_chars, wanted)
             if recovered and _in_char_band(sum(len(s.text) for s in recovered)):
                 segments = recovered
                 if segments2 and recovered == segments2:
@@ -2670,7 +2748,7 @@ class OllamaCloudScript(OllamaCloudBase):
 
         if sum(len(s.text) for s in segments) > hard_cap:
             # Inside the voice's tolerance, but longer than the client asked for.
-            trimmed = trim_segments_to_max_chars(segments, hard_cap)
+            trimmed = trim_segments_to_max_chars(segments, hard_cap, wanted)
             if _in_char_band(sum(len(s.text) for s in trimmed)):
                 segments = trimmed
 
@@ -2774,6 +2852,7 @@ class OllamaCloudScript(OllamaCloudBase):
             "source_claims": source_claims,
             "call_to_action": cta_text,
             "length_shortened": length_shortened,
+            "left_out": wanted.left_out(" ".join(s.text for s in segments)),
         }
         art = ctx.write_artifact(
             json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8"),
@@ -3899,6 +3978,17 @@ class OllamaCloudEvidenceReview:
         source_kind = (
             "facts the client gave about their own offer" if offer_facts_only else "saved web pages"
         )
+        repair_attempt = getattr(request, "repair_attempt", 0)
+        # Asked only while the writer can still put the place in. Later rounds take a refused
+        # sentence out, and then the next one would lack the place: a stop for a missing word.
+        place_rule = (
+            "- unsupported as well: a finding that the source made in one country or place, told "
+            "as if it were true everywhere. The place counts as named when the sentence, an "
+            "earlier sentence or the opening question names it. When several sentences lack it, "
+            "refuse only the first of them for this, and name the place in the note.\n"
+            if repair_attempt == 0 and not offer_facts_only
+            else ""
+        )
         system_prompt = (
             "You are a strict fact checker for a video script. You compare each sentence with the "
             f"source texts below, which are {source_kind}. Use only those texts, never your own "
@@ -3917,6 +4007,7 @@ class OllamaCloudEvidenceReview:
             "- unsupported: the sentence adds or changes something. Examples: a person or "
             "organisation the source does not name, 'may help' turned into 'proves' or 'cures', a "
             "dropped 'not', a wider group, a promise, a guarantee, an approval.\n"
+            f"{place_rule}"
             "- conflicting: the source says the opposite.\n"
             "- opinion: only a greeting, an invitation, a call to action, a link between parts, or "
             "a matter of taste that nobody could check. A statement about results, effects, "
@@ -3948,8 +4039,7 @@ class OllamaCloudEvidenceReview:
             model = "gemma4:31b"
         model = m1_model(resolve_m1_provider(), model)
 
-        repair_attempt = getattr(request, "repair_attempt", 0)
-        schema_version = "1.3"
+        schema_version = "1.4"
         ev_key_str, idempotency_key = compute_evidence_request_key(
             claims_to_check,
             raw_sources,
