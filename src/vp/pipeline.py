@@ -4372,6 +4372,7 @@ def effective_timeline_duration(
 
     The film may stay until `calm_end_s`, a moment after the last sound; the renderer
     fills the sound for that moment. A film within one of `limits_s` stays within it.
+    The length is in whole thousandths of a second and never shorter than the last word.
     """
     speech_s = max(narration_s, last_caption_end_s)
     if 0 < speech_s < target_s and speech_s >= target_s * (1 - spoken_tolerance_pct):
@@ -4379,4 +4380,6 @@ def effective_timeline_duration(
     else:
         length_s = max(target_s, speech_s)
     limit_s = min((limit for limit in limits_s if limit >= length_s), default=calm_end_s)
-    return max(length_s, min(calm_end_s, limit_s))
+    # The timeline keeps thousandths, word times are finer: round up, or the last word
+    # (60.600333 s) would end after the film (60.600 s).
+    return math.ceil(max(length_s, min(calm_end_s, limit_s)) * 1000 - 1e-5) / 1000

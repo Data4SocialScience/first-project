@@ -262,3 +262,17 @@ def test_the_pause_never_shortens_a_film_nor_passes_a_limit():
     assert length(45, 30.0, 30.7) == 45  # a voice that is far too short is still found
     assert length(60, 57.0, 0.0) == 57.0  # nothing known about the sound: as before
     assert length(60, 57.0, 56.2) == 57.0  # a recording with a long silence at its end
+
+
+@pytest.mark.parametrize("calm_s", [0.0, 61.300333])
+def test_the_film_is_never_a_part_of_a_thousandth_shorter_than_the_last_word(calm_s):
+    """A rehearsal stopped after the voice: the last word ended at 60.600333, the film at 60.6."""
+    voice_s = 60.600333
+    film_s = effective_timeline_duration(60, voice_s, voice_s, 0.15, calm_s, (60, 1200))
+    assert round(film_s, 3) == film_s >= voice_s
+    assert film_s - max(voice_s, calm_s) <= 0.001
+    assert effective_timeline_duration(45, 42.966001, 42.966001, 0.15) == 42.967
+    for exact in (38.4, 47.0, 58.02):
+        assert effective_timeline_duration(exact, exact, exact, 0.15) == exact
+    # A Short held at its limit does not pass it either.
+    assert effective_timeline_duration(60, 59.999667, 59.999667, 0.15, 60.7, (60, 1200)) == 60
