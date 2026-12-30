@@ -54,7 +54,9 @@ def _numbers(raw: Any, cards: Sequence[FactCard]) -> tuple[PictureNumber, ...]:
         ):
             continue
         try:
-            found.append(PictureNumber(label=label, value=value, of=whole))
+            found.append(
+                PictureNumber.model_validate({"label": label, "value": value, "of": whole})
+            )
         except ValueError:
             continue
     return tuple(found)
@@ -66,9 +68,9 @@ def _note(row: Mapping[str, Any], text: str, cards: Sequence[FactCard]) -> Pictu
     proof: Mapping[str, Any] = raw_proof if isinstance(raw_proof, Mapping) else {}
 
     def proven(field: str) -> str:
-        words = proof.get(field)
-        shown = isinstance(words, str) and len(_plain(words)) > 1
-        found = shown and re.search(rf"(?<!\w){re.escape(_plain(words))}(?!\w)", said)
+        raw = proof.get(field)
+        words = _plain(raw) if isinstance(raw, str) else ""
+        found = len(words) > 1 and re.search(rf"(?<!\w){re.escape(words)}(?!\w)", said)
         return _short(row.get(field)) if found else ""
 
     people, life = proven("people"), proven("life")
