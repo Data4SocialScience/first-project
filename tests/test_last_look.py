@@ -15,7 +15,7 @@ from vp.approvals import decide, latest
 from vp.failures import FailureType, PipelineFailure
 from vp.ledger import shared
 from vp.media.ffmpeg import run_ffmpeg
-from vp.pipeline import OfflinePipeline, PipelinePaths
+from vp.pipeline import OfflinePipeline, PipelinePaths, _video_about
 from vp.profiles.stack_profile import load_stack_profile
 from vp.profiles.style_profile import load_style_profile
 from vp.providers import coverr
@@ -175,10 +175,10 @@ def studio(session: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any
         PipelinePaths(work_dir=tmp_path, font_dir=ROOT / "config" / "fonts"),
     )  # fmt: skip
 
-    def preview(topic: str = "Green tea") -> Any:
+    def preview(topic: str = "Green tea", **more: Any) -> Any:
         report = pipe.run(
             brief={"topic": topic, "language": "en", "format": "long_form",
-                   "target_duration_s": 20, "synthetic_disclosure": True},
+                   "target_duration_s": 20, "synthetic_disclosure": True} | more,
             owner_inserts=[],
             style=load_style_profile(ROOT / "config" / "style_profiles" / "fast_explainer.yaml"),
             stack_profile=profile.model_copy(update={"bindings": bindings}),
@@ -232,6 +232,39 @@ def test_a_wrong_picture_is_exchanged_after_the_cut(studio: Any) -> None:
     library.asked.clear()
     preview("Black coffee")
     assert "coverr:better" in library.asked[0].representation_rules["excluded_pixabay_ids"]
+
+
+class _Enough(BaseException):
+    """Ends a run at the picture step; everything after it only takes time."""
+
+
+@pytest.mark.parametrize(
+    ("brief", "about"),
+    [
+        ({"topic": "Green tea", "audience_region": " Pakistan "},
+         {"topic": "Green tea", "audience": "Pakistan"}),
+        ({"topic": "سبز چائے"}, {"topic": "سبز چائے"}),
+    ],
+)  # fmt: skip
+def test_the_picture_step_gets_the_topic_and_the_region(
+    studio: Any, monkeypatch: pytest.MonkeyPatch, brief: dict[str, str], about: dict[str, str]
+) -> None:
+    _, library, preview, _ = studio
+    asked = []
+
+    def stop(self: Any, request: Any) -> Any:
+        asked.append(request)
+        raise _Enough
+
+    monkeypatch.setattr(library, "execute", stop)
+    with pytest.raises(_Enough):
+        preview(**brief)
+    assert asked[0].params["video_about"] == about
+
+
+@pytest.mark.parametrize("nothing", [{}, {"topic": " ", "audience_region": None}, {"topic": 5}])
+def test_a_brief_without_topic_and_region_adds_nothing(nothing: dict[str, Any]) -> None:
+    assert _video_about(nothing) == {}
 
 
 def _saved(pipe: Any, job_id: str) -> list[Any]:
