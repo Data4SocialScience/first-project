@@ -27,6 +27,14 @@ REHEARSAL = (
     (4.6, 12, 1), (5.4, 16, 2), (2.3, 7, 1), (7.5, 21, 2), (4.5, 13, 1), (5.2, 15, 2),
 )  # fmt: skip
 
+# Made-up films whose first plan with enough change of pace had 62 and 71 % with its own words.
+HARD = (
+    ((3.4, 9, 1), (3.2, 8, 1), (6.5, 17, 1), (4.6, 12, 1), (5.0, 13, 1), (5.8, 15, 2),
+     (5.9, 15, 1), (5.8, 15, 1), (5.1, 13, 1), (7.1, 19, 1), (7.0, 18, 2)),
+    ((7.3, 19, 2), (6.0, 16, 1), (3.6, 9, 1), (5.6, 15, 2), (4.7, 12, 2), (7.0, 18, 1),
+     (4.8, 12, 1), (5.0, 13, 2), (6.1, 16, 2), (7.5, 20, 1)),
+)  # fmt: skip
+
 
 def _film(
     sentences: tuple[tuple[float, int, int], ...],
@@ -107,6 +115,19 @@ def test_pictures_stay_with_the_sentence_they_were_chosen_for(film: Any, path: P
     assert shots == len(plan)
     # With shots of at most 4 s, three pictures cannot fill 13 s of the same sentence.
     assert share >= 0.85 and len(elsewhere) <= (2 if pacing["max_shot_s"] < 5 else 1)
+
+
+@pytest.mark.parametrize("style", ["task15_news", "task16_news", "calm_documentary"])
+@pytest.mark.parametrize("film", HARD, ids=["first", "second"])
+def test_the_search_goes_on_when_many_pictures_are_away(film: Any, style: str) -> None:
+    [path] = [p for p in STYLES if p.stem == style]
+    pacing = yaml.safe_load(path.read_text(encoding="utf-8"))["pacing"]
+    scenes, words, total = _film(film)
+    params = {"total_duration_s": total, "pacing": pacing, "word_timings": words}
+    plan = story_plan(scenes, params)
+    assert plan_passes(plan, params)
+    share, _, _ = _own(_timeline(plan, [s["timeline_start_s"] for s in plan], words, total))
+    assert share >= 0.85
 
 
 @pytest.mark.parametrize("first", ["quick", "normal", "calm"])

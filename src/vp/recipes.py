@@ -70,6 +70,7 @@ OWN_WORDS_WANTED, OWN_WORDS_LEAST = 0.75, 0.5
 _TRIES = 40
 _LOOSE_FROM, _VERY_LOOSE_FROM = 14, 26
 _MOST_TRIES = len(_AWAY_PRICE) * _TRIES
+_FEW_STRAYS = 2  # in steps of 5 percent of the film
 # In a very short film the first seconds are most of it. When no plan with a quick opening has
 # enough change of pace, the later tries plan without that wish: the check comes first.
 _WISH_TRIES = _TRIES
@@ -577,8 +578,10 @@ def plan_edit(
     scales = tuple(min(scale, closest) for scale in JUMP_SCALES)
     best: tuple[tuple[float, int, float, float], list[dict[str, Any]]] | None = None
     for number in range(_MOST_TRIES):
-        # Go on past the usual tries only while the best plan could fail its own check.
-        if number >= _TRIES and best is not None and best[0][0] < TOO_CLOSE:
+        # Go on past the usual tries only while the best plan could fail its own check, and a
+        # little longer while it shows many pictures away from their sentences.
+        enough = best is not None and best[0][0] < TOO_CLOSE and number >= _TRIES
+        if enough and best and (best[0][1] <= _FEW_STRAYS or number >= 3 * _TRIES):
             break
         attempt = number % _TRIES
         rng = random.Random(f"{seed}:{number}")
