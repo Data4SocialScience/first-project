@@ -9,12 +9,14 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from typer.testing import CliRunner
 
 from test_a_stopped_test_video_goes_on import JOB, _read, _write
+from vp.adapters.lipsync_person import RunPresenterJob
 from vp.cli import app
 from vp.failures import PipelineFailure
 from vp.ledger import shared
@@ -175,6 +177,27 @@ def test_lips_already_counted_stay_counted(stopped: Path) -> None:
     assert (now["max_budget_minor"], now["presenter_max_minor"]) == (93 + 134, 75 + 24)
     with pytest.raises(PipelineFailure, match="24 cents left"):
         _pay(JOB, 25, key="second")
+
+
+def test_lips_settled_for_less_do_not_lower_the_new_part(stopped: Path, monkeypatch: Any) -> None:
+    """The presenter step adds up the highest costs in the spend file, not what was charged."""
+    monkeypatch.setenv("VP_RUN_APPROVALS_DIR", str(stopped))
+    _chat(said_at=_ago(minutes=9))
+    _pay(JOB, 75, key="first")
+    shared.mark_submitted("first", daily_cap_minor=400)
+    shared.update("first", "SETTLED", 40)
+    with shared._connect() as conn:  # that amount has ended
+        conn.execute("UPDATE test_budget SET expires_at = '2026-01-01T00:00:00+00:00'")
+    _write(stopped, presenter_max_minor=80, presenter_jobs={"first": 75}, spent_minor=93)
+    _chat()
+    renew_test_spend_file(stopped, JOB)
+    now = _read(stopped)
+    assert (now["presenter_jobs"], now["spent_minor"]) == ({"first": 75}, 93), "both stay"
+    assert now["presenter_max_minor"] == 75 + 100
+    job: Any = SimpleNamespace(run_id=JOB, identity="second")
+    assert RunPresenterJob._approval(job, {"highest_cost_cents": 100})
+    with pytest.raises(PipelineFailure, match="the owner allowed"):
+        RunPresenterJob._approval(job, {"highest_cost_cents": 101})
 
 
 def test_the_part_is_never_more_than_what_is_left_of_the_whole(stopped: Path) -> None:
