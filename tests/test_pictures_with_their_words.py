@@ -17,7 +17,7 @@ from vp.contracts.base import Capability
 from vp.contracts.capabilities import QCRequest
 from vp.director import direct
 from vp.domain.timeline import CaptionClip, CaptionWord, Timeline, Track, VideoClip
-from vp.recipes import plan_passes, planned_share, with_own_words
+from vp.recipes import AROUND_A_FADE_S, plan_passes, planned_share, with_own_words
 from vp.visual_story import story_plan
 
 # Two real films, as (seconds, words, pictures) of each sentence or group of sentences.
@@ -155,7 +155,10 @@ def test_the_wishes_of_the_director_do_not_pull_pictures_away(film: Any, first: 
 def test_a_soft_fade_after_every_three_pictures_leaves_them_with_their_words(
     sentences: Any, paces: str
 ) -> None:
-    """As in a real film: there every beat is a section of its own, and no picture jumps closer."""
+    """As in a real film: there every beat is a section of its own, and no picture jumps closer.
+
+    The timing may not be bought with two pictures that stand too long beside a fade.
+    """
     scenes, words, total = _film(sentences)
     names = {"c": "calm", "n": "normal", "q": "quick"}
     for n, scene in enumerate(scenes):
@@ -166,8 +169,13 @@ def test_a_soft_fade_after_every_three_pictures_leaves_them_with_their_words(
     params = {"total_duration_s": total, "pacing": pacing, "word_timings": words}
     plan = story_plan(scenes, params)
     assert plan_passes(plan, params)
-    share, _, _ = _own(_timeline(plan, [s["timeline_start_s"] for s in plan], words, total))
+    starts = [s["timeline_start_s"] for s in plan]
+    share, _, _ = _own(_timeline(plan, starts, words, total))
     assert share >= 0.8
+    ends = [*starts[1:], total]
+    beside = [ends[n] - starts[n - 1] for n, s in enumerate(plan) if s.get("section_start")]
+    assert len(beside) == len(scenes) // 3 - 1
+    assert max(beside) <= AROUND_A_FADE_S + 0.1
 
 
 @pytest.mark.parametrize(
