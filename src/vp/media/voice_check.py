@@ -19,6 +19,9 @@ from vp.domain.timeline import AudioClip, Timeline
 from vp.media.ffmpeg import FFmpegError, run_ffmpeg
 
 MAX_TAIL_S = 1.0  # as long as the silence check allows; music does not extend it
+# After the last word the picture stays a moment, so that the film does not break off. Counted
+# from the last sound, not from the end of the recording, which may be silent for a while.
+CALM_END_S = 0.7
 # Three real voices, whole: 0.98 alone, 0.63 under music, 0.38 under music as loud as
 # the voice. With the last second removed: at most 0.13.
 MIN_LIKENESS = 0.25
@@ -56,6 +59,16 @@ def _audible_end(sound: Sequence[int]) -> int:
         return 0
     last = max(i for i, level in enumerate(levels) if level > _QUIET * loudest)
     return min(len(sound), (last + 1) * _BLOCK)
+
+
+def calm_end_s(recording: Path) -> float:
+    """When a film with this voice should end; 0 for a silent or unreadable recording."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="vp_voice_") as folder:
+            heard = _audible_end(_samples(recording, Path(folder)))
+    except FFmpegError:
+        return 0.0
+    return round(heard / _RATE + CALM_END_S, 3) if heard else 0.0
 
 
 def _alike(part: Sequence[int], there: Sequence[int]) -> float:
