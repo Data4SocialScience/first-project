@@ -529,6 +529,8 @@ def studio(session: Any, tmp_path: Path, allowed: Path, monkeypatch: pytest.Monk
     for cls in (*BUILTIN_ADAPTERS.values(), PresenterPerson, Library):
         registry.register(cls.manifest(), cls)
 
+    treatments: dict[str, str] = {}  # what a test asks the edit for; empty: the edit chooses
+
     def plan(self: Any, request: Any) -> Any:
         script = json.loads(self.ctx.read_bytes(request.script_ref.artifact_id))
         segments = script["segments"]
@@ -544,6 +546,11 @@ def studio(session: Any, tmp_path: Path, allowed: Path, monkeypatch: pytest.Monk
                 "shot_size": size,
                 "beat_id": f"b{beat}",
                 "section_id": "all",
+                **(
+                    {"wanted_treatment": treatments.get(f"s{beat}{size}", "full")}
+                    if treatments
+                    else {}
+                ),
             }
             for beat in range(3)
             for size in ("wide", "medium", "close")
@@ -605,6 +612,8 @@ def studio(session: Any, tmp_path: Path, allowed: Path, monkeypatch: pytest.Monk
             render_shorts=True,
         )
 
+    start.treatments = treatments  # type: ignore[attr-defined]
+
     def approve(job_id: str, kind: str) -> Any:
         row = latest(session, job_id=job_id, kind=kind)
         decide(
@@ -625,6 +634,7 @@ def test_a_whole_video_with_the_speaking_person(
     studio: Any, session: Any, tmp_path: Path, allowed: Path
 ) -> None:
     pipe, start, approve = studio
+    start.treatments.update(s1wide="jump_closer", s2wide="windows_2", s2medium="windows_2")
     lipsync = set_up(tmp_path)
     report = start(lipsync)
     assert report.status == "waiting_approval" and FakeEngine.sent == []

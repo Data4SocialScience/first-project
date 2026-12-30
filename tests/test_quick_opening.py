@@ -13,7 +13,13 @@ import yaml
 from tests.test_every_style_passes_its_own_check import STYLES, _narration, _seen
 
 from vp.media.rhythm import Rhythm, rhythm_checks
-from vp.recipes import OPENING_S, OPENING_STILL_S, beat_starts, opening_still_s
+from vp.recipes import (
+    OPENING_S,
+    OPENING_STILL_S,
+    SAFE_PACE_RANGE,
+    beat_starts,
+    opening_still_s,
+)
 from vp.visual_story import _contiguous_groups, _sentence_groups, fitted_beat_count, story_plan
 
 NEWS = {"min_shot_s": 2.0, "max_shot_s": 6.0, "punch_in_max_zoom": 1.42}
@@ -108,6 +114,24 @@ def test_a_plan_still_passes_when_its_cuts_move_to_whole_pictures(path: Path, fp
                 shown = tuple(math.floor(t * fps + shift) / fps for t in planned.changes_s)
                 checks = rhythm_checks(Rhythm(total, shown))
                 assert all(passed for _, passed, _ in checks), checks
+
+
+@pytest.mark.parametrize("text", [53, 54, 55])
+def test_in_a_very_short_film_the_check_comes_before_the_quick_opening(text: int) -> None:
+    """20 s of even speech: with a quick opening, text 54 had no plan with enough pace."""
+    words = [
+        {"word": f"w{text}{i}" + ("." if i in (6, 13, 20, 27, 34, 41, 51) else ""),
+         "start_s": round(i * 20 / 52, 3), "end_s": round((i + 1) * 20 / 52, 3)}
+        for i in range(52)
+    ]  # fmt: skip
+    scenes = [
+        {"scene_id": f"s{i}", "beat_id": f"b{i // 3}", "section_id": "all",
+         "shot_size": ("wide", "medium", "close")[i % 3], "main_subject": "thing"}
+        for i in range(9)
+    ]  # fmt: skip
+    pacing = {"min_shot_s": 1.0, "max_shot_s": 4.0, "punch_in_max_zoom": 1.2}
+    params = {"total_duration_s": 20.7, "pacing": pacing, "word_timings": words}
+    assert _seen(story_plan(scenes, params), 20.7).pace_range >= SAFE_PACE_RANGE
 
 
 def test_a_calm_style_gets_more_time_and_the_news_do_not() -> None:

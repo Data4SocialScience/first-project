@@ -61,6 +61,9 @@ NEAR_SENTENCE_S = 12.0  # a picture this far from its sentence would be wrong an
 _TRIES = 40
 _LOOSE_FROM, _VERY_LOOSE_FROM = 14, 26
 _MOST_TRIES = 5 * _TRIES
+# In a very short film the first seconds are most of it. When no plan with a quick opening has
+# enough change of pace, the later tries plan without that wish: the check comes first.
+_WISH_TRIES = 2 * _TRIES
 WANTED_PACE = {"quick": (0.5, 0.7), "normal": (0.9, 1.1), "calm": (1.6, 2.1)}
 FAILS = 100.0  # added to the score of a plan that would not pass the finished-file check
 # Cuts move to whole pictures in the film. A plan at 1.75 was measured as 1.74 there, and stopped.
@@ -504,6 +507,7 @@ def plan_edit(
         attempt = number % _TRIES
         rng = random.Random(f"{seed}:{number}")
         strong = attempt >= _LOOSE_FROM
+        limit = still if number < _WISH_TRIES else math.inf
         grouped = allow_recipes and attempt < _TRIES - 6
         units = _group(scenes, rng, total, hi) if grouped else [Unit(i) for i in range(len(scenes))]
         units = _weigh(units, scenes, rng, strong=strong)
@@ -527,9 +531,9 @@ def plan_edit(
         pull = 1.0 if not strong else 0.4 if attempt < _VERY_LOOSE_FROM else 0.1
         opening = [  # a jump closer makes two pictures of one shot
             math.inf if scenes[u.first].get("wanted_pace") == "calm"
-            else still * u.count if u.count > 1
-            else 2 * still if allow_recipes and may_jump and not scenes[u.first].get("card_kind")
-            else still
+            else limit * u.count if u.count > 1
+            else 2 * limit if allow_recipes and may_jump and not scenes[u.first].get("card_kind")
+            else limit
             for u in units
         ]  # fmt: skip
         cut = _cut(units, bounds, total, quality, sentences, forced, pull, NEAR_SENTENCE_S, opening)
@@ -537,10 +541,11 @@ def plan_edit(
             cut = _cut(units, bounds, total, quality, sentences, forced, pull, opening_s=opening)
         if cut is None:
             continue
-        jumps = _jumps(cut, scenes, sorted(quality), rng, still) if allow_recipes and may_jump else {}
+        jumps = _jumps(cut, scenes, sorted(quality), rng, limit) if allow_recipes and may_jump else {}
         # A jump closer also splits a calm shot. Late attempts try without them, too.
         starts = {u.first: u.start_s for u in cut}
-        fewer = {k: at for k, at in jumps.items() if k == 0 or starts[k] < OPENING_S}
+        early = OPENING_S if number < _WISH_TRIES else 0.0
+        fewer = {k: at for k, at in jumps.items() if k == 0 or starts[k] < early}
         for chosen in (jumps, fewer) if strong and fewer != jumps else (jumps,):
             plan = _write(scenes, cut, chosen, sorted(quality), scales, random.Random(seed))
             # A plan that passes the finished-file check always beats one that only nearly does.
