@@ -99,12 +99,13 @@ def test_a_scene_with_the_subject_survives_when_code_completes_the_plan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _rules, scenes = _plan(tmp_path, monkeypatch, topic="why bread rises")
-    by_part: dict[str, list[str]] = {}
+    # Short parts may share one beat (wide, medium, close); each beat has to keep the subject.
+    by_beat: dict[str, list[str]] = {}
     for scene in scenes:
         assert scene["shot_size"] in {"wide", "medium", "close"}
-        by_part.setdefault(scene["script_segment_ids"][0], []).append(scene["main_subject"])
-    assert len(by_part) == 3
-    assert all(any("dough" in subject for subject in found) for found in by_part.values())
+        by_beat.setdefault(scene["beat_id"], []).append(scene["main_subject"])
+    assert len(by_beat) >= 2 and all(len(found) == 3 for found in by_beat.values())
+    assert all(any("dough" in subject for subject in found) for found in by_beat.values())
 
 
 def test_the_writer_is_told_to_name_and_picture_the_subject(
