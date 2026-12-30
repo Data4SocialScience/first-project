@@ -192,6 +192,8 @@ _HARMLESS_VISUAL_SCORE: int = 4
 _MOST_PREVIEW_BYTES: int = 5 * 1024 * 1024
 # The longest part of a clip that the checker looks at.
 _SHOWN_SECONDS: float = 7.0
+# Pauses after "too many requests" from the picture model, for all questions of a video together.
+_BUSY_WAITS_S: tuple[float, ...] = (5.0, 15.0, 40.0)
 
 # Rate limiter: tracks timestamps of requests in the last 60 seconds
 _REQUEST_TIMESTAMPS: list[float] = []
@@ -826,6 +828,35 @@ def stock_vision_text(
     return response.status, content
 
 
+def directed_vision_text(ctx: AdapterRunContext, **question: Any) -> tuple[int, str]:
+    """`stock_vision_text` for a run that nobody watches: one refusal does not end it.
+
+    "Too many requests" is asked again after a pause. The pauses are shared by all questions, so
+    a model that refuses everything cannot hold up the run. Without credit, a valid key or the
+    model no question can be answered: stop and say so. Any other refusal is no answer.
+    """
+    waits: list[float] = ctx.extra.setdefault("picture_waits", list(_BUSY_WAITS_S))
+    status, content = stock_vision_text(ctx, **question)
+    while status == 429 and waits:
+        _logger.warning("stock.picture_model_busy", wait_s=waits[0])
+        time.sleep(waits.pop(0))
+        status, content = stock_vision_text(ctx, **question)
+    if status == 402:
+        raise PipelineFailure(
+            FailureType.BUDGET_BLOCKED,
+            "The account of the picture model has no credit left (HTTP 402). Add credit, then "
+            "continue this job; nothing that is finished is paid again.",
+        )
+    if status in (401, 404):
+        raise PipelineFailure(
+            FailureType.FATAL,
+            f"The picture model cannot be used (HTTP {status}); check its key and its name",
+        )
+    if status != 200:
+        ctx.extra.setdefault("picture_refusals", []).append(status)
+    return status, content
+
+
 def _check_rate_limit() -> None:
     now = time.monotonic()
     cutoff = now - 60.0
@@ -1319,7 +1350,7 @@ class PixabayStock:
         def ask_pictures(prompt: str, pictures: Any, name: str) -> str:
             images = [base64.b64encode(picture).decode("ascii") for picture in pictures]
             try:
-                status, content = stock_vision_text(
+                status, content = directed_vision_text(
                     ctx,
                     prompt=prompt,
                     images=images,
@@ -1567,13 +1598,16 @@ class PixabayStock:
             # One unreadable answer must not end a run that nobody watches: ask once more, then
             # go on without these clips. The older way stops, as before.
             for again in ("", ":again") if directed else ("",):
-                status, content = stock_vision_text(
+                ask_model = directed_vision_text if directed else stock_vision_text
+                status, content = ask_model(
                     ctx,
                     prompt=prompt,
                     images=images,
                     idempotency_key=f"visual16:{asked}{again}",
                     **({"max_tokens": 1500} if directed else {}),
                 )
+                if directed and status != 200:
+                    break  # no answer: none of these clips counts as fitting
                 require(
                     status == 200,
                     "Strict visual review unavailable; cannot verify subject/context",
@@ -1772,7 +1806,8 @@ class PixabayStock:
             """Compare the clips of all these shots in few calls, before each shot chooses.
 
             First the best clips of every shot. A shot without a good one there gets more clips
-            and photos. A shot whose answer is missing asks alone later, as strictly as before.
+            and photos, also when it is the only one. A shot without any answer asks alone later,
+            as strictly as before; so does a single shot that was never compared.
             """
             open_shots = [
                 scene
@@ -1785,7 +1820,9 @@ class PixabayStock:
                 group: list[
                     tuple[dict[str, Any], dict[str, bytes], dict[str, tuple[dict[str, Any], str]]]
                 ] = []
-                if len(open_shots) < 2 or not can_ask():
+                if not open_shots or not can_ask():
+                    return
+                if len(open_shots) == 1 and not compared.get(question_of(open_shots[0])):
                     return
                 for scene in open_shots:
                     shot = str(scene["scene_id"])
@@ -1842,9 +1879,22 @@ class PixabayStock:
                     )
                 except (ValueError, KeyError, TypeError):
                     _logger.warning("stock.review_unreadable", scene_id=scene.get("scene_id"))
-                    continue
+                    if not compared[question_of(scene)]:
+                        continue  # it asks alone later
+                    # Its earlier answers would keep it from asking for these clips later.
+                    reviews = compare_alone(scene, pictures)
                 known = compared[question_of(scene)]
                 known.update({(hits[c][1], c): (*hits[c], review) for c, review in reviews})
+
+        def compare_alone(
+            scene: dict[str, Any], pictures: dict[str, bytes]
+        ) -> list[tuple[str, dict[str, Any]]]:
+            ids = list(pictures)
+            reply = ask_softly(_scene_vision_prompt(scene, ids), list(pictures.values()), "alone")
+            try:
+                return _parse_scene_reviews(reply, ids, directed=True)[0]
+            except (ValueError, KeyError, TypeError):
+                return []
 
         # Related and harmless clips of a directed shot, for when nothing better is found.
         harmless: dict[str, list[Any]] = {}
@@ -2390,10 +2440,13 @@ class PixabayStock:
             picked[shot] = clip.model_copy(update={"grade": grade})
         if too_doubtful(list(settled.values()), shots):
             doubtful = {s: f.reason for s, f in settled.items() if f.rank < Rank.FITS}
+            refusals = ctx.extra.get("picture_refusals") or []
+            codes = ", ".join(str(code) for code in sorted(set(refusals)))
+            refused = f" ({len(refusals)} picture questions were refused: HTTP {codes})"
             raise PipelineFailure(
                 FailureType.INTEGRITY_FAILED,
                 f"{len(doubtful)} of {shots} shots have no picture that fits; "
-                "stopping before the voice is paid",
+                f"stopping before the voice is paid{refused if refusals else ''}",
                 {"doubtful_scenes": doubtful},
             )
 
