@@ -67,6 +67,16 @@ def test_every_sentence_stays_once_and_in_order(count: int) -> None:
     assert [s for g in groups for s in g][:3] == sentences
 
 
+def test_a_beat_does_not_mix_two_parts_of_the_script() -> None:
+    """The pictures show the subject of one part; torn parts showed coffee beans six times."""
+    sentences = [" ".join(["w"] * n) + "." for n in (15, 10, 9, 12, 14, 10, 10, 13, 14)]
+    parts = [0, 1, 2, 2, 3, 3, 4, 4, 5]
+    assert [len(g) for g in _sentence_groups(sentences, 6, parts)] == [1, 1, 2, 2, 2, 1]
+    assert [len(g) for g in _sentence_groups(sentences, 5, parts)] == [1, 3, 2, 2, 1]
+    # One endless part is still shared out.
+    assert len(_sentence_groups(sentences, 5, [0] * 9)) == 5
+
+
 # --- the plan ------------------------------------------------------------------------
 
 

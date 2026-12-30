@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Sequence
 from itertools import pairwise
 from typing import Any
 
@@ -15,6 +16,7 @@ SHOTS_PER_BEAT = 3
 # How many pictures to look for: about one beat of three per this many seconds.
 PICTURE_BEAT_S = 9.0
 OPENING_BEAT = 0.75  # the first beat says this much of a usual one, so its pictures change sooner
+TORN_PART = 0.5  # as bad as one beat with twice as much to say as usual
 VOICE_MAY_RUN_LONGER = 1.15  # the pipeline stops a voice that runs over by more
 
 
@@ -191,11 +193,16 @@ def _contiguous_groups(items: list[str], count: int) -> list[list[str]]:
     return groups
 
 
-def _sentence_groups(sentences: list[str], count: int) -> list[list[str]]:
+def _sentence_groups(
+    sentences: list[str], count: int, parts: Sequence[int] = ()
+) -> list[list[str]]:
     """Share the sentences out so that each beat has about as much to say, the first one least.
 
     Every beat has three pictures. A long first beat gave the viewer three slow pictures at the
     start (13.7 s in test video 1), while later beats changed every two seconds.
+
+    `parts` names the script part of each sentence. The subject of the pictures belongs to a
+    part, so a beat ends inside one only when the beats would be very uneven otherwise.
     """
     if count <= 1 or count >= len(sentences):
         return _contiguous_groups(sentences, count)
@@ -206,7 +213,8 @@ def _sentence_groups(sentences: list[str], count: int) -> list[list[str]]:
 
     def cost(first: int, last: int, beat: int) -> float:
         wanted = usual * (OPENING_BEAT if beat == 0 else 1.0)
-        return math.log((until[last] - until[first]) / wanted) ** 2
+        torn = 0 < first < len(parts) and parts[first] == parts[first - 1]
+        return math.log((until[last] - until[first]) / wanted) ** 2 + (TORN_PART if torn else 0.0)
 
     # best[last]: the cheapest way to give the first `last` sentences to the beats so far.
     best: dict[int, tuple[float, tuple[int, ...]]] = {0: (0.0, (0,))}
@@ -223,6 +231,17 @@ def _sentence_groups(sentences: list[str], count: int) -> list[list[str]]:
         }
     edges = best[len(sentences)][1]
     return [sentences[a:b] for a, b in pairwise(edges)]
+
+
+def _parts_of(script: dict[str, Any], sentences: list[str]) -> list[int]:
+    """The script part each sentence comes from; empty when the parts do not add up."""
+    parts = [
+        number
+        for number, segment in enumerate(script.get("segments", []))
+        if isinstance(segment, dict)
+        for _ in narration_sentences({"segments": [segment]})
+    ]
+    return parts if len(parts) == len(sentences) else []
 
 
 def _sentence_spans(text: str, sentences: list[str]) -> list[tuple[int, int]] | None:
@@ -418,7 +437,7 @@ def complete_visual_beats(
     beat_count = fitted_beat_count(duration_s, pacing, len(sentences))
     if spans is None or beat_count is None:
         return None
-    groups = _sentence_groups(sentences, beat_count)
+    groups = _sentence_groups(sentences, beat_count, _parts_of(script, sentences))
     subjects = _hint_subjects(hints)
     sentence_tokens = [_stock_tokens(item) - _SUBJECT_STOP for item in sentences]
     document_counts: dict[str, int] = {}

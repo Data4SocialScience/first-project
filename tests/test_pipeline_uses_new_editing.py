@@ -18,6 +18,7 @@ from test_every_style_passes_its_own_check import _narration, _scenes, _seen
 from test_r13_b2_narration_duration import _make_pipeline_with_mocks
 from test_recipes_and_rhythm import MemoryContext, _edit
 from vp.contracts.base import ArtifactRef
+from vp.contracts.capabilities import WordTiming
 from vp.db.base import utcnow
 from vp.db.models import Approval, Job, TimelineVersionRow
 from vp.db.session import session_scope
@@ -134,6 +135,15 @@ def test_the_film_stays_a_moment_after_the_last_word(
     """Planner and compiler get the same length; a Short at its longest does not pass it."""
     monkeypatch.setattr("vp.pipeline.calm_end_s", lambda _recording: voice_s + 0.7)
     bench.voice_length = voice_s
+    spoken = bench.setup["mock_run"]
+
+    def run(ctx: Any, *args: Any, **kwargs: Any) -> Any:
+        result = spoken(ctx, *args, **kwargs)
+        if ctx.stage == "voice":
+            result.word_timings = [WordTiming(word="w", start_s=0.0, end_s=voice_s)]
+        return result
+
+    bench.setup["mock_run"] = run
     bench.build(StyleProfile(name="s"), fmt=fmt, strict=False)
     for stage in ("edit_planning", "timeline_building"):
         assert bench.requests[stage].params["total_duration_s"] == pytest.approx(film_s)
