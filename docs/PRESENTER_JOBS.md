@@ -22,6 +22,9 @@ The proven route in `LIPSYNC_INTEGRATION.md` keeps working beside it (`avatar: l
 uv run python -m vp.adapters.lipsync_presenters video NAME --settings SETTINGS.json --video RECORDING.mp4
 ```
 
+The check takes minutes, on a busy PC much longer (limit 3 hours). It takes out repeated pictures and
+brings the recording to 25 pictures a second without jumps.
+
 It prints problems, the clip to `watch` and its fingerprint (`seen`). The owner watches the clip and
 says yes; then: `approve NAME --settings SETTINGS.json --by "THEIR NAME" --seen FINGERPRINT`.
 

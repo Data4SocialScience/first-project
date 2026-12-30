@@ -706,6 +706,7 @@ class OfflinePipeline:
             extract_source_claims,
             needs_one_shorten,
             sourced_material_failure,
+            why_too_little,
         )
 
         material_failure = sourced_material_failure(
@@ -717,7 +718,11 @@ class OfflinePipeline:
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED,
                 material_failure,
-                {"script_style": script_style_name, "sources": len(gate_sources)},
+                {
+                    "why": why_too_little(gate_sources),
+                    "script_style": script_style_name,
+                    "sources": len(gate_sources),
+                },
             )
         source_claims = extract_source_claims(gate_sources)
         if source_claims:

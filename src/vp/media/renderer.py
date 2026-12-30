@@ -388,6 +388,9 @@ def build_render_plan(
         chain.append(f"setpts={clock}" + (f"+{clip.timeline_start_s:.6f}/TB" if shift else ""))
         chain.append(f"fps={fps:g}")
         chain.append("setsar=1")
+        if clip.crop_fit.rect is not None and fit in ("cover", "reframe"):
+            rx, ry, rw, rh = clip.crop_fit.rect
+            chain.append(f"crop=iw*{rw:.4f}:ih*{rh:.4f}:iw*{rx:.4f}:ih*{ry:.4f}")
         source = len(chain)  # everything before this is the untouched picture
         pos = "0:0"
         if clip.window is not None:

@@ -34,6 +34,9 @@ MAX_PART = 60 * FPS  # the engine holds a whole part in memory
 MAX_JOB = 180 * FPS
 EXTRA = 12  # pictures before and after each appearance, so Editing can move a cut (0.5 s)
 SCHEMA = "presenter-1"
+# Checking a recording is free work on this PC. 33 s took 8.4 minutes on a very busy one, so the
+# longest recording (180 s) could take 46; a slow PC is no reason to refuse a good recording.
+CHECK_SECONDS = 3 * 3600
 
 
 @dataclass(frozen=True)
@@ -57,6 +60,21 @@ def _save(path: Path, value: dict[str, Any]) -> None:
     part = path.with_suffix(".part")
     part.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
     os.replace(part, path)
+
+
+def _check_recording(
+    engine: Engine, command: str, video: Path | str, folder: Path
+) -> dict[str, Any]:
+    try:
+        return engine.need(command, video, folder, timeout=CHECK_SECONDS)
+    except PipelineFailure as exc:
+        if exc.failure_type is FailureType.UNKNOWN_OUTCOME and "TimeoutExpired" in str(exc):
+            raise PipelineFailure(
+                FailureType.RETRYABLE,
+                f"the PC did not finish checking the recording in {CHECK_SECONDS // 3600} hours. "
+                "The recording is not refused and nothing was paid; try again when the PC is free.",
+            ) from exc
+        raise
 
 
 class Presenter:
@@ -97,7 +115,7 @@ class Presenter:
             if (old["source_sha256"], old["route"]) == (source, route):
                 return old  # same video, so the earlier look still counts
         folder = self.folder / f"base-{source[:12]}"
-        made = engine.need("check-video", video, folder)
+        made = _check_recording(engine, "check-video", video, folder)
         base = {k: made[k] for k in ("base", "base_sha256", "back", "back_sha256", "frames")}
         record = {
             "schema": SCHEMA,
@@ -302,7 +320,7 @@ def plan_photo(
     """
     folder = Path(folder).resolve()
     picture = engine.need("check-photo", photo, folder / "photo", "--canvas", canvas)
-    motion = engine.need("check-movement", movement, folder / "movement")
+    motion = _check_recording(engine, "check-movement", movement, folder / "movement")
     problems = [*picture["problems"], *motion["problems"]]
     if problems:
         raise _stop("the photo route cannot start: " + " ".join(problems))

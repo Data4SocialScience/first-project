@@ -18,7 +18,7 @@ from vp.adapters.lipsync_presenters import (
     plan_photo,
     plan_video,
 )
-from vp.failures import PipelineFailure
+from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
 
 
@@ -61,6 +61,23 @@ def video(tmp_path: Path) -> Path:
     path = tmp_path / "me.mp4"
     path.write_bytes(b"video")
     return path
+
+
+def test_a_slow_pc_gets_time_and_never_counts_as_a_bad_recording(
+    tmp_path: Path, video: Path
+) -> None:
+    class SlowPc(FakeEngine):
+        allowed = 0.0
+
+        def run(self, *args: str | Path, timeout: float = 0) -> dict[str, Any]:
+            self.allowed = timeout
+            return {"ok": False, "unknown_outcome": True, "error": "no answer: TimeoutExpired"}
+
+    engine, presenter = SlowPc(), Presenter(tmp_path / "presenters", "aisha")
+    with pytest.raises(PipelineFailure, match="not refused and nothing was paid") as stopped:
+        presenter.set_up(engine, video, route="video")
+    assert stopped.value.failure_type is FailureType.RETRYABLE
+    assert engine.allowed >= 2 * 46 * 60 and not presenter.path.exists()
 
 
 MADE_FROM: dict[str, list[str]] = {"video": [], "photo": ["c" * 64, "d" * 64]}
