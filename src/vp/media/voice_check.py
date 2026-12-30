@@ -61,11 +61,13 @@ def _audible_end(sound: Sequence[int]) -> int:
     return min(len(sound), (last + 1) * _BLOCK)
 
 
-def calm_end_s(recording: Path) -> float:
+def calm_end_s(recording: bytes) -> float:
     """When a film with this voice should end; 0 for a silent or unreadable recording."""
     try:
         with tempfile.TemporaryDirectory(prefix="vp_voice_") as folder:
-            heard = _audible_end(_samples(recording, Path(folder)))
+            voice = Path(folder) / "voice"
+            voice.write_bytes(recording)
+            heard = _audible_end(_samples(voice, Path(folder)))
     except FFmpegError:
         return 0.0
     return round(heard / _RATE + CALM_END_S, 3) if heard else 0.0

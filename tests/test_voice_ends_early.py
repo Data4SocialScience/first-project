@@ -16,6 +16,7 @@ from vp.failures import PipelineFailure
 from vp.media.ffmpeg import run_ffmpeg
 from vp.media.renderer import build_render_plan, execute_plan
 from vp.media.voice_check import CALM_END_S, calm_end_s, voice_to_the_end
+from vp.pipeline import effective_timeline_duration
 from vp.storage import ArtifactStore, FilesystemObjectStore
 
 LENGTH_S = 8.0
@@ -230,11 +231,11 @@ def test_the_calm_end_counts_from_the_last_sound(media, tmp_path):
     padded, silent = tmp_path / "padded.wav", tmp_path / "silent.wav"
     run_ffmpeg(["-i", str(media["voice"]), "-af", "apad=pad_dur=2", str(padded)])
     run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", "2", str(silent)])
-    (tmp_path / "no.wav").write_bytes(b"not a sound")
+    voice_s = calm_end_s(media["voice"].read_bytes())
     # The silence at the end of a recording is not another pause on top.
-    assert calm_end_s(padded) == pytest.approx(calm_end_s(media["voice"]), abs=0.1)
-    assert calm_end_s(media["voice"]) == pytest.approx(LENGTH_S + CALM_END_S, abs=0.15)
-    assert calm_end_s(silent) == 0.0 and calm_end_s(tmp_path / "no.wav") == 0.0
+    assert calm_end_s(padded.read_bytes()) == pytest.approx(voice_s, abs=0.1)
+    assert voice_s == pytest.approx(LENGTH_S + CALM_END_S, abs=0.15)
+    assert calm_end_s(silent.read_bytes()) == 0.0 and calm_end_s(b"not a sound") == 0.0
 
 
 def test_a_calm_end_passes_and_the_sound_is_as_long_as_the_picture(bench, media):
@@ -246,3 +247,18 @@ def test_a_calm_end_passes_and_the_sound_is_as_long_as_the_picture(bench, media)
     assert calm["no_long_silence"]["passed"]
     _, late = _checks(bench, media, planned_end_s=LENGTH_S, film_s=LENGTH_S + 1.4)
     assert not late["voice_to_the_end"]["passed"]
+
+
+def test_the_pause_never_shortens_a_film_nor_passes_a_limit():
+    def length(target_s, voice_s, calm_s):
+        return effective_timeline_duration(target_s, voice_s, voice_s, 0.15, calm_s, (60, 1200))
+
+    assert length(60, 57.0, 57.7) == 57.7
+    assert length(60, 59.8, 60.5) == 60  # a Short at its limit gets the part that fits
+    assert length(60, 60.0, 60.7) == 60
+    assert length(60, 63.0, 63.7) == 63.7  # already longer than a Short: not the pause's doing
+    assert length(1200, 1199.9, 1200.6) == 1200
+    assert length(1200, 1210.0, 1210.7) == 1210.7
+    assert length(45, 30.0, 30.7) == 45  # a voice that is far too short is still found
+    assert length(60, 57.0, 0.0) == 57.0  # nothing known about the sound: as before
+    assert length(60, 57.0, 56.2) == 57.0  # a recording with a long silence at its end
