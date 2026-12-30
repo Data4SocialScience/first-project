@@ -52,6 +52,13 @@ The brief says who speaks: `presenter: footage` (or `photo`) and
    mouth is in the upper half; otherwise they stay small on a blurred ground. The set-up command
    says which (`fills_vertical`).
 5. A job that was sent is never sent again; a resumed video only fetches its clips.
+6. A video pays for its lips once. Before they are paid, the pipeline notes the edit plan they are
+   made for (`checkpoints/JOB.lips.json`). Once they are sent, the video keeps that plan, also after
+   a stop, with a newer planner, after another approved video, or when the owner asks for other
+   pictures. Only a certain fault makes a new plan: another voice, other scenes, another length, or
+   pictures away from their words. If that plan needs other seconds of the person, the video stops
+   with what was paid and what new lips would cost. Buying them is the owner's decision; there is no
+   switch for it yet.
 
 `SETTINGS.json` has the fields of `CONFIG.json` below and also `library` (folder of the presenters),
 `hourly_usd` and `model_licence: {licence, evidence, checked_by}`.
