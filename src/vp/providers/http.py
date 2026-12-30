@@ -42,7 +42,7 @@ install_redacting_filter()
 
 from vp.failures import FailureType, PipelineFailure
 from vp.ids import new_id
-from vp.ledger import added_up  # noqa: E402
+from vp.ledger import added_up, booking  # noqa: E402
 from vp.ledger.estimate import (  # noqa: E402
     OPENAI_WEB_SEARCH_CALL_MINOR,
     UnknownPrice,
@@ -865,6 +865,7 @@ class ProviderHTTPClient:
             except Exception:
                 pass
 
+    @booking.one_at_a_time
     def read_public_page(self, url: str, *, idempotency_key: str) -> ProviderCall:
         """GET one public https page. The adapter allowlist does not apply to this call."""
         previous_read = self._page_read
@@ -891,6 +892,7 @@ class ProviderHTTPClient:
             self._page_read = previous_read
             self._timeout = previous_timeout
 
+    @booking.one_at_a_time
     def request(
         self,
         method: str,
@@ -1180,6 +1182,11 @@ class ProviderHTTPClient:
         if idempotency_key:
             outbound_headers["Idempotency-Key"] = idempotency_key
         safe_headers = redact_headers(outbound_headers)
+        # Others may book while this call is on its way. Not without a ledger entry for its
+        # reserve, and not while a page is read: that changes the checks of this client.
+        sending: contextlib.AbstractContextManager[None] = contextlib.nullcontext()
+        if ledger_entry is not None and not self._page_read:
+            sending = booking.on_its_way(ledger_entry.id)
         # Redirects are validated manually: 'deny' refuses all, 'same_host'
         # follows only within the original host (still https).
         with httpx.Client(
@@ -1189,43 +1196,45 @@ class ProviderHTTPClient:
 
             t0 = time.monotonic()
             try:
-                resp = client.request(method, url, content=body, headers=outbound_headers)
-                hops = 0
-                while (
-                    resp.is_redirect
-                    and resp.headers.get("location")
-                    and not (resp.status_code == 308 and "range" in resp.headers)
-                ):
-                    hops += 1
-                    if hops > 3 or self.redirect_policy == "deny":
-                        raise PipelineFailure(
-                            FailureType.POLICY_BLOCKED,
-                            "redirects are denied by policy",
-                            {"url": redact_url(url)},
+                with sending:
+                    resp = client.request(method, url, content=body, headers=outbound_headers)
+                    hops = 0
+                    while (
+                        resp.is_redirect
+                        and resp.headers.get("location")
+                        and not (resp.status_code == 308 and "range" in resp.headers)
+                    ):
+                        hops += 1
+                        if hops > 3 or self.redirect_policy == "deny":
+                            raise PipelineFailure(
+                                FailureType.POLICY_BLOCKED,
+                                "redirects are denied by policy",
+                                {"url": redact_url(url)},
+                            )
+                        location = resp.headers.get("location", "")
+                        target = httpx.URL(url).join(location)
+                        target_host = (target.host or "").lower()
+                        if self._page_read:
+                            assert_cited_page_url(str(target), resolve=self._transport is None)
+                        else:
+                            if target.scheme != "https" and not (
+                                target_host in ("127.0.0.1", "localhost") and allow_loopback_mock()
+                            ):
+                                raise PipelineFailure(
+                                    FailureType.POLICY_BLOCKED,
+                                    "redirects must use https",
+                                    {"url": redact_url(url), "target": redact_url(str(target))},
+                                )
+                            if target_host not in self.allowed_hosts:
+                                raise PipelineFailure(
+                                    FailureType.POLICY_BLOCKED,
+                                    f"redirect to non-allowlisted host {target.host!r} refused",
+                                    {"url": redact_url(url), "target": redact_url(str(target))},
+                                )
+                        resp = client.request(
+                            method, str(target), content=body, headers=outbound_headers
                         )
-                    location = resp.headers.get("location", "")
-                    target = httpx.URL(url).join(location)
-                    target_host = (target.host or "").lower()
-                    if self._page_read:
-                        assert_cited_page_url(str(target), resolve=self._transport is None)
-                    else:
-                        if target.scheme != "https" and not (
-                            target_host in ("127.0.0.1", "localhost") and allow_loopback_mock()
-                        ):
-                            raise PipelineFailure(
-                                FailureType.POLICY_BLOCKED,
-                                "redirects must use https",
-                                {"url": redact_url(url), "target": redact_url(str(target))},
-                            )
-                        if target_host not in self.allowed_hosts:
-                            raise PipelineFailure(
-                                FailureType.POLICY_BLOCKED,
-                                f"redirect to non-allowlisted host {target.host!r} refused",
-                                {"url": redact_url(url), "target": redact_url(str(target))},
-                            )
-                    resp = client.request(
-                        method, str(target), content=body, headers=outbound_headers
-                    )
+                    elapsed = time.monotonic() - t0  # without waiting for the others
             except httpx.HTTPError as exc:
                 exc_msg = redact_text(repr(exc))
                 if shared_key:
@@ -1241,7 +1250,6 @@ class ProviderHTTPClient:
                     f"provider call failed ambiguously: {exc_msg}",
                     {"url": redact_url(url), "method": method},
                 ) from exc
-            elapsed = time.monotonic() - t0
 
         if len(resp.content) > MAX_RESPONSE_BYTES:
             if ledger and ledger_entry:
