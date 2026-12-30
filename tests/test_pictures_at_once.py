@@ -331,3 +331,52 @@ def test_the_same_film_with_about_none(monkeypatch) -> None:
         film = Watched(monkeypatch, 5, at_once)
         films.append([clip.provider_clip_id for clip in film.make(about=None)])
     assert films[0] == films[1] and ABOUT["topic"]
+
+
+def _full_minute(monkeypatch: pytest.MonkeyPatch, most: int) -> dict[str, float]:
+    """The search limit with `most` places and a clock that only moves while somebody waits."""
+    clock, lock = {"now": 1000.0}, threading.Lock()
+
+    def sleep(seconds: float) -> None:
+        with lock:
+            clock["now"] += seconds
+
+    monkeypatch.setattr(pixabay, "_REQUEST_TIMESTAMPS", [])
+    monkeypatch.setattr(pixabay, "_MAX_REQUESTS_PER_MINUTE", most)
+    monkeypatch.setattr(
+        pixabay, "time", SimpleNamespace(monotonic=lambda: clock["now"], sleep=sleep)
+    )
+    return clock
+
+
+def test_a_search_waits_on_when_another_thread_takes_the_last_place(monkeypatch) -> None:
+    clock = _full_minute(monkeypatch, 1)
+    take, first = pixabay._check_rate_limit, [True]
+
+    def another_was_faster() -> None:
+        if first.pop() if first else False:
+            take()
+        take()
+
+    monkeypatch.setattr(pixabay, "_check_rate_limit", another_was_faster)
+    pixabay._wait_for_rate_limit()
+    assert clock["now"] > 1060.0
+
+
+def test_many_threads_share_the_searches_of_a_minute_and_none_is_refused(monkeypatch) -> None:
+    clock = _full_minute(monkeypatch, 3)
+    failed: list[BaseException] = []
+
+    def search() -> None:
+        try:
+            pixabay._wait_for_rate_limit()
+        except BaseException as exc:
+            failed.append(exc)
+
+    threads = [threading.Thread(target=search) for _ in range(12)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(10)
+    assert not failed and not any(thread.is_alive() for thread in threads)
+    assert clock["now"] > 1180.0  # twelve searches, three a minute: never more

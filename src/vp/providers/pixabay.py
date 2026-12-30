@@ -895,12 +895,15 @@ def _check_rate_limit() -> None:
 
 def _wait_for_rate_limit() -> None:
     """Many shots need more than 100 requests: wait for a free place instead of stopping."""
-    while len(_REQUEST_TIMESTAMPS) >= _MAX_REQUESTS_PER_MINUTE:
-        left = _REQUEST_TIMESTAMPS[0] + 60.0 - time.monotonic()
-        if left < 0:
-            break
-        time.sleep(left + 0.05)
-    _check_rate_limit()
+    while True:
+        try:
+            return _check_rate_limit()  # looks and takes the place in one step
+        except PipelineFailure as exc:
+            if exc.failure_type is not FailureType.RATE_LIMITED:
+                raise
+        with _TIMESTAMPS_LOCK:
+            first = _REQUEST_TIMESTAMPS[0] if _REQUEST_TIMESTAMPS else 0.0
+        time.sleep(max(0.0, first + 60.0 - time.monotonic()) + 0.05)
 
 
 def _when_not_busy(ctx: AdapterRunContext, load: Callable[[], Any]) -> Any:
