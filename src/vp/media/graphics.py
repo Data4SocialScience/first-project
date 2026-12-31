@@ -375,7 +375,7 @@ def _graphic_states(clip: GraphicsClip, tall: bool, fps: float) -> list[tuple[fl
 # A thin dark line around every letter. It is measured: a softer or thinner one alone disappears
 # on a white coat or desk.
 _OUTLINE = ",".join(
-    f"{0.078 * math.cos(math.tau * n / 16):.3f}em {0.078 * math.sin(math.tau * n / 16):.3f}em 0 #20252e"
+    f"{0.086 * math.cos(math.tau * n / 16):.3f}em {0.086 * math.sin(math.tau * n / 16):.3f}em 0 #20252e"
     for n in range(16)
 )
 
