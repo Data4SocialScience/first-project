@@ -43,6 +43,8 @@ The brief says who speaks: `presenter: footage` (or `photo`) and
    the pinned one. Before footage and voice: the owner's spend file names the presenter's amount.
 2. After the shot plan, fixed rules mark the scenes with the person: the start of each thought and
    the last words. Never two in a row, never a medium shot or a number card.
+   When that shot is the only picture of a sentence whose note names people or a number, the
+   person takes another shot of the same thought, then also a medium one.
 3. After the edit plan, one job makes the lips for exactly those seconds, plus half a second on both
    sides. The result is one track as long as the video, black where the person is hidden. The check
    on the finished file stops a video in which black would show. Split screen

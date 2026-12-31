@@ -130,6 +130,7 @@ from vp.scripting.adapters import (
     SCRIPT,
     SCRIPT_STAGE_ADAPTERS,
     new_stage_is_on,
+    refuse_another_way,
 )
 from vp.stages import StageContext, StageRunner, _emit
 from vp.storage import ArtifactStore, ObjectStore
@@ -472,6 +473,8 @@ class OfflinePipeline:
             job = self.session.get(Job, existing_job_id)
             if job is None:
                 raise ValueError(f"Job {existing_job_id} not found")
+            if "supplied_narration" not in brief:  # a recording always takes its own path
+                refuse_another_way(self._steps_so_far(job.id))
             job.state = "running"
             job.resolved_targets_hash = profile_hashes["targets"]
             job.stack_profile_hash = profile_hashes["stack_profile"]
@@ -4385,6 +4388,15 @@ class OfflinePipeline:
             }
             for r in rows
         ]
+
+    def _steps_so_far(self, job_id: str) -> set[str]:
+        from sqlalchemy import select
+
+        from vp.db.models import StageRun
+
+        return set(
+            self.session.execute(select(StageRun.stage).where(StageRun.job_id == job_id)).scalars()
+        )
 
     def _count_cache_hits(self, job_id: str) -> int:
         from sqlalchemy import select
