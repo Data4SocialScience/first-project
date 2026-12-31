@@ -760,7 +760,8 @@ def plan_edit(
         least = math.inf
         # In steps of 2.5 percent: below that a better rhythm is worth more.
         strays = round(40 * _strays(cut, scenes, sentences))
-        away_or_lost = strays + _LOST_WISH * max(0, wished - sum(u.count > 1 for u in cut))
+        granted = min(wished, sum(u.count > 1 for u in cut))
+        away_or_lost = strays + _LOST_WISH * (wished - granted)
         jumps = (
             _jumps(cut, scenes, sorted(quality), rng, limit) if allow_recipes and may_jump else {}
         )
@@ -785,7 +786,8 @@ def plan_edit(
             loose = too_still(rhythm, still) + _restless(rhythm, lo)
             if best is None or (fails, away_or_lost, miss, loose) < best[0]:
                 best = ((fails, away_or_lost, miss, loose), plan)
-                best_strays = strays
+                # What a granted wish may cost is no reason to search on.
+                best_strays = max(0, strays - _LOST_WISH * granted)
             least = min(least, fails)
         return least
 
