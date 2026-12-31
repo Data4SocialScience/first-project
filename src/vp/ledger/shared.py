@@ -6,6 +6,10 @@ is the single record all sessions share: today's paid reservations and the
 kill switch. Checking the cap and reserving happen in one locked transaction,
 so two jobs cannot both pass the cap.
 
+- The limit holds for one sprint: everything paid by every session since the owner's
+  words that began it (1 Jan 2027: "$4 per sprint. Disregard of the day"). No clock ends
+  a sprint, only the owner's next words do (`begin_sprint`). As long as no sprint was
+  ever written down, the limit holds for one day, as before.
 - The day is the UTC calendar day (05:00 in Pakistan).
 - The record is created once by the owner: `vp spend init --by <name>`.
 - If it is missing, damaged or locked, no paid call is made.
@@ -23,9 +27,9 @@ so two jobs cannot both pass the cap.
   given back after the call had gone out.
 - Money counts on the day it is sent. A reservation made on an earlier UTC day
   is moved onto today by `mark_submitted` and has to fit today's limit.
-- The owner may raise the limit for one day (`record_day_raise`). It stands here,
-  under that day's date, and is read in the same locked step as the total, so it
-  ends by itself when the day does. Nothing else can raise the limit.
+- The owner may raise the limit for one sprint (`record_sprint_raise`) or one day
+  (`record_day_raise`). It stands here under the name of that sprint or day and is read
+  in the same locked step as the total, so it ends with it. Nothing else can raise it.
 """
 
 from __future__ import annotations
@@ -34,7 +38,8 @@ import re
 import sqlite3
 import sys
 from contextlib import closing, suppress
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -164,6 +169,22 @@ _DAY_RAISE_SCHEMA = (
     "recorded_by TEXT NOT NULL, "
     "recorded_at TEXT NOT NULL)"
 )
+# The owner's sprints, one row for each message that began one. Never changed and never
+# deleted. `sprint_before` holds what was already paid at that moment, call by call, so an
+# old call that is settled later can never make room in the new sprint.
+_SPRINT_SCHEMAS = (
+    "CREATE TABLE IF NOT EXISTS sprint ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+    "began_at TEXT NOT NULL UNIQUE, "
+    "words TEXT NOT NULL, "
+    "recorded_by TEXT NOT NULL, "
+    "recorded_at TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS sprint_before ("
+    "sprint_id INTEGER NOT NULL, "
+    "entry_key TEXT NOT NULL, "
+    "amount_minor INTEGER NOT NULL, "
+    "PRIMARY KEY (sprint_id, entry_key))",
+)
 # A slip such as 75.0 for 7.50 must not open the day. More than this is a change
 # of `config/targets.yaml`, not one sentence.
 DAY_RAISE_MOST_MINOR = 1000
@@ -210,19 +231,95 @@ def _day_raise(conn: sqlite3.Connection, day: str) -> dict[str, Any] | None:
 
 
 def _cap_on(conn: sqlite3.Connection, day: str, normal_minor: int) -> int:
-    """The limit that holds on `day`: the normal one, or the owner's raise for that day."""
+    """The limit that holds on `day` (or in a sprint, by its name): the normal one or a raise."""
     raised = _day_raise(conn, day)
     return max(normal_minor, int(raised["cap_minor"])) if raised else normal_minor
 
 
+def _sprint(conn: sqlite3.Connection) -> dict[str, Any] | None:
+    """The sprint that counts now, or None when the owner never began one. Makes no table."""
+    if not _has_table(conn, "sprint"):
+        return None
+    row = conn.execute(
+        "SELECT id, began_at, words, recorded_by FROM sprint ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    if row is None:
+        return None
+    return dict(zip(("number", "began_at", "words", "recorded_by"), row, strict=True))
+
+
+# What one call counts in a sprint. A reservation that was never sent counts whole: its
+# money would leave now. A call sent before the sprint counts only what it cost more since.
+_IN_SPRINT = (
+    "CASE WHEN s.state = 'RESERVED' OR b.entry_key IS NULL THEN s.amount_minor "
+    "ELSE MAX(s.amount_minor - b.amount_minor, 0) END"
+)
+_SPRINT_ROWS = (
+    "FROM spend s LEFT JOIN sprint_before b ON b.entry_key = s.entry_key AND b.sprint_id = ? "
+    f"WHERE s.state IN ({','.join(repr(state) for state in COUNTED_STATES)})"
+)
+
+
+@dataclass(frozen=True)
+class _Limit:
+    """What the next call has to fit into: a sprint, or a day when there never was a sprint."""
+
+    name: str  # "sprint 1", or the day
+    sprint: dict[str, Any] | None
+    total: int
+    cap: int
+
+    def refusal(self, amount: int, why: str = "") -> PipelineFailure:
+        """The kill switch is on now; this says what was full."""
+        period = f"{self.name}, all sessions" if self.sprint else "all sessions (UTC day)"
+        what = "sprint" if self.sprint else "daily"
+        return PipelineFailure(
+            FailureType.BUDGET_BLOCKED,
+            f"global {what} spend cap exceeded — kill switch triggers (§2.4): {why}"
+            f"{'' if self.sprint else 'today '}{self.total} + {amount} > {self.cap} minor, "
+            f"{period}",
+            {"cap_minor": self.cap, "today_minor": self.total},
+        )
+
+    def kill_reason(self) -> str:
+        if self.sprint:
+            return f"limit ${self.cap / 100:.2f} of {self.name} reached"
+        return f"daily cap ${self.cap / 100:.2f} reached on {self.name} (UTC)"
+
+
+def _limit_now(conn: sqlite3.Connection, normal_minor: int) -> _Limit:
+    """The one place that says which limit holds and what counts against it."""
+    sprint = _sprint(conn)
+    if sprint is None:
+        day = today()
+        return _Limit(day, None, _total(conn, day), _cap_on(conn, day, normal_minor))
+    name = f"sprint {sprint['number']}"
+    row = conn.execute(
+        f"SELECT COALESCE(SUM({_IN_SPRINT}), 0) {_SPRINT_ROWS}", (sprint["number"],)
+    ).fetchone()
+    return _Limit(name, sprint, int(row[0]), _cap_on(conn, name, normal_minor))
+
+
+def sprint_now() -> dict[str, Any] | None:
+    """The sprint that counts, for a check outside this record. None when there is none."""
+    conn = _read_only()
+    if conn is None:
+        return None
+    try:
+        with closing(conn):
+            return _sprint(conn)
+    except sqlite3.Error:
+        return None
+
+
 def daily_cap_today(normal_minor: int) -> int:
-    """Today's limit, for a check outside this record. The normal one when in doubt."""
+    """The limit that holds now, for a check outside this record. The normal one when in doubt."""
     conn = _read_only()
     if conn is None:
         return normal_minor
     try:
         with closing(conn):
-            return _cap_on(conn, today(), normal_minor)
+            return _limit_now(conn, normal_minor).cap
     except sqlite3.Error:
         return normal_minor
 
@@ -340,7 +437,7 @@ def _set_kill(conn: sqlite3.Connection, enabled: bool, reason: str, by: str) -> 
 def reserve(
     *, entry_key: str, job_id: str, provider_id: str, amount_minor: int, daily_cap_minor: int
 ) -> int:
-    """Count a paid reservation against today's shared total; returns the new total.
+    """Count a paid reservation against the sprint's (or the day's) total; returns the new total.
 
     Raises (and makes no record) when the record is unavailable or the
     reservation would pass the daily cap; passing the cap also turns the kill
@@ -351,8 +448,8 @@ def reserve(
     through the cap check once more, so the day is never oversold by counting
     it a second time, and a call that really is sent is always counted.
 
-    `daily_cap_minor` is the normal limit. A raise by the owner for this one day
-    is looked up here, not by the caller.
+    `daily_cap_minor` is the normal limit. Whether it holds for a sprint or for the
+    day, and a raise by the owner, are looked up here, not by the caller.
     """
     if amount_minor <= 0:
         return 0
@@ -364,17 +461,16 @@ def reserve(
                 existing = conn.execute(
                     "SELECT state FROM spend WHERE entry_key = ?", (entry_key,)
                 ).fetchone()
+                limit = _limit_now(conn, daily_cap_minor)
                 if existing is not None and str(existing[0]) != "RELEASED":
-                    total = _total(conn, day)
                     conn.execute("COMMIT")
-                    return total
+                    return limit.total
                 # A row still here but RELEASED was given back because nothing had
                 # been sent for it. Counting it again goes through the same cap
-                # check as a new one, so the day can never be oversold.
-                total = _total(conn, day)
+                # check as a new one, so nothing can ever be oversold.
                 # A test video has no person waiting at the approvals, so the
                 # amount the owner approved in advance is what holds it back.
-                # Checked before the day's limit, because running out of test
+                # Checked before the shared limit, because running out of test
                 # money must not turn the kill switch on for everybody else.
                 if shortfall := _test_room_problem(conn, job_id, amount_minor, provider_id):
                     conn.execute("COMMIT")
@@ -383,21 +479,10 @@ def reserve(
                         f"no paid call is made: {shortfall}.",
                         {"job_id": job_id, "entry_key": entry_key},
                     )
-                daily_cap_minor = _cap_on(conn, day, daily_cap_minor)
-                if total + amount_minor > daily_cap_minor:
-                    _set_kill(
-                        conn,
-                        True,
-                        f"daily cap ${daily_cap_minor / 100:.2f} reached on {day} (UTC)",
-                        "ledger",
-                    )
+                if limit.total + amount_minor > limit.cap:
+                    _set_kill(conn, True, limit.kill_reason(), "ledger")
                     conn.execute("COMMIT")
-                    raise PipelineFailure(
-                        FailureType.BUDGET_BLOCKED,
-                        f"global daily spend cap exceeded — kill switch triggers (§2.4): "
-                        f"today {total} + {amount_minor} > {daily_cap_minor} minor, all sessions (UTC day)",
-                        {"cap_minor": daily_cap_minor, "today_minor": total},
-                    )
+                    raise limit.refusal(amount_minor)
                 if existing is None:
                     conn.execute(
                         "INSERT INTO spend VALUES (?, ?, ?, ?, 'RESERVED', ?, ?)",
@@ -411,7 +496,7 @@ def reserve(
                         (day, job_id, provider_id, amount_minor, _now(), entry_key),
                     )
                 conn.execute("COMMIT")
-                return total + amount_minor
+                return limit.total + amount_minor
             except sqlite3.Error:
                 conn.execute("ROLLBACK")
                 raise
@@ -466,7 +551,7 @@ _SENT_STATES = ("SUBMITTED", "RECONCILING", "SETTLED")
 
 
 def mark_submitted(entry_key: str, *, daily_cap_minor: int, sending_now: bool = False) -> int:
-    """Write down, before the call goes out, that it is being sent. Returns the day's total.
+    """Write down, before the call goes out, that it is being sent. Returns the total.
 
     A call is sent only when this succeeds. It is the one place that writes
     SUBMITTED: if the record cannot be written, nothing is sent, because a row
@@ -476,7 +561,8 @@ def mark_submitted(entry_key: str, *, daily_cap_minor: int, sending_now: bool = 
     Money counts on the day it is sent. A reservation made on an earlier UTC day
     (a job that waited overnight for the kill switch or an approval) is moved
     onto today and has to fit today's limit; passing it turns the kill switch on,
-    exactly as a reservation does.
+    exactly as a reservation does. In a sprint it counts from the sprint's first
+    moment, whenever it was made, and has to fit when it is sent.
 
     `sending_now` is the caller saying it knows nothing has left this computer
     for this entry yet. Only then is a row already written down as SUBMITTED
@@ -500,15 +586,15 @@ def mark_submitted(entry_key: str, *, daily_cap_minor: int, sending_now: bool = 
                     "SELECT day, state, amount_minor FROM spend WHERE entry_key = ?",
                     (entry_key,),
                 ).fetchone()
+                limit = _limit_now(conn, daily_cap_minor)
                 if row is None:
-                    total = _total(conn, day)
                     conn.execute("COMMIT")
                     raise PipelineFailure(
                         FailureType.BUDGET_BLOCKED,
                         f"{entry_key} is not counted in the shared spend record, so it is "
                         "not sent. A paid call is only sent from a reservation this record "
                         "holds.",
-                        {"entry_key": entry_key, "today_minor": total},
+                        {"entry_key": entry_key, "today_minor": limit.total},
                     )
                 row_day, state, amount = str(row[0]), str(row[1]), int(row[2])
                 # A crash between writing SUBMITTED here and saving it in the job
@@ -516,11 +602,9 @@ def mark_submitted(entry_key: str, *, daily_cap_minor: int, sending_now: bool = 
                 # Only the caller knows that, and only SUBMITTED can be undone.
                 from_a_stopped_attempt = sending_now and state == "SUBMITTED"
                 if state in _SENT_STATES and not from_a_stopped_attempt:
-                    total = _total(conn, day)
                     conn.execute("COMMIT")
-                    return total  # already written down as sent
+                    return limit.total  # already written down as sent
                 if state != "RESERVED" and not from_a_stopped_attempt:
-                    total = _total(conn, day)
                     conn.execute("COMMIT")
                     raise PipelineFailure(
                         FailureType.BUDGET_BLOCKED,
@@ -528,26 +612,28 @@ def mark_submitted(entry_key: str, *, daily_cap_minor: int, sending_now: bool = 
                         "reservation, so it is not sent. Reserve it again first.",
                         {"entry_key": entry_key, "state": state},
                     )
-                if row_day == day:
+                if limit.sprint is None and row_day == day:
                     conn.execute(
                         "UPDATE spend SET state = 'SUBMITTED', updated_at = ? "
                         "WHERE entry_key = ? AND state = ?",
                         (_now(), entry_key, state),
                     )
-                    total = _total(conn, day)
                     conn.execute("COMMIT")
-                    return total
-                # Counted on an earlier day: the money leaves today, so it is
-                # counted today and has to fit today's limit.
-                total = _total(conn, day)
-                daily_cap_minor = _cap_on(conn, day, daily_cap_minor)
-                if total + amount > daily_cap_minor:
-                    _set_kill(
-                        conn,
-                        True,
-                        f"daily cap ${daily_cap_minor / 100:.2f} reached on {day} (UTC)",
-                        "ledger",
+                    return limit.total
+                if limit.sprint is None:
+                    # Counted on an earlier day: the money leaves today, so it is
+                    # counted today and has to fit today's limit.
+                    others = limit.total
+                else:
+                    # Its money leaves in this sprint, so it counts here in full, also
+                    # when an attempt before the sprint had written it down as sent.
+                    conn.execute(
+                        "DELETE FROM sprint_before WHERE sprint_id = ? AND entry_key = ?",
+                        (limit.sprint["number"], entry_key),
                     )
+                    others = _limit_now(conn, daily_cap_minor).total - amount
+                if others + amount > limit.cap:
+                    _set_kill(conn, True, limit.kill_reason(), "ledger")
                     if from_a_stopped_attempt:
                         # Nothing was sent for it, and it is not being sent now
                         # either. Put it back to a plain reservation on its own
@@ -558,21 +644,17 @@ def mark_submitted(entry_key: str, *, daily_cap_minor: int, sending_now: bool = 
                             (_now(), entry_key),
                         )
                     conn.execute("COMMIT")
-                    raise PipelineFailure(
-                        FailureType.BUDGET_BLOCKED,
-                        f"global daily spend cap exceeded — kill switch triggers (§2.4): "
-                        f"this reservation was counted on {row_day} and is sent on {day}, so "
-                        f"it counts today: {total} + {amount} > {daily_cap_minor} minor, all "
-                        "sessions (UTC day)",
-                        {"cap_minor": daily_cap_minor, "today_minor": total, "counted_on": row_day},
-                    )
+                    why = f"this reservation was counted on {row_day} and is sent on {day}; "
+                    failure = replace(limit, total=others).refusal(amount, why)
+                    failure.detail["counted_on"] = row_day
+                    raise failure
                 conn.execute(
                     "UPDATE spend SET state = 'SUBMITTED', day = ?, updated_at = ? "
                     "WHERE entry_key = ? AND state = ?",
                     (day, _now(), entry_key, state),
                 )
                 conn.execute("COMMIT")
-                return total + amount
+                return others + amount
             except sqlite3.Error:
                 conn.execute("ROLLBACK")
                 raise
@@ -696,7 +778,7 @@ def release(entry_key: str, *, by: str, reason: str) -> dict[str, Any]:
                     (entry_key,),
                 ).fetchone()
                 if row is None:
-                    total = _total(conn, today())
+                    total = _limit_now(conn, 0).total
                     conn.execute("COMMIT")
                     return {
                         "entry_key": entry_key,
@@ -708,7 +790,7 @@ def release(entry_key: str, *, by: str, reason: str) -> dict[str, Any]:
                     }
                 day, state, amount = str(row[0]), str(row[1]), int(row[2])
                 if state != "RESERVED":
-                    total = _total(conn, today())
+                    total = _limit_now(conn, 0).total
                     conn.execute("COMMIT")
                     return {
                         "entry_key": entry_key,
@@ -729,9 +811,9 @@ def release(entry_key: str, *, by: str, reason: str) -> dict[str, Any]:
                     "VALUES (?, ?, ?, ?, ?, ?)",
                     (entry_key, day, amount, by.strip(), reason.strip(), _now()),
                 )
-                # Always today's total: an older reservation given back does not
-                # change today, and the operator is told today's number.
-                total = _total(conn, today())
+                # Always the total that counts now: without a sprint, an older
+                # reservation given back does not change today.
+                total = _limit_now(conn, 0).total
                 conn.execute("COMMIT")
                 return {
                     "entry_key": entry_key,
@@ -1138,21 +1220,9 @@ def record_day_raise(
     This code cannot see the chat, as in `record_chat_yes`. It therefore asks that
     the amount stands in the owner's words, and takes each message once.
     """
-    quoted = " ".join(words.split())
-    if not re.search(r"\b(limit|day|daily|today|tonight|tomorrow)\b", quoted, re.IGNORECASE):
-        raise ValueError("the owner's words must say that they are about the day or its limit")
-    if cap_minor not in {round(float(n) * 100) for n in re.findall(r"\d+(?:\.\d+)?", quoted)}:
-        raise ValueError(f"${cap_minor / 100:.2f} does not stand in the owner's words")
-    if not recorded_by.strip():
-        raise ValueError("say who wrote the owner's words down")
-    if cap_minor <= normal_minor:
-        raise ValueError(f"the normal limit is already ${normal_minor / 100:.2f} a day")
-    if cap_minor > DAY_RAISE_MOST_MINOR:
-        raise ValueError(
-            f"one sentence raises a day to at most ${DAY_RAISE_MOST_MINOR / 100:.2f}; "
-            "for more, the limit in config/targets.yaml has to be changed"
-        )
-    said = _chat_time(said_at, datetime.now(UTC))
+    if sprint_now():
+        raise ValueError("the limit holds for a sprint, not for a day; `vp spend raise-sprint`")
+    said = _raise_said(cap_minor, words, said_at, recorded_by, normal_minor, "day")
     said_day = said.date()
     wanted = day.strip() or said_day.isoformat()
     if wanted not in (said_day.isoformat(), (said_day + timedelta(days=1)).isoformat()):
@@ -1162,6 +1232,53 @@ def record_day_raise(
         )
     if wanted < today():
         raise ValueError(f"the day {wanted} (UTC) is over; ask the owner again")
+    return _write_raise(wanted, cap_minor, said, words, recorded_by)
+
+
+def record_sprint_raise(
+    *, cap_minor: int, words: str, said_at: str, recorded_by: str, normal_minor: int
+) -> dict[str, Any]:
+    """Write down that the owner allows more for the sprint that counts now, in their own words.
+
+    As `record_day_raise`: the new limit in all, the amount in the owner's words, each
+    message once, and no other limit moves. It ends with the sprint.
+    """
+    sprint = sprint_now()
+    if sprint is None:
+        raise ValueError("no sprint has begun; the limit holds for a day, `vp spend raise-day`")
+    said = _raise_said(cap_minor, words, said_at, recorded_by, normal_minor, "sprint")
+    if said.isoformat(timespec="seconds") < sprint["began_at"]:
+        raise ValueError(f"the owner wrote this before sprint {sprint['number']} began; ask again")
+    return _write_raise(f"sprint {sprint['number']}", cap_minor, said, words, recorded_by)
+
+
+def _raise_said(
+    cap_minor: int, words: str, said_at: str, recorded_by: str, normal_minor: int, period: str
+) -> datetime:
+    """When the owner wrote it, after everything that must stand in the words is found there."""
+    quoted = " ".join(words.split())
+    about = "limit|sprint" if period == "sprint" else "limit|day|daily|today|tonight|tomorrow"
+    if not re.search(rf"\b({about})\b", quoted, re.IGNORECASE):
+        raise ValueError(
+            f"the owner's words must say that they are about the {period} or its limit"
+        )
+    if cap_minor not in {round(float(n) * 100) for n in re.findall(r"\d+(?:\.\d+)?", quoted)}:
+        raise ValueError(f"${cap_minor / 100:.2f} does not stand in the owner's words")
+    if not recorded_by.strip():
+        raise ValueError("say who wrote the owner's words down")
+    if cap_minor <= normal_minor:
+        raise ValueError(f"the normal limit is already ${normal_minor / 100:.2f} a {period}")
+    if cap_minor > DAY_RAISE_MOST_MINOR:
+        raise ValueError(
+            f"one sentence raises a {period} to at most ${DAY_RAISE_MOST_MINOR / 100:.2f}; "
+            "for more, the limit in config/targets.yaml has to be changed"
+        )
+    return _chat_time(said_at, datetime.now(UTC))
+
+
+def _write_raise(
+    period: str, cap_minor: int, said: datetime, words: str, recorded_by: str
+) -> dict[str, Any]:
     try:
         with closing(_connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -1171,7 +1288,7 @@ def record_day_raise(
                     "INSERT INTO day_raise (day, cap_minor, said_at, words, recorded_by, "
                     "recorded_at) VALUES (?, ?, ?, ?, ?, ?)",
                     (
-                        wanted,
+                        period,
                         cap_minor,
                         said.isoformat(timespec="seconds"),
                         words.strip(),
@@ -1179,13 +1296,71 @@ def record_day_raise(
                         _now(),
                     ),
                 )
-                written = _day_raise(conn, wanted)
+                written = _day_raise(conn, period)
                 conn.execute("COMMIT")
             except sqlite3.IntegrityError:
                 conn.execute("ROLLBACK")
                 raise ValueError(
-                    "this message was already used to raise a day; ask the owner again"
+                    "this message was already used to raise the limit; ask the owner again"
                 ) from None
+            except sqlite3.Error:
+                conn.execute("ROLLBACK")
+                raise
+    except sqlite3.OperationalError as exc:
+        raise _unavailable(f"locked or unwritable: {exc}") from exc
+    assert written is not None  # it was written a moment ago
+    return written
+
+
+def begin_sprint(*, words: str, said_at: str, recorded_by: str) -> dict[str, Any]:
+    """Write down that the owner began a new sprint, in their own words. Returns that sprint.
+
+    Everything paid since the moment they wrote it counts in the new sprint, also when this
+    is written down later. A call with any news after that moment counts whole: this record
+    does not know when it was sent, and counting too much is the safe side.
+
+    Only the owner begins a sprint, never a lead and never the clock. This code cannot see
+    the chat, so the words must speak of a sprint; after the first one, of a new or the next
+    one. The kill switch stays as it is, and so do the limit for one video and the amount
+    for test videos.
+    """
+    quoted = " ".join(words.split())
+    if not recorded_by.strip():
+        raise ValueError("say who wrote the owner's words down")
+    if not re.search(r"\bsprint\b", quoted, re.IGNORECASE):
+        raise ValueError("the owner's words must speak of a sprint")
+    began = _chat_time(said_at, datetime.now(UTC)).isoformat(timespec="seconds")
+    try:
+        with closing(_connect()) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                for schema in _SPRINT_SCHEMAS:
+                    conn.execute(schema)
+                last = _sprint(conn)
+                problem = ""
+                if last and not re.search(r"\b(new|next)\s+sprint\b", quoted, re.IGNORECASE):
+                    problem = 'the owner\'s words must say "new sprint" or "next sprint"'
+                elif last and began <= last["began_at"]:
+                    problem = (
+                        f"sprint {last['number']} began at {last['began_at']} (UTC), and this "
+                        "message is not newer; ask the owner again"
+                    )
+                if problem:
+                    conn.execute("ROLLBACK")
+                    raise ValueError(problem)
+                number = conn.execute(
+                    "INSERT INTO sprint (began_at, words, recorded_by, recorded_at) "
+                    "VALUES (?, ?, ?, ?)",
+                    (began, words.strip(), recorded_by.strip(), _now()),
+                ).lastrowid
+                conn.execute(
+                    "INSERT INTO sprint_before (sprint_id, entry_key, amount_minor) "
+                    "SELECT ?, entry_key, amount_minor FROM spend "
+                    f"WHERE updated_at < ? AND state IN ({','.join('?' for _ in _SENT_STATES)})",
+                    (number, began, *_SENT_STATES),
+                )
+                written = _sprint(conn)
+                conn.execute("COMMIT")
             except sqlite3.Error:
                 conn.execute("ROLLBACK")
                 raise
@@ -1375,32 +1550,40 @@ def set_kill_switch(enabled: bool, *, reason: str, by: str) -> None:
 def status(daily_cap_minor: int, warn_minor: int) -> dict[str, Any]:
     day = today()
     with closing(_connect()) as conn:
-        total = _total(conn, day)
-        daily_cap_minor = _cap_on(conn, day, daily_cap_minor)
-        raised = _day_raise(conn, day)
+        limit = _limit_now(conn, daily_cap_minor)
+        raised = _day_raise(conn, limit.name)
         row = conn.execute(
             "SELECT enabled, reason, changed_by, changed_at FROM kill_switch WHERE id = 1"
         ).fetchone()
-        calls = conn.execute("SELECT COUNT(*) FROM spend WHERE day = ?", (day,)).fetchone()[0]
+        if limit.sprint:
+            calls = conn.execute(
+                f"SELECT COUNT(*) {_SPRINT_ROWS} AND {_IN_SPRINT} > 0", (limit.sprint["number"],)
+            ).fetchone()[0]
+        else:
+            calls = conn.execute("SELECT COUNT(*) FROM spend WHERE day = ?", (day,)).fetchone()[0]
+        # In a sprint every reservation that was never sent counts, whenever it was made.
+        first_day = "" if limit.sprint else day
         unsent = conn.execute(
             "SELECT entry_key, job_id, provider_id, amount_minor, updated_at FROM spend "
-            "WHERE day = ? AND state = 'RESERVED' ORDER BY updated_at, entry_key",
-            (day,),
+            "WHERE day >= ? AND state = 'RESERVED' ORDER BY updated_at, entry_key",
+            (first_day,),
         ).fetchall()
         # Reservations left from an earlier UTC day. They do not count today, but
         # they will if they are ever sent, so the owner must be able to see them.
         earlier = conn.execute(
             "SELECT entry_key, job_id, provider_id, amount_minor, day FROM spend "
             "WHERE day < ? AND state = 'RESERVED' ORDER BY day, entry_key",
-            (day,),
+            (first_day,),
         ).fetchall()
     return {
         "day_utc": day,
-        "total_minor": total,
-        "cap_minor": daily_cap_minor,
-        "raised": raised,  # the owner's words for today, or None
+        "sprint": limit.sprint,  # number, began_at, words, recorded_by; None: a day counts
+        "period": limit.name if limit.sprint else "today",
+        "total_minor": limit.total,
+        "cap_minor": limit.cap,
+        "raised": raised,  # the owner's words for this sprint or day, or None
         "warn_minor": warn_minor,
-        "left_minor": max(daily_cap_minor - total, 0),
+        "left_minor": max(limit.cap - limit.total, 0),
         "paid_calls_today": int(calls),
         "kill_switch": bool(row[0]) if row else True,
         "kill_reason": str(row[1]) if row else "row missing",
@@ -1431,19 +1614,28 @@ def status(daily_cap_minor: int, warn_minor: int) -> dict[str, Any]:
     }
 
 
+def pakistan_time(stamp: str) -> str:
+    """A time of this record as the owner reads it: 1 Jan 02:05 Pakistan time."""
+    at = datetime.fromisoformat(stamp).astimezone(timezone(timedelta(hours=5)))
+    return f"{at.day} {at:%b %H:%M} Pakistan time"
+
+
 def status_line(daily_cap_minor: int, warn_minor: int) -> str:
     """One line shown before each paid run; says plainly when spending is refused."""
     try:
         s = status(daily_cap_minor, warn_minor)
     except PipelineFailure as exc:
         return f"Spend today: unavailable, so no paid call will be made. {exc}"
+    period = f"today (UTC day {s['day_utc']}, all sessions)"
+    if s["sprint"]:
+        period = f"in {s['period']} (since {pakistan_time(s['sprint']['began_at'])}, all sessions)"
     line = (
-        f"Spend today (UTC day {s['day_utc']}, all sessions): ${s['total_minor'] / 100:.2f} "
+        f"Spend {period}: ${s['total_minor'] / 100:.2f} "
         f"of ${s['cap_minor'] / 100:.2f}, ${s['left_minor'] / 100:.2f} left; "
         f"warning at ${s['warn_minor'] / 100:.2f}."
     )
     if s["raised"]:
-        line += " The owner raised the limit for this day only."
+        line += f" The owner raised the limit for this {'sprint' if s['sprint'] else 'day'} only."
     if s["kill_switch"]:
         line += f" KILL SWITCH ON ({s['kill_reason']}): no paid call will be made."
     return line
