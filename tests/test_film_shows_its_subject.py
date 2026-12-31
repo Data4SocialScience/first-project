@@ -410,6 +410,7 @@ def test_a_library_that_is_down_does_not_end_a_finished_choice(
 ) -> None:
     film = Film(monkeypatch, 3)
     film.own = dict.fromkeys(_numbers(3), 9)
+    film.scores = dict.fromkeys(_numbers(3), 5)  # known clips do not help: it must search again
     ask = pixabay.ProviderHTTPClient.request_json
 
     def down(client, method, url, **kwargs):

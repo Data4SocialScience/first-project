@@ -8,7 +8,7 @@ results hash deterministically for cache keys and benchmarks.
 from __future__ import annotations
 
 from enum import StrEnum as _StrEnum
-from typing import Any, Self
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -149,6 +149,40 @@ class ScriptWritingRequest(BaseRequest):
     strict_checks: bool = True
 
 
+People = Literal["man", "woman", "both", "child", ""]
+WayOfLife = Literal["poor", "ordinary", "well-off", ""]
+
+
+class PictureNumber(BaseModel):
+    """An amount from a fact card that can be drawn, such as 68 of 100 women."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    label: str = Field(min_length=1)
+    value: float
+    of: float | None = None
+
+
+class PictureNote(BaseModel):
+    """What a picture must show, or not contradict, at one sentence. In English.
+
+    Empty is the normal case and means that nobody says it. ``people``, ``country`` and ``life``
+    stand in the sentence or its fact card; the other fields help the search.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    who: str = ""  # with job and age when they are said: "elderly farmer"
+    people: People = ""
+    country: str = ""
+    place: str = ""  # "village field"
+    life: WayOfLife = ""
+    does: str = ""  # "sends a photo of a sick plant"
+    topic_here: str = ""  # the topic as a camera sees it here: "an answer on a phone screen"
+    things: tuple[str, ...] = ()  # can be shown without any person
+    numbers: tuple[PictureNumber, ...] = ()
+
+
 class ScriptSentence(BaseModel):
     """One spoken sentence, saved in ``ScriptSegment.sentences``.
 
@@ -164,6 +198,7 @@ class ScriptSentence(BaseModel):
     tone: str = ""  # a word or two for the voice, such as "calm" or "surprised"
     stress: tuple[str, ...] = ()  # words of this sentence that the voice should stress
     on_camera: bool = False  # the presenter is on screen while this is spoken
+    picture: PictureNote | None = None  # only from the new script stage
 
     @model_validator(mode="after")
     def _stress_is_spoken(self) -> Self:
@@ -258,6 +293,9 @@ class SceneShot(BaseModel):
     # Substitute subjects for this shot, best first, tried when main_subject has
     # too little matching stock (from the line's visuals and the planner).
     alternates: tuple[str, ...] = ()
+    # What the script says about the pictures of its sentences, in their order. Empty when the
+    # script has no notes or its saved sentences are not the spoken text.
+    picture_notes: tuple[dict[str, Any], ...] = ()
     # The subject this shot had before plan grounding replaced it; empty if kept.
     grounded_from: str = ""
 

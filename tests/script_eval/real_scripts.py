@@ -201,7 +201,7 @@ def write_old(ctx: _MemoryContext, found: dict[str, Any], model: str) -> dict[st
 WRITERS: dict[str, tuple[Callable[..., dict[str, Any]], str, int]] = {
     # name: how, model, the most cents one script may still cost before it starts
     "new_sol": (write_new, SOL, 30),
-    "new_luna": (write_new, LUNA, 16),
+    "new_luna": (write_new, LUNA, 17),  # one of them for the picture notes
     "old_luna": (write_old, LUNA, 10),
 }
 

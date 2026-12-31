@@ -18,19 +18,21 @@ takes its place. The caller stops the run when too many shots are still doubtful
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import IntEnum
 from functools import partial
 from typing import Any
 
-from vp.visuals import direct, subject
+from vp.visuals import direct, people, subject
 from vp.visuals.direct import Ask, Direction, Idea
+from vp.visuals.frames import shows_nothing
 from vp.visuals.judge import Judgement, Line, Verdict
 
 AskAhead = Callable[[Sequence[Callable[[Ask], Any]], int], None]  # jobs, questions in each
 
 DOUBTFUL_SHARE = 0.25  # more than this, and the pictures are not good enough for a video
-RUNGS = ("next clip", "new idea", "same words", "photo", "world")
+RUNGS = ("next clip", "new idea", "same words", "no person", "photo", "world")
+_FREE_RUNGS = ("next clip", "same words")  # here a place seen before may look for another one
 
 
 class Rank(IntEnum):
@@ -56,11 +58,15 @@ class Settled:
     reason: str
     rung: str  # where the clip came from
     shows_subject: bool = False  # the check saw in it what the video is about
+    other_people: bool = False  # a clip of this shot had, or may have, other people than meant
 
 
 def too_doubtful(settled: Sequence[Settled], shots: int) -> bool:
-    """One doubtful shot is always allowed, so that a short video is not stopped by it."""
-    doubtful = sum(one.rank < Rank.FITS for one in settled)
+    """One doubtful shot is always allowed, so that a short video is not stopped by it.
+
+    A shot that is only open because a clip had other people than its words never stops a film.
+    """
+    doubtful = sum(one.rank < Rank.FITS and not one.other_people for one in settled)
     return doubtful > max(1, int(shots * DOUBTFUL_SHARE))
 
 
@@ -77,6 +83,7 @@ def settle(
     prepare: Callable[[list[dict[str, Any]]], None] = lambda scenes: None,
     ask_ahead: AskAhead = lambda jobs, each: None,
     only_wrong: bool = False,
+    seen_before: Callable[[Any], bool] = lambda clip: False,
 ) -> dict[str, Settled]:
     """`picked` holds the first clip of every shot. `find` gives another, unused clip or None.
     `prepare` sees all scenes of a step first, so that they can be compared in one call.
@@ -85,6 +92,9 @@ def settle(
     `only_wrong` is for the last look at a finished edit: a cut can put half a sentence over a
     picture, which makes a good one look weak. So only a picture against its words is replaced,
     by the first one that does no harm, and the look of the whole film is not asked again.
+
+    `seen_before` knows a clip that shows the place of another shot again. It counts as fitting,
+    so it never stops a film, but its shot looks for another fitting clip where that is free.
     """
     enough = Rank.WEAK if only_wrong else Rank.FITS
     topic = subject.known(scenes[0], "topic") if scenes else ""
@@ -94,7 +104,12 @@ def settle(
     new = {shot: picked[shot] for shot in open_scenes}
     for rung in ("first", *RUNGS):
         if rung != "first":
-            asked = _ask_again(rung, open_scenes, best, ideas, lines, direction, ask)
+            wanted = {s: scene for s, scene in open_scenes.items() if best[s].rank < enough}
+            if rung in _FREE_RUNGS or (rung == "new idea" and wanted):  # asked for others anyway
+                wanted = dict(open_scenes)
+            if not wanted:
+                continue
+            asked = _ask_again(rung, wanted, best, ideas, lines, direction, ask)
             prepare([scene for scene in asked.values() if not scene.get("photo_only")])
             new = {shot: clip for shot, scene in asked.items() if (clip := find(scene)) is not None}
         whole_film = rung == "first" and not only_wrong
@@ -102,11 +117,19 @@ def settle(
         for shot, one in looked.items():
             note({"scene_id": shot, "rung": rung, "verdict": one.rank.name.lower(),
                   "reason": one.reason})  # fmt: skip
-            if shot not in best or one.rank > best[shot].rank:
+            old = best.get(shot)
+            fresh = old and one.rank >= enough and seen_before(old.clip) > seen_before(one.clip)
+            other = one.other_people or (old is not None and old.other_people)
+            if old is None or one.rank > old.rank or fresh:
                 best[shot] = one
+            best[shot] = replace(best[shot], other_people=other)
         if only_wrong and rung == "first":
             open_scenes = {s: x for s, x in open_scenes.items() if best[s].rank is Rank.WRONG}
-        open_scenes = {s: scene for s, scene in open_scenes.items() if best[s].rank < enough}
+        open_scenes = {
+            s: scene
+            for s, scene in open_scenes.items()
+            if best[s].rank < enough or seen_before(best[s].clip)
+        }
         if not open_scenes:
             break
     return best
@@ -128,6 +151,8 @@ def _look(
         for shot, clip in clips.items()
         if clip.media_kind != "card" and (seen := frames(clip))
     }
+    nothing = {shot for shot, seen in shown.items() if all(map(shows_nothing, seen))}
+    shown = {shot: seen for shot, seen in shown.items() if shot not in nothing}
     asked = [(shot, lines[shot], seen) for shot, seen in shown.items()]
     parts = [asked[at : at + direct.CHECK_BATCH] for at in range(0, len(asked), direct.CHECK_BATCH)]
     ask_ahead([partial(direct.check, part, topic=topic) for part in parts], 2)
@@ -146,6 +171,9 @@ def _look(
         if clip.media_kind == "card":
             found[shot] = Settled(clip, Rank.CARD, "only a text card was found", rung)
             continue
+        if shot in nothing:
+            found[shot] = Settled(clip, Rank.WRONG, "the picture is empty", rung)
+            continue
         judged = verdicts.get(shot)
         rank = _RANK[judged.verdict] if judged else Rank.UNCHECKED
         reason = judged.reason if judged else "no answer from the check"
@@ -155,7 +183,8 @@ def _look(
             # The check is blind for mood; the comparison before it was not convinced.
             rank, reason = Rank.WEAK, "only related to the words, or the wrong light or mood"
         shows = rank is not Rank.WRONG and direct.sees_subject(judged)
-        found[shot] = Settled(clip, rank, reason, rung, shows)
+        other = bool(judged and judged.reason.startswith((people.REASON, people.NO_ANSWER)))
+        found[shot] = Settled(clip, rank, reason, rung, shows, other)
     return found
 
 
@@ -279,11 +308,16 @@ def _ask_again(
     if rung == "new idea":
         tried = {
             shot: (ideas[shot].see if shot in ideas else str(scene.get("main_subject") or ""),
-                   best[shot].reason)
+                   best[shot].reason if best[shot].rank < Rank.FITS
+                   else "another shot of this video shows the same place")
             for shot, scene in open_scenes.items()
         }  # fmt: skip
         found = direct.rethink(list(open_scenes.values()), tried, direction.world, ask)
-        ideas |= found
+        ideas |= {shot: idea for shot, idea in found.items() if best[shot].rank < Rank.FITS}
+    elif rung == "no person":
+        for shot, scene in open_scenes.items():
+            if instead := people.without_people(scene):
+                found[shot] = Idea(instead[0], "any person", instead[1])
     elif rung == "same words":
         for shot in open_scenes:
             for other, idea in ideas.items():
@@ -306,4 +340,4 @@ def directed_scene(
     scene: dict[str, Any], idea: Idea, line: Line, world: str
 ) -> dict[str, Any]:  # what the stock step needs to search and compare by idea
     return {**scene, "line": line, "world": world, "see": idea.see, "wrong": idea.wrong,
-            "searches": idea.searches, "local": idea.local}  # fmt: skip
+            "searches": idea.searches, "local": idea.local, "country_searches": ()}  # fmt: skip
