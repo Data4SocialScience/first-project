@@ -387,6 +387,67 @@ def test_the_owners_word_opens_only_a_video_marked_as_a_test(
     assert model["commercial_use_cleared"] is True
 
 
+def material(**changes: Any) -> dict[str, Any]:
+    """Test material that the owner gave; nobody asked the person. For `set_up`."""
+    return {
+        **by_word(),
+        "schema": "presenter-test-material-1",
+        "status": "GIVEN_BY_OWNER",
+        "person_agreed": "NOT_ASKED",
+        "shows_a_child": False,
+        "material": "a stock photo",
+        "owner_said": "For the testing, we can use anything.",
+        **changes,
+    }
+
+
+def _nobody_checked_the_licence(lipsync: dict[str, Any]) -> None:
+    file = Path(lipsync["settings"])
+    settings = json.loads(file.read_text())
+    settings["model_licence"]["checked_by"] = ""
+    file.write_text(json.dumps(settings))
+
+
+def test_material_from_the_owner_opens_only_a_video_marked_as_a_test(
+    tmp_path: Path, allowed: Path, session: Any
+) -> None:
+    lipsync = set_up(tmp_path, **material())
+    for brief in ({}, {"test_run": False}, {"test_run": "yes"}):
+        with pytest.raises(PipelineFailure, match="no signed permission"):
+            Person.of({"lipsync": lipsync, **brief}).check("footage", VOICE)
+    _nobody_checked_the_licence(lipsync)
+    person = Person.of({"lipsync": lipsync, "test_run": True})
+    record = person.check("footage", VOICE)
+
+    # The books say what is true: never an agreement, never cleared, nobody's name for the licence.
+    person.carry_over_rights(session, "t", VOICE)
+    rows = session.query(RightsRecordRow).all()
+    face, model = real_lipsync_components("t", record["source_sha256"], rows, "TaoLiveAIGC/TBDub")
+    assert (face["consent"], face["commercial_use_cleared"]) == ("owner_word", False)
+    assert "agreement not asked" in face["licence_type"]
+    assert "we can use anything" in face["evidence_ref"]
+    assert "no person has checked it" in model["evidence_ref"]
+
+
+def test_a_real_video_still_needs_every_name_and_paper(tmp_path: Path, allowed: Path) -> None:
+    lipsync = set_up(tmp_path)  # signed, looked at by a person, licence checked by a person
+    assert Person.of({"lipsync": lipsync}).check("footage", VOICE)
+
+    person = Presenter(tmp_path / "people", "aisha")
+    clip = person.read()["base"]["base_sha256"]
+    person.approve(by="coordinator, for a private test", seen_sha256=clip, private_test=True)
+    with pytest.raises(PipelineFailure, match="private tests only") as stop:
+        Person.of({"lipsync": lipsync}).check("footage", VOICE)
+    assert stop.value.failure_type is FailureType.POLICY_BLOCKED
+    assert Person.of({"lipsync": lipsync, "test_run": True}).check("footage", VOICE)
+
+    person.approve(by="Test Person", seen_sha256=clip)
+    _nobody_checked_the_licence(lipsync)
+    with pytest.raises(PipelineFailure, match="checked_by") as stop:
+        Person.of({"lipsync": lipsync}).check("footage", VOICE)
+    assert stop.value.failure_type is FailureType.POLICY_BLOCKED
+
+
 def test_the_owners_choice_is_the_lips_model_unless_another_one_is_named(tmp_path: Path) -> None:
     lipsync = set_up(tmp_path)
     file = Path(lipsync["settings"])
@@ -419,6 +480,31 @@ def test_an_incomplete_word_opens_nothing(tmp_path: Path, allowed: Path, changes
     lipsync = set_up(tmp_path, **by_word(**changes))
     with pytest.raises(PipelineFailure, match="permission"):
         Person.of({"lipsync": lipsync, "test_run": True}).check("footage", VOICE)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"person_agreed": True},  # nobody said so
+        {"person_agreed": None},
+        {"signed_paper": True},
+        {"status": "OWNER_SAID_YES"},
+        {"status": "CONFIRMED"},
+        {"shows_a_child": True},
+        {"shows_a_child": None},
+        {"purposes": ["photo-test"]},
+        {"covers_new_videos": None},
+        {"schema": "presenter-owner-word-1"},
+        {"schema": "another record"},
+    ],
+)
+def test_material_that_says_something_else_opens_nothing(
+    tmp_path: Path, allowed: Path, changes: Any
+) -> None:
+    lipsync = set_up(tmp_path, **material(**changes))
+    for test_run in (True, False):
+        with pytest.raises(PipelineFailure, match="permission"):
+            Person.of({"lipsync": lipsync, "test_run": test_run}).check("footage", VOICE)
 
 
 def test_the_job_itself_asks_the_spend_record_for_the_mark(
@@ -917,8 +1003,14 @@ def test_the_real_profile_can_show_the_person() -> None:
     assert avatar["adapter"] == "presenter_person" and not avatar.get("not_used")
 
 
-def test_a_whole_test_video_on_the_owners_word(
-    studio: Any, session: Any, tmp_path: Path, allowed: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("record", [by_word, material])
+def test_a_whole_test_video_on_what_the_owner_gave(
+    studio: Any,
+    session: Any,
+    tmp_path: Path,
+    allowed: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    record: Any,
 ) -> None:
     _, start, _ = studio
     shared.init(by="Test Person")
@@ -930,7 +1022,13 @@ def test_a_whole_test_video_on_the_owners_word(
         return real(job_id)
 
     monkeypatch.setattr(shared, "register_test_run", mark)
-    report = start(set_up(tmp_path, **by_word()), test_run=True)
+    lipsync = set_up(tmp_path, **record())
+    if record is material:  # no name for the look or for the licence either
+        _nobody_checked_the_licence(lipsync)
+        person = Presenter(tmp_path / "people", "aisha")
+        clip = person.read()["base"]["base_sha256"]
+        person.approve(by="coordinator, for a private test", seen_sha256=clip, private_test=True)
+    report = start(lipsync, test_run=True)
     assert report.outputs["master"] and report.outputs["vertical"], report.errors
     assert (len(FakeEngine.sent), _total()) == (1, 90)
     (face,) = [c for c in report.qc["policy"]["checks"] if ":face:" in c["check"]]

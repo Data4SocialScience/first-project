@@ -118,6 +118,27 @@ def test_the_look_counts_only_for_the_clip_that_was_seen(tmp_path: Path, video: 
         presenter.ready()
 
 
+def test_a_look_for_a_private_test_opens_nothing_else(tmp_path: Path, video: Path) -> None:
+    engine, presenter = FakeEngine(), Presenter(tmp_path / "presenters", "aisha")
+    seen = presenter.set_up(engine, video, route="video")["base"]["base_sha256"]
+    who = "coordinator, for a private test"
+    with pytest.raises(PipelineFailure, match="--private-test"):
+        presenter.approve(by=who, seen_sha256=seen)
+    with pytest.raises(PipelineFailure, match="not the clip"):
+        presenter.approve(by=who, seen_sha256="0" * 64, private_test=True)
+    presenter.approve(by=who, seen_sha256=seen, private_test=True)
+    assert presenter.ready(private_test=True)["frames"] == 1000
+    with pytest.raises(PipelineFailure, match="private tests only"):
+        presenter.ready()
+    appearances = [Appearance("a", 1.0, 3.0)]
+    with pytest.raises(PipelineFailure, match="private tests only"):
+        plan_video(
+            engine, presenter, "v", video, 9.0, appearances, tmp_path, model="tbdub", hourly_usd=2.5
+        )
+    presenter.approve(by="Test Person", seen_sha256=seen)  # a person's look opens both
+    assert presenter.ready() == presenter.ready(private_test=True)
+
+
 def test_a_clip_with_problems_cannot_be_approved(tmp_path: Path, video: Path) -> None:
     engine, presenter = FakeEngine(), Presenter(tmp_path / "presenters", "aisha")
     engine.problems = ["The face is too small."]
@@ -271,6 +292,10 @@ def test_a_person_is_prepared_and_looked_at_by_command(
     assert run("approve", "--by", "Test Person", "--seen", shown["seen"])[0] == 0
     person = Presenter(tmp_path / "people", "aisha")
     assert person.ready()["frames"] == 1000
+    look = ("--by", "coordinator, for a private test", "--seen", shown["seen"])
+    assert run("approve", *look)[0] == 1
+    assert run("approve", *look, "--private-test")[0] == 0
+    assert person.ready(private_test=True)["frames"] == 1000
 
     photo = ("--photo", str(video), "--movement", str(video))
     code, out = run("photo", *photo)
