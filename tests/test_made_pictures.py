@@ -25,6 +25,9 @@ from vp.ledger.made_pictures import MOST_ORDERS, PRICES_USD
 from vp.profiles.stack_profile import load_stack_profile
 from vp.providers import PROVIDER_ADAPTERS, made_pictures, pixabay
 from vp.visuals import made, picture_questions
+from vp.visuals.direct import Direction
+from vp.visuals.judge import Line
+from vp.visuals.settle import Rank, Settled, with_made_pictures
 from vp.visuals.shown import NOT_FROM_A_LIBRARY
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,6 +49,7 @@ class Workshop(Studio):
         self.real: set[str] = set()
         self.order_text = "A woman pours tea at a kitchen table."
         self.broken: set[int] = set()
+        self.hints: set[int] = set()  # belong to the words without showing what they say
         self.refused = False
         self.made: list[tuple[str, int]] = []
         monkeypatch.setattr(made_pictures, "_picture", self.picture)
@@ -70,7 +74,14 @@ class Workshop(Studio):
             return 200, json.dumps({"pictures": [
                 {"id": i, "broken": n in self.broken, "real_one": False, "what": "six fingers"}
                 for i, n in zip(ids, seen, strict=True)]})  # fmt: skip
-        return super().answer(prompt, images)
+        status, text = super().answer(prompt, images)
+        if status == 200 and self.calls[-1][0] == "judge":
+            rows = json.loads(text)["items"]
+            for number, row in enumerate(rows):
+                clip = int(base64.b64decode(images[number * 3]).decode().split("video-")[1])
+                row["words_visible"] = "no" if clip in self.hints else "yes"
+            text = json.dumps({"items": rows})
+        return status, text
 
     def film(self, *, model: str = MODEL) -> StockSearchResult:
         scenes = [_scene(n, SAID[n], "x") for n in range(self.shots)]
@@ -140,6 +151,40 @@ def test_after_two_failures_the_found_picture_stays(monkeypatch) -> None:
     assert sorted(shop.made) == sorted(
         [(f"scene_{n}", 1) for n in (0, 1, 2)] + [("scene_0", 2), ("scene_2", 2)]
     )
+
+
+def test_general_words_get_their_made_picture_in_the_opening(monkeypatch) -> None:
+    """Where the words name no action, no picture can show more than belonging to them."""
+    shop = Workshop(monkeypatch)
+    shop.hints = {100, 300}
+    assert _clips(shop.film())[0] == "made"
+    assert ("scene_0", 2) not in shop.made
+
+
+def test_a_made_picture_never_replaces_one_that_shows_the_words_better(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.hints = {300, 310, 104, 304, 314}
+    assert _clips(shop.film()) == ["100", "made", "made", "103", "104"]
+
+
+def test_elsewhere_a_made_picture_replaces_one_without_connection(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.weak, shop.hints = {104}, {304}
+    assert _clips(shop.film())[4] == "made"
+
+
+def test_a_good_enough_made_picture_is_not_ordered_again_after_the_voice() -> None:
+    def ask(*args: object) -> str:
+        raise AssertionError("nothing is asked and nothing is paid")
+
+    there = Settled(SimpleNamespace(provider="made"), Rank.HINT, "", "made")
+    scene = _scene(1, SAID[1], "x")
+    found = with_made_pictures(
+        [scene], {"scene_1": there}, ["scene_1"], lines={"scene_1": Line(words=SAID[1])},
+        direction=Direction("w", {}), ask=ask, frames=lambda clip: (), make=ask,
+        note=print, opening=False,
+    )  # fmt: skip
+    assert found == {}
 
 
 def test_no_answer_about_the_faults_is_no_yes() -> None:

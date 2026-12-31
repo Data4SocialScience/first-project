@@ -208,6 +208,10 @@ def with_made_pictures(
     First the opening of the film, then the shots whose picture does not show what is said, the
     worst ones first. `opening` is off after the voice, when the opening has its pictures.
     `order` holds all shots of the film.
+
+    A made picture never takes the place of a found one that shows the words better. General words
+    ("people face barriers") have no action to see; there a picture that only belongs to them
+    counts as much as a found one of the same kind, and in the opening the made one is taken.
     """
     first = set(order[: made.OPENING]) if opening else set()
     wanted = [
@@ -215,6 +219,8 @@ def with_made_pictures(
         for scene in scenes
         if (shot := str(scene["scene_id"])) in settled
         and (shot in first or settled[shot].rank < Rank.FITS)
+        # A made picture that was good enough before is not paid for a second time.
+        and not (_is_made(settled[shot].clip) and settled[shot].rank >= Rank.HINT)
     ]
     wanted.sort(key=lambda s: (str(s["scene_id"]) not in first, settled[str(s["scene_id"])].rank))
     topic = subject.known(scenes[0], "topic") if scenes else ""
@@ -225,13 +231,23 @@ def with_made_pictures(
     def frame(clip: Any) -> bytes:
         return frames(clip)[0]
 
+    def good(shot: str, one: Settled) -> bool:
+        there = settled[shot].rank
+        if one.rank is Rank.HINT:
+            return there < Rank.HINT or (shot in first and there is Rank.HINT)
+        return one.rank is Rank.FITS
+
     found = made.fill(
         wanted, lines, direction.world, ask, make, look,
-        lambda one: one.rank is Rank.FITS, frame, note,
+        good, frame, note,
     )  # fmt: skip
     return {
         shot: replace(one, other_people=settled[shot].other_people) for shot, one in found.items()
     }
+
+
+def _is_made(clip: Any) -> bool:
+    return str(getattr(clip, "provider", "")) == "made"
 
 
 def _look(
