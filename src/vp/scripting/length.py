@@ -22,12 +22,15 @@ def cut_to_length(
 ) -> list[Sentence]:
     """Remove the least important sentence until the script fits, later ones first.
 
-    The first and the last sentence stay, so the opening and the ending survive.
+    The first and the last sentence stay, so the opening and the ending survive. The only sentence
+    left about one of the promised things goes last of all.
     """
     kept = list(sentences)
     while len(kept) > 2 and spoken_seconds(kept, chars_per_second) > target_seconds * LONGEST:
         middle = range(1, len(kept) - 1)
-        kept.pop(min(middle, key=lambda i: (kept[i].importance, -i)))
+        points = [s.point for s in kept]
+        only = [bool(s.point) and points.count(s.point) == 1 for s in kept]
+        kept.pop(min(middle, key=lambda i: (only[i], kept[i].importance, -i)))
     return kept
 
 
