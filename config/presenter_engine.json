@@ -2,7 +2,7 @@
   "repository": "Data4SocialScience/talking-avatar-engine",
   "note": "Git tree fingerprints of the reviewed engine folders; they stay the same after a merge.",
   "trees": {
-    "src/presenter_jobs": "d62ccec1f68781c2b9c9b3bd33d6b48f623e53ea",
+    "src/presenter_jobs": "2d982436849da1a7e0b8dcf1a4d3963f276fc4a8",
     "src/lipsync": "a768bf136d05efcf89864ba81d7363626a6b1c2a"
   }
 }
