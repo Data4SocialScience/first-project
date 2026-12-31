@@ -27,6 +27,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from vp.ledger import made_pictures
 from vp.ledger.shared import COUNTED_STATES
 
 # The pipeline's steps under the names a reader knows.
@@ -36,6 +37,8 @@ STEP_NAMES = {
     "evidence": "Research and facts",
     "script": "Script",
     "script_review": "Script",
+    "script_plan": "Script",
+    "script_stage": "Script",
     "shot_planning": "Shot list",
     "stock": "Clips",
     "voice": "Voice",
@@ -54,8 +57,9 @@ STEP_NAMES = {
     "policy_qc": "Checks",
     "metadata": "Title and text",
 }
+MADE = "Made pictures"  # ordered in the picture step; their money has a line of its own
 OTHER = "Other"
-STEPS = (*dict.fromkeys(STEP_NAMES.values()), OTHER)
+STEPS = (*dict.fromkeys(STEP_NAMES.values()), MADE, OTHER)
 FINISHED = ("delivered", "delivered_dry_run", "published")
 _CREDITS = re.compile(r"\bcredits=(\d+)")
 
@@ -177,7 +181,8 @@ def _add_job(video: Video, conn: sqlite3.Connection, job: sqlite3.Row, answers: 
     ):
         settled = call["state"] == "SETTLED"
         booked = int(call["settled_minor"] if settled else call["reserved_minor"])
-        step = video.steps[STEP_NAMES.get(call["stage"], OTHER)]
+        made = call["idempotency_key"].startswith(made_pictures.KEY)
+        step = video.steps[MADE if made else STEP_NAMES.get(call["stage"], OTHER)]
         step.booked += booked
         run.booked += booked
         charged = _price_in_answer(answers, call["tenant_id"], call["idempotency_key"])

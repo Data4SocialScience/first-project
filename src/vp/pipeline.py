@@ -134,6 +134,7 @@ from vp.scripting.adapters import (
 )
 from vp.stages import StageContext, StageRunner, _emit
 from vp.storage import ArtifactStore, ObjectStore
+from vp.unused_ideas import texts_left_out, unused_ideas
 from vp.visuals import shown
 from vp.visuals.last_look import shots_on_screen
 from vp.voice import listen
@@ -3159,6 +3160,7 @@ class OfflinePipeline:
                     "message": f"the automatic edit was used: {direction['reason']}",
                 }
             )
+        self._tell_what_is_missing(report, timeline_ref)
 
         job_components = self._collect_job_components(tenant_id, assets, owner_inserts, stock_res)
         if "synthetic_disclosure" in brief:
@@ -3449,6 +3451,8 @@ class OfflinePipeline:
         report.artifacts["master"] = master_ref.artifact_id
         report.timings["proxy_to_master_s"] = round(time.monotonic() - t4, 2)
 
+        self._tell_what_is_missing(report, timeline_ref)  # also when the job was resumed here
+
         # Technical QC on master render (§5.12, F07)
         master_w = targets.shorts_width if fmt == "shorts" else targets.long_width
         master_h = targets.shorts_height if fmt == "shorts" else targets.long_height
@@ -3507,6 +3511,7 @@ class OfflinePipeline:
                     result_type=ReframingResult,
                 )
                 v_tl_ref = _as_ref(self.store.ref_dict(reframing_res.artifacts[0].artifact_id))
+            self._tell_what_is_missing(report, v_tl_ref)
             v_res = self._render(
                 c_ctx("render_vertical"), tenant_id, job.id, v_tl_ref, preset="master", fmt="shorts"
             )
@@ -4134,6 +4139,15 @@ class OfflinePipeline:
             return None
         found = json.loads(self.store.get_bytes(plan_id).decode("utf-8")).get("direction")
         return dict(found) if found else None
+
+    def _tell_what_is_missing(self, report: PipelineReport, timeline_ref: ArtifactRef) -> None:
+        """Ideas of the AI editor and texts that this film does not show, as warnings, once."""
+        cut = json.loads(self.store.get_bytes(timeline_ref.artifact_id).decode("utf-8"))
+        lines = texts_left_out(cut)
+        if plan_id := report.artifacts.get("edit_plan"):
+            plan = json.loads(self.store.get_bytes(plan_id).decode("utf-8"))
+            lines = unused_ideas(plan) + lines
+        report.warnings += [line for line in lines if line not in report.warnings]
 
     def _insert_media_meta(self, insert: dict[str, Any]) -> dict[str, Any]:
         """Real length and sound of a client's clip; a photo has neither."""
