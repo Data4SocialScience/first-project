@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -39,6 +40,7 @@ from vp.providers.secrets import redact_text
 
 PIN_FILE = Path(__file__).resolve().parents[3] / "config" / "presenter_engine.json"
 PROVIDER = "huggingface_jobs"
+PRIVATE_TESTS = ("lips-test", "photo-test")  # clips made outside `vp run`, never a video
 
 # Runs in the engine's Python. The engine sends only under this lock, and `submit` refuses
 # without uploads.json until `prepare` has run again. So even an engine process left over
@@ -212,6 +214,7 @@ class PaidPresenterJob:
             "--state",
             self.state,
         ]
+        self.purpose = purpose
         self.allowed: list[str | Path] = ["--purpose", purpose]
         for path in consents:
             self.allowed += ["--consent", Path(path).resolve()]
@@ -274,6 +277,7 @@ class PaidPresenterJob:
                     "max_cents": approval["max_budget_minor"],
                     "jobs": 1,
                     "approved_by": approval["approved_by"],
+                    "chat_yes": approval.get("chat_yes"),
                 }
             ),
             encoding="utf-8",
@@ -326,7 +330,40 @@ class PaidPresenterJob:
             )
         if problem := paid_expiry_error(approval) or _name_problem(approval["approved_by"]):
             raise PipelineFailure(FailureType.POLICY_BLOCKED, problem)
+        by_chat = approval["approved_by"] == shared.CHAT_YES_APPROVER
+        if by_chat and (problem := self._chat_yes_problem(approval)):
+            raise PipelineFailure(FailureType.POLICY_BLOCKED, problem)
         return approval
+
+    def _chat_yes_problem(self, approval: dict[str, Any]) -> str:
+        """A private test needs no name, but the owner's sentence, its amount and its time.
+
+        One sentence can cover several jobs, never more than its amount for all together.
+        """
+        if self.purpose not in PRIVATE_TESTS:
+            return "only a private test starts on the owner's words in the chat"
+        yes = approval.get("chat_yes")
+        fields = ("words", "said_at", "recorded_by")
+        if not isinstance(yes, dict) or not all(str(yes.get(k) or "").strip() for k in fields):
+            return f"a yes from the chat needs chat_yes: {{{', '.join(fields)}, amount_minor}}"
+        words, amount = " ".join(str(yes["words"]).split()), yes.get("amount_minor")
+        if shared.CHAT_YES_WORDS not in words.lower():
+            return f'the owner\'s words must be given as written, with "{shared.CHAT_YES_WORDS}"'
+        figures = [round(float(n) * 100) for n in re.findall(r"\$\s?(\d+(?:\.\d+)?)", words)]
+        if type(amount) is not int or figures != [amount]:
+            return "exactly one amount must stand in the owner's words, and it is amount_minor"
+        try:
+            shared._chat_time(str(yes["said_at"]), datetime.now(UTC))
+        except ValueError as exc:
+            return str(exc)
+        used = 0
+        for path in self.state.glob("*/pipeline_permit.json"):
+            permit = json.loads(path.read_text(encoding="utf-8"))
+            if permit["identity"] != self.identity and permit.get("chat_yes") == yes:
+                used += int(permit["max_cents"])
+        if used + int(approval["max_budget_minor"]) > amount:
+            return f"the owner's {amount} cents do not cover this job; {used} are used already"
+        return ""
 
     def _counted(self, today: dict[str, Any]) -> bool:
         return any(row["entry_key"] == self.entry_key for row in today["reserved_unsent"])
