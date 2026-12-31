@@ -7,7 +7,7 @@ Kept by the coordinator. Last change: 30 December 2026. Read this before you cha
 - **Order of merges now (30 Dec 21:45):** the timing for every pace (Editing), Visuals' four small parts, 127 with its test sheet. Engine main is `c7ef807`. Test video 2 waits for the timing for every pace and for the picture choice.
 - Money on 30 Dec: $2.79 booked of $4.00; new day at 05:00 Pakistan. Nobody spends without the owner's "run the test".
 - **Older branches: merge main into them before any paid test.** Without PR 56 the code looks for the spend record in the old place. Only the owner runs `vp spend init`, and only from `work\platform`.
-- One small pull request per result. The coordinator checks it and merges it once the full tests pass (owner, 28 Dec). Leads never merge.
+- One small pull request per result. The coordinator checks it and merges it once its own check and the tests of the change pass; the full test follows on GitHub (owner, 31 Dec). Leads never merge.
 - The owner's decisions are in `roles/advisor/DECISIONS_FROM_OWNER.md`. **Where a decision differs from your plan, the decision wins.** First bring your own plan file in line with it.
 
 ## GOAL since 28 Dec (owner)
@@ -57,7 +57,7 @@ Need a file that is not yours now? Continue with other work and say so in your r
 
 ## The PC and the usage limit are shared
 - Run only the tests for your area. **Every test program, render and measurement starts through the waiting line (30 Dec): `uv run --no-project python E:/content-engine/coordination/tools/pc_turn.py <your role> -- <program>`; it allows two at a time for everybody. Add `--alone` for a measurement of time. `--who` shows who runs.**
-- The full suite (about 25 minutes) needs a turn: ask the coordinator. Not while a paid run is going: a guard then reports that the real spend record changed. Say in your report if it has not run.
+- **The full suite does not run on this PC as a stand-in for GitHub's (owner, 31 Dec); GitHub runs it. Every other test your work needs, large or small, you may run here without asking, through the waiting line.** If the full suite is ever needed here: ask the coordinator. Not while a paid run is going: a guard then reports that the real spend record changed. Say in your report if it has not run.
 - No helpers unless a large separate piece clearly saves time.
 
 ## Paid tests: at most $11.50 for all areas together ($10.00, plus $1.50 for Test A by the owner on 28 Dec)
@@ -83,4 +83,4 @@ Need a file that is not yours now? Continue with other work and say so in your r
 Measured 28 Dec 14:00 Pakistan: weekly allowance 78% used, resets 2 Jan 13:00. By list price: re-reading long chats about 85% of all use, new writing 15%, waiting checks 3%, the evaluator 3%.
 - **Speed first (owner, 28 Dec, afternoon):** a lead with real work keeps going and is not stopped. Only a lead that is finished or waits for the owner rests.
 - One complete message per round, not several small ones.
-- Leads run only the tests of their own change; the coordinator runs the full test once per group.
+- Leads run only the tests of their own change; GitHub runs the full test (owner, 31 Dec).

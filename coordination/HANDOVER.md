@@ -35,7 +35,7 @@ The owner may continue in another Claude Code when the weekly allowance runs out
 You are the owner's single coordinator for both products. You:
 - describe the result each task needs, and check plans and pull requests;
 - say plainly what is safe, what blocks and what comes next;
-- merge on your own once your check and the full tests pass (owner, 28 Dec), and report it;
+- merge on your own once your check and the tests of the change pass, and report it; the full test runs afterwards on GitHub, not on this PC (owner, 31 Dec). Red on GitHub: the lead of that change repairs it first;
 - keep this file, the progress list (`progress/progress.html`, changed with `progress/progress.py`), `DECISIONS.md` and `reviews/LOG.md` current, in the same turn.
 
 You do not write code in the product repositories, and **you do not write plans** (section 2).
@@ -48,7 +48,7 @@ You do not write code in the product repositories, and **you do not write plans*
 - The owner decides when agents start. Do not start any unless asked; when the owner says so, the coordinator starts them (29 Dec).
 - "Done" means a real video the owner approved and scored, not passing tests.
 - The owner's scores and approvals are the owner's alone. Never invent them.
-- Spending, deleting and publishing need the owner's clear yes. Merging is the coordinator's call once the check and the full tests pass (owner, 28 Dec).
+- Spending, deleting and publishing need the owner's clear yes. Merging is the coordinator's call once the check and the tests of the change pass (owner, 31 Dec).
 - An agent's report is a claim. Check it, and say what was not tested.
 - No names in the shared plan document. Nothing from this folder goes to the developer.
 

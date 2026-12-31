@@ -29,6 +29,8 @@ def test_continue(tmp_path, monkeypatch):
     job_id = next((job / "run_approvals").glob("job_*.json")).stem
     assert "ProgramData" not in str(shared.path()); shared.path().parent.mkdir(parents=True, exist_ok=True)
     real = sqlite3.connect("file:C:/ProgramData/content-engine/spend.db?mode=ro", uri=True); mine = sqlite3.connect(shared.path()); real.backup(mine); mine.close(); real.close()
+    # The clips of earlier videos and the picture libraries in use are part of the picture step's key.
+    shutil.copy("C:/ProgramData/content-engine/shown-clips.jsonl", shared.path().parent / "shown-clips.jsonl")
     booked = lambda: shared.booked_by_job().get(job_id, 0)
     before = booked(); old_files = {f.name for f in (job / "objects/tenant_default").iterdir()}
     clips = [f.read_bytes() for f in sorted((job / "objects/tenant_default").glob("*.mp4"), key=lambda f: f.stat().st_size) if 2e6 < f.stat().st_size < 9e6][:8]
@@ -61,7 +63,7 @@ def test_continue(tmp_path, monkeypatch):
 
     init = ProviderHTTPClient.__init__
     monkeypatch.setattr(ProviderHTTPClient, "__init__", lambda self, *a, **k: init(self, *a, **{**k, "transport": httpx.MockTransport(reply)}))
-    for k in ("OPENROUTER_API_KEY", "ELEVENLABS_API_KEY", "PIXABAY_API_KEY"): monkeypatch.setenv(k, "stand-in-key-0000")
+    for k in ("OPENROUTER_API_KEY", "ELEVENLABS_API_KEY", "PIXABAY_API_KEY", "COVERR_API_KEY", "OLLAMA_API_KEY"): monkeypatch.setenv(k, "stand-in-key-0000")
     monkeypatch.setenv("VP_PICTURE_DIRECTION", "on"); monkeypatch.delenv("VP_DATABASE_URL", raising=False)
     from vp.adapters.builtins import render_adapters as ra
     from vp.media.rhythm import rhythm_of
@@ -83,7 +85,9 @@ def test_continue(tmp_path, monkeypatch):
     print("EXIT", r.exit_code, round(time.monotonic() - t), "s", r.stdout[-900:], r.stderr[-1500:], repr(r.exception)[:600])
     print("ASKED", json.dumps(seen, ensure_ascii=False), unknown[:5]); print("BOOKED before", before, "now", booked(), "more", booked() - before)
     with sqlite3.connect(f"file:{job / 'jobs.db'}?mode=ro", uri=True) as c:
-        for row in c.execute("select stage, status, adapter_version from stage_runs where rowid > ? order by rowid", (last,)): print("STEP", *row)
+        steps = c.execute("select stage, status, adapter_version from stage_runs where rowid > ? order by rowid", (last,)).fetchall()
+        for row in steps: print("STEP", *row)
+        for row in c.execute("select idempotency_key, state, settled_minor, substr(evidence, 1, 160) from ledger_entries order by rowid desc limit 8"): print("PAID", *row)
     new = [f for f in (job / "objects/tenant_default").iterdir() if f.name not in old_files]
     print("STARS in new files", {k: v for k, v in stars(job).items() if k not in old_files})
     for f in new:
@@ -94,3 +98,6 @@ def test_continue(tmp_path, monkeypatch):
         for f in new:
             if f.suffix == ".mp4": shutil.copy(f, KEEP)
     assert not any("VOICE" in k or "TEXT" in k or "OTHER" in k for k in seen), seen
+    again = [row for row in steps if row[1] != "cached" and row[0] in ("script_plan", "research", "script_stage", "evidence", "script_review", "shot_planning", "stock", "voice")]
+    assert not again, again
+    assert r.exit_code == 0

@@ -19,6 +19,6 @@ git -c core.autocrlf=false -c core.safecrlf=false add -f --pathspec-from-file="$
 O=$(git rev-parse -q --verify refs/notes_tip); M=$(git rev-parse refs/notes_main); P=(-p "$M")
 if [ -n "$O" ] && ! git merge-base --is-ancestor "$O" "$M"; then P=(-p "$O"); git merge-base --is-ancestor "$M" "$O" || P+=(-p "$M"); fi
 [ "$T" = "$(git rev-parse "${P[1]}^{tree}")" ] && { echo "nothing new"; exit 0; }
-C=$(printf '%s\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n' "${1:-Notes of $(date '+%F %H:%M')}" | git commit-tree "$T" "${P[@]}")
+C=$(printf '%s\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n' "${1:-Notes of $(date '+%F %H:%M')} [skip ci]" | git commit-tree "$T" "${P[@]}")
 timeout 110 git push -q $R "$C:refs/heads/$B" 2>&1 | grep -v "^remote:"; git fetch -q $R "+refs/heads/$B:refs/notes_tip"
 [ "$(git rev-parse refs/notes_tip)" = "$C" ] && echo "saved ${C:0:7}: $(git ls-files $D | wc -l) files; outside $D changed: $(git diff --name-only $M $C -- ":!$D" | wc -l)" || { echo "NOT saved"; exit 1; }

@@ -3,7 +3,7 @@ and how much changes outside the 5 of 16 rows that change most (rest: 1 = as muc
 and how many times that rest is larger than its largest change in the half second around it (jump). Only reads."""
 import json,subprocess,sys,tempfile
 from pathlib import Path
-from vp.media.rhythm import _FRAME,_SCORE,_peaks,timeline_rhythm,measure_rhythm,rhythm_of
+from vp.media.rhythm import _FRAME,_SCORE,_peaks,timeline_rhythm,measure_rhythm,picture_moments
 from vp.media.ffmpeg import run_ffmpeg
 N=16
 def look(film):
@@ -29,4 +29,4 @@ if __name__=='__main__':
         b=min(range(12),key=lambda b:out(k,b)); rest=out(k,b); near=max([.1]+[out(q,b) for q in range(max(0,k-15),min(len(fr),k+16)) if abs(q-k)>1])
         whole=sum(R)/N; p=min(plan.changes_s,key=lambda q:abs(q-a)); c=min(text,key=lambda q:abs(q[0]-a))
         print(f"{a:7.2f} score {fr[i][1]:5.2f} {'PICTURE' if abs(p-a)<.12 else 'extra  '} {c[1] if abs(c[0]-a)<.12 else '-':8} rest {rest/max(whole,.01):4.2f} of {whole:5.2f} jump {rest/near:5.1f}x rows {' '.join(str(round(r)) for r in R)}")
-    r=measure_rhythm(Path(film),t['duration_s']); print('range measured',r.pace_range,'changes',len(r.changes_s),'missed',[p for p in plan.changes_s if min(abs(p-x) for x in r.changes_s)>.3],'extra',[x for x in r.changes_s if min(abs(p-x) for p in plan.changes_s)>.3])
+    r=measure_rhythm(Path(film),t['duration_s'],cuts_s=picture_moments(t,client=True)); print('range measured',r.pace_range,'changes',len(r.changes_s),'missed',[p for p in plan.changes_s if min(abs(p-x) for x in r.changes_s)>.3],'extra',[x for x in r.changes_s if min(abs(p-x) for p in plan.changes_s)>.3])
