@@ -456,6 +456,34 @@ def test_a_test_video_needs_the_owners_amount_first(tmp_path: Any) -> None:
     assert vp.calls == [], "nothing was started"
 
 
+def test_a_test_video_that_needs_a_person_ends_and_asks_nobody(tmp_path: Any) -> None:
+    """Sentences that still sound written wait at approval 1. The session must not wait for a key."""
+    from vp.session_driver import CommandResult
+
+    _approve(300)
+    job = "job_waits"
+    shown = (
+        "GATE approval1\n*** WARNING: THESE LINES SOUND WRITTEN, NOT SPOKEN ***\n"
+        "  - یہ جملہ بہت لمبا ہے\n    Why: one sentence has 30 words\n\nSomething else\n"
+    )
+    calls: list[list[str]] = []
+
+    def vp(argv: list[str], env: Any) -> CommandResult:
+        calls.append(argv)
+        if argv[0] == "run":
+            return CommandResult(0, f"Job ID: {job}\n", "")
+        if argv[0] == "resume":
+            return CommandResult(0, f"PIPELINE PAUSED\n  vp approve {job} approval1\n", "")
+        return CommandResult(0, shown, "")
+
+    result = _run(tmp_path, _profile_file(tmp_path, test_run=True), runner=vp)
+    assert result.status == "waits" and result.job_id == job
+    assert [argv[0] for argv in calls] == ["run", "resume", "approvals"], "nobody approved it"
+    assert "یہ جملہ بہت لمبا ہے" in result.message and "30 words" in result.message
+    assert "Something else" not in result.message
+    assert f"vp approve {job} approval1" in result.message
+
+
 def test_one_sentence_runs_a_test_video_through_with_nobody_in_between(tmp_path: Any) -> None:
     _approve(300)
     vp = _Vp()
