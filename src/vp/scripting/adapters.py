@@ -57,6 +57,23 @@ def new_stage_is_on() -> bool:
     )
 
 
+def refuse_another_way(steps: set[str]) -> None:
+    """A stopped job goes on in the way of writing it began with. `steps` are its earlier steps.
+
+    The two ways share no saved result, so the other one would write and pay the script again.
+    """
+    # Only the new way plans its questions before the research.
+    began = "new" if "script_plan" in steps else "old" if steps & {"research", "script"} else ""
+    now = "new" if new_stage_is_on() else "old"
+    if began and began != now:
+        raise PipelineFailure(
+            FailureType.POLICY_BLOCKED,
+            f"This job began in the {began} way of writing, and {SWITCH} now says {now}. It would "
+            f"write and pay its whole script again. Set {SWITCH}={began} and resume it.",
+            {"began": began, "now": now},
+        )
+
+
 class CountedModel:
     """One company's model. Every call goes through the approval file and the spend record."""
 
