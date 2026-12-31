@@ -76,7 +76,7 @@ class RenderPlan:
     part_files: tuple[Path, ...] = ()
 
 
-def _fit_filters(mode: str, w: int, h: int) -> list[str]:
+def _fit_filters(mode: str, w: int, h: int, middle: float = 0.5) -> list[str]:
     if mode == "cover":
         return [
             f"scale={w}:{h}:force_original_aspect_ratio=increase",
@@ -94,7 +94,7 @@ def _fit_filters(mode: str, w: int, h: int) -> list[str]:
             f"split[bg{w}][fg{w}]",
             f"[bg{w}]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},gblur=sigma=24,format=yuv420p[bgb{w}]",
             f"[fg{w}]scale={w}:{h}:force_original_aspect_ratio=decrease[fgb{w}]",
-            f"[bgb{w}][fgb{w}]overlay=(W-w)/2:(H-h)/2",
+            f"[bgb{w}][fgb{w}]overlay=(W-w)/2:'min(max(H*{middle:.4f}-h/2,0),H-h)'",
             "format=yuv420p",
         ]
     if mode == "reframe":
@@ -137,7 +137,13 @@ def _keyframe_expr(keys: list[tuple[float, float, Easing]], clock: str) -> str:
 
 
 def _transformed_fit(
-    clip_id: str, transforms: tuple[Transform, ...], mode: str, w: int, h: int, fps: float
+    clip_id: str,
+    transforms: tuple[Transform, ...],
+    mode: str,
+    w: int,
+    h: int,
+    fps: float,
+    middle: float = 0.5,
 ) -> list[str]:
     """Fit a picture and move the view inside it.
 
@@ -151,7 +157,7 @@ def _transformed_fit(
         raise RenderPlanError(f"clip {clip_id}: scale below 1 would show empty edges")
     ordered = sorted(transforms, key=lambda t: t.t_s)
     if all((t.scale, t.x, t.y) == (1.0, 0.0, 0.0) for t in ordered):
-        return _fit_filters(mode, w, h)
+        return _fit_filters(mode, w, h, middle)
 
     zoom = min(MAX_OVERSCAN, max(t.scale for t in ordered))
     big_w, big_h = int(w * zoom) // 2 * 2, int(h * zoom) // 2 * 2
@@ -169,7 +175,7 @@ def _transformed_fit(
     x0, x1 = f"W*{left}", f"W*({left}+ld(0))"
     y0, y1 = f"H*{top}", f"H*({top}+ld(0))"
     return [
-        *_fit_filters(mode, big_w, big_h),
+        *_fit_filters(mode, big_w, big_h, middle),
         # perspective samples between pixels, so slow movements do not shake.
         f"perspective=x0='{x0}':y0='{y0}':x1='{x1}':y1='{y0}':x2='{x0}':y2='{y1}'"
         f":x3='{x1}':y3='{y1}':interpolation=cubic:sense=source:eval=frame",
@@ -389,7 +395,7 @@ def build_render_plan(
         chain.append(f"setpts={clock}" + (f"+{clip.timeline_start_s:.6f}/TB" if shift else ""))
         chain.append(f"fps={fps:g}")
         chain.append("setsar=1")
-        if clip.crop_fit.rect is not None and fit in ("cover", "reframe"):
+        if clip.crop_fit.rect is not None and fit in ("cover", "reframe", "blur_fill"):
             rx, ry, rw, rh = clip.crop_fit.rect
             chain.append(f"crop=iw*{rw:.4f}:ih*{rh:.4f}:iw*{rx:.4f}:ih*{ry:.4f}")
         source = len(chain)  # everything before this is the untouched picture
@@ -415,7 +421,9 @@ def build_render_plan(
             chain += _transformed_fit(clip.clip_id, clip.transforms, pip_fit, pw, ph, fps)
             pos = f"{W - pw - int(W * 0.05)}:{int(H * 0.06)}"
         else:
-            chain += _transformed_fit(clip.clip_id, clip.transforms, fit, W, H, fps)
+            chain += _transformed_fit(
+                clip.clip_id, clip.transforms, fit, W, H, fps, clip.crop_fit.middle
+            )
             if isinstance(clip, StillClip) and clip.transforms:
                 pass  # its own keyframes replace the automatic movement
             elif isinstance(clip, StillClip) and clip.pan_zoom and clip.visual_intent.get("media_kind") == "photo":

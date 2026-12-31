@@ -646,6 +646,7 @@ class EditPlanCompiler:
                             "actual_shot_size",
                             "source_page_url",
                             "grounded_from",
+                            "keep",
                         )
                     },
                     "source_key": f"{ref.get('media_kind', 'video')}:{ref.get('provider_clip_id')}",

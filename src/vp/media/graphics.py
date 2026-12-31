@@ -39,7 +39,7 @@ SHEETS_AT_ONCE = 3
 # The film is written while its sheets are drawn. 1200 s in 9:16 took 718 s on the busy PC.
 FILM_LIMIT_PER_S = 4.0
 MAX_SHEET_PX = 7800  # browsers stop drawing above 8192 on some graphics cards
-RED, YELLOW = "#E3262E", "#FFD21F"
+RED, YELLOW = "#E3262E", "#FFDF80"
 _FONTS = {
     "nastaliq": ("NotoNastaliqUrdu-VF.ttf", "400 700"),
     "latin": ("NotoSans-Regular.ttf", "400"),
@@ -229,8 +229,10 @@ def _hook(template: str, clip: GraphicsClip, t: float, face: str, lines: int) ->
                 transform=f"translateY({(1 - _out(p)) * 70:.1f}px) scale({0.55 + 0.45 * _back(p):.3f})",
             )
 
+        shown = _style(opacity=f"{_clamp(t / 0.16):.3f}")
         return (
-            f'<div class="fit big" data-lines="{lines}">{_words(spec.text, spec.accent, pop)}</div>'
+            f'<div class="card" style="{shown}"><div class="fit big" data-lines="{lines}">'
+            f"{_words(spec.text, spec.accent, pop)}</div></div>"
         )
     if template == "hook_slam":
         p = t / 0.26
@@ -238,20 +240,22 @@ def _hook(template: str, clip: GraphicsClip, t: float, face: str, lines: int) ->
             opacity=f"{_clamp(p * 1.6):.3f}", transform=f"scale({1 + 0.9 * (1 - _out(p)):.3f})"
         )
         return (
-            f'<div class="fit big slam" data-lines="{lines}" style="{css}">'
-            f"{_words(spec.text, spec.accent)}</div>"
+            f'<div class="card" style="{css}"><div class="fit big" data-lines="{lines}">'
+            f"{_words(spec.text, spec.accent)}</div></div>"
         )
     side = "right" if face == "ur" else "left"
     if template == "hook_band":
         p, q = _out(t / 0.32), _out((t - 0.16) / 0.36)
         hidden = (1 - p) * 100
         clip_css = (
-            f"inset(0 0 0 {hidden:.1f}%)" if side == "right" else f"inset(0 {hidden:.1f}% 0 0)"
+            f"inset(-9% -9% -9% {hidden * 1.09 - 9:.1f}%)"  # with the soft edge of the card
+            if side == "right"
+            else f"inset(-9% {hidden * 1.09 - 9:.1f}% -9% -9%)"
         )
         slide = (1 - q) * (60 if side == "right" else -60)
         text = _style(opacity=f"{q:.3f}", transform=f"translateX({slide:.1f}px)")
         return (
-            f'<div class="band {side}" style="clip-path:{clip_css}"><div class="fit big" '
+            f'<div class="card" style="clip-path:{clip_css}"><div class="fit big" '
             f'data-lines="{lines}" style="{text}">{_words(spec.text, spec.accent)}</div></div>'
         )
 
@@ -264,9 +268,10 @@ def _hook(template: str, clip: GraphicsClip, t: float, face: str, lines: int) ->
         )
 
     line = _style(width=f"{_out((t - 0.09 * count) / 0.45) * 34:.1f}%")
+    shown = _style(opacity=f"{_clamp(t / 0.16):.3f}")
     return (
-        f'<div class="fit big" data-lines="{lines}">{_words(spec.text, spec.accent, rise)}</div>'
-        f'<div class="line" style="{line}"></div>'
+        f'<div class="card" style="{shown}"><div class="fit big" data-lines="{lines}">'
+        f'{_words(spec.text, spec.accent, rise)}</div><div class="line" style="{line}"></div></div>'
     )
 
 
@@ -296,10 +301,11 @@ def _graphic(clip: GraphicsClip, t: float, tall: bool) -> str:
         label = _out((t - 0.35) / 0.35)
         text = _style(opacity=f"{label:.3f}", transform=f"translateY({(1 - label) * 30:.1f}px)")
         body = (
+            f'<div class="card" style="opacity:{_clamp(t / 0.1):.3f}">'
             f'<div class="fit num" data-lines="1" style="{number}"><bdi dir="ltr" class="w">'
             f"{html.escape(_count_up(spec.value, _out(t / 0.7)))}</bdi></div>"
             f'<div class="fit label" data-lines="2" style="{text}">'
-            f"{_words(spec.text, spec.accent)}</div>"
+            f"{_words(spec.text, spec.accent)}</div></div>"
         )
     elif spec.template == "list":
         rows = []
@@ -312,7 +318,10 @@ def _graphic(clip: GraphicsClip, t: float, tall: bool) -> str:
                 f'<div class="row" style="{css}">'
                 f'<div class="fit item" data-lines="1">{_words(item, spec.accent)}</div></div>'
             )
-        head = f'<div class="fit head" data-lines="1">{_words(spec.text, spec.accent)}</div>'
+        head = (
+            f'<div class="row head" style="opacity:{_clamp(t / 0.2):.3f}">'
+            f'<div class="fit" data-lines="1">{_words(spec.text, spec.accent)}</div></div>'
+        )
         body = f'<div class="list">{head if spec.text else ""}{"".join(rows)}</div>'
     else:
         p = _out(t / 0.35)
@@ -336,19 +345,13 @@ def _graphic(clip: GraphicsClip, t: float, tall: bool) -> str:
             transform=f"scale({spec.size:g})",
         )  # fmt: skip
     behind = ""  # over the whole picture
-    if kind in ("hook", "number"):
-        dark = f'style="opacity:{_clamp(t / 0.2):.3f}"'
-        if not where:
-            behind = f'<div class="shade" {dark}></div>'
-        elif spec.template != "hook_band":  # only behind the words: it dims no face beside them
-            body = f'<div class="ground" {dark}></div>{body}'
     if spec.template == "hook_slam":
-        glow = max(0.0, 0.55 - max(0.0, t - 0.2) * 2.4) if t >= 0.2 else 0
-        behind += f'<div class="flash" style="opacity:{glow:.3f}"></div>'
+        glow = max(0.0, 0.25 - max(0.0, t - 0.2) * 1.1) if t >= 0.2 else 0
+        behind = f'<div class="flash" style="opacity:{glow:.3f}"></div>'
     if kind != "chapter":
         body = f'<div class="hold">{body}</div>'
     return (
-        f'<div class="g k-{kind} {face}{" tall" if tall else ""}" style="opacity:{out:.3f}">'
+        f'<div class="g {spec.tone or "light"} {face}{" tall" if tall else ""}" style="opacity:{out:.3f}">'
         f'{behind}<div class="{name}" style="{where}">{body}</div></div>'
     )
 
@@ -362,9 +365,10 @@ def _graphic_states(clip: GraphicsClip, tall: bool, fps: float) -> list[tuple[fl
 
 # --- drawing ------------------------------------------------------------------
 
-# A firm dark line around every letter: a soft shadow alone disappears on a white coat or desk.
+# A thin dark line around every letter. It is measured: a softer or thinner one alone disappears
+# on a white coat or desk.
 _OUTLINE = ",".join(
-    f"{0.075 * math.cos(math.tau * n / 16):.3f}em {0.075 * math.sin(math.tau * n / 16):.3f}em 0 #000"
+    f"{0.078 * math.cos(math.tau * n / 16):.3f}em {0.078 * math.sin(math.tau * n / 16):.3f}em 0 #20252e"
     for n in range(16)
 )
 
@@ -376,9 +380,9 @@ _CSS = """
 .cap{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
  font-weight:700;color:#fff}
 .cap .fit{max-width:86%;padding:0 20px}
-.cap.en .fit{font-size:66px;line-height:1.32}.cap.ur .fit{font-size:70px;line-height:2.05}
-.cap.en.tall .fit{font-size:84px}.cap.ur.tall .fit{font-size:86px}
-.cap .w{padding:0 .16em;border-radius:.2em;text-shadow:OUTLINE,0 .04em .22em #000c}
+.cap.en .fit{font-size:58px;line-height:1.32}.cap.ur .fit{font-size:62px;line-height:2.05}
+.cap.en.tall .fit{font-size:74px}.cap.ur.tall .fit{font-size:76px}
+.cap .w{padding:0 .16em;border-radius:.2em;text-shadow:OUTLINE,0 0 .14em #1c2028,0 .03em .3em #1c2028b0}
 .cap.ur .w{line-height:1.8}.pop_word .w,.calm_plate .w{padding:0 .05em}
 .box_word .on{background:RED;text-shadow:none}
 .pop_word .on{color:YELLOW}
@@ -391,27 +395,28 @@ _CSS = """
 .g .in.placed{right:auto;bottom:auto;padding:0;transform-origin:0 0}
 .hold{position:relative;width:100%;flex:none;display:flex;flex-direction:column;align-items:center}
 .placed .list{max-width:100%}.placed .fit.big,.placed .label{width:100%}
-.ground{position:absolute;inset:6% 4%;z-index:-1;background:#0009;border-radius:40px;box-shadow:0 0 50px 40px #0009}
-.g .shade{position:absolute;inset:0;
- background:linear-gradient(#0000,#0009 28%,#0009 72%,#0000)}
-.g .fit{width:88%;text-shadow:0 .03em .12em #000a}
+.light{--card:#fff8ecf4;--ink:#2b3038;--mark:#0c6f73;--edge:#2b303859;--glow:#1c202866}
+.dark{--card:#33405af4;--ink:#fff;--mark:YELLOW;--edge:#ffffffa6;--glow:#1c202859}
+.card,.row,.chapter{background:var(--card);color:var(--ink);border-radius:36px;
+ box-shadow:0 0 0 3px var(--edge),0 8px 40px var(--glow)}
+.card{padding:22px 64px 34px;max-width:100%;display:flex;flex-direction:column;align-items:center}
+.ur .card{padding:26px 72px 44px}
+.g .fit{width:100%}
 .big{font-size:150px}.tall .big{font-size:158px;}
 .en .big{line-height:1.12;letter-spacing:-.02em}.ur .big{line-height:1.85}
-.a{color:YELLOW}.slam .a{color:#fff;background:RED;border-radius:.14em;padding:0 .18em;text-shadow:none}
+.a{color:var(--mark)}
 .flash{position:absolute;inset:0;background:#fff}
-.band{background:RED;padding:24px 60px 36px;width:100%}.band .fit{width:100%;text-shadow:none}
-.ur .band{padding:18px 60px 44px}.band .big{font-size:128px}.tall .band{width:112%}.line{height:12px;border-radius:6px;background:RED;margin-top:26px}
-.num{font-family:latin;font-size:300px;line-height:1;color:YELLOW;letter-spacing:-.03em;
- text-shadow:0 .03em .1em #000a}.tall .num{font-size:270px}
+.line{height:10px;border-radius:5px;background:var(--mark);margin-top:22px;align-self:center}
+.num{font-family:latin;font-size:300px;line-height:1;color:var(--mark);letter-spacing:-.03em}.tall .num{font-size:270px}
 .en .label{font-size:72px;line-height:1.25;margin-top:20px}.ur .label{font-size:74px;line-height:2}
-.list{display:flex;flex-direction:column;align-items:flex-start;gap:20px;max-width:90%}
+.list{display:flex;flex-direction:column;align-items:flex-start;gap:22px;max-width:90%}
 .list .fit{text-align:start;width:auto;white-space:nowrap}
-.list .head{font-size:64px;color:YELLOW;margin-bottom:6px;text-shadow:0 .04em .14em #000c}
-.row{background:#0b0d12e6;border-inline-start:16px solid RED;border-radius:6px;padding:16px 48px 16px 40px;box-shadow:0 10px 30px #0007}
-.item{font-size:84px;line-height:1.25}.tall .item{font-size:72px}.ur .item{line-height:2.1}.ur .row{padding:14px 40px 6px 48px}
+.row.head{font-size:64px;color:var(--mark)}
+.row{padding:16px 44px}
+.item{font-size:84px;line-height:1.25}.tall .item{font-size:72px}.ur .item{line-height:2}.ur .row{padding:14px 44px 16px}
 .chapter{position:absolute;bottom:0;inset-inline-start:0;display:flex;align-items:stretch;
- background:#0b0d12e0;max-width:100%}
-.chapter b{background:RED;font:700 62px/1 latin;padding:0 34px;display:flex;align-items:center}
+ border-start-start-radius:0;border-end-start-radius:0;max-width:99%}
+.chapter b{color:var(--mark);font:700 62px/1 latin;padding-inline-start:38px;display:flex;align-items:center}
 .chapter .fit{width:auto;font-size:58px;padding:0 38px;white-space:nowrap}
 .en .chapter .fit{line-height:1.9}.ur .chapter .fit{line-height:2.2;padding-top:12px}
 """
@@ -424,8 +429,13 @@ for(const e of document.querySelectorAll('.fit')){const n=+e.dataset.lines;
   return new Set(w.map(x=>x.offsetTop)).size<=n&&e.scrollWidth<=e.clientWidth+1
    &&w.every(x=>x.offsetWidth<=e.clientWidth)
    &&(!e.closest('.cap')||e.offsetHeight<=e.closest('.cell').clientHeight-30)
-   &&(!e.closest('.hold')||(e.closest('.row')||e).offsetWidth<=e.closest('.hold').clientWidth)};
+   &&(!e.closest('.hold')||(e.closest('.row,.card')||e).offsetWidth<=e.closest('.hold').clientWidth)};
  while(s>24&&!ok()){s-=2;e.style.fontSize=s+'px'}}
+// A balanced text leaves room at its sides: the card goes close around the words.
+for(const c of document.querySelectorAll('.card')){let most=0;for(const e of c.querySelectorAll('.fit')){
+  const w=[...e.querySelectorAll('.w')];if(!w.length)continue;
+  most=Math.max(most,Math.max(...w.map(x=>x.offsetLeft+x.offsetWidth))-Math.min(...w.map(x=>x.offsetLeft)))}
+ for(const e of c.querySelectorAll('.fit'))if(most)e.style.width=Math.ceil(most+2)+'px'}
 for(const e of document.querySelectorAll('.hold')){
  const k=e.parentElement.clientHeight/e.offsetHeight;if(k<1)e.style.transform=`scale(${k})`}
 """
