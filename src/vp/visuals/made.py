@@ -100,6 +100,7 @@ _NAMES = "the order names somebody, a company, a language, a country or a town, 
 class Order:
     shot: str
     text: str  # what is to be seen, without the look
+    words: str  # what is spoken meanwhile; with the shot it names a picture that is paid
 
     @property
     def prompt(self) -> str:
@@ -133,9 +134,11 @@ def orders(
     if not scenes:
         return {}
     rows = []
+    said: dict[str, str] = {}
     for scene in scenes:
         shot = str(scene["scene_id"])
         row = {"id": shot, "shot_size": scene.get("shot_size")} | _spoken(dict(scene))
+        said[shot] = str(row.get("words") or "")
         if meant := people.for_the_editor(scene):
             row["meant"] = meant
         if failed and shot in failed:
@@ -148,14 +151,13 @@ def orders(
     prompt += f"\nThe film is about: {json.dumps(about, ensure_ascii=False)}" if about else ""
     prompt += f"\nIts look: {json.dumps(world, ensure_ascii=False)}\nShots:\n"
     prompt += "\n".join(json.dumps(row, ensure_ascii=False) for row in rows)
-    asked = {str(scene["scene_id"]) for scene in scenes}
     found: dict[str, Order] = {}
     for row in _rows(ask(prompt, (), "order"), "shots"):
         shot, text = str(row.get("id")), " ".join(str(row.get("order") or "").split())
-        if shot not in asked or row.get("real") is not False or not text:
+        if shot not in said or row.get("real") is not False or not text:
             continue
         if allowed(text):
-            found[shot] = Order(shot, text)
+            found[shot] = Order(shot, text, said[shot])
         elif refused is not None:
             refused[shot] = (text[:300], _NAMES)
     return found
