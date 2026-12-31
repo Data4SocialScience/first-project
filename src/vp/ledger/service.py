@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 from vp.db.models import KillSwitch, LedgerEntry
 from vp.failures import FailureType, PipelineFailure
 from vp.ids import new_id
-from vp.ledger import shared
+from vp.ledger import made_pictures, shared
 from vp.profiles.targets import ResolvedTargets
 
 ACTIVE_STATES = ("RESERVED", "SUBMITTED", "RECONCILING")
@@ -333,12 +333,13 @@ class LedgerService:
 
     # --- internals -----------------------------------------------------------
 
+    def cap_for_job(self, job_id: str) -> int:
+        long = entry_day_job_format(self.session, job_id) == "long_form"
+        return self.targets.cost_cap_long_minor if long else self.targets.cost_cap_short_minor
+
     def _enforce_caps(self, entry: LedgerEntry, amount: int) -> None:
-        job_cap = (
-            self.targets.cost_cap_long_minor
-            if entry_day_job_format(self.session, entry.job_id) == "long_form"
-            else self.targets.cost_cap_short_minor
-        )
+        made_pictures.refuse_above_the_limits(self.session, entry, amount)
+        job_cap = self.cap_for_job(entry.job_id)
         if self.committed_for_job(entry.tenant_id, entry.job_id) + amount > job_cap:
             raise PipelineFailure(
                 FailureType.BUDGET_BLOCKED,
