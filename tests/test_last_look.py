@@ -18,10 +18,11 @@ from vp.media.ffmpeg import run_ffmpeg
 from vp.pipeline import OfflinePipeline, PipelinePaths, _video_about
 from vp.profiles.stack_profile import load_stack_profile
 from vp.profiles.style_profile import load_style_profile
-from vp.providers import coverr
+from vp.providers import coverr, pixabay
 from vp.storage import FilesystemObjectStore
-from vp.visuals import shown
+from vp.visuals import direct, shown
 from vp.visuals.last_look import shots_on_screen
+from vp.visuals.settle import Rank, Settled
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -289,3 +290,40 @@ def test_a_spending_limit_still_stops_the_last_look(studio: Any) -> None:
     library.last_look_fails = PipelineFailure(FailureType.BUDGET_BLOCKED, "the cap is reached")
     with pytest.raises(PipelineFailure, match="cap is reached"):
         preview()
+
+
+def test_the_edit_finds_two_pictures_that_changed_places(studio: Any, monkeypatch: Any) -> None:
+    """The whole film, with the picture records that the program itself writes.
+
+    A free trial on 31 December 2026 stopped here, after the voice: a moved picture still carried
+    the planned words of its old shot, and the edit did not find it.
+    """
+    pipe, library, preview, _ = studio
+    first_search = library.execute
+
+    def swap(scenes: Any, picked: Any, *, fits_in: Any, **parts: Any) -> Any:
+        def moved(clip_of: str, shot: str) -> Settled:
+            return Settled(fits_in(picked[clip_of], shot), Rank.FITS, "", "other place")
+
+        rest = {s: Settled(c, Rank.FITS, "", "first") for s, c in picked.items()}
+        return rest | {"s1wide": moved("s1close", "s1wide"), "s1close": moved("s1wide", "s1close")}
+
+    monkeypatch.setattr(pixabay, "settle", swap)
+
+    def execute(self: Any, request: Any) -> Any:
+        if "last_look" not in request.params:
+            return first_search(self, request)
+        self.asked.append(request)
+        self.ctx.extra.setdefault("aspect_ratio", request.aspect_ratio)
+        return pixabay.PixabayStock(self.ctx)._last_look(
+            request, self.ctx, [dict(s) for s in request.scenes],
+            request.params["last_look"]["shots"], None, direction=direct.Direction("w", {}),
+        )  # fmt: skip
+
+    monkeypatch.setattr(library, "execute", execute)
+    report = preview()
+    assert report.status == "waiting_approval", report.errors
+    clips = {c["visual_intent"]["scene_id"]: c for c in _timeline(pipe, report)["video_clips"]}
+    used = {shot: clips[shot]["visual_intent"]["provider_clip_id"] for shot in clips}
+    assert (used["s1wide"], used["s1close"]) == ("coverr:1close", "coverr:1wide")
+    assert used["s1medium"] == "coverr:1medium"

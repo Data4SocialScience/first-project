@@ -10,6 +10,7 @@ The proven route in `LIPSYNC_INTEGRATION.md` keeps working beside it (`avatar: l
    - Own video: `Presenter(library, id).set_up(engine, video, route="video")`.
    - Photo: `plan_photo(...)`, one paid job, then `set_up(engine, result, route="photo")`.
    - A person watches the base clip once: `approve(by=..., seen_sha256=...)`. Software never calls it.
+     For private tests the coordinator's look is enough (`private_test=True`); it opens no other video.
 2. **Per video:** `plan_video(...)` cuts all appearances and writes one plan per paid job (at most
    180 s of speech, each appearance at most 60 s, longer ones cut at a real pause). Each clip has up
    to 12 pictures extra on both sides, and the plan gives `face_area` for captions and zooms.
@@ -28,6 +29,7 @@ brings the recording to 25 pictures a second without jumps.
 
 It prints problems, the clip to `watch` and its fingerprint (`seen`). The owner watches the clip and
 says yes; then: `approve NAME --settings SETTINGS.json --by "THEIR NAME" --seen FINGERPRINT`.
+For a private test: `--private-test` instead of a name.
 
 From a photo: `photo NAME --photo P --movement M` checks both and plans one paid job for
 `lipsync_jobs`. After it, `photo-result NAME --clip CLIP --photo P --movement M` prepares the person;
@@ -63,7 +65,8 @@ The brief says who speaks: `presenter: footage` (or `photo`) and
    switch for it yet.
 
 `SETTINGS.json` has the fields of `CONFIG.json` below and also `library` (folder of the presenters),
-`hourly_usd` and `model_licence: {licence, evidence, checked_by}`.
+`hourly_usd` and `model_licence: {licence, evidence, checked_by}`. Only a video marked as a test
+runs without `checked_by`; the rights record then says that no person has checked the licence.
 
 The lips model is TBDub: the owner chose it in a blind test on 30 Dec 2026, three clips of three.
 `"model": "latentsync"` takes the other one, only when it is written there; then `model_licence` must
@@ -81,6 +84,11 @@ owner's word (`presenter-owner-word-1`, `signed_paper: false`), never as a signa
 - a video marked as a test: purpose `test-video`, also with `covers_new_videos: true` and
   `voice_ids: [...]`. The mark in the shared spend record decides, and such a video can never be
   published. The rights record says `owner_word`, not cleared.
+
+For the same tests, material that the owner gave needs no question to the person (owner's decision,
+31 Dec 2026). The record is `presenter-test-material-1` with `status: "GIVEN_BY_OWNER"`,
+`person_agreed: "NOT_ASKED"`, `signed_paper: false`, `shows_a_child: false`, `material` and the
+owner's words. A record that claims an agreement nobody gave is refused.
 
 Every real video is refused before the script, and again in the final rights check. The same happens
 when the spend record is missing or cannot be read.
@@ -109,6 +117,9 @@ When its lips are paid already, a newer amount without a part is enough, and no 
 - A confirmed consent record covers every face and voice file, for this purpose and account.
 - Outside `vp run`: `run_approvals/presenter_<first 24 signs of the plan>.json` is written by the owner for exactly
   this plan and its highest cost. `check` prints what it must contain. It needs `expires_at`.
+  A private test (`lips-test`, `photo-test`) needs no name: `approved_by: "the owner, in the chat"` and
+  `chat_yes: {words, said_at, recorded_by, amount_minor}`. The words hold "run the test" and one
+  amount, count for 24 hours, and cover all jobs of that sentence together.
 - The shared spend record exists, the kill switch is off, and today has enough left.
 
 ## Money

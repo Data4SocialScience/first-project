@@ -13,7 +13,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from vp.scripting.models import FactCard, Refusal
+from vp.scripting.models import FactCard, Refusal, SpeakingStyle
 from vp.scripting.spoken import plain_words
 
 # So many words in a row are a copy. Shorter runs belong to everybody: with 5 no false alarm in 670
@@ -27,6 +27,15 @@ class ModelText:
     spoken: tuple[str, ...]
 
 
+# What the owner said nobody says, and what people say instead (30 and 31 December 2026).
+SAY_INSTEAD: dict[str, str] = {
+    "ریاضی": "میتھ",
+    "برقی رو": "بجلی یا کرنٹ",
+    "دھاتی رابطے": "تار یا سرکٹ",
+    "دھاتی رابطوں": "تار یا سرکٹ",
+    "نابرابریوں": "کسی کو کم ملتا ہے، کسی کو زیادہ",
+}
+
 MODEL_TEXTS: dict[str, tuple[ModelText, ...]] = {
     # Without an entry for a language the writer gets the instructions only.
     "ur": (
@@ -35,7 +44,7 @@ MODEL_TEXTS: dict[str, tuple[ModelText, ...]] = {
         # the owner found unnatural is left out.
         ModelText(
             notes=(
-                "Karachi: artificial intelligence reads chest X-rays, says who may have TB",
+                "Karachi: artificial intelligence (AI) reads chest X-rays, says who may have TB",
                 "India: farmer's mango plants ill, sent photo by phone, app named cure in seconds",
                 "Nigeria: students learned English with artificial intelligence for six weeks, "
                 "did better in the test than classmates",
@@ -73,6 +82,54 @@ MODEL_TEXTS: dict[str, tuple[ModelText, ...]] = {
                 "بہت کم ہو گئیں۔",
                 "وجہ سیدھی سی ہے۔ ہاتھوں پر جراثیم ہوتے ہیں، اور کھانے کے ساتھ منہ میں چلے جاتے ہیں۔",
                 "تو آج کھانے سے پہلے ہاتھ دھوئیں، اور بچوں کے بھی دھلوائیں۔",
+            ),
+        ),
+    ),
+}
+
+
+# The friend: one voice that talks to one listener. Written by hand by an AI model. The owner read
+# the first half of the first text on 31 December 2026 ("the sample by the script is good") and
+# changed one question, which was cut off: friendly, but in whole sentences. The rest of it and the
+# second text have not been judged by an Urdu speaker.
+FRIEND_TEXTS: dict[str, tuple[ModelText, ...]] = {
+    "ur": (
+        ModelText(
+            notes=(
+                "A child finds maths hard: artificial intelligence (AI) can explain with easy "
+                "examples and games",
+                "Pakistan's artificial intelligence policy: farmers learn which crop is better, "
+                "patients talk to a doctor from home",
+                "Some driver and delivery jobs may go; new ones may come: teaching the system, "
+                "protecting data, repairing robots",
+                "It knows much about a person, and that can be misused",
+            ),
+            spoken=(
+                "بچے کو میتھ سمجھ نہیں آ رہی؟ اے آئی اسے آسان مثالوں اور گیمز سے سمجھا سکتی ہے۔",
+                "اور بات صرف پڑھائی کی نہیں۔ پاکستان کی اپنی اے آئی پالیسی ہے۔ اس اے آئی پالیسی میں "
+                "حکومت کہتی ہے: کسان کو اے آئی سے پتا چلے گا کہ کون سی فصل لگانا بہتر ہے۔ اور مریض "
+                "گھر بیٹھے ڈاکٹر سے بات کر سکے گا۔",
+                "اب آپ پوچھیں گے: اور میری جاب کا کیا ہوگا؟ دیکھیں، ڈرائیور اور ڈیلیوری والوں کی کچھ جابز کم ہو "
+                "سکتی ہیں۔ لیکن نئی جابز بھی آ سکتی ہیں۔ کوئی اے آئی کو سکھائے گا، کوئی ڈیٹا کی "
+                "حفاظت کرے گا، کوئی روبوٹ ٹھیک کرے گا۔",
+                "بس ایک بات یاد رکھیں۔ اے آئی آپ کے بارے میں بہت کچھ جان سکتی ہے، اور کوئی اس کا "
+                "غلط فائدہ بھی اٹھا سکتا ہے۔",
+                "تو اے آئی سے ڈریں نہیں۔ اے آئی کو سیکھنا شروع کریں۔",
+            ),
+        ),
+        ModelText(
+            notes=MODEL_TEXTS["ur"][1].notes,
+            spoken=(
+                "ایک بات بتائیں: صابن کی ایک ٹکیا کتنے کی آتی ہے؟ اور اگر وہ آپ کے بچے کو نمونیا سے "
+                "بچا لے؟",
+                "کراچی کی کچھ غریب بستیوں میں یہی ہوا۔ ایک ٹیم گھر گھر گئی، صابن دیا، ہاتھ دھونا "
+                "سکھایا۔ پھر پتا ہے کیا ہوا؟ چھوٹے بچوں میں نمونیا آدھا رہ گیا۔",
+                "اور یہ کوئی نئی بات نہیں۔ بہت پہلے ویانا کے ایک ہسپتال میں بہت سی مائیں بچہ ہونے کے "
+                "بعد مر جاتی تھیں۔ ایک ڈاکٹر نے ساتھیوں سے کہا: پہلے ہاتھ دھوئیں۔ چند مہینوں میں ہی "
+                "موتیں بہت کم ہو گئیں۔",
+                "اب آپ سوچیں گے: صرف ہاتھ دھونے سے یہ کیسے ہو گیا؟ دیکھیں، جراثیم ہاتھوں پر ہوتے ہیں۔ آپ کھانا "
+                "کھاتے ہیں، اور جراثیم سیدھے منہ میں چلے جاتے ہیں۔",
+                "تو آج کھانے سے پہلے ہاتھ دھو لیں۔ اور بچوں کو بھی ساتھ لے جائیں۔",
             ),
         ),
     ),
@@ -141,10 +198,12 @@ def _topic_words(text: str) -> set[str]:
     return {w.lower().rstrip("s") for w in found if len(w) > 4 or (len(w) > 1 and w.isupper())}
 
 
-def model_text(language: str, request: str, cards: Sequence[FactCard]) -> ModelText | None:
+def model_text(
+    language: str, request: str, cards: Sequence[FactCard], style: SpeakingStyle = "teacher"
+) -> ModelText | None:
     """The text whose notes have least in common with this video, so nothing slips across."""
     own = _topic_words("\n".join([request, *(card.fact for card in cards)]))
-    texts = MODEL_TEXTS.get(language, ())
+    texts = (FRIEND_TEXTS if style == "friend" else MODEL_TEXTS).get(language, ())
     return min(texts, key=lambda t: len(_topic_words("\n".join(t.notes)) & own), default=None)
 
 

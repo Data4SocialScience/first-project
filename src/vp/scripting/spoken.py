@@ -1,6 +1,6 @@
 """How much a script looks like speech, counted without a model.
 
-Information only: nothing here stops, changes or marks a script. A text can pass every count and
+Counting only. What follows from a count is decided in `ear.py`. A text can pass every count and
 still sound wrong. The counts compare scripts with each other. There is no scale of "good",
 because we have no collection of really spoken Urdu that we may use.
 """
@@ -96,6 +96,14 @@ def _hides_who(words: list[str]) -> bool:
         if after in _IS_BEING or going_on:
             return True
     return False
+
+
+def hides_who(sentence: str) -> bool:
+    return _hides_who(plain_words(sentence))
+
+
+def spoken_sentences(text: str) -> list[str]:
+    return [part.strip() for part in _SENTENCE_END.split(text) if _words(part)]
 
 
 def _names_viewer(words: list[str], language: str) -> bool:

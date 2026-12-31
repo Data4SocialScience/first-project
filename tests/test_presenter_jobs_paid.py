@@ -134,6 +134,79 @@ def test_a_job_is_counted_sent_once_and_settled(world: Any) -> None:
         job().settle(charged_cents=0, by="Test Person", evidence="again")
 
 
+def _chat_yes(**changes: Any) -> dict[str, Any]:
+    """What the approval of a private test says instead of a name."""
+    yes = {
+        "words": "Run the test: the photo, at most $1.90.",
+        "said_at": datetime.now(UTC).isoformat(),
+        "recorded_by": "Presenter lead",
+        "amount_minor": 190,
+    }
+    return {"approved_by": shared.CHAT_YES_APPROVER, "chat_yes": yes | changes}
+
+
+def test_a_private_test_starts_on_the_owners_sentence_without_a_name(world: Any) -> None:
+    engine, job, approve = world
+    approve(**_chat_yes())
+    job().start()
+    assert engine.sent == 1 and _total() == 100
+    permit = json.loads((job().folder / "pipeline_permit.json").read_text())
+    assert permit["approved_by"] == "the owner, in the chat"
+    assert permit["chat_yes"]["words"] == "Run the test: the photo, at most $1.90."
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"words": "The photo, at most $1.90."},
+        {"words": "Run the test."},
+        {"words": "Run the test, at most $1.80."},  # another amount than the record says
+        {"words": "Run the test, at most $1.90 or $3.00."},
+        {"words": "Run the test, at most $0.90.", "amount_minor": 90},  # the job may cost 100
+        {"amount_minor": "190"},
+        {"said_at": "2026-12-01T10:00:00+05:00"},
+        {"said_at": "today"},
+        {"recorded_by": " "},
+    ],
+)
+def test_a_sentence_that_does_not_cover_the_job_sends_nothing(world: Any, changes: Any) -> None:
+    engine, job, approve = world
+    approve(**_chat_yes(**changes))
+    with pytest.raises(PipelineFailure):
+        job().start()
+    approve(**_chat_yes() | {"chat_yes": None})
+    with pytest.raises(PipelineFailure, match="chat_yes"):
+        job().start()
+    assert "prepare" not in engine.calls and engine.sent == 0 and _total() == 0
+
+
+@pytest.mark.parametrize("purpose", ["own-videos", "test-video", ""])
+def test_a_sentence_without_a_name_starts_only_a_private_test(world: Any, purpose: str) -> None:
+    engine, job, approve = world
+    approve(**_chat_yes())
+    other = job()
+    other.purpose = purpose
+    with pytest.raises(PipelineFailure, match="only a private test"):
+        other.start()
+    assert engine.sent == 0 and _total() == 0
+
+
+def test_one_sentence_never_covers_more_than_its_amount(world: Any) -> None:
+    engine, job, approve = world
+    yes = _chat_yes()
+    first = job().state / ("d" * 64)
+    first.mkdir(parents=True)
+    permit = {"identity": "d" * 64, "max_cents": 91, "chat_yes": yes["chat_yes"]}
+    (first / "pipeline_permit.json").write_text(json.dumps(permit))
+    approve(**yes)
+    with pytest.raises(PipelineFailure, match="91 are used already"):
+        job().start()
+    assert engine.sent == 0 and _total() == 0
+    (first / "pipeline_permit.json").write_text(json.dumps(permit | {"max_cents": 90}))
+    job().start()
+    assert engine.sent == 1
+
+
 @pytest.mark.parametrize(
     "changes",
     [
