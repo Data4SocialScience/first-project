@@ -851,7 +851,21 @@ class EditQCChecker:
 
         # Style pacing: max shot length on the base track.
         max_shot = float(params.get("max_shot_s", 999.0))
-        longest = max((c.timeline_duration_s for c in base), default=0.0)
+        # A split screen is a new picture when the others join, so its two parts count one by one.
+        joined = {
+            c.window.group: c.timeline_start_s
+            for c in timeline.video_clips
+            if c.window is not None and c.window.index
+        }
+
+        def unchanged_s(clip: Any) -> float:
+            length = float(clip.timeline_duration_s)
+            if clip.window is None or clip.window.group not in joined:
+                return length
+            alone = min(length, max(0.0, joined[clip.window.group] - clip.timeline_start_s))
+            return max(alone, length - alone)
+
+        longest = max((unchanged_s(c) for c in base), default=0.0)
         check("pacing_max_shot", longest <= max_shot + 1e-6, f"longest {longest:.2f}s")
 
         # Captions inside safe area (§5.12, M4.5).

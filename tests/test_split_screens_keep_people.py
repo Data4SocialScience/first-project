@@ -13,11 +13,19 @@ from tests.test_editing_repairs import _ref
 from tests.test_people_stay_in_view import WIDE, _face, _film
 
 from vp import framing
-from vp.domain.timeline import Timeline, Track, TrackKind, VideoClip, WindowSlot
+from vp.domain.timeline import (
+    StillClip,
+    Timeline,
+    Track,
+    TrackKind,
+    Transform,
+    VideoClip,
+    WindowSlot,
+)
 from vp.framing import Seen, _keeps_the_person, _without_bad_splits, with_people_in_view
 from vp.media.ffmpeg import run_ffmpeg
 from vp.media.people import Face, FaceFinderError
-from vp.media.renderer import build_render_plan, execute_plan
+from vp.media.renderer import build_render_plan, execute_plan, window_rects
 
 
 def _split(*, tall: bool = False, count: int = 2, names: tuple[str, ...] = ("a", "b")) -> Timeline:
@@ -50,9 +58,52 @@ def _stays(timeline: Timeline, *faces: tuple[Face, ...]) -> bool:
 
 def test_two_people_who_stay_whole_may_stand_side_by_side() -> None:
     assert _stays(_split(), (_face(0.5),), (_face(0.55),))
-    # The part of a later clip follows its person; the first clip is a full picture before.
+    # The part in a window follows its person, also in the first clip, which is alone before.
     assert _stays(_split(), (_face(0.5),), (_face(0.9),))
-    assert not _stays(_split(), (_face(0.9),), (_face(0.5),))
+    assert _stays(_split(), (_face(0.9),), (_face(0.5),))
+    # A face larger than its window stays in no window whole.
+    assert not _stays(_split(), (_face(0.5, 0.5, 0.52),), (_face(0.5),))
+
+
+def test_the_main_thing_is_a_proof_too_and_must_fit_its_window() -> None:
+    def stays(keep: tuple[float, float] | None) -> bool:
+        timeline = _split()
+        seen = {"a": Seen(WIDE, (_face(0.5),)), "b": Seen(WIDE, (), keep)}
+        return all(c.window for c in _without_bad_splits(timeline, seen).video_clips)
+
+    assert stays((0.5, 0.9)) and not stays(None)
+    assert not stays((0.05, 0.95))  # too wide for half a screen
+
+
+def test_three_pictures_that_may_not_stand_together_each_get_their_time() -> None:
+    timeline = _split(count=3)
+    together = tuple(
+        c if not n else c.model_copy(update={"timeline_start_s": 1.0, "source_out_s": 2.0})
+        for n, c in enumerate(timeline.video_clips)
+    )
+    timeline = timeline.model_copy(update={"video_clips": together})
+    clips = _without_bad_splits(timeline, {}).video_clips
+    assert [(c.window, c.timeline_start_s) for c in clips] == [
+        (None, 0.0),
+        (None, 1.0),
+        (None, 2.0),
+    ]
+    assert [c.timeline_start_s + c.timeline_duration_s for c in clips] == [1.0, 2.0, 3.0]
+
+
+def test_a_still_picture_that_loses_its_split_screen_moves_calmly_in_its_shorter_time() -> None:
+    timeline = _split()
+    first, second = timeline.video_clips
+    photo = StillClip(
+        clip_id="a", track_id="V1", artifact=_ref("a", "image/png"), source_in_s=0.0,
+        source_out_s=3.0, timeline_start_s=0.0, window=first.window,
+        transforms=(Transform(t_s=0, scale=1.3, x=-0.15), Transform(t_s=3.0, scale=1.3, x=0.15)),
+    )  # fmt: skip
+    second = second.model_copy(update={"timeline_start_s": 2.0, "source_out_s": 1.0})
+    timeline = timeline.model_copy(update={"video_clips": (photo, second)})
+    begin, end = _without_bad_splits(timeline, {}).video_clips[0].transforms
+    assert end.t_s == 2.0 and end.x - begin.x == pytest.approx(0.18)
+    assert abs(end.x) <= (end.scale - 1) / 2 + 1e-9  # no edge on the screen
 
 
 @pytest.mark.parametrize("tall", [False, True])
@@ -108,6 +159,9 @@ def media(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     _film(films["middle"], 480)
     _film(films["other"], 520)
     _film(films["side"], 90)
+    films["nobody"] = folder / "nobody.mp4"
+    plain = "color=0x305030:s=960x540:d=3"
+    run_ffmpeg(["-f", "lavfi", "-i", plain, "-pix_fmt", "yuv420p", str(films["nobody"])])
     return films
 
 
@@ -130,19 +184,43 @@ def test_a_wide_split_screen_shows_the_person_at_the_side(media: dict[str, Path]
     assert second.crop_fit.rect is not None and second.crop_fit.rect[0] < 0.05
 
 
+def test_the_first_picture_is_whole_alone_and_shows_its_person_beside_the_other(
+    media: dict[str, Path], tmp_path: Path
+) -> None:
+    made = _made(media, ("side", "middle"))
+    first = made.video_clips[0]
+    assert first.window and first.crop_fit.rect is None  # alone: the whole wide picture
+    assert first.window.rect is not None and first.window.rect[0] < 0.05
+    out = tmp_path / "out.mp4"
+    execute_plan(build_render_plan(made, media, out, preset="proxy"))
+    side = _picture(media["side"], 1.0)
+    assert np.abs(_picture(out, 0.2) - side).mean() < 2
+    # Beside the other one: the left part of the picture, with the whole face, in its window.
+    x, y, w, h = (v // 12 for v in window_rects(2, 1920, 1080)[0])
+    left, _, share, _ = first.window.rect
+    part = side[:, round(left * 160) : round((left + share) * 160)]
+    part = cv2.resize(part, (w, h), interpolation=cv2.INTER_AREA)
+    assert np.abs(_picture(out, 2.5)[y : y + h, x : x + w] - part).mean() < 12
+
+
 def test_the_same_pictures_follow_each_other_at_the_same_moments(
     media: dict[str, Path], tmp_path: Path
 ) -> None:
-    before = _split(names=("side", "middle"))
-    after = _made(media, ("side", "middle"))
+    before = _split(names=("nobody", "middle"))
+    after = _made(media, ("nobody", "middle"))
+    assert "1 split screen(s) became single pictures" in after.notes
     assert [c.window for c in after.video_clips] == [None, None]
     assert [c.visual_intent for c in after.video_clips] == [{"recipe": "full"}] * 2
-    for old, new in zip(before.video_clips, after.video_clips, strict=True):
-        assert (old.timeline_start_s, old.source_out_s) == (new.timeline_start_s, new.source_out_s)
+    # The first one ends where the second begins; nothing else moves.
+    assert [(c.timeline_start_s, c.source_out_s) for c in after.video_clips] == [
+        (0.0, 0.5),
+        (0.5, 2.5),
+    ]
+    assert before.video_clips[1].timeline_start_s == 0.5
     out = tmp_path / "out.mp4"
     execute_plan(build_render_plan(after, media, out, preset="proxy"))
     shown = _picture(out, 2.0)
-    right, wrong = (np.abs(shown - _picture(media[n], 1.0)).mean() for n in ("middle", "side"))
+    right, wrong = (np.abs(shown - _picture(media[n], 1.0)).mean() for n in ("middle", "nobody"))
     assert right < 2 < 6 < wrong
 
 

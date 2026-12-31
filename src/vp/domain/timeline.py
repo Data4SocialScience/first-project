@@ -44,7 +44,10 @@ class CropFit(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     mode: Literal["cover", "contain", "blur_fill", "reframe"] = "cover"
-    rect: tuple[float, float, float, float] | None = None  # x,y,w,h normalized for reframe
+    # x,y,w,h normalized: the part of the source that is shown
+    rect: tuple[float, float, float, float] | None = None
+    # "blur_fill": where the middle of the picture stands on the blurred ground, from the top
+    middle: float = Field(default=0.5, ge=0, le=1)
 
 
 class WindowSlot(BaseModel):
@@ -55,6 +58,9 @@ class WindowSlot(BaseModel):
 
     group: str
     index: int = Field(ge=0, le=4)
+    # Of the first clip: the part it shows once the others have joined. Before, it is alone and
+    # fills the screen. None: the same part.
+    rect: tuple[float, float, float, float] | None = None
     count: int = Field(ge=2, le=5)
 
     @model_validator(mode="after")
@@ -188,6 +194,9 @@ class GraphicSpec(BaseModel):
     # so that no face is covered. None: in the middle.
     place: tuple[float, float, float, float] | None = None
     size: float = Field(default=1.0, gt=0, le=1.0)
+    # The card under the text, chosen in `vp.framing` so that it stands out from the picture:
+    # light with dark letters, or dark with white ones. None: nobody looked at the picture.
+    tone: Literal["light", "dark"] | None = None
 
     @model_validator(mode="after")
     def _readable(self) -> GraphicSpec:

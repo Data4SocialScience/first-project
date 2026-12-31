@@ -138,13 +138,20 @@ def _same(a: Sequence[float], b: Sequence[float]) -> bool:
     return bool(across > 0 and down > 0 and across * down > 0.3 * min(a[3] * a[4], b[3] * b[4]))
 
 
-def faces_shown(media: Path, start_s: float, length_s: float) -> tuple[float, list[Face]]:
-    """(width / height of the source, its faces near the start, middle and end of the shot)."""
+Light = tuple[tuple[float, ...], ...]  # rows of a small picture: how bright, 0 black to 1 white
+
+
+def faces_shown(
+    media: Path, start_s: float, length_s: float
+) -> tuple[float, list[Face], tuple[Light, ...]]:
+    """Width / height of the source; its faces near the start, middle and end of the shot; and how
+    bright it is there."""
     still = media.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
     # Something that enters late is seen by the last one. A long shot is looked at more often.
     count = 1 if still else max(3, math.ceil(length_s / 2.5) + 1)
     times = [0.0 if still else length_s * (0.06 + 0.88 * n / (count - 1)) for n in range(count)]
     found: list[Face] = []
+    light: list[Light] = []
     shape = 0.0
     with ThreadPoolExecutor(PICTURES_AT_ONCE) as pool:  # reading them takes most of the time
         pictures = pool.map(lambda at: _picture(media, None if still else start_s + at), times)
@@ -152,9 +159,17 @@ def faces_shown(media: Path, start_s: float, length_s: float) -> tuple[float, li
             if picture is not None:  # nothing comes after the end of a file
                 shape = picture.shape[1] / picture.shape[0]
                 found += faces_in(picture, at)
+                light.append(_light(picture))
     if not shape:
         raise FaceFinderError(f"no picture in {media.name}")
-    return shape, found
+    return shape, found, tuple(light)
+
+
+def _light(picture: Any) -> Light:
+    cv2, np, *_ = _tools()
+    small = cv2.resize(picture, (32, 18), interpolation=cv2.INTER_AREA)
+    rows = (small / 255.0) ** 2.2 @ np.array([0.0722, 0.7152, 0.2126])
+    return tuple(tuple(round(float(value), 4) for value in row) for row in rows)
 
 
 def _picture(media: Path, at_s: float | None) -> Any:

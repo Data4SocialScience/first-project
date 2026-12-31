@@ -1,4 +1,4 @@
-"""The news styles use the caption looks the owner scored in the blind test."""
+"""The news styles use the caption look the owner chose (31 Dec 2026): no box, a moving word."""
 
 from __future__ import annotations
 
@@ -29,13 +29,13 @@ def bench(tmp_path: Path) -> Bench:
 @pytest.mark.parametrize(
     ("style", "fmt", "look"),
     [
-        ("task15_news", "long_form", "calm_plate"),
-        ("task16_news", "long_form", "box_word"),
+        ("task15_news", "long_form", "pop_word"),
+        ("task16_news", "long_form", "pop_word"),
         ("task15_news", "shorts", "pop_word"),
         ("task16_news", "shorts", "pop_word"),
     ],
 )
-def test_a_news_video_is_built_with_the_look_from_the_blind_test(
+def test_a_news_video_is_built_with_the_look_the_owner_chose(
     bench: Bench, style: str, fmt: str, look: str
 ) -> None:
     bench.build(load_style_profile(STYLES / f"{style}.yaml"), fmt=fmt)

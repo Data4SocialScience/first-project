@@ -242,7 +242,10 @@ def test_text_and_picture_of_a_whole_timeline(tmp_path: Path) -> None:
 def test_a_text_that_would_cover_a_face_everywhere_is_left_out_and_noted(tmp_path: Path) -> None:
     film = _film(tmp_path / "a.mp4", x=480, y=270, r=260)
     spec = GraphicSpec(template="number", text="of all office jobs", value="47%")
-    timeline = _timeline(1080, 1920, spec=spec)
+    # A wide film has no room beside such a face; an upright one makes some above it.
+    tall = with_people_in_view(_timeline(1080, 1920, spec=spec), lambda _: film, lambda _: ".mp4")
+    assert len(tall.graphics_clips) == 1 and "left out" not in tall.notes
+    timeline = _timeline(1920, 1080, spec=spec)
     done = with_people_in_view(timeline, lambda _: film, lambda _: ".mp4")
     assert done.graphics_clips == () and "47%" in timeline.graphics_clips[0].spec.value  # type: ignore[union-attr]
     assert "left out" in done.notes and "of all office jobs" in done.notes
