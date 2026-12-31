@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
@@ -10,6 +11,12 @@ from vp.source_gate import numbers_in, quote_is_in_source
 
 SAID_WORDS, SAID_TERMS = 3, 4
 NEAR_CHARS = 100
+WHO_CHARS = 400
+# A quote that begins so says "they earn" and leaves out who. The sentence before it names them.
+_WHO = re.compile(
+    r"(he|she|they|it|both|his|her|their|its|this|these|those|وہ|یہ|اُ?نہوں|اُ?ن|اِ?ن|اُ?س|اِ?س|دونوں)\b",
+    re.IGNORECASE,
+)
 
 
 def _said(raw: Any, quote: str) -> tuple[str, ...]:
@@ -21,6 +28,20 @@ def _said(raw: Any, quote: str) -> tuple[str, ...]:
     return tuple(
         dict.fromkeys(t for t in terms if t and t in known and len(t.split()) <= SAID_WORDS)
     )[:SAID_TERMS]
+
+
+def with_who(quote: str, text: str) -> str:
+    """The quote with the sentence before it, when its own first word only points back.
+
+    Both stand on the page as one unbroken piece. Nothing is added when they cannot be found so.
+    """
+    start = text.find(quote)
+    if start <= 0 or not _WHO.match(quote):
+        return quote
+    before = text[:start].rstrip()
+    ends = [m.end() for m in re.finditer(r"[.!?\u06d4\u061f]\s+|\n+", before)]
+    begin = ends[-1] if ends else 0
+    return text[begin : start + len(quote)] if start - begin <= WHO_CHARS else quote
 
 
 def near_it(quote: str, text: str) -> str:
@@ -61,6 +82,8 @@ def world_cards(raw: Iterable[Any], pages: Iterable[Page]) -> list[FactCard]:
         page = by_id.get(str(item.get("source_id") or ""))
         fact = str(item.get("fact") or "").strip()
         quote = str(item.get("quote") or "").strip()
+        if page is not None and item.get("role"):  # notes of the better research
+            quote = with_who(quote, page.text)
         if page is None or not fact or (page.identifier, quote) in seen:
             continue
         if not quote_is_in_source(quote, [{"content": page.text}]):

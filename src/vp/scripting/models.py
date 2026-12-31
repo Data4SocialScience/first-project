@@ -65,6 +65,8 @@ class FactCard(_Frozen):
     about: str = ""
     # The words beside the quote on its page: a page can deny what a piece of its sentence says.
     near: str = ""
+    # The page is years old: its numbers are told with their year or not at all.
+    old: bool = False
 
 
 class Plan(_Frozen):

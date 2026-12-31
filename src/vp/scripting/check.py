@@ -68,6 +68,21 @@ def show_points(cards: Sequence[FactCard]) -> str:
     )
 
 
+def _year_left_out(text: str, cited: Sequence[FactCard]) -> str:
+    """The year of an old page whose number the text tells like one of today, or nothing.
+
+    A newspaper of 2016 said what students earn, and the script said they earn it now.
+    """
+    said = numbers_in(text)
+    if any(len(n) == 4 and n[:2] in ("19", "20") for n in said):
+        return ""
+    fresh = {n for card in cited if not card.old for n in numbers_in(card.quote)}
+    for card in cited:
+        if card.old and (said & numbers_in(card.quote)) - fresh:
+            return (card.date or "")[:4]
+    return ""
+
+
 def refusal(
     row: Mapping[str, Any], text: str, by_id: Mapping[str, FactCard], call_to_action: str
 ) -> str | None:
@@ -86,6 +101,8 @@ def refusal(
     known = numbers_in(call_to_action) if verdict == "no_fact" else set()
     for card in allowed:
         known |= numbers_in(card.quote) | numbers_in(card.date or "")
+    if verdict == "supported" and (year := _year_left_out(text, cited)):
+        return f"The number is from a page of {year}: say the year with it, or leave the number out"
     extra = numbers_in(text) - known
     if extra:
         return f"Number not in the quote: {', '.join(sorted(extra))}"

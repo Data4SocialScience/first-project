@@ -7,6 +7,7 @@ the notes still lacked. The search and the pages come from the research stage; h
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -14,7 +15,7 @@ from pydantic import Field
 
 from vp.failures import FailureType, PipelineFailure
 from vp.scripting import prompts
-from vp.scripting.cards import near_it, world_cards
+from vp.scripting.cards import near_it, with_who, world_cards
 from vp.scripting.check import ask_json, names, rows, show_points
 from vp.scripting.models import (
     FactCard,
@@ -26,7 +27,7 @@ from vp.scripting.models import (
     Verdict,
     _Frozen,
 )
-from vp.source_gate import independent_source_groups
+from vp.source_gate import independent_source_groups, numbers_in
 
 FIRST_SEARCHES, MORE_SEARCHES = 6, 6
 FIRST_PAGES, MORE_PAGES = 12, 8  # what the research stage reads after each round
@@ -40,6 +41,7 @@ KINDS = ("official", "study", "news", "own_account", "blog", "trade", "off")
 SOLID = frozenset({"official", "study", "news", "own_account"})
 ROLES = ("what", "person", "figure", "limit")
 WANTED_PAGES = 3
+OLD_YEARS = 3
 
 
 class Notes(_Frozen):
@@ -47,6 +49,7 @@ class Notes(_Frozen):
 
     given: tuple[dict[str, Any], ...] = ()
     kinds: dict[str, str] = Field(default_factory=dict)
+    years: dict[str, str] = Field(default_factory=dict)
     read: tuple[str, ...] = ()
     things: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
@@ -75,10 +78,11 @@ def read_pages(
     reader: TextModel,
     *,
     things: Sequence[str] = (),
-) -> tuple[list[Mapping[str, Any]], dict[str, str]]:
-    """The raw notes from these pages, a few pages at a time, and what kind of page each one is."""
+) -> tuple[list[Mapping[str, Any]], dict[str, str], dict[str, str]]:
+    """The raw notes from these pages, a few pages at a time; the kind and the year of each page."""
     given: list[Mapping[str, Any]] = []
     kinds: dict[str, str] = {}
+    years: dict[str, str] = {}
     wanted = ""
     if plan.promised:
         wanted = (
@@ -101,12 +105,16 @@ def read_pages(
             ),
         )
         ids = {p.identifier for p in some}
+        texts = {p.identifier: p.text for p in some}
         for row in rows(data, "pages"):
             name, kind = str(row.get("source_id") or ""), str(row.get("kind") or "").lower()
             if name in ids:
                 kinds[name] = kind if kind in KINDS else "blog"
+                year = str(row.get("year") or "").strip()
+                if len(year) == 4 and year.isdigit() and year in numbers_in(texts[name]):
+                    years[name] = year  # it stands on the page, so nobody made it up
         given += [row for row in rows(data, "cards") if str(row.get("source_id") or "") in ids]
-    return given, kinds
+    return given, kinds, years
 
 
 def _fair_share(cards: Sequence[FactCard]) -> list[FactCard]:
@@ -136,7 +144,10 @@ def _fair_share(cards: Sequence[FactCard]) -> list[FactCard]:
 
 
 def best_cards(
-    given: Sequence[Any], kinds: Mapping[str, str], pages: Sequence[Page]
+    given: Sequence[Any],
+    kinds: Mapping[str, str],
+    pages: Sequence[Page],
+    years: Mapping[str, str],
 ) -> list[FactCard]:
     """The notes with a real quote, the strongest pages first. Nothing from a page on another matter."""
     # A page that the reader did not place counts as a blog: never stronger than it may be.
@@ -149,16 +160,24 @@ def best_cards(
         key=lambda row: place[str(row["source_id"])],
     )
     cut = [p.model_copy(update={"text": p.text[:PAGE_CHARS]}) for p in used]
-    extra = {(row["source_id"], str(row.get("quote") or "").strip()): row for row in ordered}
+    # The page itself knows its date better than a reader does.
+    dates = {p.identifier: p.publication_date or years.get(p.identifier) for p in used}
+    oldest = dt.datetime.now(dt.UTC).year - OLD_YEARS
+    extra: dict[tuple[str, str], Mapping[str, Any]] = {}
     text_of = {p.identifier: p.text for p in used}
+    for row in ordered:
+        name, quote = str(row["source_id"]), str(row.get("quote") or "").strip()
+        extra.setdefault((name, with_who(quote, text_of[name][:PAGE_CHARS])), row)
     cards = []
     for card in world_cards(ordered, cut):
         row = extra[card.source_id, card.quote]
-        role = str(row.get("role") or "")
+        role, date = str(row.get("role") or ""), dates[card.source_id]
         cards.append(
             card.model_copy(
                 update={
                     "page_kind": kind_of[card.source_id],
+                    "date": date,
+                    "old": bool(date and date[:4].isdigit() and int(date[:4]) <= oldest),
                     "role": role if role in ROLES else "what",
                     "about": " ".join(str(row.get("about") or "").split())[:60],
                     "near": near_it(card.quote, text_of[card.source_id]),
@@ -172,8 +191,8 @@ def look_for_gaps(
     brief: ScriptBrief, plan: Plan, pages: Sequence[Page], reader: TextModel, planner: TextModel
 ) -> Notes:
     """Read the first pages, then ask what the script would still lack and how to search for it."""
-    given, kinds = read_pages(brief, plan, pages, reader)
-    cards = best_cards(given, kinds, pages)
+    given, kinds, years = read_pages(brief, plan, pages, reader)
+    cards = best_cards(given, kinds, pages, years)
     count = f"The video promises {plan.promised} {plan.things}." if plan.promised else "No number."
     try:
         data = ask_json(
@@ -192,6 +211,7 @@ def look_for_gaps(
     return Notes(
         given=tuple(dict(row) for row in given),
         kinds=kinds,
+        years=years,
         read=tuple(p.identifier for p in pages),
         things=names(data.get("things")),
         missing=names(data.get("missing")),
@@ -206,8 +226,24 @@ def all_cards(
 ) -> list[FactCard]:
     """The notes of both rounds. Pages that the first round read are not paid again."""
     new = [p for p in pages if p.identifier not in notes.read]
-    given, kinds = read_pages(brief, plan, new, reader, things=[*notes.things, *notes.missing])
-    return best_cards([*notes.given, *given], {**notes.kinds, **kinds}, pages)
+    given, kinds, years = read_pages(
+        brief, plan, new, reader, things=[*notes.things, *notes.missing]
+    )
+    return best_cards(
+        [*notes.given, *given], {**notes.kinds, **kinds}, pages, {**notes.years, **years}
+    )
+
+
+def stories(sentences: Sequence[Sentence], cards: Sequence[FactCard]) -> dict[str, str]:
+    """The sentences that tell of a real person, with the page that tells it."""
+    of = {c.card_id: c.source_id for c in cards if c.kind == "world"}
+    people = {c.source_id for c in cards if c.role == "person"}
+    found = {}
+    for sentence in sentences:
+        pages = {of[name] for name in sentence.cards if name in of}
+        if len(pages) == 1 and pages <= people:
+            found[sentence.sentence_id] = pages.pop()
+    return found
 
 
 def _used(sentences: Sequence[Sentence | Verdict], cards: Sequence[FactCard]) -> list[FactCard]:
@@ -215,7 +251,9 @@ def _used(sentences: Sequence[Sentence | Verdict], cards: Sequence[FactCard]) ->
     return [c for c in cards if c.kind == "world" and c.card_id in cited]
 
 
-def unused_strengths(sentences: Sequence[Sentence], cards: Sequence[FactCard]) -> list[str]:
+def unused_strengths(
+    sentences: Sequence[Sentence | Verdict], cards: Sequence[FactCard]
+) -> list[str]:
     """What the notes hold and the script leaves out: other pages, a real person, the limit."""
     world = [c for c in cards if c.kind == "world"]
     if not any(c.page_kind for c in world):
@@ -269,5 +307,6 @@ __all__ = [
     "look_for_gaps",
     "rests_on_one_page",
     "short_searches",
+    "stories",
     "unused_strengths",
 ]

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Literal
 
 from vp.scripting.models import Sentence
@@ -17,20 +17,47 @@ def spoken_seconds(sentences: Sequence[Sentence], chars_per_second: float) -> fl
     return chars / chars_per_second
 
 
-def cut_to_length(
+def too_long(
     sentences: Sequence[Sentence], *, target_seconds: float, chars_per_second: float
+) -> bool:
+    return spoken_seconds(sentences, chars_per_second) > target_seconds * LONGEST
+
+
+def cut_to_length(
+    sentences: Sequence[Sentence],
+    *,
+    target_seconds: float,
+    chars_per_second: float,
+    stories: Mapping[str, str] | None = None,
 ) -> list[Sentence]:
     """Remove the least important sentence until the script fits, later ones first.
+
+    `stories`: which sentences tell of one real person. They stay together or go together: without
+    its first sentences the rest of a story says "she" and nobody knows who.
 
     The first and the last sentence stay, so the opening and the ending survive. The only sentence
     left about one of the promised things goes last of all.
     """
     kept = list(sentences)
-    while len(kept) > 2 and spoken_seconds(kept, chars_per_second) > target_seconds * LONGEST:
-        middle = range(1, len(kept) - 1)
+    of = stories or {}
+    while len(kept) > 2 and too_long(
+        kept, target_seconds=target_seconds, chars_per_second=chars_per_second
+    ):
+        parts: dict[str, list[int]] = {}
+        for i in range(1, len(kept) - 1):
+            parts.setdefault(of.get(kept[i].sentence_id) or f"alone {i}", []).append(i)
         points = [s.point for s in kept]
-        only = [bool(s.point) and points.count(s.point) == 1 for s in kept]
-        kept.pop(min(middle, key=lambda i: (only[i], kept[i].importance, -i)))
+        weight = [s.importance for s in kept]
+
+        def rank(
+            part: list[int], points: list[int] = points, weight: list[int] = weight
+        ) -> tuple[bool, int, int]:
+            own = [points[i] for i in part]
+            only = any(p and own.count(p) == points.count(p) for p in own)
+            return only, max(weight[i] for i in part), -part[0]
+
+        gone = set(min(parts.values(), key=rank))
+        kept = [s for i, s in enumerate(kept) if i not in gone]
     return kept
 
 

@@ -26,7 +26,7 @@ from vp.scripting.check import (
 )
 from vp.scripting.ear import heard, together, written_for_readers
 from vp.scripting.examples import SPOKEN_NAMES, ModelText, copied, model_text
-from vp.scripting.length import cut_to_length, settle_presenter, spoken_seconds
+from vp.scripting.length import cut_to_length, settle_presenter, spoken_seconds, too_long
 from vp.scripting.models import (
     FactCard,
     FinishedScript,
@@ -46,6 +46,7 @@ from vp.scripting.research import (
     all_cards,
     rests_on_one_page,
     short_searches,
+    stories,
     unused_strengths,
 )
 from vp.scripting.thread import first_look, jumps
@@ -410,7 +411,7 @@ def write_script(
     if plan.promised:
         sentences = _missing_things(in_order(sentences), plan, language, material, writer)
     sentences, followed = _one_thread(
-        sentences, plan, cards, system, task, writer, checker, opening.title
+        sentences, brief, plan, cards, system, task, writer, checker, opening.title
     )
     draft = _Draft(opening, sentences, plan, brief.language)
     repairing = prompts.REPAIR.format(language=language)
@@ -423,6 +424,7 @@ def write_script(
             draft.sentences,
             target_seconds=brief.target_seconds,
             chars_per_second=brief.chars_per_second,
+            stories=stories(draft.sentences, cards),
         )
         counted = draft.say_the_number()
         found, draft.verdicts = check_all(
@@ -508,6 +510,7 @@ def write_script(
                 reason="every fact in the script comes from one publisher; look whether that is enough",
             )
         )
+    left = [w for w in unused_strengths(proven, cards) if "page(s) only" not in w]
     sentences = settle_presenter(
         draft.sentences,
         presenter=brief.presenter,
@@ -525,6 +528,7 @@ def write_script(
     messages += [
         f"Still sounds written, not spoken: {mark.text} ({mark.reason})" for mark in for_readers
     ]
+    messages += [f"The script could be stronger: {text}" for text in left]
     messages += [f"A viewer may get lost: {mark.text} ({mark.reason})" for mark in lost]
     messages += [
         f"A person has to look at this before the voice: {m.reason}" for m in [*unkept, *doubted]
@@ -574,6 +578,7 @@ def _titled(title: str, sentences: Sequence[Sentence]) -> dict[str, str]:
 
 def _one_thread(
     sentences: list[Sentence],
+    brief: ScriptBrief,
     plan: Plan,
     cards: Sequence[FactCard],
     system: str,
@@ -592,7 +597,9 @@ def _one_thread(
     lost, dull = look or ([], [])
     followed = lines if look else {}
     weak = unused_strengths(sentences, cards)
-    if not lost and not weak and not dull:
+    size = {"target_seconds": brief.target_seconds, "chars_per_second": brief.chars_per_second}
+    long = too_long(sentences, **size)
+    if not lost and not weak and not dull and not long:
         return sentences, followed
     marked = "\n".join(
         [
@@ -602,9 +609,14 @@ def _one_thread(
         ]
     )
     script = json.dumps(lines, ensure_ascii=False)
-    why = "\n".join(
-        text for text, on in ((prompts.WRITE_AGAIN, lost), (prompts.STRONGER, weak or dull)) if on
+    most = round(brief.target_seconds * brief.chars_per_second)
+    shorter = prompts.TOO_LONG.format(have=sum(len(s.text) + 1 for s in sentences), most=most)
+    reasons = (
+        (prompts.WRITE_AGAIN, lost),
+        (prompts.STRONGER, weak or dull or not lost),
+        (shorter, long),
     )
+    why = "\n".join(text for text, on in reasons if on)
     again = f"{task}\n\n{why}\nScript:\n{script}\nMarked:\n{marked}"
     try:
         new = in_order(_sentences(ask_json(writer, "write_again", system, again)))
@@ -615,7 +627,8 @@ def _one_thread(
         return sentences, {} if lost else followed
     worse = told(new) < min(told(sentences), plan.promised)
     still = len(unused_strengths(new, cards))
-    if not lost and (worse or still > len(weak) or (still == len(weak) and not dull)):
+    gained = dull or (long and not too_long(new, **size))
+    if not lost and (worse or still > len(weak) or (still == len(weak) and not gained)):
         return sentences, followed  # nothing gained, and nobody lost the thread in the first text
     return (sentences if worse else new), {}
 
@@ -720,6 +733,14 @@ def _read_aloud(
             new = {s.sentence_id for s in draft.sentences if s.text != before[s.sentence_id].text}
             changed |= new & {r.item_id for r in untouched}
         failing = check() if draft.sentences else untouched
+        late = {r.item_id for r in failing}
+        if failing and changed - late and late <= changed:
+            # The others were read and stand; only these go back, and the whole is read once more.
+            draft.sentences = [
+                before[s.sentence_id] if s.sentence_id in late else s for s in draft.sentences
+            ]
+            changed -= late
+            failing = check()
     if failing:
         # The version before this edit was checked as a whole, so that is what we keep. What the
         # last check has against a sentence of it is shown to a person.
