@@ -362,6 +362,11 @@ def write_script(
     language = prompts.how_to_speak(brief.language, brief.speaking_style)
     model = model_text(brief.language, brief.request, cards, brief.speaking_style)
     material = f"Cards:\n{show_points(cards)}"
+    if notes is not None and notes.things:
+        material += (
+            "\n\nAn editor who saw the first notes suggests telling these; take another where the "
+            f"cards hold more about it: {'; '.join(notes.things)}"
+        )
     how = prompts.WRITE.format(
         chars=round(brief.target_seconds * brief.chars_per_second),
         style=prompts.STYLE[brief.style],

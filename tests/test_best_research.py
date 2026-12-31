@@ -263,7 +263,7 @@ def _told(write_again: Any) -> tuple[Any, Recorded]:
         reader=writer,
         writer=writer,
         checker=Recorded("beta", pick={"choice": 1}, check=check, ear={"items": []}),
-        notes=Notes(),
+        notes=Notes(things=("a pot seller",)),
     )
     return result, writer
 
@@ -275,6 +275,7 @@ def test_a_script_without_the_best_notes_is_written_once_more() -> None:
     asked = next(user for step, _, user in writer.asked if step == "write_again")
     assert prompts.STRONGER in asked and "real people" in asked
     assert prompts.WRITE_AGAIN not in asked, "nobody lost the thread"
+    assert "suggests telling these" in asked and "a pot seller" in asked
     assert result.for_readers == ()
 
 
