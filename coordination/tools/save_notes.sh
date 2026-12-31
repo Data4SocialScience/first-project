@@ -14,7 +14,7 @@ L=$(mktemp); find $D -type f -size -1000001c ! -path '*/__pycache__/*' ! -path "
 K=$({ sed 's/^[A-Z0-9_]*=//' keys/keys.env; echo; cat keys/huggingface_token; } | tr -d "\r\"' " | grep -E '^.{12,}$')
 [ -n "$K" ] || { echo "STOP: the keys could not be read, so nothing was checked or saved"; exit 1; }
 xargs -0 grep -lF -f <(printf '%s\n' "$K") -- < "$L" && { echo "STOP: one of our keys is in the files above, nothing saved"; exit 1; }
-export GIT_INDEX_FILE="$GIT_DIR/notes_index"; git read-tree refs/notes_main; git rm -r -q --cached --ignore-unmatch $D
+export GIT_INDEX_FILE="$GIT_DIR/notes_index"; git read-tree refs/notes_main; git rm -r -f -q --cached --ignore-unmatch $D
 git -c core.autocrlf=false -c core.safecrlf=false add -f --pathspec-from-file="$L" --pathspec-file-nul; T=$(git write-tree); rm -f "$L"
 O=$(git rev-parse -q --verify refs/notes_tip); M=$(git rev-parse refs/notes_main); P=(-p "$M")
 if [ -n "$O" ] && ! git merge-base --is-ancestor "$O" "$M"; then P=(-p "$O"); git merge-base --is-ancestor "$M" "$O" || P+=(-p "$M"); fi
