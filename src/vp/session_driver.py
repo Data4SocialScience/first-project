@@ -29,6 +29,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from itertools import takewhile
 from pathlib import Path
 from typing import Any, Protocol, TextIO
 
@@ -138,6 +139,8 @@ class _Resolved:
     # A test video: it runs through without waiting at approval 1 and 2, against
     # the one total amount the owner approved beforehand. Never publishable.
     test_run: bool = False
+    # How the voice speaks (teacher, friend): from the owner profile. Empty: the brief decides.
+    speaking_style: str = ""
     # A 16:9 video can also be cut as a vertical version for Shorts and Reels.
     # Off unless the owner profile asks for it, so no run changes by itself.
     vertical_extra: bool = False
@@ -770,6 +773,7 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
             stack_profile=stack,
             style=_visual_style(profile, script_style),
             script_style=script_style,
+            speaking_style=_text(profile.get("speaking_style"), ""),
             audience_region=audience,
             presenter=presenter,
             cap_minor=cap,
@@ -1087,6 +1091,12 @@ def _run_job(
             audit,
         )
         report_path = _write_gate_report(work_dir, gate, shown.stdout, resolved.language)
+        if unattended:
+            # Nobody sits at the keyboard, and a key pressed here would count under the name on
+            # the owner's amount. So the session ends, and the decision is taken outside of it.
+            return _with_job(
+                job_id, spend_path, "waits", _waits_for_a_person(job_id, gate, shown, report_path)
+            )
         summary = _gate_summary(
             gate, job_id, shown.stdout, report_path, resolved, cap, spend_note, work_dir
         )
@@ -1377,6 +1387,8 @@ def _brief_yaml(resolved: _Resolved, topic: str) -> str:
         data["render_short"] = resolved.vertical_extra
     if resolved.script_style:
         data["script_style"] = resolved.script_style
+    if resolved.speaking_style:  # the brief knows the styles and refuses another word
+        data["speaking_style"] = resolved.speaking_style
     if resolved.audience_region:
         data["audience_region"] = resolved.audience_region
     if resolved.offer_facts:
@@ -1450,6 +1462,7 @@ def _confirm_text(
         f"Length: {resolved.duration_s:g}s\n"
         f"{_vertical_line(resolved)}"
         f"Script style: {resolved.script_style or 'unset'}\n"
+        f"Speaking style: {resolved.speaking_style or 'unset'}\n"
         f"Visual style: {resolved.style}\n"
         f"{_offer_lines(resolved)}"
         f"{mode}"
@@ -1934,6 +1947,23 @@ def _gate_summary(
         question += " A warning is on screen, so type the word yes."
     body.append(question)
     return "\n".join(body)
+
+
+def _waits_for_a_person(job_id: str, gate: str, shown: CommandResult, report_path: Path) -> str:
+    """Why a test video stands still, and how it goes on. No question."""
+    rows = shown.stdout.splitlines()
+    start = next((n for n, row in enumerate(rows) if "THESE LINES SOUND WRITTEN" in row), len(rows))
+    marked = list(takewhile(lambda row: row.startswith(("  - ", "    Why: ")), rows[start + 1 :]))
+    why = ["These sentences still sound written, not spoken:", *marked] if marked else []
+    return "\n".join(
+        [
+            f"This test video waits at {gate} for a person. Nothing more is paid until then.",
+            *why,
+            f"Everything to look at: {report_path}",
+            f"To go on: vp approve {job_id} {gate} --by <your name>, then vp resume {job_id}. "
+            "What is paid is not paid again.",
+        ]
+    )
 
 
 def _approval1_review_lines(shown: str) -> list[str]:

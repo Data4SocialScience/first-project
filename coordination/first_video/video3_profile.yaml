@@ -1,0 +1,15 @@
+# Test video 3: as test video 2 (found clips, nobody speaking on camera), but the voice speaks like
+# a friend, not like a teacher (the owner on test video 2, 31 December 2026). A TEST VIDEO: no
+# waiting at Approval 2, and it can never be published. A script with sentences that still sound
+# written waits at Approval 1 for a person. Nothing in this file is to be filled in by anybody.
+language: ur
+audience_region: Pakistan
+format: long_form          # 16:9
+vertical_version: true     # and a 9:16 cut as well, for Shorts and Reels
+target_duration_s: 60
+stack_profile: openai_elevenlabs_pixabay   # the main profile: the AI director is on
+script_style: explainer    # suits this topic better than news
+speaking_style: friend     # teacher or friend; without it teacher. Only in the new way of writing
+style: task15_news         # pop_word captions (pull request 162); drawn in Chrome or Edge
+presenter: "off"           # quoted: unquoted off is a YAML boolean and is refused
+test_run: true             # runs through without stops; never publishable

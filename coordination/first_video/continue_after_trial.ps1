@@ -23,5 +23,6 @@ Write-Status ("CONTINUED on $($now.Substring(0,7)). OpenRouter before: " + (& uv
 & powershell -NoProfile -ExecutionPolicy Bypass -File E:\content-engine\coordination\run_first_video.ps1 -Video $Name -ContinueRun $Job
 $code = $LASTEXITCODE
 Write-Status ("ENDED with exit $code. OpenRouter after: " + (& uv run --directory $repo python $total))
-if ($code -ne 0) { Write-Status "It stopped. Do not go on again; look for the cause first." }
+if ($code -eq 4) { Write-Status "It waits for a person: some sentences still sound written. Go on with sentences_yes.ps1." }
+elseif ($code -ne 0) { Write-Status "It stopped. Do not go on again; look for the cause first." }
 exit $code

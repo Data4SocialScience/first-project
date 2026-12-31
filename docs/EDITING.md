@@ -23,9 +23,9 @@ frozen timeline version.
 | Slide / zoom | kinds `slide` / `zoom` | `xfade=transition=slideleft` / `zoomin` |
 | Zoom / jump closer in one shot | `transforms` keyframes on ONE clip (two keys at the same time = hard jump); never the same clip used twice | `perspective` with sub-pixel sampling, up to 1.5x overscan so large footage stays sharp |
 | Speed | `speed` on a video clip; a clip a little too short for its place plays down to 0.75x instead of leaving a gap | `setpts` |
-| Several clips side by side | `window` (group, index, count) on 2 to 5 clips; the first on V1, the others on W1 to W4 | the renderer owns the layout: side by side in 16:9, stacked in 9:16, the first clip fills the picture until the others slide in; behind them stands a blurred, darker copy of it. A split screen stays only when the most important face is surely whole in every window, or the windows show nearly the whole clips; otherwise the clips follow each other full screen at the same moments (`vp/framing.py`) |
+| Several clips side by side | `window` (group, index, count) on 2 to 5 clips; the first on V1, the others on W1 to W4 | the renderer owns the layout: side by side in 16:9, stacked in 9:16, the first clip fills the picture until the others slide in; behind them stands a blurred, darker copy of it. The first clip shows its whole picture alone and then the part that suits its window (`window.rect`). A split screen stays only when the most important face and the main thing (`keep`) are surely whole in every window, or the windows show nearly the whole clips; otherwise the clips follow each other full screen at the same moments (`vp/framing.py`) |
 | Rotation, opacity curves, freeze frames | schema only | refused with `RenderPlanError`, never skipped |
-| Pan-and-zoom on stills | `StillClip(pan_zoom=True)` | `zoompan` slow push |
+| Pan-and-zoom on stills | two `transforms` on a `StillClip`: closer, along it, back, along it the other way, in turn | one even movement of 6 to 7 percent of the picture a second, 18 to 30 percent in all (less in a shot under 2 s), never past the edge; `vp/framing.py` turns it to the person or main thing |
 | PiP / full-frame cutaway | pinned insert `treatment.placement` | V2 overlays above V1 by cascade order |
 | Blur-fill (aspect mismatch) | `treatment.fit="blur_fill"` / `CropFit` | `gblur` background + centred foreground |
 | Karaoke captions | `CaptionClip(words=…)` from narration timings | libass `\k` tags, explicit `fontsdir`, RTL via HarfBuzz/FriBidi |
@@ -44,9 +44,19 @@ a small face model (`config/models/`) runs on this computer.
 - **Upright picture:** each wide clip shows the part with the important people
   (`crop_fit.rect`), not always the middle. If captions would lie on a face, the picture is up
   to 1.25x closer, which lifts the face. A clip without a face shows the middle as before.
+- **Hands and the thing in use:** a stock clip can carry `keep`, the left and right edge of what
+  must stay whole, as shares of the picture (of its middle 16:9 part when it is wider). The
+  picture check says it; the compiler hands it on in `visual_intent`. The upright picture then
+  shows all of it. If it is too wide for the phone, that part stands over the full width on a
+  blurred ground (`BAND`). When every sure face lies outside `keep`, it is not believed.
 - **Text on screen:** the first good place without a face, for the whole time the text is
-  seen, smaller if needed (`GraphicSpec.place`, `size`). With no such place the text is left
-  out; the timeline's `notes` and a warning in the log say which one.
+  seen, smaller if needed (`GraphicSpec.place`, `size`). In an upright film the picture makes
+  room if it must: it stands lower and smaller on its blurred ground, the text above the faces.
+  With no such place the text is left out; the timeline's `notes` and a warning in the log say which one.
+- **The card behind a text** is light on a dark picture and dark on a light one
+  (`GraphicSpec.tone`). The brightness just around its place decides, at its worst spots, so it
+  also holds on a picture that is half dark and half light. Both cards have a thin ring and a
+  shadow in the opposite tone.
 - **Jump closer:** goes to the people instead of the middle.
 - Without the finder (package or model missing or broken) the video is still made as before, and
   the edit check shows a warning, `people_in_view`. The same check says how many clips had no face.
@@ -91,6 +101,11 @@ steps closer on a word) or part of `windows_2` to `windows_5`. The choice comes
 from the narration itself: the same input always gives the same edit. The style
 limits the jump with `pacing.punch_in_max_zoom`; below 1.2 there is none.
 
+A split screen the director asked for may last up to one and a half times the longest shot
+(`WINDOWS_LAST`), because the picture changes when the others join. The edit check counts the
+time before and after that moment one by one; its limit for each is the style's longest shot.
+A first clip too short for its split screen is shown alone, and the others follow it.
+
 A picture belongs to its sentence. Every second it is shown away from that sentence costs
 in the search, more than an uneven length or a slow opening. Among plans that pass the
 finished-file check, the one with the most pictures on their own words wins; pace and a
@@ -119,7 +134,10 @@ with the same videos: what was approved after the timeline was built does not co
 
 A profile switches it on with `model: script` at `edit_planning`; it then uses the
 provider and the model of the script. One AI call chooses pace and treatment for every sentence, and lists of names to show while they
-are spoken. It only picks from the menu:
+are spoken. For each phrase it is told what can happen there (`possible_treatments`): no jump in
+a style that has none, no windows in the opening, beside a fade or where time and pictures do not
+allow them. When the planner gets `keep` (scene id to edges), windows are offered only where the
+main things fit them. Where three windows have no room, two are shown. It only picks from the menu:
 
 - Words on screen must be spoken there, word for word. A quote is refused when its
   sentence holds a denial, a doubt, a source or a limit that the quote leaves out.
@@ -229,9 +247,9 @@ paid. `tests/test_every_style_passes_its_own_check.py` plans narrations of 30 to
   video. The drawn looks are always there. In a split picture the middle stays.
 - `captions.style` chooses the caption look. `box_word`, `pop_word` and `calm_plate` are
   drawn by the browser; `word_highlight` is burned in by FFmpeg. Size and place of the
-  drawn looks belong to the look, not to the style. The news styles use the looks from
-  the owner's blind test: `task15_news` has `calm_plate` and `task16_news` has `box_word`
-  in 16:9, both have `pop_word` in 9:16.
+  drawn looks belong to the look, not to the style. The news styles use `pop_word` in both
+  shapes: white letters, a thin dark line, no box, and the spoken word in soft yellow
+  (chosen by the owner on 31 Dec 2026).
 - `box_word` and `pop_word` have a firm dark line around every letter, so they can be read
   on a white picture too. `calm_plate` has its dark plate.
 - Before footage and voice are paid, the pipeline refuses a saved job whose style can

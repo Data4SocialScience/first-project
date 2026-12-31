@@ -11,6 +11,12 @@ has gaps to fill: all with real clips, but the last sentences only with a symbol
 
 Since 31 Dec (pull request 139, new way of writing only) a shot whose words name people asks whether
 the people one sees could be these. The answers are wrong on purpose where it matters, see `_fit`.
+
+Since 31 Dec (Visuals' branch feat/made-pictures) some shots get a picture made for them: one question
+writes the orders, one looks for faults in the finished pictures. Here the first picture ever made is
+broken, so that its second try runs, the fourth is held wrongly, and words that name a country tell of
+something real. The check then also asks whether one sees what the words say (see `_visible`), which part
+of a wide picture must stay, and after the voice whether two pictures should change places.
 """
 
 import hashlib
@@ -70,7 +76,75 @@ def people_problems(told: str) -> list[str]:
     return [f"never happened: {case}" for case in sorted(wanted - met)] + ([] if said else ["the program reported nothing about the people"])
 
 
+orders_written: list[str] = []
+second_orders: list[str] = []  # shots whose first picture was refused
+faults_found: list[str] = []
+visible_asked: list[tuple[str, str]] = []  # id of the item, answer
+OTHER_PLACE = " with the picture of "
+
+
+def _visible(prompt: str, item: str, words: str) -> dict:
+    """Of four shots one shows its words only once a picture was made for it, one only with another shot's picture."""
+    if '"words_visible"' not in prompt:
+        return {}
+    turn = int(hashlib.sha256(words.encode()).hexdigest()[:8], 16) % 4
+    seen = OTHER_PLACE in item or turn > 1 or (turn == 0 and item in orders_written)
+    visible_asked.append((item, "yes" if seen else "no"))
+    edges = [{"keep_from": 1, "keep_to": 4}, {"keep_from": 6, "keep_to": 9}, {"keep_from": 0, "keep_to": 10}, {}][turn]
+    return {"words_visible": visible_asked[-1][1]} | edges
+
+
+def made_problems(pictures_delivered: int) -> list[str]:
+    """After the film: did the new questions come at all? Only for a version that makes pictures."""
+    places = [i for i, _ in visible_asked if OTHER_PLACE in i]
+    print("MADE", pictures_delivered, "pictures for", len(orders_written), "orders,", len(second_orders), "of them second tries,", len(faults_found), "looks for faults;",
+          len(visible_asked), "looks at the words,", sum(a == "no" for _, a in visible_asked), "without them;", len(places), "looks at another place", places[:4])
+    return [text for text, came in (("no picture was ordered", orders_written), ("no picture was made", pictures_delivered),
+                                    ("nobody looked for faults", faults_found)) if not came]
+
+
+# Seven, beside six subjects: 42 orders before a text comes again. Two shots with the same text would look
+# like the same order paid twice (31 Dec, scene_1 and scene_10).
+ROOMS = ("kitchen", "workshop", "garden", "library", "small shop", "courtyard", "waiting room")
+
+
+def _orders(prompt: str) -> dict:
+    shots = []
+    for row in (json.loads(x) for x in prompt.split("\nShots:\n", 1)[1].splitlines() if x.startswith("{")):
+        thing, room = SUBJECTS[len(orders_written) % len(SUBJECTS)], ROOMS[len(orders_written) % len(ROOMS)]
+        orders_written.append(row["id"])
+        if "failed" in row: second_orders.append(row["id"])
+        text = f"A person at a wooden table in a {room} looks at a {thing}{', close up' if 'failed' in row else ''}."
+        if len(orders_written) == 5: text = text.replace("A person", "A person in Lahore")  # a name: refused, written once more
+        shots.append({"id": row["id"], "real": "پاکستان" in json.dumps(row, ensure_ascii=False), "order": text})
+    return {"shots": shots}
+
+
+def _faults(prompt: str) -> dict:
+    ids = json.loads(prompt[prompt.index("Ids in picture order: ") + len("Ids in picture order: "):])
+    rows = []
+    for c in ids:
+        wrong = {0: "a hand with six fingers", 3: "a phone with its back to the face"}.get(len(faults_found), "none")
+        row = {"id": c, "broken": not faults_found, "real_one": False, "what": wrong}
+        rows.append(row | ({"wrong_use": len(faults_found) == 3} if '"wrong_use"' in prompt else {}))
+        faults_found.append(c)
+    return {"pictures": rows}
+
+
+def made_picture(order: str) -> bytes:
+    """A PNG of its own for every order, large enough for a film."""
+    import cv2
+    import numpy as np
+    seed = int(hashlib.sha256(order.encode()).hexdigest()[:8], 16)
+    small = np.random.default_rng(seed).integers(0, 255, (9, 16, 3), np.uint8)
+    return cv2.imencode(".png", cv2.resize(small, (2048, 1152), interpolation=cv2.INTER_CUBIC))[1].tobytes()
+
+
 def question(prompt: str) -> str:
+    if prompt.startswith("You order photographs from a picture model"):
+        return "order"
+    if prompt.startswith("These photographs were made by a computer"):
+        return "faults"
     if "You are the picture editor" in prompt:
         return "new_ideas" if "still open" in prompt else "direction"
     if "You choose the clips for several shots" in prompt:
@@ -106,6 +180,8 @@ def see(prompt: str):
         return answer
     if kind == "film":
         return {"outside": []}
+    if kind in ("order", "faults"):
+        return _orders(prompt) if kind == "order" else _faults(prompt)
     ids = [json.loads(x) for x in re.findall(r"^(?:Clip|Item) id: (.*)$", prompt, re.M)]
     if kind == "describe":
         row = {"things": "a thing", "action": "none", "people": "one", "place": "city"}
@@ -124,7 +200,7 @@ def see(prompt: str):
             shows = "none" if weak else "thing"
             if '"subject_visible"' in prompt:
                 flags["subject_visible"] = FIRST in spoken[c] or spoken[c] in _with_subject
-            rows.append({"id": c, "expected": "x", "shows": shows, "reason": "seen"} | flags | _fit("judge", parts[c]))
+            rows.append({"id": c, "expected": "x", "shows": shows, "reason": "seen"} | flags | _visible(prompt, c, spoken[c]) | _fit("judge", parts[c]))
         return {"items": rows}
     if kind == "compare_together":
         shots = []

@@ -1,0 +1,161 @@
+REAL CLIPS 16
+SPEND RECORD C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-891\spend0\spend.db
+Spend today (UTC day 2026-12-31, all sessions): $0.00 of $4.00, $4.00 left; warning at $3.00.
+Topic: the impact of AI on society
+Language: ur
+Format: long_form
+Length: 60s
+Vertical extra: yes, a 9:16 cut as well
+Script style: explainer
+Speaking style: friend
+Visual style: task15_news
+Profile: openai_elevenlabs_pixabay
+Text model: openrouter (openai/gpt-6-luna)
+Cap: $1.20 (120 cents)
+Presenter: off
+Options: off (this profile cannot make a speaking person)
+From your sentence: none
+Network: allow_listed
+Approver: Test Person
+Start this run? yes/no
+Test video: no questions. It runs on the $1.20 left of the amount Test Person approved for test videos. It is marked as a test and can never be published.
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-891\test_video10\runs\whole-video\job
+Creating the job
+VP run  exit 0 2 s
+VP resume auto exit 0 2 s
+VP approvals  exit 0 0 s
+This test video waits at approval1 for a person. Nothing more is paid until then.
+These sentences still sound written, not spoken:
+  - یہ پروگرام غلطی بھی کرتے ہیں، اس لیے آخر میں فیصلہ کوئی انسان ہی کرے۔
+    Why: sounds like an article
+Claim Summary: 15 total | 10 supported | 0 from your brief | 0 unsupported | 0 without a source URL
+Claim 1:
+  Statement:        مصنوعی ذہانت آپ کے کتنے قریب ہے؟
+  Status:           opinion
+  Source Title:     unknown
+  Source URL:       unknown
+  Publication Date: unknown
+  Retrieval Date:   unknown
+Claim 2:
+  Statement:        یہ مشین کس کی ہے؟
+  Status:           opinion
+  Source Title:     unknown
+  Source URL:       unknown
+  Publication Date: unknown
+  Retrieval Date:   unknown
+Claim 3:
+  Statement:        کیا مصنوعی ذہانت آپ کے گھر تک پہنچ چکی ہے؟
+  Status:           opinion
+  Source Title:     unknown
+  Source URL:       unknown
+  Publication Date: unknown
+  Retrieval Date:   unknown
+Claim 4:
+  Statement:        بہاولپور کے پاس ایک گاؤں میں ایک غریب آدمی چھوٹے سے کھیت میں کپاس اگاتا ہے۔
+  Status:           supported
+  Source Title:     AI report
+  Source URL:       https://learning.example.org/ai-villages
+  Publication Date: 2026-11-02
+  Retrieval Date:   2026-12-31T16:56:33.166901+00:00
+Claim 5:
+  Statement:        ایک دن کپاس کے پتے پیلے پڑ گئے، تو بیٹے نے فون سے ان کی تصویر کھینچی۔
+  Status:           supported
+  Source Title:     AI report
+  Source URL:       https://learning.example.org/ai-villages
+  Publication Date: 2026-11-02
+  Retrieval Date:   2026-12-31T16:56:33.166901+00:00
+Claim 6:
+  Statement:        پروگرام نے بیماری کا نام بتا دیا، اور اس سال فصل بچ گئی۔
+  Status:           supported
+  Source Title:     AI report
+  Source URL:       https://learning.example.org/ai-villages
+  Publication Date: 2026-11-02
+  Retrieval Date:   2026-12-31T16:56:33.166901+00:00
+Claim 7:
+  Statement:        لاہور کے ایک ہسپتال میں ایک عورت ڈاکٹر ہیں، جو روز 100 ایکسرے دیکھتی ہیں۔
+  Status:           supported
+  Source Title:     AI report
+  Source URL:       https://health.example.com/ai-hospitals
+  Publication Date: 2026-11-01
+  Retrieval Date:   2026-12-31T16:56:33.166901+00:00
+Claim 8:
+  Statement:        پروگرام انہیں بتاتا ہے کہ کس ایکسرے کو فوراً دیکھنا ہے۔
+  Status:           supported
+  Source Title:     AI report
+  Source URL:       https://health.example.com/ai-hospitals
+  Publication Date: 2026-11-01
+  Retrieval Date:   2026-12-31T16:56:33.166901+00:00
+Claim 9:
+  Statement:        لیکن پاکستان میں 100 میں سے 45 لوگ ہی انٹرنیٹ استعمال کرتے ہیں۔
+  Status:           supported
+  Source Title:     AI report
+  Source URL:       https://learning.example.org/ai-villages
+  Publication Date: 2026-11-02
+  Retrieval Date:   2026-12-31T16:56:33.166901+00:00
+Claim 10:
+  Statement:        گاؤں کی عورتوں کو دیکھیں تو 100 میں سے صرف 20۔
+  Status:           supported
+  Source Title:     AI report
+  Source URL:       https://learning.example.org/ai-villages
+  Publication Date: 2026-11-02
+  Retrieval Date:   2026-12-31T16:56:33.166901+00:00
+Claim 11:
+  Statement:        دفتروں اور کارخانوں میں اب بہت سے کام مشینیں خود کرتی ہیں۔
+  Status:           supported
+  Source Title:     AI report
+  Source URL:       https://work.example.net/ai-jobs
+  Publication Date: 2026-11-03
+  Retrieval Date:   2026-12-31T16:56:33.166901+00:00
+Claim 12:
+  Statement:        کچھ پرانی نوکریاں کم ہو رہی ہیں، لیکن نئے ہنر سیکھنے والوں کی مانگ بڑھ رہی ہے۔
+  Status:           supported
+  Source Title:     AI report
+  Source URL:       https://work.example.net/ai-jobs
+  Publication Date: 2026-11-03
+  Retrieval Date:   2026-12-31T16:56:33.166901+00:00
+Claim 13:
+  Statement:        یہ پروگرام غلطی بھی کرتے ہیں، اس لیے آخر میں فیصلہ کوئی انسان ہی کرے۔
+  Status:           supported
+  Source Title:     AI report
+  Source URL:       https://health.example.com/ai-hospitals
+  Publication Date: 2026-11-01
+  Retrieval Date:   2026-12-31T16:56:33.166901+00:00
+Claim 14:
+  Statement:        تو اسے سمجھ کر استعمال کریں، اور اپنی ذاتی باتیں ہر پروگرام کو نہ بتائیں۔
+  Status:           opinion
+  Source Title:     unknown
+  Source URL:       unknown
+  Publication Date: unknown
+  Retrieval Date:   unknown
+Claim 15:
+  Statement:        اب آپ بتائیں، آپ کے گھر میں سب سے پہلے یہ کس کے کام آئے گی؟
+  Status:           opinion
+  Source Title:     unknown
+  Source URL:       unknown
+  Publication Date: unknown
+  Retrieval Date:   unknown
+Everything to look at: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-891\test_video10\runs\whole-video\job\approval1.md
+To go on: vp approve job_b71557d2529a approval1 --by <your name>, then vp resume job_b71557d2529a. What is paid is not paid again.
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-891\test_video10\runs\whole-video\job (job job_b71557d2529a)
+ASKED ['understand', 'cards', 'openings', 'openings', 'pick', 'write', 'check', 'repair', 'check', 'ear', 'read_aloud', 'check', 'pictures']
+TURN A waits at approval 1 | exit 4 | booked 19 cents, 19 of 120 allowed | {'understand': 1, 'search': 1, 'page': 3, 'cards': 1, 'openings': 2, 'pick': 1, 'write': 1, 'check': 3, 'repair': 1, 'ear': 1, 'read_aloud': 1, 'pictures': 1, 'review': 1, 'shots': 1}
+VP resume auto exit 0 0 s
+TURN B without a yes it still waits | exit 0 | booked 19 cents, 0 of 0 allowed | {}
+VP approvals  exit 0 0 s
+VP approve  exit 0 0 s
+VP resume auto exit 1 1 s
+Spend today (UTC day 2026-12-31, all sessions): $0.19 of $4.00, $3.81 left; warning at $3.00.
+Stock footage: started (pixabay_stock)
+Stock footage: failed after 0.1s (pixabay_stock) — spent $0.20 of $1.20 cap
+error: The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+Stopped: The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+  Type: BUDGET_BLOCKED
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-891\test_video10\runs\whole-video\job\vp-log.jsonl
+
+SystemExit(1) Exit()
+AFTER THE YES {'refused_402': 1}
+TURN C on to the first picture | exit 1 | booked 19 cents, 0 of 0 allowed | {'refused_402': 1}
+.
+1 passed in 76.90s (0:01:16)
+CODE da962e6d5095cbce2b5314b7686295e71a0d5fee
+WRITING new

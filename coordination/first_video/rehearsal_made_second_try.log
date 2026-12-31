@@ -1,0 +1,110 @@
+REAL CLIPS 16
+SPEND RECORD C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-903\spend0\spend.db
+Spend today (UTC day 2026-12-31, all sessions): $0.00 of $4.00, $4.00 left; warning at $3.00.
+Topic: the impact of AI on society
+Language: ur
+Format: long_form
+Length: 60s
+Vertical extra: yes, a 9:16 cut as well
+Script style: explainer
+Speaking style: friend
+Visual style: task15_news
+Profile: openai_elevenlabs_pixabay
+Text model: openrouter (openai/gpt-6-luna)
+Cap: $2.00 (200 cents)
+Presenter: off
+Options: off (this profile cannot make a speaking person)
+From your sentence: none
+Network: allow_listed
+Approver: Test Person
+Start this run? yes/no
+Test video: no questions. It runs on the $2.00 left of the amount Test Person approved for test videos. It is marked as a test and can never be published.
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-903\test_video10\runs\whole-video\job
+Creating the job
+VP run  exit 0 3 s
+VP resume auto exit 1 324 s
+The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+Spend by stage:
+script_plan: 1 calls, 1 cents
+research: 4 calls, 4 cents
+script_stage: 12 calls, 12 cents
+script_review: 1 calls, 1 cents
+shot_planning: 1 calls, 1 cents
+stock: 247 calls, 32 cents
+Job total: 51 cents
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-903\test_video10\runs\whole-video\job (job job_6aa8ad06d3d4)
+Spend today (UTC day 2026-12-31, all sessions): $0.00 of $4.00, $4.00 left; warning at $3.00.
+Brief: started (brief_normalizer)
+Brief: finished in 0.0s (brief_normalizer) — 1 file — spent $0.00 of $2.00 cap
+script plan: started (script_stage_plan)
+script plan: finished in 0.3s (script_stage_plan) — 1 file — spent $0.01 of $2.00 cap
+Research: started (ollama_cloud_research)
+query: Where does artificial intelligence help in villages?
+query: What does it do in hospitals?
+query: Who is left out?
+Research: finished in 0.5s (ollama_cloud_research) — 3 sources; 1 supported — spent $0.05 of $2.00 cap
+script stage: started (script_stage)
+script stage: finished in 2.4s (script_stage) — 6 script sections — spent $0.17 of $2.00 cap
+Evidence review: started (script_stage_evidence)
+Evidence review: finished in 0.1s (script_stage_evidence) — 5 opinion, 10 supported; repair round 0 — spent $0.17 of $2.00 cap
+Script review: started (ollama_cloud_script_review)
+Script review: finished in 0.2s (ollama_cloud_script_review) — 1 file — spent $0.18 of $2.00 cap
+Shot plan: started (ollama_cloud_shot_planner)
+Shot plan: finished in 0.2s (ollama_cloud_shot_planner) — 18 shots — spent $0.19 of $2.00 cap
+Stock footage: started (pixabay_stock)
+Stock footage: still running, 60s
+Stock footage: still running, 120s
+Stock footage: still running, 180s
+Stock footage: still running, 240s
+Stock footage: still running, 300s
+Stock footage: failed after 318.1s (pixabay_stock) — spent $0.51 of $2.00 cap
+error: The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+Stopped: The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+  Type: BUDGET_BLOCKED
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-903\test_video10\runs\whole-video\job\vp-log.jsonl
+
+SystemExit(1) Exit()
+TOPIC the impact of AI on society
+TURN 1 credit gone at the look for the subject | exit 1 | booked 46 cents, 46 of 200 allowed | {'understand': 1, 'search': 1, 'page': 3, 'cards': 1, 'openings': 2, 'pick': 1, 'write': 1, 'check': 3, 'repair': 1, 'ear': 1, 'read_aloud': 1, 'pictures': 1, 'review': 1, 'shots': 1, 'pic_direction': 1, 'stock_search': 45, 'stock_file': 142, 'server_429': 1, 'pic_compare_together': 14, 'refused_429': 1, 'refused_400': 1, 'pic_compare': 2, 'pic_describe': 11, 'pic_judge': 11, 'pic_film': 1, 'pic_new_ideas': 1, 'pic_order': 2, 'made_order': 13, 'made_refused': 1, 'pic_faults': 1, 'refused_402': 1}
+NEW SCRIPT 61.3 s, 13 sentences, 10 cards | مصنوعی ذہانت آپ کے کتنے قریب ہے؟ | یہ مشین کس کی ہے؟ | []
+SHOTS 18 of which with notes 18 | shots about {'man': 1, 'woman': 2, 'poor': 1}
+VP resume auto exit 1 212 s
+Spend today (UTC day 2026-12-31, all sessions): $0.46 of $4.00, $3.54 left; warning at $3.00.
+A newer amount for test videos is approved by Test Person. This video has used $0.46 and may now use up to $0.58 in all.
+Brief: cached (brief_normalizer) — 1 file — spent $0.51 of $0.58 cap
+script plan: cached (script_stage_plan) — 1 file — spent $0.51 of $0.58 cap
+Research: cached (ollama_cloud_research) — 3 sources; 1 supported — spent $0.51 of $0.58 cap
+script stage: cached (script_stage) — 6 script sections — spent $0.51 of $0.58 cap
+Evidence review: cached (script_stage_evidence) — 5 opinion, 10 supported; repair round 0 — spent $0.51 of $0.58 cap
+Script review: cached (ollama_cloud_script_review) — 1 file — spent $0.51 of $0.58 cap
+Shot plan: cached (ollama_cloud_shot_planner) — 18 shots — spent $0.51 of $0.58 cap
+Stock footage: started (pixabay_stock)
+Stock footage: still running, 60s
+Stock footage: still running, 120s
+Stock footage: still running, 180s
+Stock footage: finished in 210.2s (pixabay_stock) — 18 files — spent $0.56 of $0.58 cap
+Narration: started (elevenlabs_voice)
+Narration: failed after 0.1s (elevenlabs_voice) — spent $0.56 of $0.58 cap
+error: run budget exceeded: committed 51 + 14 > 58 minor (§4.2)
+Stopped: run budget exceeded: committed 51 + 14 > 58 minor (§4.2)
+  Type: BUDGET_BLOCKED
+  job_id: job_6aa8ad06d3d4
+  committed: 51
+  max_budget_minor: 58
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-903\test_video10\runs\whole-video\job\vp-log.jsonl
+
+SystemExit(1) Exit()
+2026-12-31 23:13:07 [info     ] stock.checked                  correlation_id=job_6aa8ad06d3d4 reason=seen rung=subject scene_id=scene_4 taken=True verdict=fits
+2026-12-31 23:13:07 [info     ] stock.checked                  correlation_id=job_6aa8ad06d3d4 reason=seen rung=subject scene_id=scene_16 taken=True verdict=fits
+2026-12-31 23:13:07 [info     ] stock.subject_shown            correlation_id=job_6aa8ad06d3d4 gaps=[] of=18 shots=['scene_1', 'scene_4', 'scene_5', 'scene_8', 'scene_11', 'scene_13', 'scene_16', 'scene_17'] shown=8 symbols=[]
+2026-12-31 23:13:07 [info     ] stock.people_fit               correlation_id=job_6aa8ad06d3d4 of=4 only_a_card=[] turned_away=['scene_4', 'scene_7']
+
+TURN 2 the amount is too small for the voice | exit 1 | booked 51 cents, 5 of 12 allowed | {'stock_file': 124, 'pic_compare_together': 9, 'pic_describe': 7, 'pic_judge': 7, 'pic_film': 1, 'pic_new_ideas': 1, 'pic_compare': 1, 'pic_order': 1, 'look_for_subject': 5}
+PEOPLE 173 answers: {'yes': 94, 'no': 50, 'nobody': 28, 'none': 1}
+PEOPLE FIT
+   of=4 only_a_card=[] turned_away=['scene_4', 'scene_7']
+MADE 12 pictures for 28 orders, 7 of them second tries, 7 looks for faults; 98 looks at the words, 73 without them; 0 looks at another place []
+.
+1 passed in 608.82s (0:10:08)
+CODE 04b66979b43825511829a9969b8876d060125aff
+WRITING new

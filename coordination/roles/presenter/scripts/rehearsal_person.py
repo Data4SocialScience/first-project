@@ -110,21 +110,14 @@ def look_at_the_person(job, plans):
 
 @pytest.fixture(autouse=True)
 def the_person(tmp_path, monkeypatch):
-    """A copy of the prepared person; only this copy is 'looked at' and 'allowed', by a test name."""
+    """A copy of the prepared person; only this copy is 'looked at'. Its record is the real one."""
     global PROFILE
     settings = json.loads((HERE / "settings.json").read_text(encoding="utf-8"))
     settings |= {"library": str(tmp_path / "people"), "state": str(tmp_path / "lips")}
-    settings["model_licence"]["checked_by"] = "Test Person"
     shutil.copytree(HERE / "people" / WHO, tmp_path / "people" / WHO)
     (tmp_path / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
     person = Presenter(settings["library"], WHO); record = person.read()
-    person.approve(by="Test Person", seen_sha256=record["base"]["base_sha256"])
-    word = {"schema": "presenter-owner-word-1", "person": "a copy for the rehearsal", "status": "OWNER_SAID_YES", "person_agreed": True, "signed_paper": False,
-            "owner_said": "made up for a free rehearsal", "said_by": "Test Person", "said_on": date.today().isoformat(), "said_where": "rehearsal",
-            "purposes": ["test-video"], "covers_new_videos": True, "voice_ids": ["vH5LP38dcYJ3CIbC2rKX"], "recorded_by": "rehearsal",
-            "provider": "huggingface_jobs:" + settings["account"], "files": [{"kind": "face", "sha256": record["source_sha256"]}]}
-    folder = tmp_path / "people" / WHO / "consents"; shutil.rmtree(folder, ignore_errors=True); folder.mkdir()
-    (folder / "word.json").write_text(json.dumps(word), encoding="utf-8")
+    person.approve(by="rehearsal, for a private test", seen_sha256=record["base"]["base_sha256"], private_test=True)
     profile = (HERE / "profile.yaml").read_text(encoding="utf-8")
     profile = re.sub(r"(?m)^  settings:.*$", lambda _: "  settings: " + (tmp_path / "settings.json").as_posix(), profile)
     profile = re.sub(r"(?m)^  presenter:.*$", "  presenter: " + WHO, profile)

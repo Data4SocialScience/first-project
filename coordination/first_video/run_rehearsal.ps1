@@ -20,22 +20,30 @@ param(
     [string]$LogName = "rehearsal.log",
     [string]$KeepIn = "",
     [string]$Test = "rehearsal_video1.py",   # rehearsal_presenter.py: a short film with a speaking person
+    [string]$ProfileFile = "",               # video3_profile.yaml: the settings of test video 3
+    [string]$TopicFile = "",                 # video3_topic.txt: the owner's words, UTF-8
     [switch]$OnlyPictures,
     [switch]$NewScript,
-    [switch]$OnlyScript
+    [switch]$OnlyScript,
+    [switch]$Waiting                         # with -OnlyScript: a sentence stays marked, so the video waits for a person
 )
 if ($OnlyScript -and -not $NewScript) { "-OnlyScript needs -NewScript."; exit 1 }
 if ((Split-Path $WorkCopy -Leaf) -eq "platform") { "Not in work\platform."; exit 1 }
 # Alone on the PC it stays behind the owner's own programs; its children inherit this. In a place beside
 # another session it must not: on 31 Dec it got no processor time at all there and only blocked the place.
-if (-not ($OnlyPictures -or $OnlyScript)) { (Get-Process -Id $PID).PriorityClass = "BelowNormal" }
+# It is lowered only after the wait (below): on 31 Dec the lowered one could not even take its ticket.
 $env:PYTHONUTF8 = "1"
 $env:VP_KEEP_IN = $KeepIn
+$env:VP_REHEARSE_WAIT = $(if ($Waiting) { "1" } else { "" })
+if ($Waiting -and -not $OnlyScript) { "-Waiting needs -OnlyScript."; exit 1 }
+$env:VP_REHEARSE_PROFILE = $(if ($ProfileFile -and -not [IO.Path]::IsPathRooted($ProfileFile)) { Join-Path $PSScriptRoot $ProfileFile } else { $ProfileFile })
+$env:VP_REHEARSE_TOPIC_FILE = $(if ($TopicFile -and -not [IO.Path]::IsPathRooted($TopicFile)) { Join-Path $PSScriptRoot $TopicFile } else { $TopicFile })
 $env:VP_ONLY_PICTURES = $(if ($OnlyPictures) { "1" } else { "" })
 $env:VP_SCRIPT_STAGE = $(if ($NewScript) { "new" } else { "old" })
 $env:VP_ONLY_SCRIPT = $(if ($OnlyScript) { "1" } else { "" })
 . (Join-Path $PSScriptRoot "own_the_pc.ps1")
 if (-not ($OnlyPictures -or $OnlyScript)) { Use-WholePC }
+if (-not ($OnlyPictures -or $OnlyScript)) { (Get-Process -Id $PID).PriorityClass = "BelowNormal" }
 $real = "C:\ProgramData\content-engine\spend.db"
 $copy = Join-Path $WorkCopy "tests\test_zz_video1_$PID.py"
 $log  = Join-Path $PSScriptRoot $LogName

@@ -1,7 +1,7 @@
 # The round for the next video (one shared page, only the coordinator writes here)
 
 **Goal now: prepare test video 3** (friend style, AI-made opening pictures, softer look, pictures on their own words). Test video 2 is finished.
-**State, 31 Dec 17:15: test video 2 finished at 16:54 on main `36c4f71`, both films passed the program's checks; 47 cents booked, OpenRouter really 18.2, voice 13 booked. The films are the same files as the trial films the owner has judged. Main is open again. Going into video 3: Script 154 (friend style, draft), Editing's soft look (sheet with the owner), Visuals (made pictures and own part of the sentence, on a branch), Platform (style in the driver, limit for made pictures, dropped ideas in the report). Paid tests wait for the owner's own words: Script's sample at most $0.70, Visuals' two picture models at most $0.50.**
+**State, 31 Dec 23:15: everything for test video 3 is in. Main: `dd8bfc2` (Script 154, 157 and 160, Presenter 155, Platform 156 and 159, Visuals 158 and 161, Editing 162), engine `c95296f`; FROZEN until the video is made.** Topic from the owner: `feedback/2026-12-31_topic-video-3.md`. Platform runs the whole free rehearsal on this version (it is also the joint test of 160, 161 and 162) and then gives the start sentence, planned at most $2.00. Expected: one stop before the voice, because some sentences are marked; a person reads the text with two questions (really five different ways? nothing that sounds like a promise of income?). Visuals looks at the made pictures before the owner gets the film. Waiting for the owner: answers on Script's reading sheet. Presenter, beside it: the animation model stays; still shoulders for every photo (free), then a paid test with a smiling photo (`roles/presenter/reports/2026-12-31_photo-why-robotic.md`). After the video: Editing's one line that hands `keep` to the planner, `roles/visuals/AFTER_VIDEO_3.md`, full test on GitHub from 1 Jan 05:10. Test video 2: finished 31 Dec 16:54, 47 cents booked. Count of videos in a row without repair: 0 of 3.
 
 ## How a round works (owner, 31 Dec 2026)
 1. The coordinator asks all leads once: "Is there anything that would stop the next video or clearly spoil it?" (Not asked this time: the leads answered it today.)
@@ -69,3 +69,20 @@ One prompt in, finished video out, with found clips, the presenter clip, and a s
 - **Platform:** `session_driver.py` must hand `speaking_style` from the settings file to the brief, or the next video cannot use the friend style; the free rehearsal needs an answer to Script's new question (`first_video\new_way_answers.py`, `{'items': []}`, `'ear'` before `read_aloud`).
 - **For every improvement:** its lead says how it will be seen in the finished film; the coordinator checks it there and gives the owner the list "arrived or not".
 - **AI-made pictures in video 3 (owner's decision, 31 Dec):** first for the three opening pictures, then where no found picture shows what is said. Visuals builds it (order for the exact words, check, one second try), Platform the cost limit and the price in the spend record. First the small test of Recraft V4.1 Flash V2 and FLUX 3 klein (Muse Image 2 is not offered in our region, found by Visuals) with Visuals' ten scenes, at most $0.50, only on the owner's words in Visuals' chat.
+
+## After test video 3: one prompt, one finished video, then the cloud (owner, 31 Dec, about 18:35)
+Owner, word for word: "So record it that after the third video run, we will first wrap up the into a pipeline, meaning a prompt will be given and the system will work automatically and the final video would be generated. [...] So this then we will keep enhancing everything. And this is the point for end-to-end video pipeline completion. And I will deploy that on a cloud where my teammates will also start testing with it. Does this make sense? Or is it too early?"
+
+**Decided by the owner:** after test video 3 no new improvements first; first the wrap-up: a prompt goes in, the finished video comes out, nobody does anything in between. Improvements go on afterwards, on top of it.
+
+**Order proposed by the coordinator (31 Dec), the owner may change it:**
+1. Test video 3.
+2. Wrap-up on the owner's PC: one start for everything, no lead watching, clear message when something stops, goes on by itself where it safely can.
+3. The same on a cloud computer: one video there without repair. Then the teammates start testing.
+4. Improvements from the owner's list, one round at a time, while the teammates test the last good version.
+The owner's rule "3 videos in a row approved without any editing" stays the proof that the pipeline works; videos made by the wrapped-up pipeline count for it.
+
+**What the cloud needs and we do not have yet (nobody starts before the wrap-up):** a page or form for the prompt with a login; keys kept safely on the server; ONE spend record for everybody (today it is a file on one computer, so two computers would allow two times the daily limit); a limit per person and video; one record of clips already shown; videos waiting in a line; the program outside Windows or a Windows server. A server costs money each month: the owner's decision, with a price first.
+
+
+**Topic of test video 3 (owner, 31 Dec 22:46):** آنلائن پیسے کمانے کے پانچ طریقے (`feedback/2026-12-31_topic-video-3.md`)

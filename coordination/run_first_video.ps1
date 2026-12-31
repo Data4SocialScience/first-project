@@ -209,7 +209,17 @@ if ($ContinueRun -ne "") {
     }
     if ($CheckOnly) { exit 0 }
     & uv run vp resume $files[0].BaseName --db-url ("sqlite:///" + $jobs) --work-dir $ContinueRun --auto-approve
-    exit $LASTEXITCODE
+    $code = $LASTEXITCODE
+    # "vp resume" ends with 0 also when the job still waits for a person. That is not finished.
+    if ($code -eq 0) {
+        $state = & uv run python (Join-Path $Here "first_video\state_of_job.py") $ContinueRun
+        if ("$state" -like "waiting_approval*") {
+            Write-Host "The video still waits for a person. Nothing was paid. Next step: first_video\sentences_yes.ps1 -Run $ContinueRun" -ForegroundColor Yellow
+            exit 4
+        }
+        if ("$state" -ne "delivered_dry_run") { Write-Host "The job ended, but its state is '$state'. Look before you call it finished." -ForegroundColor Red; exit 1 }
+    }
+    exit $code
 }
 
 # --- the free checks ----------------------------------------------------------
@@ -282,6 +292,9 @@ $code = $LASTEXITCODE
 Write-Host ""
 if ($code -eq 0) {
     Write-Host "Finished. The video and everything about this run are in $OutDir" -ForegroundColor Green
+} elseif ($code -eq 4) {
+    Write-Host "The video waits for a person: some sentences still sound written. Nothing is paid while it waits." -ForegroundColor Yellow
+    Write-Host "Next step: first_video\sentences_yes.ps1 -Run $OutDir"
 } else {
     Write-Host "The session stopped (exit $code). What it printed above says where." -ForegroundColor Yellow
     Write-Host 'Nothing more is sent. The command "vp spend status" shows what today has used.'

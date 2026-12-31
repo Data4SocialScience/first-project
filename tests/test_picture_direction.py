@@ -167,7 +167,8 @@ class Studio:
             clip = int(re.search(r"video-(\d+)", address).group(1))
             rows.append({"id": shot, "shows": "none" if clip in self.weak else "thing",
                          "different_thing": False, "against_words": clip in self.wrong,
-                         "text_card": False, "brand": False, "reason": "seen"})  # fmt: skip
+                         "text_card": False, "brand": False, "words_visible": "yes",
+                         "reason": "seen"})  # fmt: skip
         return 200, json.dumps({"items": rows})
 
     def run(self, *scenes: dict[str, object]):

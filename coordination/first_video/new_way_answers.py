@@ -7,10 +7,12 @@ and a sentence without anybody. Some answers are wrong on purpose, and the progr
   - an opening that is not JSON the first time (it must be asked once more, never a third time),
   - a sentence nobody can prove (refused by the checker, repaired by the writer),
   - a sentence too many (the least important one must go),
-  - a picture note that names a man without a word that says so, and a number that is on no page.
+  - a picture note that names a man without a word that says so, and a number that is on no page,
+  - with a topic that promises five things (test video 3): a first text that tells only four of them.
 """
 
 import json
+import os
 import re
 
 HOSPITAL = "https://health.example.com/ai-hospitals"
@@ -94,7 +96,17 @@ EXPECTED = {
 }
 # The questions of one script, in their order. "openings" twice: the first answer is not JSON.
 CALLS = ["understand", "cards", "openings", "openings", "pick", "write", "check", "repair", "check", "read_aloud", "check", "pictures"]
+try:
+    from vp.scripting import prompts as _prompts
+    if hasattr(_prompts, "EAR"): CALLS.insert(CALLS.index("read_aloud"), "ear")  # Script's pull request 154 asks a listener first
+    # A topic such as "five ways to ...": the program asks for the things that are missing.
+    _topic = os.environ.get("VP_REHEARSE_TOPIC_FILE")
+    FIVE = bool(_topic) and hasattr(_prompts, "MISSING") and "پانچ" in open(_topic, encoding="utf-8-sig").read()
+    if FIVE: CALLS.insert(CALLS.index("write") + 1, "missing")
+except ImportError: FIVE = False  # run by itself, without the program
+THINGS = {FARMER: 1, LEAVES: 1, STIFF: 1, DOCTOR: 2, FIRST: 2, ONLINE: 3, WOMEN: 3, MACHINES: 4, TOO_MUCH: 5}
 asked = []  # (question, model) as they came
+WAIT = os.environ.get("VP_REHEARSE_WAIT") == "1"
 
 
 def _card_ids(user):
@@ -109,12 +121,17 @@ def answer(system, user, model=""):
     return kind, given
 
 
+def _said(text, cards, importance):
+    row = {"text": text, "cards": cards, "importance": importance, "tone": "warm", "stress": [text.split()[0]], "on_camera": False}
+    return row | ({"point": THINGS.get(text, 0)} if FIVE else {})
+
+
 def _answer(system, user):
     ids = _card_ids(user)
     def cards(facts): return [ids[FACTS[f][1]] for f in facts]
     if system.startswith("A client asks for a video"):
         return "understand", {"audience": "families in Pakistan", "promise": "you will see where it already helps", "tone": "warm",
-                              "questions": ["Where does artificial intelligence help in villages?", "What does it do in hospitals?", "Who is left out?"], "assumptions": []}
+                              "questions": ["Where does artificial intelligence help in villages?", "What does it do in hospitals?", "Who is left out?"], "assumptions": []} | ({"promised": 5, "things": "طریقے"} if FIVE else {})
     if system.startswith("Read the saved pages"):
         page_ids = re.findall(r"^\[(\S+?)\] ", user, re.M)
         def on(page):  # the page is known by its words, because the program gives it a name of its own
@@ -129,7 +146,11 @@ def _answer(system, user):
     if system.startswith("Choose the opening"):
         return "pick", {"choice": 2, "why": "it asks the viewer"}
     if system.startswith("Write the whole script as speech"):
-        return "write", {"sentences": [{"text": t, "cards": cards(f), "importance": n, "tone": "warm", "stress": [t.split()[0]], "on_camera": False} for t, f, n in DRAFT]}
+        assert ("promised exactly 5 طریقے" in system) == FIVE, "the writer was not told what the topic promises"
+        return "write", {"sentences": [_said(t, cards(f), n) for t, f, n in DRAFT if not (FIVE and t == TOO_MUCH)]}
+    if system.startswith("Your script promises 5"):
+        assert "tells only 4." in system, system[:200]
+        return "missing", {"sentences": [_said(t, cards(f), n) for t, f, n in DRAFT if t == TOO_MUCH]}
     if system.startswith("You are a strict fact checker. You compare every item"):
         items = re.findall(r"^\[(\w+)\] (.*)$", user.split("Script items:\n", 1)[1], re.M)
         rows = []
@@ -143,8 +164,13 @@ def _answer(system, user):
     if system.startswith("A checker refused some items"):
         refused = re.findall(r"^\[(\w+)\] ", user.split("Refused:\n", 1)[1], re.M)
         return "repair", {"items": [{"id": i, "text": REPAIRED, "cards": cards(["jobs"])} for i in refused]}
+    if system.startswith("You listen to a video in Urdu"):
+        # With VP_REHEARSE_WAIT=1 it marks a sentence that the writer then leaves as it is: a person must decide.
+        marked = [i for i, t in json.loads(user.split("Script:\n", 1)[1].split("\n\n", 1)[0]).items() if t == MISTAKES] if WAIT else []
+        return "ear", {"items": [{"id": i, "reason": "sounds like an article"} for i in marked]}
     if system.startswith("Read this script aloud in your head"):
-        return "read_aloud", {"items": [{"id": i, "text": SPOKEN} for i, t in json.loads(user).items() if t == STIFF]}
+        script = json.loads(user.split("\n\nMarked:\n", 1)[0])  # behind it may stand what a listener marked
+        return "read_aloud", {"items": [{"id": i, "text": SPOKEN} for i, t in script.items() if t == STIFF]}
     if system.startswith("The script of a video is finished"):
         lines = re.findall(r"^\[(s\d+)\] (.*)$", user, re.M)
         return "pictures", {"sentences": [{"id": i} | NOTES[t] for i, t in lines if t in NOTES]}

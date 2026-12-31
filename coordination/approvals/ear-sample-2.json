@@ -1,0 +1,13 @@
+{
+  "provider": "openrouter",
+  "max_budget_minor": 68,
+  "currency": "USD",
+  "purpose": "Script sample, second run: three texts (friend and teacher with today's writing model, friend with a better one) from the saved pages of test video 2, no new search, no voice, branch fix/notes-beyond-the-questions 455d49c; ends at the first text that fails",
+  "approved_by": "Raza",
+  "approved_how": "Typed by the owner in the Script lead's own chat, 31 Dec 2026, shortly before 19:23 Pakistan time: 'Start the script sample again, at most $0.68.' Written down by the Script lead. Nothing is signed.",
+  "expires_at": "2027-01-01T02:23:22+00:00",
+  "consumed": true,
+  "consumed_at": "2026-12-31T17:00:11.509233+00:00",
+  "consumed_by_run": "ear-sample-2",
+  "spent_minor": 40
+}

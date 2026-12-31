@@ -128,7 +128,7 @@ def ask(prompt, images, kind):
     return content if status == 200 else ''
 for turn in 'ab':
     for topic in sorted({x[3] for x in items}):
-        some = [judge.Item(i, judge.Picture(i, (frame(p),)), judge.Line(words)) for i, p, words, t in items if t == topic]
+        some = [(i, judge.Line(words), (frame(p),)) for i, p, words, t in items if t == topic]
         for i, one in direct.check(some, ask, topic).items(): said.setdefault(i, []).append([one.verdict.value, one.answers.get('words_visible'), one.answers.get('shows'), one.reason])
 for i, rows in said.items(): print(i, '|', ' / '.join(f'{r[0]} {r[1]}' for r in rows), '|', rows[0][3][:110])
 total = paid(); print('paid (rows, exact cents, booked cents)', total, 'pictures', len(list((work / 'pictures').glob('*.jpg'))), work)

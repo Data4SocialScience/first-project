@@ -368,6 +368,26 @@ def check_openrouter_key() -> None:
     ok("openrouter key", f"accepted; ${left:.2f} credit left")
 
 
+def made_pictures_minor(repo: Path) -> int:
+    """The most the AI-made pictures may cost, 0 while the profile does not order any."""
+    try:
+        import yaml
+
+        profile = repo / "config" / "profiles" / "openai_elevenlabs_pixabay.yaml"
+        bindings = yaml.safe_load(profile.read_text(encoding="utf-8"))["bindings"]
+        if bindings["image_generation"]["adapter"] != "openrouter_pictures":
+            return 0
+        from vp.ledger.made_pictures import MOST_MINOR, MOST_ORDERS, reserve_minor
+
+        model = str(bindings["image_generation"].get("model") or "")
+        reserve_minor(model)
+    except Exception as exc:  # noqa: BLE001
+        bad("made pictures", f"their price or limit cannot be read: {exc}")
+        return 0
+    ok("made pictures", f"{model}, at most {MOST_ORDERS} orders and {MOST_MINOR} cents")
+    return MOST_MINOR
+
+
 def check_script_models(repo: Path) -> None:
     """The new way of writing needs a reader, a writer and a checker, the checker from another company."""
     check_openrouter_model(repo)
@@ -822,6 +842,7 @@ def main(argv: list[str]) -> int:
         check_profile_is_a_test_video(Path(profile))
         lips = lips_still_to_pay(Path(profile), go_on)
         needed = amount_to_continue(Path(go_on)) if go_on else AMOUNT_NEEDED_MINOR
+        needed += made_pictures_minor(repo)
         check_test_amount(needed + (SMALLEST_PERSON_MINOR if lips else 0), lips)
     if online:
         check_openrouter_key()

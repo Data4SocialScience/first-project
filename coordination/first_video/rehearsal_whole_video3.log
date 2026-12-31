@@ -1,0 +1,24 @@
+REAL CLIPS 16
+SPEND RECORD C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-908\spend0\spend.db
+Spend today (UTC day 2026-12-31, all sessions): $0.00 of $4.00, $4.00 left; warning at $3.00.
+Topic: آنلائن پیسے کمانے کے پانچ طریقے
+Language: ur
+Format: long_form
+Length: 60s
+Vertical extra: yes, a 9:16 cut as well
+Script style: explainer
+Speaking style: friend
+Visual style: task15_news
+Profile: openai_elevenlabs_pixabay
+Text model: openrouter (openai/gpt-6-luna)
+Cap: $2.00 (200 cents)
+Presenter: off
+Options: off (this profile cannot make a speaking person)
+From your sentence: none
+Network: allow_listed
+Approver: Test Person
+Start this run? yes/no
+Test video: no questions. It runs on the $2.00 left of the amount Test Person approved for test videos. It is marked as a test and can never be published.
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-908\test_video10\runs\whole-video\job
+Creating the job
+VP run  exit 0 6 s

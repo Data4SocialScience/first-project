@@ -1,10 +1,12 @@
 """Keep people in the picture and text off their faces.
 
 Three answers for a finished timeline, all free and made on this computer:
-* which part of a wide clip an upright video shows (`crop_fit.rect`). Until now it was
-  always the middle, and people at the side were cut off;
+* which part of a wide clip an upright video shows (`crop_fit.rect`): the people, and the person
+  with hands and the thing in use when the check of the pictures said where they are (`keep` in
+  the clip's `visual_intent`). A part too wide for the phone stands on a blurred ground;
 * where drawn text stands (`GraphicSpec.place`): the first good place without a face under
-  it, smaller if needed. With no such place the text is left out, and `notes` says so;
+  it, smaller if needed, on a card that stands out from the picture. In an upright video the
+  picture makes room for it if it must. With no place the text is left out, and `notes` says so;
 * whether clips may stand side by side (`window`). A window shows only a part of its clip.
   When that part could lose the person, or nobody can say what matters in the picture,
   the clips follow each other full screen instead, at the same moments.
@@ -15,8 +17,10 @@ from __future__ import annotations
 import subprocess
 import tempfile
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from itertools import pairwise, product
 from pathlib import Path
+from typing import Any, Literal
 
 from vp.domain.timeline import (
     CropFit,
@@ -27,25 +31,36 @@ from vp.domain.timeline import (
     Transform,
     VideoClip,
 )
-from vp.media.people import Face, FaceFinderError, check_ready, faces_shown
+from vp.media.people import Face, FaceFinderError, Light, check_ready, faces_shown
 from vp.media.renderer import window_rects
 from vp.observability import get_logger
 
 Clip = VideoClip | StillClip
+Tone = Literal["light", "dark"]
 Rect = tuple[float, float, float, float]  # x, y, width, height as shares of a picture
 WHOLE: Rect = (0.0, 0.0, 1.0, 1.0)
+WIDE = 16 / 9
 
 _logger = get_logger("vp.framing")
 
 NO_FACE = "No face found in"  # begins a note that is only for information
 MOST_COVERED = 0.02  # of a face, by the box around a text; the text itself is smaller
 CLOSER_FROM = 1.15
+FASTEST_MOVE = 0.09  # of the picture in a second, for a still picture
 NEARLY_ALL = 0.9  # of a clip: a window that shows so much loses nothing important
 # The rows where a text may stand: above the captions, below the edge (and the phone's bars).
 TEXT_ROWS_WIDE = (0.04, 0.69)
 TEXT_ROWS_TALL = (0.1, 0.58)
 CAPTIONS_TALL: Rect = (0.08, 0.67, 0.84, 0.14)  # where two lines of captions stand
 CLOSER_VIEWS = (0.92, 0.86, 0.8)  # a little closer lifts a low face above the captions
+# Parts of a wide picture that stand on a blurred ground in an upright video, as shares of the
+# width. Narrower: the ground would be two thin stripes. Wider: the picture gets too small.
+BAND = (0.36, 0.8)
+BAND_CLOSER = 1.12  # a photo there begins with a little more around the main thing
+BAND_MIDDLES = (0.5, 0.45, 0.4)
+EDGE_SLACK = 0.03  # the edges of the main thing are answered in tenths
+LOW_BAND = (0.35, 0.665)  # the rows of a picture that makes room for a text above it
+CARD_LIGHT = {"light": 0.94, "dark": 0.05}  # how bright the two cards are, as `Light`
 
 
 @dataclass(frozen=True)
@@ -54,6 +69,8 @@ class Seen:
 
     shape: float  # width / height
     faces: tuple[Face, ...]
+    keep: tuple[float, float] | None = None  # left and right edge of what must stay whole
+    light: tuple[Light, ...] = ()
 
 
 def look_at(
@@ -68,15 +85,36 @@ def look_at(
             try:
                 media.write_bytes(read(aid))
                 length = clip.source_out_s - clip.source_in_s
-                shape, faces = faces_shown(media, clip.source_in_s, length)
+                shape, faces, light = faces_shown(media, clip.source_in_s, length)
             except (KeyError, OSError, FaceFinderError, subprocess.SubprocessError) as exc:
                 _logger.warning("framing.not_looked_at", clip_id=clip.clip_id, reason=str(exc))
                 continue
             finally:
                 media.unlink(missing_ok=True)
             faces = [Face(f.at_s / clip.speed, f.x, f.y, f.w, f.h, f.sure) for f in faces]
-            seen[clip.clip_id] = Seen(shape, tuple(faces))
+            keep = _kept(clip.visual_intent.get("keep"), shape, faces)
+            seen[clip.clip_id] = Seen(shape, tuple(faces), keep, light)
     return seen
+
+
+def _kept(said: Any, shape: float, faces: Sequence[Face]) -> tuple[float, float] | None:
+    """The edges of the main thing in the whole source, or None when they are not believed.
+
+    A model said them. When there are sure faces and none of them is inside, it may be wrong, and
+    a wrong answer must never cost a face."""
+    try:
+        left, right = (float(edge) for edge in said)
+    except (TypeError, ValueError):
+        return None
+    if not (0 <= left < right <= 1 and right - left >= 0.05):
+        return None
+    if shape > WIDE + 0.01:  # it was asked about the middle 16:9 part
+        part = WIDE / shape
+        left, right = ((1 - part) / 2 + edge * part for edge in (left, right))
+    sure = [f for f in faces if not f.maybe]
+    if sure and not any(f.x >= left - EDGE_SLACK and f.x + f.w <= right + EDGE_SLACK for f in sure):
+        return None
+    return left, right
 
 
 # --- which part of a clip is shown --------------------------------------------
@@ -93,9 +131,12 @@ def best_view(seen: Seen, shape: float, closer: float = 1.0) -> Rect | None:
     `closer` below 1 shows less of a wide picture: its lower part, that much of the height."""
     w, h = min(1.0, shape / seen.shape), min(1.0, seen.shape / shape)
     sure = [f for f in seen.faces if not f.maybe]  # to move a text a "maybe" is enough
-    if not sure or w * h > 0.98:
-        return None
     sideways = w < h
+    keep = seen.keep if sideways and _nearly_fits(seen.keep, w) else None
+    if keep and keep[1] - keep[0] > w - 0.002:
+        keep = sum(keep) / 2 - w / 2 + 0.001, sum(keep) / 2 + w / 2 - 0.001
+    if not (sure or keep) or w * h > 0.98:
+        return None
     if closer < 1:
         if not sideways:
             return None
@@ -124,9 +165,20 @@ def best_view(seen: Seen, shape: float, closer: float = 1.0) -> Rect | None:
                 middle += heavy * (first + length / 2)
         if kept:  # among equal ones, the people in the middle of the picture
             value -= 0.4 * total * abs(middle / kept - (edge + size / 2)) / size
-        return value / total - 0.3 * abs(edge - room / 2)
+        # Among equal places the main thing stands in the middle, or else the middle is shown.
+        ideal = min(room, max(0.0, sum(keep) / 2 - size / 2)) if keep else room / 2
+        return (value / total if total else 0.0) - 0.3 * abs(edge - ideal)
 
-    edge = max((round(room * n / 200, 4) for n in range(201)), key=worth)
+    edges = [round(room * n / 200, 4) for n in range(201)]
+    if keep and closer == 1:
+        whole = [e for e in edges if e <= keep[0] + 1e-3 and e + w >= keep[1] - 1e-3]
+        if whole and _halves(sure, (max(whole, key=worth), w)) <= _halves(
+            sure, _across(best_view(replace(seen, keep=None), shape), w)
+        ):
+            edges = whole
+        else:
+            keep = None
+    edge = max(edges, key=worth)
     if closer < 1:
         rect = (edge, round(1 - closer, 4), round(w, 4), closer)
         shown = [f for f in sure if f.x < edge + w and f.x + f.w > edge]
@@ -135,6 +187,50 @@ def best_view(seen: Seen, shape: float, closer: float = 1.0) -> Rect | None:
     if abs(edge - room / 2) < 0.02:
         return None
     return (edge, 0.0, round(w, 4), 1.0) if sideways else (0.0, edge, 1.0, round(h, 4))
+
+
+def _nearly_fits(keep: tuple[float, float] | None, w: float) -> bool:
+    """The edges are only known to a tenth, so a thin slice at each side may go."""
+    return keep is not None and keep[1] - keep[0] <= 1.1 * w
+
+
+def _across(view: Rect | None, w: float) -> tuple[float, float]:
+    """Left edge and width of a view; None is the middle."""
+    return (view[0], view[2]) if view else ((1 - w) / 2, w)
+
+
+def _halves(faces: Sequence[Face], view: tuple[float, float]) -> int:
+    """How many faces the edge of a view cuts."""
+    left, w = view
+    return sum(
+        f.x < edge - 0.1 * f.w and f.x + f.w > edge + 0.1 * f.w
+        for f in faces
+        for edge in (left, left + w)
+        if 0.001 < edge < 0.999
+    )
+
+
+def _band(seen: Seen, shape: float, more: float = 1.0) -> Rect | None:
+    """The main thing with its faces whole, when it is too wide for this upright shape.
+
+    `more`: how much wider than needed."""
+    if seen.keep is None or shape >= 1 or seen.shape <= shape:
+        return None
+    left, right = seen.keep
+    if _nearly_fits(seen.keep, shape / seen.shape):
+        return None
+    for _ in seen.faces:  # a face at the edge is taken in whole; that may reach the next one
+        for f in seen.faces:
+            if not f.maybe and f.x < right and f.x + f.w > left:
+                left, right = min(left, f.x - 0.15 * f.w), max(right, f.x + 1.15 * f.w)
+    left, right = max(0.0, left), min(1.0, right)
+    # The shares are meant for a 16:9 picture. In a narrower one the same part is taller.
+    least, most = (limit * WIDE / seen.shape for limit in BAND)
+    if right - left > min(1.0, most):
+        return None
+    w = min(1.0, max(least, more * (right - left)))
+    x = min(1 - w, max(0.0, (left + right - w) / 2))
+    return round(x, 4), 0.0, round(w, 4), 1.0
 
 
 def _own_place(clip: Clip, timeline: Timeline) -> Rect:
@@ -151,39 +247,84 @@ def _own_place(clip: Clip, timeline: Timeline) -> Rect:
 
 def _view(clip: Clip, seen: Seen, shape: float) -> Rect:
     """The part of the source that fills its place, larger than the source for a small picture."""
-    if clip.crop_fit.rect:
-        return clip.crop_fit.rect
-    w = shape / seen.shape
     small = clip.crop_fit.mode in ("blur_fill", "contain")
+    if clip.crop_fit.rect:
+        x, y, w, h = clip.crop_fit.rect
+        part = seen.shape * w / h
+        if not small:  # of a part with another shape the middle is shown
+            across, down = min(1.0, shape / part) * w, min(1.0, part / shape) * h
+            return x + (w - across) / 2, y + (h - down) / 2, across, down
+        if part < shape:
+            return x + (w - w * shape / part) / 2, y, w * shape / part, h
+        # Full width, and the middle of the part stands at `middle` of the screen.
+        tall = h * part / shape
+        edge = min(tall - h, max(0.0, clip.crop_fit.middle * tall - h / 2))
+        return x, y - edge, w, tall
+    w = shape / seen.shape
     w, h = (w, 1.0) if (w > 1) == small else (1.0, 1 / w)
     return (1 - w) / 2, (1 - h) / 2, w, h
+
+
+def _phases(clip: Clip, seen: Seen, timeline: Timeline) -> list[tuple[Rect, Rect]]:
+    """(its place on the screen, the part of the source there), one after the other.
+
+    The first clip of a split screen is alone on the whole screen until the others join."""
+    screen = timeline.width / timeline.height
+    own = _own_place(clip, timeline)
+    if clip.window is None or clip.window.index:
+        return [(own, _view(clip, seen, screen * own[2] / own[3]))]
+    fit = CropFit(mode=clip.crop_fit.mode, rect=clip.window.rect or clip.crop_fit.rect)
+    beside = clip.model_copy(update={"crop_fit": fit})
+    return [
+        (WHOLE, _view(clip, seen, screen)),
+        (own, _view(beside, seen, screen * own[2] / own[3])),
+    ]
 
 
 def _moved(clip: Clip, at_s: float) -> Transform:
     """Size and place of the picture at one moment; between two keys the larger one."""
     before = [t for t in clip.transforms if t.t_s <= at_s + 1e-6]
     after = [t for t in clip.transforms if t.t_s > at_s]
+    if isinstance(clip, StillClip) and before and after:  # one even movement
+        a, b = before[-1], after[0]
+        p = (at_s - a.t_s) / (b.t_s - a.t_s)
+        way = {k: getattr(a, k) + p * (getattr(b, k) - getattr(a, k)) for k in ("scale", "x", "y")}
+        return Transform(t_s=at_s, **way)
     keys = [*before[-1:], *after[:1]]
     return max(keys, key=lambda t: t.scale) if keys else Transform(t_s=0.0)
 
 
+def _moments(clip: Clip, faces: Sequence[Face]) -> list[tuple[Face, float]]:
+    """Each face with the times to look at it: in a photo that moves, all the way along."""
+    if not isinstance(clip, StillClip) or not clip.transforms:
+        return [(face, face.at_s) for face in faces]
+    length = clip.timeline_duration_s
+    return [(face, length * n / 8) for face in faces for n in range(9)]
+
+
 def on_screen(clip: Clip, seen: Seen, timeline: Timeline) -> list[tuple[float, Rect]]:
     """(time in the film, head on the screen) for every face that is seen."""
-    px, py, pw, ph = _own_place(clip, timeline)
-    vx, vy, vw, vh = _view(clip, seen, timeline.width * pw / (timeline.height * ph))
+    cut_x, cut_y, cut_w, cut_h = WHOLE
+    if clip.crop_fit.mode == "blur_fill" and clip.crop_fit.rect:
+        cut_x, cut_y, cut_w, cut_h = clip.crop_fit.rect  # around it is only the blurred ground
     heads = []
-    for face in seen.faces:
-        # The model marks brow to chin. Hair and a small movement come on top.
-        x, y, w, h = face.x - 0.15 * face.w, face.y - 0.4 * face.h, 1.3 * face.w, 1.5 * face.h
-        x, y, w, h = (x - vx) / vw, (y - vy) / vh, w / vw, h / vh
-        key = _moved(clip, face.at_s)
-        left = min(1 - 1 / key.scale, max(0.0, 0.5 - (key.x + 0.5) / key.scale))
-        top = min(1 - 1 / key.scale, max(0.0, 0.5 - (key.y + 0.5) / key.scale))
-        x, y, w, h = (v * key.scale for v in (x - left, y - top, w, h))
-        x0, y0, x1, y1 = max(0.0, x), max(0.0, y), min(1.0, x + w), min(1.0, y + h)
-        if x1 > x0 and y1 > y0:
-            place = (px + x0 * pw, py + y0 * ph, (x1 - x0) * pw, (y1 - y0) * ph)
-            heads.append((clip.timeline_start_s + face.at_s, place))
+    for (px, py, pw, ph), (vx, vy, vw, vh) in _phases(clip, seen, timeline):
+        for face, at_s in _moments(clip, seen.faces):
+            # The model marks brow to chin. Hair and a small movement come on top.
+            x, y, w, h = face.x - 0.15 * face.w, face.y - 0.4 * face.h, 1.3 * face.w, 1.5 * face.h
+            right, low = min(x + w, cut_x + cut_w), min(y + h, cut_y + cut_h)
+            x, y = max(x, cut_x), max(y, cut_y)
+            if right <= x or low <= y:
+                continue
+            x, y, w, h = (x - vx) / vw, (y - vy) / vh, (right - x) / vw, (low - y) / vh
+            key = _moved(clip, at_s)
+            left = min(1 - 1 / key.scale, max(0.0, 0.5 - (key.x + 0.5) / key.scale))
+            top = min(1 - 1 / key.scale, max(0.0, 0.5 - (key.y + 0.5) / key.scale))
+            x, y, w, h = (v * key.scale for v in (x - left, y - top, w, h))
+            x0, y0, x1, y1 = max(0.0, x), max(0.0, y), min(1.0, x + w), min(1.0, y + h)
+            if x1 > x0 and y1 > y0:
+                place = (px + x0 * pw, py + y0 * ph, (x1 - x0) * pw, (y1 - y0) * ph)
+                heads.append((clip.timeline_start_s + at_s, place))
     return heads
 
 
@@ -201,23 +342,25 @@ def _lines(text: str, per_line: float) -> int:
     return max(1, -(-len(text) // max(1, int(per_line))))
 
 
-def _needs(spec: GraphicSpec, tall: bool) -> tuple[float, float]:
-    """Width and height of a text in pixels at full size, rather too much than too little."""
+def _needs(spec: GraphicSpec, tall: bool, column: float = 0.94) -> tuple[float, float]:
+    """Width and height of a text in pixels at full size, rather too much than too little.
+
+    `column`: the share of the screen's width it may use."""
     ur = spec.language.lower().startswith("ur")
     screen = 1080 if tall else 1920
     if spec.template == "list":
         letter, row = (72, 171 if ur else 122) if tall else (84, 197 if ur else 137)
-        head = (150 if ur else 100) if spec.text else 0
+        head = (175 if ur else 125) if spec.text else 0
         widest = max(len(item) for item in spec.items) * letter * 0.5 + 110
         return min(0.9 * screen, widest), len(spec.items) * (row + 20) + head
     if spec.template == "chapter":
         return min(0.95 * screen, len(spec.text) * 30 + 180), 160.0
     if spec.template == "number":
-        return 0.94 * screen, 620.0 if ur else 500.0
+        return column * screen, 660.0 if ur else 550.0
     letter = 158 if tall else 150
-    lines = min(3 if tall else 2, _lines(spec.text, 0.85 * screen / (letter * 0.45)))
+    lines = min(3 if tall else 2, _lines(spec.text, (column * screen - 130) / (letter * 0.45)))
     line = letter * (1.85 if ur else 1.12)
-    return 0.94 * screen, lines * line + (70 if spec.template in ("hook_band", "hook_rise") else 0)
+    return column * screen, lines * line + (110 if spec.template == "hook_rise" else 80)
 
 
 def place_for(spec: GraphicSpec, heads: Sequence[Rect], tall: bool) -> tuple[Rect, float] | None:
@@ -225,12 +368,10 @@ def place_for(spec: GraphicSpec, heads: Sequence[Rect], tall: bool) -> tuple[Rec
     screen_w, screen_h = (1080, 1920) if tall else (1920, 1080)
     first, last = TEXT_ROWS_TALL if tall else TEXT_ROWS_WIDE
     ur = spec.language.lower().startswith("ur")
-    needs_w, needs_h = _needs(spec, tall)
     best: tuple[float, Rect, float] | None = None
     for size in (1.0,) if spec.template == "chapter" else (1.0, 0.85, 0.72, 0.6):
+        needs_w, needs_h = _needs(spec, tall)
         h = needs_h * size / screen_h
-        if h > last - first:
-            continue
         if spec.template == "list":
             w = needs_w * size / screen_w
             # Beside the picture's middle, on the side where reading starts.
@@ -240,9 +381,15 @@ def place_for(spec: GraphicSpec, heads: Sequence[Rect], tall: bool) -> tuple[Rec
             w = needs_w / screen_w
             columns = [(1 - w if ur else 0.0, w, 0.0)]
         else:
-            columns = [(0.03, 0.94, 0.0), (0.51, 0.46, 0.15), (0.03, 0.46, 0.15)]
-        usual = first + 0.02 if spec.template == "chapter" else (first + last) / 2 - h / 2
+            # Half of an upright screen is narrow for a large text.
+            half = 0.35 if tall else 0.15
+            columns = [(0.03, 0.94, 0.0), (0.51, 0.46, half), (0.03, 0.46, half)]
         for x, w, dislike in columns:
+            if spec.template not in ("list", "chapter"):
+                h = _needs(spec, tall, w / size)[1] * size / screen_h
+            if h > last - first:
+                continue
+            usual = first + 0.02 if spec.template == "chapter" else (first + last) / 2 - h / 2
             for n in range(9):
                 y = first + (last - first - h) * n / 8
                 place = (round(x, 4), round(y, 4), round(w, 4), round(h, 4))
@@ -254,20 +401,80 @@ def place_for(spec: GraphicSpec, heads: Sequence[Rect], tall: bool) -> tuple[Rec
     return (best[1], best[2]) if best else None
 
 
-def _may_move(clip: Clip, timeline: Timeline) -> bool:
-    """Whether another part of the clip than its middle may be shown.
+def _tone(place: Rect, under: Sequence[tuple[Clip, Seen]], timeline: Timeline) -> Tone | None:
+    """The card that stands out more from the pictures around it, at its worst place."""
+    contrasts: dict[Tone, list[float]] = {"light": [], "dark": []}
+    x, y, w, h = place
+    for clip, seen in under:
+        for ((px, py, pw, ph), (vx, vy, vw, vh)), light in product(
+            _phases(clip, seen, timeline), seen.light
+        ):
+            mean = sum(map(sum, light)) / (len(light) * len(light[0]))
+            for n in range(12 * 8):
+                at_x = x - 0.02 + (w + 0.04) * (n % 12) / 11
+                at_y = y - 0.02 + (h + 0.04) * (n // 12) / 7
+                if not (px <= at_x <= px + pw and py <= at_y <= py + ph):
+                    continue
+                source_x = vx + (at_x - px) / pw * vw
+                source_y = vy + (at_y - py) / ph * vh
+                value = mean  # the blurred ground
+                if 0 <= source_x < 1 and 0 <= source_y < 1:
+                    value = light[int(source_y * len(light))][int(source_x * len(light[0]))]
+                for tone, found in contrasts.items():
+                    pair = sorted((value + 0.05, CARD_LIGHT[tone] + 0.05))
+                    found.append(pair[1] / pair[0])
+    if not contrasts["light"]:
+        return None
+    worst = {tone: sorted(found)[len(found) // 5] for tone, found in contrasts.items()}
+    return "light" if worst["light"] >= worst["dark"] else "dark"
 
-    In a wide film only for the later windows: the first one is a full picture before.
-    """
+
+def _may_move(clip: Clip, timeline: Timeline) -> bool:
+    """Whether another part of the clip than its middle may be shown: in a wide film, in a window."""
     tall = timeline.height > timeline.width
-    side = clip.window is not None and clip.window.index > 0
+    side = clip.window is not None
     fills = clip.crop_fit.mode in ("cover", "reframe")
     return (tall or side) and fills and clip.crop_fit.rect is None
+
+
+def _on_ground(clip: Clip, part: Rect, middle: float) -> Clip:
+    """This part over the full width of an upright screen, above and below it a blurred ground."""
+    fit = CropFit(mode="blur_fill", rect=part, middle=round(middle, 4))
+    # The whole screen would move, with the ground, so only a little; nothing slides out of it.
+    keys = tuple(
+        key.model_copy(update={"x": 0.0, "y": 0.0, "scale": 1 + n * (BAND_CLOSER - 1)})
+        for n, key in enumerate(clip.transforms[:2])
+    )
+    return clip.model_copy(update={"crop_fit": fit, "transforms": keys})
+
+
+def _makes_room(clip: Clip, seen: Seen, timeline: Timeline) -> Clip | None:
+    """The clip lower and smaller, so that a text has room above it; None if a face is lost."""
+    top, low = LOW_BAND
+    shape = timeline.width / ((low - top) * timeline.height)
+    part = best_view(seen, shape)
+    if part is None:
+        w, h = min(1.0, shape / seen.shape), min(1.0, seen.shape / shape)
+        part = (1 - w) / 2, (1 - h) / 2, w, h
+    sure = [f for f in seen.faces if not f.maybe]
+    if sure:
+        main = max(sure, key=_importance)
+        inside = part[1] - 0.005 <= main.y and main.y + main.h <= part[1] + part[3] + 0.005
+        if not inside or _halves([main], (part[0], part[2])):
+            return None
+    tall = timeline.width / (seen.shape * part[2] / part[3]) / timeline.height
+    return _on_ground(clip, part, low - tall / 2)
 
 
 def _in_view(clip: Clip, seen: Seen, timeline: Timeline, own: Rect) -> Clip:
     """The clip with its best part, a little closer if captions would lie on a face."""
     shape = timeline.width * own[2] / (timeline.height * own[3])
+    if clip.window is not None and clip.window.index == 0:
+        # Alone it fills the screen; beside the others it shows the part that suits its window.
+        slot = clip.window.model_copy(update={"rect": best_view(seen, shape)})
+        alone = best_view(seen, timeline.width / timeline.height)
+        fit = CropFit(mode=clip.crop_fit.mode, rect=alone)
+        return clip.model_copy(update={"window": slot, "crop_fit": fit})
 
     def view(rect: Rect | None) -> Clip:
         fit = CropFit(mode=clip.crop_fit.mode, rect=rect)
@@ -279,7 +486,12 @@ def _in_view(clip: Clip, seen: Seen, timeline: Timeline, own: Rect) -> Clip:
         return max((covered(CAPTIONS_TALL, head) for _, head in heads), default=0.0)
 
     best = view(best_view(seen, shape))
-    if own != WHOLE or not timeline.caption_clips:
+    if own != WHOLE:
+        return best
+    if band := _band(seen, shape, 1.0 if not clip.transforms else BAND_CLOSER):
+        ways = [_on_ground(clip, band, middle) for middle in BAND_MIDDLES]
+        return min(ways, key=under_captions) if timeline.caption_clips else ways[0]
+    if not timeline.caption_clips:
         return best
     least = under_captions(best)
     for closer in CLOSER_VIEWS:
@@ -297,27 +509,21 @@ def _in_view(clip: Clip, seen: Seen, timeline: Timeline, own: Rect) -> Clip:
 def _keeps_the_person(clip: Clip, seen: Seen, timeline: Timeline) -> bool:
     """Whether a window surely shows what its clip is about.
 
-    At every moment looked at, the most important face must be whole. "No face" is no proof that
-    nobody is there, so without a sure face only a window that shows nearly all will do.
+    At every moment looked at, the most important face must be whole, and so must the main thing
+    (`Seen.keep`). "No face" is no proof that nobody is there, so without either only a window that
+    shows nearly all will do.
     """
-    screen = timeline.width / timeline.height
-    own = _own_place(clip, timeline)
-    views = [_view(clip, seen, screen * own[2] / own[3])]
-    if clip.window is not None and clip.window.index == 0:
-        # Before the others join it fills the screen: with the middle of the same part.
-        x, y, w, h = clip.crop_fit.rect or WHOLE
-        shape = seen.shape * w / h
-        part_w, part_h = min(1.0, screen / shape) * w, min(1.0, shape / screen) * h
-        views.append((x + (w - part_w) / 2, y + (h - part_h) / 2, part_w, part_h))
     main: dict[float, Face] = {}
     for face in seen.faces:
         best = main.get(face.at_s)
         if not face.maybe and (best is None or _importance(face) > _importance(best)):
             main[face.at_s] = face
-    for x, y, w, h in views:
+    for _, (x, y, w, h) in _phases(clip, seen, timeline):
         if min(1.0, w) * min(1.0, h) >= NEARLY_ALL:
             continue
-        if not main:
+        if not main and seen.keep is None:
+            return False
+        if seen.keep and (seen.keep[0] < x - EDGE_SLACK or seen.keep[1] > x + w + EDGE_SLACK):
             return False
         for f in main.values():  # with the hair, as far as the clip itself shows it
             left, right = max(0.0, f.x - 0.15 * f.w), min(1.0, f.x + 1.15 * f.w)
@@ -327,12 +533,39 @@ def _keeps_the_person(clip: Clip, seen: Seen, timeline: Timeline) -> bool:
     return True
 
 
-def _one_after_another(clip: Clip) -> Clip:
-    """A clip of a split screen as a full picture. It covers the one before it from its start."""
+def _one_after_another(clip: Clip, joined_s: float) -> Clip:
+    """A clip of a split screen as a full picture in a time of its own.
+
+    The others all join at `joined_s`: there the first one ends, and of three the last one waits
+    for its turn."""
+    assert clip.window is not None
     intent = {k: v for k, v in clip.visual_intent.items() if k != "window"}
     if "recipe" in intent:
         intent["recipe"] = "full"
-    return clip.model_copy(update={"window": None, "visual_intent": intent})
+    begins, length = clip.timeline_start_s, clip.timeline_duration_s
+    if clip.window.index == 0:
+        ends = min(begins + length, joined_s)
+    else:
+        turn = length / (clip.window.count - 1)
+        ends = begins + clip.window.index * turn
+        begins = ends - turn
+    lasts = ends - begins
+    changes: dict[str, Any] = {
+        "window": None,
+        "visual_intent": intent,
+        "timeline_start_s": round(begins, 6),
+        "source_out_s": round(clip.source_in_s + lasts * clip.speed, 6),
+    }
+    if isinstance(clip, StillClip) and len(clip.transforms) == 2:
+        # The whole movement in less time, but not hectic.
+        first, last = clip.transforms
+        way = max(abs(first.scale - last.scale), abs(first.x - last.x), 1e-6)
+        less = min(1.0, FASTEST_MOVE * lasts / way)
+        changes["transforms"] = tuple(
+            Transform(t_s=at, scale=1 + (k.scale - 1) * less, x=k.x * less, y=k.y * less)
+            for at, k in ((0.0, first), (lasts, last))
+        )
+    return clip.model_copy(update=changes)
 
 
 def _without_bad_splits(timeline: Timeline, seen: dict[str, Seen]) -> Timeline:
@@ -349,8 +582,15 @@ def _without_bad_splits(timeline: Timeline, seen: dict[str, Seen]) -> Timeline:
     if not bad:
         return timeline
     _logger.info("framing.no_split_screen", groups=sorted(bad))
+    joined = {
+        c.window.group: c.timeline_start_s
+        for c in timeline.video_clips
+        if c.window is not None and c.window.index
+    }
     clips = tuple(
-        _one_after_another(c) if c.window is not None and c.window.group in bad else c
+        _one_after_another(c, joined.get(c.window.group, timeline.duration_s))
+        if c.window is not None and c.window.group in bad
+        else c
         for c in timeline.video_clips
     )
     return timeline.model_copy(update={"video_clips": clips})
@@ -365,10 +605,69 @@ def _under(text: GraphicsClip, clip: Clip) -> bool:
 
 
 def _steps_closer(clip: Clip) -> bool:
-    """A jump closer. A lip-synced person has a rule of its own."""
+    """A jump closer: two sizes at one moment. A lip-synced person has a rule of its own."""
     return clip.visual_intent.get("narration_aligned") is not True and any(
-        t.scale >= CLOSER_FROM for t in clip.transforms
+        b.scale >= CLOSER_FROM and b.t_s - a.t_s < 1e-6 for a, b in pairwise(clip.transforms)
     )
+
+
+def _follows(clip: Clip, seen: Seen, timeline: Timeline, own: Rect) -> Clip:
+    """The slow movement of a photo goes to the person or main thing and never loses it."""
+    if not isinstance(clip, StillClip) or len(clip.transforms) != 2 or _steps_closer(clip):
+        return clip
+    if clip.crop_fit.mode == "blur_fill":  # `_on_ground` has chosen
+        return clip
+    if clip.window is not None:  # small, and cut close to its person: only a little closer
+        begin, end = (key.model_copy(update={"x": 0.0, "y": 0.0}) for key in clip.transforms)
+        near = (begin.model_copy(update={"scale": 1.0}), end.model_copy(update={"scale": 1.1}))
+        return clip.model_copy(update={"transforms": near})
+    still = clip.model_copy(update={"transforms": ()})
+    sure = [f for f in seen.faces if not f.maybe]
+    vx, _, vw, _ = _view(clip, seen, timeline.width * own[2] / (timeline.height * own[3]))
+    boxes = [
+        ((x - own[0]) / own[2], (y - own[1]) / own[3], w / own[2], h / own[3])
+        for face in sure
+        for _, (x, y, w, h) in on_screen(still, replace(seen, faces=(face,)), timeline)
+    ]
+    if boxes:  # the others stay in view as long as they fit
+        largest = max(boxes, key=lambda b: b[2] * b[3])
+        boxes = [b for b in boxes if b[2] * b[3] > 0.25 * largest[2] * largest[3]]
+    sides = [(b[0], b[0] + b[2]) for b in boxes]
+    if seen.keep:
+        sides.append((max(0.0, (seen.keep[0] - vx) / vw), min(1.0, (seen.keep[1] - vx) / vw)))
+    if not sides:
+        return clip
+    left, right = min(a for a, _ in sides), max(b for _, b in sides)
+    top, low = (min(b[1] for b in boxes), max(b[1] + b[3] for b in boxes)) if boxes else (0.5, 0.5)
+    # A little is always allowed: a person who fills the picture may lose a finger's width.
+    most = max(1.1, 1 / max(right - left, low - top, 0.01))
+
+    def held(first: float, last: float, scale: float) -> float:
+        """The place across or down with this part in the middle, as far as the edge allows."""
+        rim = (scale - 1) / 2
+        return min(rim, max(-rim, (0.5 - (first + last) / 2) * scale))
+
+    begin, end = clip.transforms
+    if begin.scale == end.scale and begin.x != end.x:  # it slides
+        if most >= begin.scale:  # as far to each side as the main part stays inside
+            least_x = -0.5 + begin.scale * (0.5 - left)
+            most_x = 0.5 - begin.scale * (right - 0.5)
+            xs = [min(most_x, max(least_x, key.x)) for key in (begin, end)]
+        if most < begin.scale or abs(xs[0] - xs[1]) < 0.4 * abs(begin.x - end.x):
+            begin, end = begin.model_copy(update={"scale": 1.0}), end  # it comes closer instead
+        else:
+            y = held(top, low, begin.scale)
+            keys = [
+                key.model_copy(update={"x": round(x, 4), "y": round(y, 4)})
+                for key, x in zip((begin, end), xs, strict=True)
+            ]
+            return clip.model_copy(update={"transforms": tuple(keys)})
+    keys = []
+    for key in (begin, end):
+        scale = min(key.scale, most)
+        at = {"x": round(held(left, right, scale), 4), "y": round(held(top, low, scale), 4)}
+        keys.append(key.model_copy(update={"scale": round(scale, 4), **at}))
+    return clip.model_copy(update={"transforms": tuple(keys)})
 
 
 def _aimed(clip: Clip, heads: Sequence[tuple[float, Rect]], own: Rect) -> tuple[Transform, ...]:
@@ -403,6 +702,33 @@ def _aimed(clip: Clip, heads: Sequence[tuple[float, Rect]], own: Rect) -> tuple[
     return tuple(keys)
 
 
+def _heads_under(
+    text: GraphicsClip, clips: Sequence[Clip], seen: dict[str, Seen], timeline: Timeline
+) -> list[Rect]:
+    """Every head on the screen while a text is shown."""
+    return [
+        head
+        for clip in clips
+        if _under(text, clip) and clip.clip_id in seen
+        for _, head in on_screen(clip, seen[clip.clip_id], timeline)
+    ]
+
+
+def _with_room(
+    text: GraphicsClip, clips: Sequence[Clip], timeline: Timeline, seen: dict[str, Seen]
+) -> list[Clip]:
+    """The same clips; those under this text stand lower and smaller where they may."""
+    before = {c.clip_id: c for c in timeline.video_clips}
+    result = []
+    for clip in clips:
+        known, planned = seen.get(clip.clip_id), before[clip.clip_id]
+        alone = clip.window is None and clip.panel == "full" and not _steps_closer(planned)
+        if known and alone and _under(text, clip) and _may_move(planned, timeline):
+            clip = _makes_room(planned, known, timeline) or clip
+        result.append(clip)
+    return result
+
+
 def with_people_in_view(
     timeline: Timeline, read: Callable[[str], bytes], suffix: Callable[[str], str]
 ) -> Timeline:
@@ -424,6 +750,7 @@ def with_people_in_view(
         if c.window is not None
         or _may_move(c, timeline)
         or _steps_closer(c)
+        or (isinstance(c, StillClip) and c.transforms)
         or any(_under(g, c) for g in texts)
     ]
     if not wanted:
@@ -434,9 +761,11 @@ def with_people_in_view(
     if empty := sum(not known.faces for known in seen.values()):
         middle = " Their middle is shown." if tall else ""
         notes.append(f"{NO_FACE} {empty} of {len(wanted)} clips.{middle}")
+    splits = {c.window.group for c in timeline.video_clips if c.window}
     timeline = _without_bad_splits(timeline, seen)
+    if lost := len(splits - {c.window.group for c in timeline.video_clips if c.window}):
+        notes.append(f"{lost} split screen(s) became single pictures: a window cut off too much.")
     clips: list[Clip] = []
-    heads: list[tuple[float, float, Rect]] = []  # shown from, shown until, head
     for clip in timeline.video_clips:
         if known := seen.get(clip.clip_id):
             own = _own_place(clip, timeline)
@@ -446,22 +775,27 @@ def with_people_in_view(
                 still = clip.model_copy(update={"transforms": ()})
                 aimed = _aimed(clip, on_screen(still, known, timeline), own)
                 clip = clip.model_copy(update={"transforms": aimed})
-            ends = clip.timeline_start_s + clip.timeline_duration_s
-            heads += [
-                (clip.timeline_start_s, ends, head) for _, head in on_screen(clip, known, timeline)
-            ]
+            clip = _follows(clip, known, timeline, own)
         clips.append(clip)
     placed: list[GraphicsClip] = []
     for text in timeline.graphics_clips:
         if text.spec is not None:
-            begins, stops = text.timeline_start_s, text.timeline_end_s
-            under = [head for start, end, head in heads if start < stops and end > begins]
-            if (found := place_for(text.spec, under, tall)) is None:
+            found = place_for(text.spec, _heads_under(text, clips, seen, timeline), tall)
+            large = text.spec.template not in ("list", "chapter")
+            if tall and (found is None or (large and found[0][2] < 0.9)):
+                # Nowhere, or squeezed into half of the narrow screen.
+                roomy = _with_room(text, clips, timeline, seen)
+                better = place_for(text.spec, _heads_under(text, roomy, seen, timeline), tall)
+                if better and (found is None or better[0][2] > found[0][2]):
+                    found, clips = better, roomy
+            if found is None:
                 said = text.spec.text or ", ".join(text.spec.items) or text.spec.value
                 notes.append(f"The text {said!r} is left out: every place would cover a face.")
                 _logger.warning("framing.text_left_out", clip_id=text.clip_id, text=said)
                 continue
-            spec = text.spec.model_copy(update={"place": found[0], "size": found[1]})
+            under = [(c, seen[c.clip_id]) for c in clips if _under(text, c) and c.clip_id in seen]
+            tone = _tone(found[0], under, timeline)
+            spec = text.spec.model_copy(update={"place": found[0], "size": found[1], "tone": tone})
             text = text.model_copy(update={"spec": spec})
         placed.append(text)
     return timeline.model_copy(

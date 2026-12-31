@@ -16,13 +16,15 @@ from typing import Any
 
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
-from vp.recipes import beat_starts, plan_passes, planned_share, tokens
+from vp.recipes import beat_starts, plan_passes, planned_share, possible_treatments, tokens
 from vp.visual_story import story_plan
 
 Ask = Callable[[str, str, int], str]  # (system, user, try number) -> the model's words
 
 PACES = ("quick", "normal", "calm")
 TREATMENTS = ("full", "jump_closer", "windows_2", "windows_3")
+TWO = "windows_2"
+FEWER = "two pictures side by side instead of three"
 TRIES = 2
 SECONDS_BETWEEN_TEXTS = 8.0
 MOST_WORDS = {"en": 6, "ur": 5}
@@ -58,7 +60,9 @@ Answer with JSON only: {"phrases": [{"n": 1, "pace": "...", "treatment": "...", 
 pace: "quick" for energy or a row of facts, "calm" for a weighty or emotional sentence, else "normal".
 Use both quick and calm; an even pace is dull.
 treatment: "full" one picture; "jump_closer" for a sentence with one strong word; "windows_2" or
-"windows_3" to compare or show several things at once, at most once in 20 seconds. Mostly "full".
+"windows_3" to compare or show several things at once, at most once in 20 seconds. Choose only from
+what stands behind "can be" for that phrase. Where windows can be and the phrase names or compares
+several things, use them at least once in the video. The others are "full".
 list: only when the phrase names 2 to 4 people, places or things one after the other. Copy each name
 exactly as it stands in the phrase, at most 5 words. No numbers, no statements. Else null.
 reason: at most 12 words."""
@@ -112,6 +116,7 @@ def _question(phrases: list[dict[str, Any]], params: dict[str, Any]) -> str:
     lines = [f"Language: {params.get('language', 'en')}. Length: {params['total_duration_s']:g} s."]
     lines += [
         f"{n}. {phrase['text']} [pictures: {'; '.join(phrase['shows'])}]"
+        f" [can be: {', '.join(phrase['can_be'])}]"
         for n, phrase in enumerate(phrases, 1)
     ]
     return "\n".join(lines)
@@ -137,6 +142,13 @@ def _read(answer: str, phrases: list[dict[str, Any]], language: str) -> tuple[li
                 choice[key] = row[key]
             else:
                 notes.append(f"phrase {n}: {key} {row.get(key)!r} is not on the menu")
+        can_be = phrases[n - 1]["can_be"]
+        if choice["treatment"] == "windows_3" and "windows_3" not in can_be and TWO in can_be:
+            choice["treatment"] = TWO
+            notes.append(f"phrase {n}: {FEWER}")
+        if choice["treatment"] not in can_be:
+            notes.append(f"phrase {n}: there was no room for {choice['treatment']}")
+            choice["treatment"] = "full"
         if items := row.get("list"):
             items = [str(i).strip() for i in items] if isinstance(items, list) else []
             text = phrases[n - 1]["text"]
@@ -253,11 +265,21 @@ def _add_lists(
     return notes
 
 
+def _recipes(
+    plan: list[dict[str, Any]], scenes: list[dict[str, Any]], phrase: dict[str, Any]
+) -> set[str]:
+    """How the pictures of this phrase are shown in the plan."""
+    ids = {scenes[i]["scene_id"] for i in phrase["scenes"]}
+    return {str(row.get("recipe")) for row in plan if row["scene_id"] in ids}
+
+
 def direct(
     scenes: list[dict[str, Any]], params: dict[str, Any], ask: Ask
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """The cut plan and a record of who made it. Never a plan that is known to fail."""
     phrases = _phrases(scenes)
+    for phrase in phrases:
+        phrase["can_be"] = possible_treatments(scenes, phrase["scenes"], params)
     language = str(params.get("language") or "en")
     question = _question(phrases, params)
     reason = ""
@@ -273,13 +295,25 @@ def direct(
             # Also when nobody knows whether the call was paid: it is never sent again.
             reason = f"the call failed: {exc}"
             break
-        plan = _planned(_wished(scenes, phrases, choices, pace=True), params)
+        plan, paced = _planned(_wished(scenes, phrases, choices, pace=True), params), True
         if plan is None:
+            paced = False
             plan = _planned(_wished(scenes, phrases, choices, pace=False), params)
             notes.append("its pace did not pass the rhythm rules and was left out")
         if plan is None:
             reason = "its choices did not pass the rhythm rules"
             break
+        for phrase, choice in zip(phrases, choices, strict=True):  # two are better than none
+            if choice["treatment"] == "windows_3" and TWO in phrase["can_be"]:
+                if "windows_3" in _recipes(plan, scenes, phrase):
+                    continue
+                choice["treatment"] = TWO
+                other = _planned(_wished(scenes, phrases, choices, pace=paced), params)
+                if other and TWO in _recipes(other, scenes, phrase):
+                    plan = other
+                    notes.append(f"phrase {choice['n']}: {FEWER}")
+                else:
+                    choice["treatment"] = "windows_3"
         for name, fewer in (
             ("its pace", _wished(scenes, phrases, choices, pace=False)),
             ("its pace and treatments", scenes),
@@ -292,8 +326,7 @@ def direct(
                 plan = other
                 notes.append(f"{name} took pictures away from their words and was left out")
         for phrase, choice in zip(phrases, choices, strict=True):
-            ids = {scenes[i]["scene_id"] for i in phrase["scenes"]}
-            got = {str(row.get("recipe")) for row in plan if row["scene_id"] in ids}
+            got = _recipes(plan, scenes, phrase)
             if choice["treatment"] != "full" and choice["treatment"] not in got:
                 notes.append(f"phrase {choice['n']}: there was no room for {choice['treatment']}")
                 choice["treatment"] = "full"

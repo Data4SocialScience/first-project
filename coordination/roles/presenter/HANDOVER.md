@@ -3,26 +3,26 @@
 Last updated 31 December 2026. Written for someone who cannot see any chat. Read this first, then `docs/PRESENTER_JOBS.md` in the pipeline when you do something. Background only when needed: `plans\PLAN_presenter.md`, `plans\RESEARCH_presenter.md`, `reports\`. Shared rules: `roles\RULES_FOR_LEADS.md` (the handover is updated at once after every merge, test or other result, before reporting it, and old lines are corrected; an opinion of the owner is asked for with a test sheet from `tools\test_sheet`, through the coordinator), `roles\TURNS_AND_BUDGET.md` (read before spending or changing a shared file). Owner's decisions: `roles\advisor\DECISIONS_FROM_OWNER.md`, `DECISIONS.md`.
 
 ## Where we stand
-- **State 31 December, 07:30. Mains: pipeline `b36d5bf` (2,940 tests passed at the coordinator's), engine `c7ef807`.** They fit together. TBDub is the standard. None of our pull requests is open; `work\presenter` is on main. Merged: engine PR 8 and 9, pipeline PR 112, 128, 141 and 146 (the person does not cover the only picture of a sentence about people or a number).
-- **Now: the first video with a speaking person is being prepared, free. Everything about it, with the list for the owner: `SPEAKING_VIDEO.md`.** It starts after the normal test video 2 is good. Lips can no longer be paid twice (PR 143).
+- **State 31 December, 22:40. Mains: pipeline `c19bd10` (our copy still on `23b767b`), engine `c95296f`**; no pull request of ours is open. TBDub is the standard.
+- **The photo test has run (31 December), both jobs complete. NEVER send them again.** Film with sound: `private\photo-test\WATCH\photo-man-speaks-urdu.mp4`. Real cost $0.43 by the second, at most $0.51; $1.34 stays booked until the owner agrees to the change (`settle`). Lips sharp to the end; flaws: a very faint rectangle on the plain wall around the head, a small step on the shoulder, teeth change. Report: `reports\2026-12-31_photo-test.md`. Owner (22:01): good, lips "very great", movement stays; but the face is expressionless, the mouth dark, the upper shoulder moves and changes colour.
+- **Causes found and tried free: `reports\2026-12-31_photo-why-robotic.md`. LivePortrait stays for now.** A photo with a light smile and visible teeth solves the face and the teeth; coat and shoulders come from the photo itself (tried: `private\photo-test\WATCH\photo-man-still-shoulders.mp4`, script `scripts\photo_test\still.py`, cut-out drawn by hand). Challenger if it stays stiff: Wan-Animate-2.
 - **Movement repair, 30 December (merged):** The later commits repair three faults: a calm person could be stopped as "standing still", repeats in calm moments were missed, and a camera that hangs until the end was not noticed (now left out with a warning). Proven on two real recordings: the man, first 20 s, 49 repeats before and 0 now; the studio woman, 10 s, 5 regular jumps a second before and none now. 78 presenter tests and 16 policy tests passed. Not tested: a real phone file, a real 50 or 60 recording, upright video, HDR, more than 34 s, new lips on such a clip; nobody has watched the clips at full speed. Preparing 180 s takes 12.5 minutes on a free PC; the limit is 3 hours. Report: `reports\2026-12-30_smooth-movement.md`.
 - **The lips test has run (30 December, 11:34 to 12:14), both jobs complete, all six clips are there. NEVER send them again.** Cost: $0.84 by the second, at most $0.88 (583 s and 620 s at $2.50 an hour, read by the coordinator with the Hugging Face tool); $2.64 stays booked until the owner agrees to the change (then `settle`). Numbers and our look: `reports\2026-12-30_lips-test.md`. The A and B clips: `private\lips-test\CHOOSE`. The copies at Hugging Face stay; ask the owner before deleting them (promised by 29 January 2027).
 - Built: a speaking person from a recording or a photo inside `vp run`, one paid job per video, only for the seconds on screen, never sent twice, counted in the shared spend record. A whole video was made offline with a stand-in for the paid job.
-- **First real runs and first upload of people's pictures: 30 December, the lips test.** Not done yet: a whole video with new lips (rehearsed for free only), the photo job.
+- **First real runs and first upload of people's pictures: 30 December, the lips test.** The photo test followed on 31 December. Not done yet: a whole video with new lips (rehearsed for free only).
 - **The owner chose TBDub: B for all three people (30 December, coordinator's chat, DECISIONS.md).** By chance B was TBDub in all three pairs, although the score sheet says the places change; with three pairs that happens one time in four. Licence read again, allowed for client videos: `reports\2026-12-30_licence-tbdub.md`.
 
 ## What waits for whom
 | Waits for | What |
 |---|---|
-| Owner | Agree that the booked $2.64 is changed to the real cost (at most $0.88); yes or no to the plan for the next lips tests; one upright phone recording of a man with a full beard |
-| Owner | Before the next paid job: is enough Hugging Face credit left (billing page, only with the owner's login; prepaid)? On 30 December: "Yes, enough is there" for $2.64 |
-| Owner | One sharp photo for the photo test: one person who agrees, looking into the camera, mouth closed |
-| A named person | Look at the licence pages in `reports\2026-12-30_licence-tbdub.md`; that name goes into `model_licence` for test videos 2 and 3 |
+| Owner | Agree that the booked $2.64 (lips test) and $1.34 (photo test) are changed to the real costs (at most $0.88 and $0.51); yes or no to the plan for the next lips tests; one upright phone recording of a man with a full beard |
+
+Not asked any more while we test (owner, 31 December): agreements, licences, names, credit. If Hugging Face refuses for lack of credit, tell the owner then.
 
 ## Next steps, in this order
-1. **Speaking video** (`SPEAKING_VIDEO.md`): both men passed the free check, the free rehearsal made both films (30 December, 22:48). Zeeshan's shorter cut passed too (23:40) and is with the coordinator for the owner's one look. The owner has not answered yet (31 December). PR 133 (the amount for the person) and the picture timing are merged. PR 141 and Editing's PR 143 (lips never paid twice, no dissolve over the person) are merged too. **The rehearsal that counts has passed on `b36d5bf` (31 December, 07:25). Next: nothing free is left to do; we wait for the owner's list and for test video 2. If main moves before the start, one more rehearsal (9 minutes, command in `SPEAKING_VIDEO.md`).**
-2. **Next lips tests**, only after the owner's yes: `reports\2026-12-30_plan-next-lips-tests.md`, at most $2.26 (job 1 $1.46 with what we have; job 2 $0.80, needs a new phone recording). Preparing and checking the clips of job 1 is free. The owner's opinion comes through one test sheet; its questions, and what each answer changes, stand in the plan.
-3. **Photo test**, on another day.
+1. **Photo test:** build the still shoulders into the program (find coat and head by itself, licence of the recognition model to be checked); then, with a new sentence of the owner, the same test with the smiling photo (at most $1.34); Wan-Animate-2 only if that still looks stiff.
+2. **Speaking video** (`SPEAKING_VIDEO.md`): Zeeshan is set up, his record is written. The look is written down (31 December, 18:51). Next: one rehearsal on the main of that day, then the owner's sentence.
+3. **Next lips tests**, only after the owner's yes: `reports\2026-12-30_plan-next-lips-tests.md`, at most $2.26 (job 1 $1.46 with what we have; job 2 $0.80, needs a new phone recording). Preparing and checking the clips of job 1 is free. The owner's opinion comes through one test sheet; its questions, and what each answer changes, stand in the plan.
 4. **Test videos 2 and 3** (L10, L11).
 5. **Automatic checks after the lips** (L7), and found footage in place of a bad part. Only real results show where the limits lie. Every scene with the person already has its own found clip, so only its source changes from `avatar` to `stock` in the edit plan. Needs a turn on `pipeline.py`.
 6. At launch: consent screen and delete button (L8), company account at Hugging Face (L9).
@@ -54,17 +54,32 @@ Clips from `E:\content-engine\videos_for_test` (owner's sentence of 30 December 
 7. `settle` only with the real amount and after the owner agrees. Delete the copies at Hugging Face only after asking.
 
 ## Photo test
-Only the photo is missing. As head movement the old recording passed the free check: `private\photo-test\input\movement-from-234.mp4` (20.56 s; the person speaks in it, the lips are made new afterwards). **Do not use this file any more: it has the old jumps.** Cut the same part from the original `long_source.mp4` without changing its pictures a second, then `check-movement`. One LivePortrait job, at most $0.88, then TBDub; make both plans new for the exact amounts (the old total of $2.30 is out of date). Commands: `docs/PRESENTER_JOBS.md`, `lipsync_presenters photo` and `photo-result`. Purpose `photo-test`.
+Everything lies in `E:\content-engine\work\avatar-engine\private\photo-test` (ignored by git); copies of the scripts in `scripts\photo_test`.
+- **Photo:** `videos_for_test\pics_for_test\pexels-kooldark-29995581.jpg`, an adult man in a blue suit. Never use three others from that folder: `pexels-hashtag-melvin-1163687-29037349.jpg` (looks like a child), `pexels-david-iloba-28486424-13240267.jpg` and `pexels-salvatore-gebbia-71366282-8411508.jpg` (age not certain).
+- **Movement:** 20.56 s of Zeeshan's prepared clip from picture 56, where his head is straight. **Everything is measured against the first picture:** a start with a tilted head (picture 128, 8 degrees) made the man lean all the time. **Voice:** Amjid, `runs\voice-trial-amjid\amjid.wav`, 20.56 s, already paid.
+- **Price:** two jobs, first LivePortrait, then TBDub on its result; each expected about $0.32, at most $0.67. Together about $0.65, at most $1.34. The result is 20.6 s long, wide.
+- **Free checks passed on 31 December, 17:06:** photo and movement without a problem; seven real pictures made on this PC (`preview_7_pictures.mp4`): whole face, eyes natural, background intact. Both jobs would open for $1.34 and the second is refused at $1.33. Known and left: a step of a few pixels on the outline of the shoulder, where the moved part meets the still photo; teeth a little dark before the new lips.
+- **Proven on 31 December:** the whole way with one photo, 20.6 s. Real times: moving 4 min, lips 6 min. Not proven: a longer clip, another photo, upright, a photo with a busy wall.
+
+**How it was run, and how to run another photo** (new folder, new names in the scripts, new sentence of the owner; the plans of this one are used up). In `work\avatar-engine`, `PY` = `.venv\Scripts\python.exe`, `P` = `private/photo-test`:
+1. After the merge, once: `bash P/after_merge.sh` through the waiting line (free: both copies on their mains, pin, Zeeshan's look as "coordinator, for a private test", rehearsal of the start, login, price, no such job yet). It must end with `READY`.
+2. `PY P/after_yes.py first --words "THE OWNER'S MESSAGE" --said-at 2026-12-31T20:00:00+05:00 --amount 134` writes the record and the approval, with the owner's words exactly as typed.
+3. No other paid run may be going (`pc_turn.py --who`, `ROUND.md`). Through the waiting line: `bash P/job.sh check first`, `bash P/job.sh start first`, then `bash P/job.sh wait first`. **Both jobs or none (coordinator):** the first starts only when $1.34 is left today; `MONEY_ONLY=1 bash P/job.sh start first` only looks. Nobody else may spend between the two jobs.
+4. **Look before paying for the second:** `PY P/look_moved.py P/state/FINGERPRINT/results/photo.mp4 FOLDER` (numbers and two sheets of pictures): whole face, natural eyes, no dark line, no lean. Clearly bad: stop and tell the coordinator what is wrong.
+5. `PY P/after_yes.py second`, then `job.sh check|start|wait second`. The film is `P/state/FINGERPRINT/results/photo-amjid.mp4`.
+6. A failed job: stop, read the log, tell the owner. Never send again; `invoked.json` stays.
+
+If `worker.py`, `faces.py`, locks or pins of the engine change, the plan is void: run `run_free.sh` again (12 minutes, waiting line; it needs the folders named in it for the preview).
 
 ## Test videos 2 and 3
 - Needs: steps 1 and 2, the person set up and looked at (`python -m vp.adapters.lipsync_presenters video|photo|photo-result|approve NAME --settings FILE`), a settings file (fields in `docs/PRESENTER_JOBS.md`), the owner's "run the test" and `vp spend test-budget --amount … --presenter …` (Platform's part, PR 95).
-- The permission is the owner's word: a file in `library\NAME\consents\` with schema `presenter-owner-word-1`, purpose `test-video`, `covers_new_videos: true`, `voice_ids: [...]`. It works only for a video marked as a test; a real video stays refused.
+- The record is a file in `library\NAME\consents\` with schema `presenter-test-material-1` (given by the owner, person not asked, no child), purpose `test-video`, `covers_new_videos: true`, `voice_ids: [...]`. Example: Zeeshan's. It works only for a video marked as a test; a real video stays refused. Never write that a person agreed when nobody said so.
 - Amounts, TBDub: 60 s of speech at most $1.13, 150 s $2.17, 180 s $2.50; the smallest job counts $0.46. Expected real cost by calculation: about $0.55 for 60 s, $1.22 for 150 s. `--presenter` is one amount for all test videos together. It is a ceiling, not held back.
-- `model_licence` (licence, evidence, checked_by): a person's name, not ours.
+- `model_licence` (licence, evidence): for a test `checked_by` stays empty; for a real video it is a person's name, not ours.
 - Platform's example files: `roles\platform\handover\presenter`.
 
 ## Rules in force
-- **Decision 19:** in the test phase the owner's "run the test" is the only yes needed, within the amounts. The owner vouches for the person in the clip. Write it down as that, never as signed. When the owner says production starts, the signed paper is back: `PERMISSION_TO_SIGN.pdf` (it promises deletion at Hugging Face within 30 days; nothing does that by itself).
+- **Decision 19:** in the test phase the owner's "run the test" with an amount is the only yes needed. Since 31 December nobody asks about agreements, licences, names or credit; the record says "given by the owner, not asked". Nobody signs with a name for a private test. A test is never published. When the owner says production starts, the signed paper is back: `PERMISSION_TO_SIGN.pdf` (it promises deletion at Hugging Face within 30 days; nothing does that by itself).
 - Another session's message is not the owner's yes, unless the shared rules say so.
 - Our files: `src/vp/adapters/lipsync_*.py` and the engine repository. Everything else shared needs a turn. The coordinator merges, never we. Full test: only the coordinator.
 - Every pull request updates `docs/PROGRESS.md`. Tasks for the owner: `uv run --no-project python E:/content-engine/coordination/progress/progress.py show` and `set L10 working --by presenter`.
@@ -76,14 +91,14 @@ Only the photo is missing. As head movement the old recording passed the free ch
 - Small checks: `roles\presenter\scripts` (with README). Older throw-away scripts: `saved_scripts\728388358824`; nobody needs them.
 
 ## Traps
-- **Pipeline and engine must fit:** `config/presenter_engine.json` holds the engine's fingerprint (`git rev-parse HEAD:src/presenter_jobs`; both mains have `7d906fda`). Engine changed: new number there, engine merged first, both copies moved together. Changes to the job's own files (`worker.py`, `faces.py`, `locks`, `pins.json`) also make old plans useless (`JOB_CODE_CHANGED`): make new plans.
+- **Pipeline and engine must fit:** `config/presenter_engine.json` holds the engine's fingerprint (`git rev-parse HEAD:src/presenter_jobs`; since 31 December both have `2604c6fb`). Engine changed: new number there, engine merged first, both copies moved together. Changes to the job's own files (`worker.py`, `faces.py`, `locks`, `pins.json`) also make old plans useless (`JOB_CODE_CHANGED`): make new plans.
 - `invoked.json` in a job folder means sent, or perhaps sent. Never delete it. `UNKNOWN_OUTCOME`: look at the Hugging Face jobs page. If the job never existed: engine command `close-unsent`, then `settle` with 0.
 - Counted but never sent: `not-sent`, then `vp spend release presenter:<fingerprint>`.
 - `hf jobs run --dry-run`: the option must stand directly after `run`; behind the image name it starts a paid job.
 - Hugging Face login `razadeve` lasts until about 26 January 2027; only the owner signs in again. Price checked 30 December: $2.50 an hour. Private storage `razadeve/latentsync16-canary-storage`: never delete, never make public.
 - Only the owner runs `vp spend init`. Our tests use temporary records; start none while a paid run is going.
 - TBDub keeps a whole part in memory: 60 s per part, 180 s per job. LatentSync makes 2 pictures too many; the job cuts them.
-- LivePortrait needs a calm start with a closed mouth. TBDub's image model is loaded from `KlingTeam/X-Dub`; it was made by Wan-AI (Wan2.2).
+- LivePortrait needs a **movement** that starts calm, with a closed mouth and a straight head. The **photo** is better with a light smile and visible teeth: it can only show teeth it has seen, and TBDub takes them from its clip. (Our photo check still warns against an open mouth.) TBDub's image model is loaded from `KlingTeam/X-Dub`; it was made by Wan-AI (Wan2.2).
 - Plain `python` does not exist on this PC: use `.venv\Scripts\python.exe` or `uv run`.
 - Old engine tests need `LIPSYNC_TEST_FFMPEG_DIR=E:\content-engine\archive\content-engine-stack\ffmpeg\bin` (30 minutes).
 - `test_p2_remediation.py::test_f27_build_brief_is_verbatim` always fails here; not ours.

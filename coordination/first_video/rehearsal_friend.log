@@ -1,0 +1,84 @@
+REAL CLIPS 16
+SPEND RECORD C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-874\spend0\spend.db
+Spend today (UTC day 2026-12-31, all sessions): $0.00 of $4.00, $4.00 left; warning at $3.00.
+Topic: the impact of AI on society
+Language: ur
+Format: long_form
+Length: 60s
+Vertical extra: yes, a 9:16 cut as well
+Script style: explainer
+Speaking style: friend
+Visual style: task15_news
+Profile: openai_elevenlabs_pixabay
+Text model: openrouter (openai/gpt-6-luna)
+Cap: $1.20 (120 cents)
+Presenter: off
+Options: off (this profile cannot make a speaking person)
+From your sentence: none
+Network: allow_listed
+Approver: Test Person
+Start this run? yes/no
+Test video: no questions. It runs on the $1.20 left of the amount Test Person approved for test videos. It is marked as a test and can never be published.
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-874\test_video10\runs\whole-video\job
+Creating the job
+VP run  exit 0 13 s
+VP resume auto exit 1 9 s
+openrouter client error HTTP 402
+Spend by stage:
+script_plan: 1 calls, 1 cents
+research: 4 calls, 4 cents
+script_stage: 10 calls, 10 cents
+Job total: 15 cents
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-874\test_video10\runs\whole-video\job (job job_750c25908501)
+Spend today (UTC day 2026-12-31, all sessions): $0.00 of $4.00, $4.00 left; warning at $3.00.
+Brief: started (brief_normalizer)
+Brief: finished in 0.1s (brief_normalizer) — 1 file — spent $0.00 of $1.20 cap
+script plan: started (script_stage_plan)
+script plan: finished in 0.6s (script_stage_plan) — 1 file — spent $0.01 of $1.20 cap
+Research: started (ollama_cloud_research)
+query: Where does artificial intelligence help in villages?
+query: What does it do in hospitals?
+query: Who is left out?
+Research: finished in 1.1s (ollama_cloud_research) — 3 sources; 1 supported — spent $0.05 of $1.20 cap
+script stage: started (script_stage)
+script stage: failed after 4.0s (script_stage) — spent $0.15 of $1.20 cap
+error: openrouter client error HTTP 402
+Stopped: openrouter client error HTTP 402
+  Type: FATAL
+  provider: openrouter
+  status: 402
+  model: openai/gpt-6-luna
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-874\test_video10\runs\whole-video\job\vp-log.jsonl
+
+SystemExit(1) Exit()
+TURN A credit gone inside the script | exit 1 | booked 14 cents, 14 of 120 allowed | {'understand': 1, 'search': 1, 'page': 3, 'cards': 1, 'openings': 2, 'pick': 1, 'write': 1, 'check': 2, 'repair': 1, 'ear': 1, 'refused_402': 1}
+VP resume auto exit 1 9 s
+Spend today (UTC day 2026-12-31, all sessions): $0.14 of $4.00, $3.86 left; warning at $3.00.
+Brief: cached (brief_normalizer) — 1 file — spent $0.15 of $1.20 cap
+script plan: cached (script_stage_plan) — 1 file — spent $0.15 of $1.20 cap
+Research: cached (ollama_cloud_research) — 3 sources; 1 supported — spent $0.15 of $1.20 cap
+script stage: started (script_stage)
+script stage: finished in 2.7s (script_stage) — 6 script sections — spent $0.18 of $1.20 cap
+Evidence review: started (script_stage_evidence)
+Evidence review: finished in 0.2s (script_stage_evidence) — 5 opinion, 10 supported; repair round 0 — spent $0.18 of $1.20 cap
+Script review: started (ollama_cloud_script_review)
+Script review: finished in 0.5s (ollama_cloud_script_review) — 1 file — spent $0.19 of $1.20 cap
+Shot plan: started (ollama_cloud_shot_planner)
+Shot plan: finished in 0.5s (ollama_cloud_shot_planner) — 18 shots — spent $0.20 of $1.20 cap
+Stock footage: started (pixabay_stock)
+Stock footage: failed after 0.4s (pixabay_stock) — spent $0.21 of $1.20 cap
+error: The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+Stopped: The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+  Type: BUDGET_BLOCKED
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-874\test_video10\runs\whole-video\job\vp-log.jsonl
+
+SystemExit(1) Exit()
+ASKED ['understand', 'cards', 'openings', 'openings', 'pick', 'write', 'check', 'repair', 'check', 'ear', 'read_aloud'] THEN ['read_aloud', 'check', 'pictures']
+MODELS [('cards', 'openai/gpt-6-luna'), ('check', 'anthropic/claude-haiku-5.5'), ('ear', 'anthropic/claude-haiku-5.5'), ('openings', 'openai/gpt-6-luna'), ('pick', 'anthropic/claude-haiku-5.5'), ('pictures', 'openai/gpt-6-luna'), ('read_aloud', 'openai/gpt-6-luna'), ('repair', 'openai/gpt-6-luna'), ('understand', 'openai/gpt-6-luna'), ('write', 'openai/gpt-6-luna')]
+TURN B on to the first picture | exit 1 | booked 19 cents, 5 of 120 allowed | {'read_aloud': 1, 'check': 1, 'pictures': 1, 'review': 1, 'shots': 1, 'refused_402': 1}
+NEW SCRIPT 61.3 s, 13 sentences, 10 cards | مصنوعی ذہانت آپ کے کتنے قریب ہے؟ | یہ مشین کس کی ہے؟ | []
+SHOTS 18 of which with notes 18 | shots about {'man': 1, 'woman': 2, 'poor': 1}
+.
+1 passed in 96.24s (0:01:36)
+CODE 9d5ff7f9712d718f35ab3c07352be15bac8c2cfb
+WRITING new

@@ -1,17 +1,13 @@
 # The first video with a speaking person: what is ready, what is missing
 
-31 December 2026. One place for everything this video needs. It starts only after the normal test video 2 is good.
+31 December 2026, 17:58. One place for everything this video needs. When it starts, the coordinator says (`ROUND.md`).
 
 ## What we need from the owner
-| | What | Our proposal |
-|---|---|---|
-| 1 | **Which person speaks?** | Zeeshan (`zeeshan_aziz_32sec.mp4`): sharpest of the two men, natural hands, fits the man's voice (Amjid). Second choice: the man with glasses |
-| 2 | **Watch the prepared clip once** (about 27 seconds, old lips, no sound) and say yes with a name | Ready since 23:40, path under "State" below |
-| 3 | **A person's name for the licence check:** somebody opens the pages in `reports\2026-12-30_licence-tbdub.md` | Two minutes; the name goes into the settings file |
-| 4 | **Is there enough credit at Hugging Face?** Only the owner can see the billing page | At least $1.00 |
-| 5 | **The yes, typed in a lead's chat (the coordinator says which one).** It has to name the amount, the person, the upload and the other voice | "Run the test: the video with Zeeshan speaking, at most $2.10, of that at most $1.00 for the speaking person. He agrees to the upload to our private storage and to another voice." |
+Only one thing, last, on the day itself (it holds for 24 hours), typed in a lead's chat: **"Run the test: the video with Zeeshan speaking, at most $2.10, of that at most $1.00 for the speaking person."**
 
-Number 5 comes last, on the day itself: it holds for 24 hours. The subject stays "the impact of AI on society", so it can be compared with videos 1 and 2, unless the owner names another one. Nothing can be published from it.
+Not needed any more for a test (owner, 31 December): a look at the clip, names, licence check, credit. The person is Zeeshan. The subject stays "the impact of AI on society" unless the coordinator names another one. Nothing can be published from it.
+
+**Before that sentence:** one more rehearsal, because main has moved since `b36d5bf` (now `23b767b`). Done on 31 December: engine PR 10 and pipeline PR 155 merged, the look written down.
 
 **The money:** in the free rehearsal that counts (main `b36d5bf`) the person was on screen six times, 22 of 65 seconds. The real engine calculated at most $0.75 for the lips; expected about half of that. The amount of $1.00 leaves room for up to about 48 seconds. The whole rehearsal booked $1.30 of the $2.10.
 
@@ -30,15 +26,15 @@ Number 5 comes last, on the day itself: it holds for 24 hours. The subject stays
 ## What is ready
 Folder `E:\content-engine\work\avatar-engine\private\speaking-video` (ignored by git):
 - `sources\zeeshan-2.4-to-28.6.mp4`: the recording from second 2.4 to 28.6, 26.2 s. Before it a hand is at the mouth; just after it a finger touches the chin. (`zeeshan-from-2.4.mp4` is the longer first cut; it passed the free check at 22:07 with no problem and fills the upright picture.) `sources\glasses-first-60.mp4`: the second choice.
-- `settings.json`: TBDub, licence facts; `checked_by` is empty on purpose, so nothing can start before a person's name is in it.
+- `settings.json`: TBDub, licence facts; `checked_by` is empty: a private test needs no name (from PR 155 on).
 - `profile.yaml`: the settings of the video.
-- `people\zeeshan\consents\owner_word.json`: `WAITING_FOR_THE_OWNER`. After the yes: the owner's words, name, date, place, `person_agreed: true`, status `OWNER_SAID_YES`.
-- After the look: `uv run python -m vp.adapters.lipsync_presenters approve zeeshan --settings ...\settings.json --by "NAME" --seen FINGERPRINT` (fingerprint in `setup_zeeshan_2.log`).
+- `people\zeeshan\consents\test_material.json`: complete and checked (31 December): given by the owner for private tests, the person was not asked. It opens `test-video` and nothing else.
+- The look, done on 31 December, 18:51: `uv run python -m vp.adapters.lipsync_presenters approve zeeshan --settings ...\settings.json --private-test --seen ca40a34e5a688deadbfe5a5eb1a5f3c04d9275cec9137076165092f1728bb986`. It writes "coordinator, for a private test".
 
-Free rehearsal of the whole video with the real person: `scripts\rehearsal_person.py` (started by `rehearsal_person.sh`). Only the lips job is a stand-in that gives back the old lips.
+Free rehearsal of the whole video with the real person: `scripts\rehearsal_person.py` (started by `rehearsal_person.sh`). Only the lips job is a stand-in that gives back the old lips. Since 31 December, 17:55 it uses Zeeshan's real record; it needs PR 155, and this change has not been run yet.
 
 ## The start (after the owner's yes and the coordinator's go)
-1. Name for the licence check into `settings.json`; the owner's look (`approve`); the owner's words into `owner_word.json`.
+1. Both pull requests merged, both working copies on their mains, the look written down (above).
 2. A new rehearsal on exactly the main of that day, done for `b36d5bf`, again if main has moved; its log `reports\rehearsal_person_<commit>_zeeshan.log` (`..._zeeshan_new_way.log` in the new way) must have the lines `CODE <full commit>`, `OWN SENTENCE 9:16`, `WRITING old` or `WRITING new`, and `1 passed in`. Platform's start script reads them. Test video 2 waits for the new way of writing, so this video is most likely made in it too: then `rehearsal_person.sh zeeshan new`.
 3. Platform starts: `start_new_after_yes.ps1 -Name test-video-3 -ProfileFile <our profile.yaml> -Amount 2.10 -Presenter 1.00 -Trial <the log> ...`, in the new way of writing also `-NewScript`; rehearsal and start must use the same way. Its free checks also ask our `Person.check`.
 

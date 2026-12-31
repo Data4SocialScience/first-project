@@ -1,4 +1,4 @@
-"""restyle.py <job folder> <out folder> <style> [proxy|master]: a finished film once more in another style, from its saved voice,
+"""restyle.py <job folder> <out folder> <style> [proxy|master] [wishes, as 2=windows_2,5=windows_3] [keep.json: scene id -> edges]: a finished film once more in another style, from its saved voice,
 clips, texts on screen and the wishes of its AI director, with the program of the working copy it is started from.
 No provider is called, nothing is paid; the job folder is only read. Not for films with a speaking person."""
 import json,subprocess,sys,time
@@ -47,9 +47,11 @@ def ok(name,r):
 # --- the same pictures, wishes and texts, planned in the other style
 texts=[(s['timeline_start_s']+g.get('at_s',0.0),g) for s in PLAN['scenes'] for g in s.get('graphics') or []]
 drop=('timeline_start_s','target_duration_s','recipe','window','emphasis_points','punch_in_scale','section_start','wanted_treatment','wanted_pace','graphics')
-scenes=[{**{k:v for k,v in s.items() if k not in drop},'visual_source':'stock'} for s in PLAN['scenes']]
+KEEP=json.loads(Path(sys.argv[6]).read_text()) if len(sys.argv)>6 else {}
+scenes=[{**{k:v for k,v in s.items() if k not in drop},'visual_source':'stock',**({'keep':KEEP[s['scene_id']]} if s['scene_id'] in KEEP else {})} for s in PLAN['scenes']]
 params=dict(total_duration_s=T,pacing={k:STY['pacing'][k] for k in ('min_shot_s','max_shot_s','punch_in_max_zoom')},word_timings=words,language=OLD.get('language') or 'ur')
-wishes=(PLAN.get('direction') or {}); 
+wishes=(PLAN.get('direction') or {}); WISH=dict(x.split('=') for x in (sys.argv[5:] or [''])[0].split(',') if x)
+for x in wishes.get('choices',[]): x['treatment']=WISH.get(str(x['n']),x['treatment'])
 if wishes.get('used'):
     answer=json.dumps({'phrases':[{**x,'list':None} for x in wishes['choices']]},ensure_ascii=False); new,rec=direct(scenes,params,lambda *_:answer); print('director',rec['used'],rec.get('notes'),rec.get('reason'))
 else: new=story_plan(scenes,params)
@@ -59,7 +61,7 @@ print('pictures',len(scenes),'->',len(new),f'own words {planned_share(new,params
 stock=[]; meta={voice['artifact_id']:dict(duration_s=OLD['audio_clips'][0].get('duration_s') or T)}; meta[voice['artifact_id']]['duration_s']=float(subprocess.run(['ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0',str(file(voice['artifact_id']))],capture_output=True,text=True,check=True).stdout)
 for v in OLD['video_clips']:
     i=v['visual_intent']; a=v['artifact']['artifact_id']; meta[a]={**length(a),**(dict(kind='photo',duration_s=15.0) if v['kind']!='video' else {})}
-    stock.append({**v['artifact'],'scene_id':i['scene_id'],'query':i.get('visual_query'),'provider':i.get('provider'),'provider_clip_id':i.get('provider_clip_id'),'actual_shot_size':i.get('actual_shot_size'),'source_in_s':v['source_in_s'],'media_kind':i.get('media_kind')})
+    stock.append({**v['artifact'],'scene_id':i['scene_id'],'query':i.get('visual_query'),'provider':i.get('provider'),'provider_clip_id':i.get('provider_clip_id'),'actual_shot_size':i.get('actual_shot_size'),'source_in_s':v['source_in_s'],'media_kind':i.get('media_kind'),'keep':KEEP.get(i['scene_id'])})
 b=E.EditPlanCompiler(c).execute(TimelineBuildingRequest(tenant_id=c.tenant_id,job_id=JOB,edit_plan_ref=c.add('plan',json.dumps({**PLAN,'scenes':new}).encode()),style_profile_hash='h',format='long_form',params=dict(
     assets=dict(stock_clips=stock,narration=voice),media_meta=meta,timeline_id='tl_restyle',job_id=JOB,tenant_id=c.tenant_id,style_transitions=STY['transitions'],transition_duration_s=.5,total_duration_s=T,narration_duration_s=meta[voice['artifact_id']]['duration_s'],
     width=1920,height=1080,fps=30.0,language=params['language'],captions_burned=True,word_timings=words,caption_style=STY['captions']['style'],font_size_px=STY['captions'].get('font_size_px') or 160,font_asset=STY['captions']['font'],color_look=STY['color_look'])))

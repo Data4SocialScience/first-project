@@ -1,12 +1,12 @@
 {
- "updated": "31 Dec, 17:14",
+ "updated": "31 Dec, 23:14",
  "next": {
-  "platform": 20,
+  "platform": 21,
   "owner": 18,
   "presenter": 14,
   "voice": 10,
   "script": 12,
-  "editing": 26,
+  "editing": 27,
   "visuals": 14,
   "coordinator": 10
  },
@@ -233,7 +233,7 @@
        "agent": "script",
        "text": "Several speaking styles the client can choose (teacher, friendly conversation, more)",
        "status": "working",
-       "note": "Built, draft PR 154, not merged. Last test group waits for the PC. Next: the owner's word for the sample (three texts, at most $0.70)."
+       "note": "Reading sheet is with the owner. Script part ready for \"five ways\" (video 3): pull request open, 590 tests passed."
       }
      ]
     },
@@ -506,6 +506,13 @@
        "text": "A speaking person can be made in a test video, with the owner's own amount for them",
        "status": "done",
        "note": "Merged 31 Dec: both amounts can stand in your message in the chat"
+      },
+      {
+       "id": "M20",
+       "agent": "platform",
+       "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown)",
+       "status": "working",
+       "note": "Final version dd8bfc2 is frozen; the whole free rehearsal with the owner's topic runs. After it: start sentence for the owner."
       }
      ]
     },
@@ -687,8 +694,8 @@
        "id": "E24",
        "agent": "editing",
        "text": "A lighter dark line around the letters, as readable on white as today's",
-       "status": "owner",
-       "note": "test sheet with three soft looks is ready: roles/editing/reports/sheet_soft-look/SHEET_soft-look.html"
+       "status": "done",
+       "note": "Pull request 162 merged (main dd8bfc2), in test video 3"
       },
       {
        "id": "E25",
@@ -696,6 +703,13 @@
        "text": "The check of the finished film does not take a caption for a new picture",
        "status": "done",
        "note": "pull request 153 merged"
+      },
+      {
+       "id": "E26",
+       "agent": "editing",
+       "text": "The upright film keeps the person with hands and the thing in use, not only the face",
+       "status": "done",
+       "note": "Pull request 162 merged (main dd8bfc2), in test video 3"
       }
      ]
     }
@@ -852,111 +866,6 @@
   }
  ],
  "history": [
-  {
-   "at": "28 Dec, 07:04",
-   "by": "visuals",
-   "text": "new task \"See the pictures of the first video on one page before the voice is paid\""
-  },
-  {
-   "at": "28 Dec, 07:04",
-   "by": "visuals",
-   "text": "Search several libraries and the client's own clips: not started"
-  },
-  {
-   "at": "28 Dec, 07:04",
-   "by": "visuals",
-   "text": "Connect it, with a last look at the preview: not started"
-  },
-  {
-   "at": "28 Dec, 07:04",
-   "by": "visuals",
-   "text": "Wrong clips are thrown out and replaced, doubtful ones are marked for you: being checked"
-  },
-  {
-   "at": "28 Dec, 07:05",
-   "by": "editing",
-   "text": "Music and sounds: waiting for you"
-  },
-  {
-   "at": "28 Dec, 07:05",
-   "by": "editing",
-   "text": "AI director: connected, switched off: not started"
-  },
-  {
-   "at": "28 Dec, 07:07",
-   "by": "coordinator",
-   "text": "Get the free Coverr key: completed"
-  },
-  {
-   "at": "28 Dec, 07:07",
-   "by": "coordinator",
-   "text": "new task \"Put a new ElevenLabs key into the key file\""
-  },
-  {
-   "at": "28 Dec, 07:07",
-   "by": "coordinator",
-   "text": "Put a new ElevenLabs key into the key file: waiting for you"
-  },
-  {
-   "at": "28 Dec, 07:07",
-   "by": "script",
-   "text": "Scripts run through OpenRouter: being checked"
-  },
-  {
-   "at": "28 Dec, 07:07",
-   "by": "script",
-   "text": "Test with planted errors: waiting for you"
-  },
-  {
-   "at": "28 Dec, 07:07",
-   "by": "script",
-   "text": "Test with planted errors: working on it"
-  },
-  {
-   "at": "28 Dec, 07:07",
-   "by": "script",
-   "text": "Switch the new way of writing on: not started"
-  },
-  {
-   "at": "28 Dec, 07:08",
-   "by": "visuals",
-   "text": "Search several libraries and the client's own clips: not started"
-  },
-  {
-   "at": "28 Dec, 07:10",
-   "by": "coordinator",
-   "text": "new order: first the improved system, then the automatic videos"
-  },
-  {
-   "at": "28 Dec, 07:11",
-   "by": "editing",
-   "text": "AI director: connected, switched off: working on it"
-  },
-  {
-   "at": "28 Dec, 07:12",
-   "by": "platform",
-   "text": "One sentence starts a test video that runs through without stops, marked as a test: working on it"
-  },
-  {
-   "at": "28 Dec, 07:12",
-   "by": "platform",
-   "text": "Test video 1: normal video with found clips: waiting for you"
-  },
-  {
-   "at": "28 Dec, 07:12",
-   "by": "script",
-   "text": "Test with planted errors: working on it"
-  },
-  {
-   "at": "28 Dec, 07:12",
-   "by": "script",
-   "text": "Switch the new way of writing on: not started"
-  },
-  {
-   "at": "28 Dec, 08:33",
-   "by": "visuals",
-   "text": "Place, mood and picture ideas for every sentence: being checked"
-  },
   {
    "at": "28 Dec, 08:33",
    "by": "visuals",
@@ -2351,6 +2260,111 @@
    "at": "31 Dec, 17:14",
    "by": "editing",
    "text": "The check of the finished film does not take a caption for a new picture: completed"
+  },
+  {
+   "at": "31 Dec, 17:51",
+   "by": "platform",
+   "text": "new task \"Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown)\""
+  },
+  {
+   "at": "31 Dec, 17:51",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
+  },
+  {
+   "at": "31 Dec, 17:58",
+   "by": "script",
+   "text": "Several speaking styles the client can choose (teacher, friendly conversation, more): working on it"
+  },
+  {
+   "at": "31 Dec, 18:24",
+   "by": "script",
+   "text": "Several speaking styles the client can choose (teacher, friendly conversation, more): working on it"
+  },
+  {
+   "at": "31 Dec, 18:28",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
+  },
+  {
+   "at": "31 Dec, 19:10",
+   "by": "script",
+   "text": "Several speaking styles the client can choose (teacher, friendly conversation, more): working on it"
+  },
+  {
+   "at": "31 Dec, 19:16",
+   "by": "editing",
+   "text": "new task \"The upright film keeps the person with hands and the thing in use, not only the face\""
+  },
+  {
+   "at": "31 Dec, 19:24",
+   "by": "script",
+   "text": "Several speaking styles the client can choose (teacher, friendly conversation, more): working on it"
+  },
+  {
+   "at": "31 Dec, 19:29",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
+  },
+  {
+   "at": "31 Dec, 21:34",
+   "by": "editing",
+   "text": "A lighter dark line around the letters, as readable on white as today's: working on it"
+  },
+  {
+   "at": "31 Dec, 21:34",
+   "by": "editing",
+   "text": "The upright film keeps the person with hands and the thing in use, not only the face: working on it"
+  },
+  {
+   "at": "31 Dec, 21:42",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
+  },
+  {
+   "at": "31 Dec, 21:46",
+   "by": "script",
+   "text": "Several speaking styles the client can choose (teacher, friendly conversation, more): working on it"
+  },
+  {
+   "at": "31 Dec, 22:05",
+   "by": "script",
+   "text": "Several speaking styles the client can choose (teacher, friendly conversation, more): working on it"
+  },
+  {
+   "at": "31 Dec, 22:47",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
+  },
+  {
+   "at": "31 Dec, 23:01",
+   "by": "script",
+   "text": "Several speaking styles the client can choose (teacher, friendly conversation, more): working on it"
+  },
+  {
+   "at": "31 Dec, 23:10",
+   "by": "editing",
+   "text": "A lighter dark line around the letters, as readable on white as today's: being checked"
+  },
+  {
+   "at": "31 Dec, 23:10",
+   "by": "editing",
+   "text": "The upright film keeps the person with hands and the thing in use, not only the face: being checked"
+  },
+  {
+   "at": "31 Dec, 23:12",
+   "by": "editing",
+   "text": "A lighter dark line around the letters, as readable on white as today's: completed"
+  },
+  {
+   "at": "31 Dec, 23:12",
+   "by": "editing",
+   "text": "The upright film keeps the person with hands and the thing in use, not only the face: completed"
+  },
+  {
+   "at": "31 Dec, 23:14",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
   }
  ]
 }

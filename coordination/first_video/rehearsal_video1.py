@@ -5,7 +5,7 @@ from pathlib import Path
 import httpx, pytest, yaml
 import sys
 sys.path.insert(0, "E:/content-engine/coordination/first_video")
-from picture_answers import for_subject, people_problems, question as asked_about, see
+from picture_answers import for_subject, made_picture, made_problems, people_problems, question as asked_about, see
 from typer.testing import CliRunner
 from vp import session_driver as sd
 from vp.approvals import ApprovalError, require_owner_approvals_for_publish
@@ -16,7 +16,7 @@ from vp.ledger import shared
 from vp.media.ffmpeg import ffprobe, run_ffmpeg
 
 ROOT = Path(__file__).resolve().parents[1]
-PROFILE = Path("E:/content-engine/coordination/first_video/video1_profile.yaml")
+PROFILE = Path(os.environ.get("VP_REHEARSE_PROFILE") or "E:/content-engine/coordination/first_video/video1_profile.yaml")
 LUNA = "openai/gpt-6-luna"
 TEXTS = [
  "کیا آپ نے کبھی سوچا ہے کہ مصنوعی ذہانت ہماری روزمرہ زندگی میں کتنی خاموشی سے شامل ہو چکی ہے؟ یہ اب صرف سائنس کی کہانیوں تک محدود نہیں رہی۔",
@@ -132,11 +132,22 @@ def answer(system, user, model=""):
     if "editor of a short video" in system:
         said = dict(re.findall(r"^(\d+)\. (.*)$", user, re.M)); n = list(said)
         with_list = next((i for i in n if all(w in said[i].split("[pictures")[0] for w in LIST)), None)
-        return "director", {"phrases": [{"n": int(i), "pace": ("quick", "calm", "normal")[int(i) % 3], "treatment": "full", "list": LIST if i == with_list else None, "reason": "ok"} for i in n]}
+        split = []
+        def wish(i):  # since 162 the question says what is possible: the most pictures at once, two times at most
+            menu = (re.search(r"\[can be: ([^\]]*)\]", said[i]) or ["", ""])[1].split(", ")
+            print("CAN BE", i, menu)
+            best = next((w for w in ("windows_3", "windows_2") if w in menu and len(split) < 2), "jump_closer" if "jump_closer" in menu else "full")
+            if best.startswith("windows"): split.append(i)
+            return best if menu != [""] else "full"
+        return "director", {"phrases": [{"n": int(i), "pace": ("quick", "calm", "normal")[int(i) % 3], "treatment": wish(i), "list": LIST if i == with_list else None, "reason": "ok"} for i in n]}
     return None, None
 
 
 SMALL = 12  # cents
+_topic = os.environ.get("VP_REHEARSE_TOPIC_FILE")  # the owner's own words; the made-up answers stay about AI
+TOPIC = Path(_topic).read_text(encoding="utf-8-sig").strip() if _topic else "the impact of AI on society"
+# With pictures made by an AI model $1.20 leaves no room for a second try: the voice's part is kept back.
+FIRST_AMOUNT = 200 if importlib.util.find_spec("vp.visuals.made") else 120
 PICTURE_COST = 0.0018  # dollars; 62 real questions of video 1 cost 0.1 to 0.4 cents each
 
 
@@ -154,8 +165,9 @@ def keep_plan_of(job):
 
 def only_script(once, vp, job, seen, turn, credit):
     """Two minutes: the new way of writing only. The credit ends in the middle of it, and again at the first picture."""
-    code = once.main(["the impact of AI on society", "--profile", str(PROFILE), "--work-dir", str(job)])
+    code = once.main([TOPIC, "--profile", str(PROFILE), "--work-dir", str(job)])
     job_id = next((job / "run_approvals").glob("job_*.json")).stem
+    assert yaml.safe_load((job / "brief.yaml").read_text(encoding="utf-8"))["topic"] == TOPIC; print("TOPIC", TOPIC)
     first = [k for k, _ in new_way.asked]
     was = turn("A credit gone inside the script", code, 0, 120)
     assert code != 0 and first[-1] == "read_aloud", first
@@ -169,6 +181,29 @@ def only_script(once, vp, job, seen, turn, credit):
     bad = new_way.problems(job / "objects"); assert not bad, bad
     if os.environ.get("VP_THEN_OLD_WAY"):  # what a continue without the switch would do
         r = vp(argv, env | {"VP_SCRIPT_STAGE": "old"}); print("WITHOUT THE SWITCH exit", r.returncode, dict(seen["kinds"]), r.stderr[-600:])
+
+
+def waits_for_a_person(once, vp, job, seen, turn):
+    """The listener marks a sentence that stays. The start must end by itself with 4, and go on after a person's yes."""
+    code = once.main([TOPIC, "--profile", str(PROFILE), "--work-dir", str(job)])
+    job_id = next((job / "run_approvals").glob("job_*.json")).stem
+    assert yaml.safe_load((job / "brief.yaml").read_text(encoding="utf-8"))["topic"] == TOPIC; print("TOPIC", TOPIC)
+    first = [k for k, _ in new_way.asked]; print("ASKED", first)
+    was = turn("A waits at approval 1", code, 0, 120)
+    assert code == 4 and first == new_way.CALLS, (code, first)
+    spend = json.loads((job / "run_approvals" / f"{job_id}.json").read_text(encoding="utf-8"))
+    env = {"VP_NETWORK_POLICY": "allow_listed", "VP_M1_PROVIDER": spend["text_provider"], "VP_M1_MODEL": spend["text_model"], "VP_RUN_APPROVALS_DIR": str(job / "run_approvals")}
+    where = ["--db-url", "sqlite:///" + str(job / "jobs.db"), "--work-dir", str(job)]
+    r = vp(["resume", job_id, *where, "--auto-approve"], env)
+    was = turn("B without a yes it still waits", r.returncode, was, 0)
+    shown = vp(["approvals", "show", job_id, "approval1", *where], env).stdout
+    assert "THESE LINES SOUND WRITTEN" in shown and new_way.MISTAKES in shown
+    r = vp(["approve", job_id, "approval1", "--by", "Test Person", "--notes", "the owner's words", *where], env); assert r.returncode == 0, r.stdout + r.stderr
+    r = vp(["resume", job_id, *where, "--auto-approve"], env)
+    print("AFTER THE YES", dict(seen["kinds"]))
+    assert r.returncode != 0 and seen["kinds"].get("refused_402"), "it did not go on to the pictures"
+    assert len(new_way.asked) == len(first), "the script was asked again"
+    turn("C on to the first picture", r.returncode, was, 0)
 
 
 def test_video1(tmp_path, monkeypatch, request):
@@ -197,7 +232,13 @@ def test_video1(tmp_path, monkeypatch, request):
             cited = [{"type": "url_citation", "url": u, "title": "AI report", "start_index": 0, "end_index": 4} for u in PAGES]
             return httpx.Response(200, json={"model": LUNA, "error": None, "output": [{"type": "message", "content": [{"type": "output_text", "text": "AI in society", "annotations": cited}]}], "usage": {"input_tokens": 5000, "output_tokens": 300, "cost": 0.03}})
         if host == "openrouter.ai":
-            sent = json.loads(req.content); m = sent["messages"]
+            sent = json.loads(req.content)
+            if url.endswith("/images"):  # a picture made by an AI model; the third order is refused
+                count("made_order"); seen["made"] = seen.get("made", 0) + 1
+                if seen["made"] == 3: count("made_refused"); return httpx.Response(400, json={"error": {"code": 400, "message": "refused"}})
+                pay(req, "made_picture")
+                return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(made_picture(sent["prompt"])).decode()}], "usage": {"cost": 0.014}})
+            m = sent["messages"]
             parts = [p for x in m if isinstance(x["content"], list) for p in x["content"]]
             shown = [p for p in parts if p.get("type") == "image_url"]
             if shown or parts:  # a question about pictures
@@ -214,7 +255,7 @@ def test_video1(tmp_path, monkeypatch, request):
                 if d is None: log.append(("PICTURE", len(shown), words[:3500])); d = {}
                 return httpx.Response(200, json={"model": sent["model"], "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": json.dumps(d)}}], "usage": {"prompt_tokens": 4000, "completion_tokens": 400, "cost": PICTURE_COST}})
             kind, d = answer(m[0]["content"], m[1]["content"], sent["model"])
-            if kind == "read_aloud" and os.environ.get("VP_ONLY_SCRIPT") and "stopped_in_script" not in credit:
+            if kind == "read_aloud" and os.environ.get("VP_ONLY_SCRIPT") and "stopped_in_script" not in credit and not new_way.WAIT:
                 credit["stopped_in_script"] = True; count("refused_402"); return httpx.Response(402, json={"error": {"code": 402, "message": "Insufficient credits"}})
             count(kind or "unknown_text"); pay(req, kind)
             if kind is None:
@@ -250,7 +291,7 @@ def test_video1(tmp_path, monkeypatch, request):
     monkeypatch.setenv("VP_NETWORK_POLICY", "deny")
     monkeypatch.setenv("VP_PICTURE_DIRECTION", "on")  # tests/conftest.py switches it off; a real run has it on
     print("SPEND RECORD", shared.path()); assert "ProgramData" not in str(shared.path())
-    shared.init(by="Test Person"); shared.approve_test_budget(amount_minor=120, by="Test Person")
+    shared.init(by="Test Person"); shared.approve_test_budget(amount_minor=FIRST_AMOUNT, by="Test Person")
 
     def vp(argv, env):
         t = time.monotonic(); r = CliRunner().invoke(app, argv, env=dict(env))
@@ -273,14 +314,16 @@ def test_video1(tmp_path, monkeypatch, request):
         seen["kinds"].clear(); return now
 
     TEXTS = ("search", *dict.fromkeys(new_way.CALLS), "review", "shots") if NEW_WAY else ("search", "outline", "script", "evidence", "review", "shots")
+    if os.environ.get("VP_ONLY_SCRIPT") and new_way.WAIT: return waits_for_a_person(once, vp, job, seen, turn)
     if os.environ.get("VP_ONLY_SCRIPT"): return only_script(once, vp, job, seen, turn, credit)
 
     people_bad = []  # judged at the end, so that one run shows everything
     # 1. From the sentence to the look at the whole film. There the credit at OpenRouter ends.
-    code = once.main(["the impact of AI on society", "--profile", str(PROFILE), "--work-dir", str(job)])
+    code = once.main([TOPIC, "--profile", str(PROFILE), "--work-dir", str(job)])
     job_id = next((job / "run_approvals").glob("job_*.json")).stem
+    assert yaml.safe_load((job / "brief.yaml").read_text(encoding="utf-8"))["topic"] == TOPIC; print("TOPIC", TOPIC)
     texts_1 = {k: seen["kinds"].get(k, 0) for k in TEXTS}
-    was = turn("1 credit gone at the look for the subject", code, 0, 120)
+    was = turn("1 credit gone at the look for the subject", code, 0, FIRST_AMOUNT)
     assert code != 0 and all(texts_1.values()) and credit["gone"]
 
     if NEW_WAY:
@@ -303,6 +346,9 @@ def test_video1(tmp_path, monkeypatch, request):
 
     if NEW_WAY and importlib.util.find_spec("vp.visuals.people"):
         people_bad += people_problems(r.stdout + r.stderr)  # a resumed job tells it in its normal output, not in vp-log.jsonl
+    makes_pictures = importlib.util.find_spec("vp.visuals.made") is not None
+    def delivered(): return seen.get("made", 0) - (seen.get("made", 0) >= 3)
+    if makes_pictures: people_bad += made_problems(delivered())
     if os.environ.get("VP_ONLY_PICTURES"):
         assert not people_bad, people_bad
         return
@@ -312,6 +358,7 @@ def test_video1(tmp_path, monkeypatch, request):
     r = vp(argv, env); print(r.stdout[-700:])
     assert not {k for k in texts_1 if seen["kinds"].get(k)}, "a finished text was asked again"
     was = turn("3 to the end", r.returncode, was, 100)
+    if makes_pictures: made_problems(delivered())
     assert r.returncode == 0 and was <= 300
 
     with session_scope(make_engine("sqlite:///" + str(job / "jobs.db"))) as session:
@@ -332,6 +379,7 @@ def test_video1(tmp_path, monkeypatch, request):
     print("PICTURES", len(asked), "questions,", sum(r[1] for r in asked), "cents booked, exact", round(sum(exact), 2)); print("STEPS", steps)
     for plan in plans:
         moved = [v["clip_id"] for v in plan["video_clips"] if (v.get("crop_fit") or {}).get("rect")]
+        print("SPLIT SCREENS", plan["aspect_ratio"], sorted({(v["window"]["group"], v["window"]["count"]) for v in plan["video_clips"] if v.get("window")}))
         print("FRAMING", plan["aspect_ratio"], "clips", len(plan["video_clips"]), "with a chosen part", len(moved), "notes", plan.get("notes", "")[:500])
     for f in (job / "objects").rglob("*"):  # both cuts, with the place of every text
         if not f.is_file() or f.stat().st_size > 3e6 or f.open("rb").read(1) != b"{": continue

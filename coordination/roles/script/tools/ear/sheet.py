@@ -12,7 +12,7 @@ run, out = Path(sys.argv[1]), Path(sys.argv[2]); out.mkdir(parents=True, exist_o
 if (out / 'answers.txt').exists() or (out / 'key.json').exists(): raise SystemExit(f'STOP: {out} has a sheet already')
 scripts = json.loads((run / 'scripts.json').read_text(encoding='utf-8'))
 assert len(scripts) >= 2, 'fewer than two texts'
-CSS = 'body{margin:0;background:#fff;color:#17202b}div{box-sizing:border-box;padding:14px 26px 30px;width:1000px;font:46px/2.1 "Noto Nastaliq Urdu","Jameel Noori Nastaleeq","Urdu Typesetting",serif;direction:rtl;text-align:right}'
+CSS = 'body{margin:0;background:#fff;color:#17202b}div{box-sizing:border-box;padding:14px 26px 30px;width:1800px;font:54px/2.1 "Noto Nastaliq Urdu","Jameel Noori Nastaleeq","Urdu Typesetting",serif;direction:rtl;text-align:right}'
 HEIGHT = 5000
 
 
@@ -20,10 +20,10 @@ def picture(text: str, name: str) -> None:  # one running text, so that paragrap
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
         page, png = Path(t) / 'p.html', Path(t) / 'p.png'
         page.write_text(f'<meta charset="utf-8"><style>{CSS}</style><div>{html.escape(text)}</div>', encoding='utf-8')
-        subprocess.run(['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '--headless', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=1', f'--window-size=1000,{HEIGHT}', f'--user-data-dir={t}/edge', f'--screenshot={png}', page.as_uri()], capture_output=True, timeout=90)
+        subprocess.run(['C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', '--headless', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=1', f'--window-size=1800,{HEIGHT}', f'--user-data-dir={t}/edge', f'--screenshot={png}', page.as_uri()], capture_output=True, timeout=90)
         m = cv2.imdecode(np.frombuffer(png.read_bytes(), np.uint8), 1)
         last = int(np.where((m < 200).any(axis=(1, 2)))[0].max()); assert last < HEIGHT - 60, 'text too long for its picture'
-        cv2.imwrite(str(out / name), m[:last + 30, :1000])
+        cv2.imwrite(str(out / name), m[:last + 30, :1800])
 
 
 names = list(scripts); random.Random(secrets.randbits(64)).shuffle(names)

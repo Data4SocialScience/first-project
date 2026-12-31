@@ -8,6 +8,7 @@
 
   -Time    when the owner wrote it, Pakistan time.   -Amount  dollars, as the owner wrote it.
   -Topic   the sentence for the video; the same as video 1, so that the two can be compared.
+  -TopicFile  the same from a UTF-8 file, for Urdu. For test video 3: video3_topic.txt.
   -ProfileFile  other settings than those of test video 1, for example with a speaking person.
   -Presenter    with a person only: the part of -Amount that is for them, as the owner wrote it.
   -NewScript    the new way of writing; then -Trial must be a rehearsal in the new way too.
@@ -23,6 +24,7 @@ param(
     [string]$Time = "",
     [string]$Amount = "",
     [string]$Topic = "the impact of AI on society",
+    [string]$TopicFile = "",  # the owner's sentence in a UTF-8 file, instead of -Topic
     [string]$Name = "test-video-2",
     [string]$ProfileFile = "E:\content-engine\coordination\first_video\video1_profile.yaml",
     [string]$Presenter = "",
@@ -30,6 +32,10 @@ param(
     [switch]$NewScript,
     [switch]$LookOnly
 )
+if ($TopicFile) {
+    if (-not [IO.Path]::IsPathRooted($TopicFile)) { $TopicFile = Join-Path $PSScriptRoot $TopicFile }
+    $Topic = [IO.File]::ReadAllText($TopicFile, [Text.Encoding]::UTF8).Trim()
+}
 $way = @(); if ($NewScript) { $way = @("-NewScript") }
 $repo   = "E:\content-engine\work\platform"
 $start  = "E:\content-engine\coordination\run_first_video.ps1"
@@ -54,6 +60,7 @@ function Test-Ready {
     if (-not (Select-String -LiteralPath $Trial -Pattern '^OWN SENTENCE 9:16' -Quiet -ErrorAction SilentlyContinue)) { Stop-Here "this rehearsal did not measure the pictures ($Trial)" }
     $new = [bool](Select-String -LiteralPath $Trial -Pattern '^WRITING new' -Quiet -ErrorAction SilentlyContinue)
     if ($new -ne [bool]$NewScript) { Stop-Here "the rehearsal used the $(if ($new) { 'new' } else { 'old' }) way of writing, this start the other one ($Trial)" }
+    if ($TopicFile -and -not (Select-String -LiteralPath $Trial -SimpleMatch "TOPIC $Topic" -Encoding UTF8 -Quiet -ErrorAction SilentlyContinue)) { Stop-Here "the rehearsal had another topic ($Trial)" }
     if (-not (Select-String -LiteralPath $Trial -Pattern '^1 passed in ' -Quiet -ErrorAction SilentlyContinue)) { Stop-Here "the free rehearsal has not passed ($Trial)" }
     & git -C $repo fetch -q origin
     if ($LASTEXITCODE -ne 0) { Stop-Here "GitHub cannot be read" }
@@ -93,5 +100,6 @@ Write-Status ("STARTED. OpenRouter before: " + (& uv run --directory $repo pytho
 & powershell -NoProfile -ExecutionPolicy Bypass -File $start -Video $Name -ProfileFile $ProfileFile @way -Topic $Topic
 $code = $LASTEXITCODE
 Write-Status ("ENDED with exit $code. OpenRouter after: " + (& uv run --directory $repo python $total))
-if ($code -ne 0) { Write-Status "It stopped. Do not start it again; look for the cause first." }
+if ($code -eq 4) { Write-Status "It waits for a person: some sentences still sound written. Go on with sentences_yes.ps1, do not start it again." }
+elseif ($code -ne 0) { Write-Status "It stopped. Do not start it again; look for the cause first." }
 exit $code

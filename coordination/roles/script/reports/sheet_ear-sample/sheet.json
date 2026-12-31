@@ -1,0 +1,137 @@
+{
+ "title": "Which text sounds spoken?",
+ "minutes": 8,
+ "from": "Script",
+ "items": [
+  {
+   "id": "A",
+   "title": "Text A",
+   "media": [
+    {
+     "label": "Text A",
+     "file": "A.png"
+    }
+   ],
+   "ask": [
+    {
+     "id": "friend",
+     "q": "Read it aloud. Does it sound like a friend talking to you?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "Partly",
+      "No"
+     ]
+    },
+    {
+     "id": "use",
+     "q": "Would you use this text in a video?",
+     "type": "choice",
+     "options": [
+      "Yes, as it is",
+      "After small corrections",
+      "No"
+     ]
+    },
+    {
+     "id": "words",
+     "q": "Is there a word or a sentence that nobody would say? What would you say?",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "B",
+   "title": "Text B",
+   "media": [
+    {
+     "label": "Text B",
+     "file": "B.png"
+    }
+   ],
+   "ask": [
+    {
+     "id": "friend",
+     "q": "Read it aloud. Does it sound like a friend talking to you?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "Partly",
+      "No"
+     ]
+    },
+    {
+     "id": "use",
+     "q": "Would you use this text in a video?",
+     "type": "choice",
+     "options": [
+      "Yes, as it is",
+      "After small corrections",
+      "No"
+     ]
+    },
+    {
+     "id": "words",
+     "q": "Is there a word or a sentence that nobody would say? What would you say?",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "C",
+   "title": "Text C",
+   "media": [
+    {
+     "label": "Text C",
+     "file": "C.png"
+    }
+   ],
+   "ask": [
+    {
+     "id": "friend",
+     "q": "Read it aloud. Does it sound like a friend talking to you?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "Partly",
+      "No"
+     ]
+    },
+    {
+     "id": "use",
+     "q": "Would you use this text in a video?",
+     "type": "choice",
+     "options": [
+      "Yes, as it is",
+      "After small corrections",
+      "No"
+     ]
+    },
+    {
+     "id": "words",
+     "q": "Is there a word or a sentence that nobody would say? What would you say?",
+     "type": "text"
+    }
+   ]
+  }
+ ],
+ "intro": "Our program wrote the topic of test video 2 again, 3 times. Read each text aloud and judge the way of speaking, not the facts.",
+ "overall": [
+  {
+   "id": "best",
+   "q": "Which one do you want to hear in the next video?",
+   "type": "choice",
+   "options": [
+    "A",
+    "B",
+    "C",
+    "None of them"
+   ]
+  },
+  {
+   "id": "note",
+   "q": "Anything else?",
+   "type": "text"
+  }
+ ]
+}

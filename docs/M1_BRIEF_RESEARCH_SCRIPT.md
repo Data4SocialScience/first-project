@@ -14,6 +14,7 @@ provider. Code: [src/vp/brief.py](../src/vp/brief.py).
 | `language` | `ur` or `en` (default `ur`) |
 | `format` | `long_form` (16:9) or `shorts` (9:16) |
 | `target_duration_s` | 5 to 900 s; shorts at most 180 s |
+| `speaking_style` | `teacher` (without it) or `friend`: how the voice speaks, beside the kind of video. `friend` needs `VP_SCRIPT_STAGE=new` |
 | `script_style` | `news`, `explainer` or `marketing`. Optional: a brief without it keeps the old behaviour (Urdu news guide for Urdu, none for English) |
 | `presenter` | `off` (default), `footage` or `photo`. `off` together with a `lipsync` request is rejected |
 | `audience_region` | news: needed for the viewer-impact beat (warns when missing) |
@@ -110,12 +111,14 @@ It needs `VP_M1_PROVIDER=openai` or `gemini` and the keys of **both**: one compa
    research stage searches for exactly these questions.
 2. `script_stage`: fact cards with exact quotes (a card whose quote is not on the page is dropped), three openings,
    the whole script as speech, a check of title, opening text and every sentence by the other company, at most two
-   repair rounds, and a read-aloud edit that is undone if anything in it fails the check.
+   repair rounds, and a read-aloud edit; what fails the check in it goes back. In Urdu, code (`scripting/ear.py`) and
+   the checking model first mark sentences that sound written, and the edit says those anew, once.
 3. `script_stage_evidence`: no model. Every exact sentence needs its own verdict, and every quote must be on the saved
    page. Anything else stops the run.
-4. The editorial review and approval 1 stay as they are.
+4. The editorial review and approval 1 stay as they are, with one exception: sentences that still sound written
+   (`for_readers`) wait at approval 1 for a person, also in a test video. `vp approve` and `vp resume` go on from there.
 
-At most 14 model calls (the last one notes who and what each sentence shows, for the picture search) and one search, plus one repeat for each reply that is not JSON.
+At most 19 model calls in Urdu, 16 in English, one of them only when too few notes could be used and one only when a promised number of things is not complete (the last one notes who and what each sentence shows, for the picture search) and one search, plus one repeat for each reply that is not JSON.
 
 Too long: the least important sentences go. Too little material: the video gets shorter. Approval 1 compares the
 script with the length that was asked, so a person sees this before the voice is paid. The voice may then be up to 15% shorter than the script promises, and never more than 15% longer than

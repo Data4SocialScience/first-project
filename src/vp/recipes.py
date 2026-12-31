@@ -56,6 +56,10 @@ WANTED_LIKENESS = 0.85 * MAX_OPENING_LIKENESS  # to the client's last videos
 NEAR_CLIENT_S = 0.95  # closer than this, two changes are seen as one
 MIN_WINDOW_S = 1.0  # seconds a group needs per window, so each can be seen
 WINDOWS_OPEN_AT = 0.42  # share of the slot in which the first clip is alone
+# The picture changes when the others join, so a split screen the director wants may last longer
+# than one shot. Without that three pictures had to go by in the time of one, and a sentence of
+# twelve seconds had no room for any split screen (test video 2).
+WINDOWS_LAST = 1.5
 JUMP_SCALES = (1.28, 1.35, 1.42)
 MIN_JUMP = 1.2  # a smaller step looks like a mistake, not like a closer picture
 NEAR_SENTENCE_S = 12.0  # a picture this far from its sentence would be wrong anyway
@@ -162,18 +166,56 @@ def beat_starts(scenes: list[dict[str, Any]], words: list[dict[str, Any]]) -> di
     return found
 
 
+def _may_stand_beside(scenes: Sequence[Mapping[str, Any]], i: int, size: int) -> bool:
+    """Whether this picture may be one of `size` windows: not in the opening, no fade, no person,
+    and its main thing (`keep`, when the picture check named it) is not wider than a window."""
+    scene = scenes[i]
+    if (keep := scene.get("keep")) and keep[1] - keep[0] > 1 / size + 0.05:
+        return False
+    source = scene.get("visual_source") or "stock"
+    fades = scene.get("section_id") != scenes[i - 1].get("section_id") or (
+        i + 1 < len(scenes) and scene.get("section_id") != scenes[i + 1].get("section_id")
+    )
+    return i >= OPENING_SHOTS and source == "stock" and not scene.get("card_kind") and not fades
+
+
+def _may_jump(pacing: Mapping[str, Any]) -> bool:
+    """The style decides how close a picture may jump; below MIN_JUMP it never does."""
+    return float(pacing.get("punch_in_max_zoom") or max(JUMP_SCALES)) >= MIN_JUMP
+
+
+def possible_treatments(
+    scenes: list[dict[str, Any]], indexes: Sequence[int], params: Mapping[str, Any]
+) -> list[str]:
+    """What this style and the length of these sentences leave the director to choose from.
+
+    A wish that can never come true is not offered: two of the three in test video 2 were such.
+    """
+    pacing, total = params["pacing"], float(params["total_duration_s"])
+    begins = beat_starts(scenes, params.get("word_timings", []))
+    start = begins.get(indexes[0], 0.0)
+    until = min((at for i, at in begins.items() if i > indexes[-1]), default=total)
+    longest = longest_shot_s(float(pacing["max_shot_s"]))
+    found = ["full"]
+    if _may_jump(pacing) and longest >= 2.8:
+        found.append("jump_closer")
+    if total < 20:
+        return found
+    for size in (2, 3):
+        together = any(
+            all(_may_stand_beside(scenes, k, size) for k in run)
+            for run in zip(*(indexes[n:] for n in range(size)), strict=False)
+        )
+        lasts = (len(indexes) - size + WINDOWS_LAST) * longest
+        if together and size * MIN_WINDOW_S <= longest and lasts >= until - start:
+            found.append(f"windows_{size}")
+    return found
+
+
 def _group(
     scenes: list[dict[str, Any]], rng: random.Random, total_s: float, max_shot_s: float
 ) -> list[Unit]:
     """Pick at most one window group per 20 s; the rest are single shots."""
-
-    def free(i: int) -> bool:
-        scene = scenes[i]
-        source = scene.get("visual_source") or "stock"
-        fades = scene.get("section_id") != scenes[i - 1].get("section_id") or (
-            i + 1 < len(scenes) and scene.get("section_id") != scenes[i + 1].get("section_id")
-        )
-        return i >= OPENING_SHOTS and source == "stock" and not scene.get("card_kind") and not fades
 
     spare = len(scenes) - math.ceil(total_s / (0.7 * max_shot_s))
     groups: dict[int, int] = {}
@@ -186,12 +228,12 @@ def _group(
     for size in sizes * (wanted if directed else 1):
         if len(groups) >= wanted:
             break
-        if size - 1 > spare or size * MIN_WINDOW_S > max_shot_s:
+        if size - 1 > spare + directed or size * MIN_WINDOW_S > max_shot_s:
             continue
         places = [
             i
             for i in range(OPENING_SHOTS, len(scenes) - size + 1)
-            if all(free(k) for k in range(i, i + size))
+            if all(_may_stand_beside(scenes, k, size) for k in range(i, i + size))
             and all(i > g + n + 1 or i + size + 1 < g for g, n in groups.items())
             and (
                 not directed
@@ -666,9 +708,8 @@ def plan_edit(
             elif start - NEAR_CLIENT_S < at < end + NEAR_CLIENT_S and at not in (start, end):
                 quality[at] += 4.0
 
-    # The style decides how close a picture may jump; below MIN_JUMP it never does.
     closest = float(pacing.get("punch_in_max_zoom") or max(JUMP_SCALES))
-    may_jump = closest >= MIN_JUMP
+    may_jump = _may_jump(pacing)
 
     still = opening_still_s(float(pacing["max_shot_s"]))
     recent = params.get("recent_changes_s") or ()
@@ -687,6 +728,7 @@ def plan_edit(
         ).encode()
     )
     scales = tuple(min(scale, closest) for scale in JUMP_SCALES)
+    directed = any("wanted_treatment" in s for s in scenes)
     best: tuple[tuple[float, int, float, float], list[dict[str, Any]]] | None = None
 
     def judge(
@@ -753,7 +795,7 @@ def plan_edit(
         bounds = [
             (
                 max(lo, MIN_WINDOW_S * u.count if u.count > 1 else 0.0) - overlap[i],
-                hi - overlap[i],
+                hi * (WINDOWS_LAST if u.count > 1 and directed else 1.0) - overlap[i],
             )
             for i, u in enumerate(units)
         ]

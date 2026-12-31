@@ -134,6 +134,7 @@ from vp.scripting.adapters import (
 )
 from vp.stages import StageContext, StageRunner, _emit
 from vp.storage import ArtifactStore, ObjectStore
+from vp.unused_ideas import texts_left_out, unused_ideas
 from vp.visuals import shown
 from vp.visuals.last_look import shots_on_screen
 from vp.voice import listen
@@ -163,6 +164,7 @@ _STOCK_CLIP_FIELDS = (
     "requested_shot_size",
     "grade",
     "grounded_from",
+    "keep",
 )
 
 
@@ -609,6 +611,13 @@ class OfflinePipeline:
         brief_ref = _as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id))
         # The new script stage is off unless the operator sets VP_SCRIPT_STAGE=new.
         new_script = not supplied and new_stage_is_on()
+        if brief.get("speaking_style") == "friend" and not new_script and not supplied:
+            # Said before anything is paid: the old way knows one style and would ignore the choice.
+            raise PipelineFailure(
+                FailureType.USER_INPUT,
+                "The speaking style 'friend' needs the new way of writing (VP_SCRIPT_STAGE=new)",
+                {"speaking_style": "friend"},
+            )
 
         # 2. research (format policy: pass time_sensitive and claim_bearing) ---
         is_time_sensitive = bool(
@@ -1603,6 +1612,11 @@ class OfflinePipeline:
             approval1_bundle["title"] = script_data["title"]
             approval1_bundle["opening_text"] = script_data["opening_text"]
             approval1_bundle["promised_duration_s"] = brief["promised_duration_s"]
+            # Scripts saved before 31 December 2026 have neither. Filled in, the bundle would no
+            # longer be the one a person approved, so it stays as it was.
+            for key in ("speaking_style", "for_readers"):
+                if key in script_data:
+                    approval1_bundle[key] = script_data[key]
         for w in pipeline_relaxed_warnings:
             if w not in report.warnings:
                 report.warnings.append(w)
@@ -1613,7 +1627,10 @@ class OfflinePipeline:
             kind="approval1",
             bundle=approval1_bundle,
         )
-        if auto_approve:
+        # A text that still sounds written waits for a person, also in a test video: the voice is the
+        # next thing that costs money. Approved and resumed, the job goes on from here.
+        for_readers = approval1_bundle.get("for_readers") or []
+        if auto_approve and not for_readers:
             _refuse_auto_approve_on_real_job(self.session, job)
             decide(
                 self.session,
@@ -1906,6 +1923,12 @@ class OfflinePipeline:
             "scenes": ranked_scenes if ranked_reuse else (),
             "language": language,
         }
+        made_by = self.resolved_bindings.get("image_generation", {})
+        picture_model = made_by.get("adapter") == "openrouter_pictures" and not is_not_used(
+            "image_generation"
+        )
+        if picture_model:
+            stock_params["params"]["made_pictures"] = {"model": made_by.get("model") or ""}
         owner_dir = str(brief.get("owner_stock_dir") or "").strip()
         owner_approved = str(brief.get("owner_stock_rights_confirmed_by") or "").strip()
         if owner_dir and owner_approved:
@@ -2150,7 +2173,9 @@ class OfflinePipeline:
                 "Shot plan requested AI video generation, but video_generation is disabled (not_used) in this production profile.",
             )
 
-        if not is_not_used("image_generation"):
+        if picture_model:
+            pass  # they are made shot by shot in the picture step
+        elif not is_not_used("image_generation"):
             prompt_art = self.store.put(
                 tenant_id=tenant_id,
                 job_id=job.id,
@@ -2494,6 +2519,8 @@ class OfflinePipeline:
             )
         )
 
+        if any(c.provider == "made" for c in stock_cands):
+            synthetic_components.append("made_pictures")
         return {
             "timeline_ref": timeline_ref,
             "tl_hash": tl_hash,
@@ -3144,6 +3171,7 @@ class OfflinePipeline:
                     "message": f"the automatic edit was used: {direction['reason']}",
                 }
             )
+        self._tell_what_is_missing(report, timeline_ref)
 
         job_components = self._collect_job_components(tenant_id, assets, owner_inserts, stock_res)
         if "synthetic_disclosure" in brief:
@@ -3434,6 +3462,8 @@ class OfflinePipeline:
         report.artifacts["master"] = master_ref.artifact_id
         report.timings["proxy_to_master_s"] = round(time.monotonic() - t4, 2)
 
+        self._tell_what_is_missing(report, timeline_ref)  # also when the job was resumed here
+
         # Technical QC on master render (§5.12, F07)
         master_w = targets.shorts_width if fmt == "shorts" else targets.long_width
         master_h = targets.shorts_height if fmt == "shorts" else targets.long_height
@@ -3492,6 +3522,7 @@ class OfflinePipeline:
                     result_type=ReframingResult,
                 )
                 v_tl_ref = _as_ref(self.store.ref_dict(reframing_res.artifacts[0].artifact_id))
+            self._tell_what_is_missing(report, v_tl_ref)
             v_res = self._render(
                 c_ctx("render_vertical"), tenant_id, job.id, v_tl_ref, preset="master", fmt="shorts"
             )
@@ -4119,6 +4150,15 @@ class OfflinePipeline:
             return None
         found = json.loads(self.store.get_bytes(plan_id).decode("utf-8")).get("direction")
         return dict(found) if found else None
+
+    def _tell_what_is_missing(self, report: PipelineReport, timeline_ref: ArtifactRef) -> None:
+        """Ideas of the AI editor and texts that this film does not show, as warnings, once."""
+        cut = json.loads(self.store.get_bytes(timeline_ref.artifact_id).decode("utf-8"))
+        lines = texts_left_out(cut)
+        if plan_id := report.artifacts.get("edit_plan"):
+            plan = json.loads(self.store.get_bytes(plan_id).decode("utf-8"))
+            lines = unused_ideas(plan) + lines
+        report.warnings += [line for line in lines if line not in report.warnings]
 
     def _insert_media_meta(self, insert: dict[str, Any]) -> dict[str, Any]:
         """Real length and sound of a client's clip; a photo has neither."""

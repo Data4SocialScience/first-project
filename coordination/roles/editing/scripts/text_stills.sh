@@ -1,0 +1,5 @@
+# text_stills.sh <job folder> <out folder>: text_stills.py for both formats and an overview (all_wide.jpg, all_tall.jpg). Run in a working copy.
+W=$2; S=$(dirname "$0"); export PYTHONUTF8=1 TMP=E:/content-engine/work/tmp-editing TEMP=E:/content-engine/work/tmp-editing; mkdir -p "$W"; rm -f "$W"/*.jpg
+for k in wide tall; do .venv/Scripts/python.exe "$S/text_stills.py" "$1" "$W" $k 2>&1 | tail -15 & done; wait; cd "$W"
+for k in wide tall; do i=""; n=0; for f in $(ls ${k}_*.jpg | sort -t_ -k2 -n); do i="$i -i $f"; n=$((n+1)); done; s=$([ $k = wide ] && echo 640:360 || echo 360:640); fc=""; lab=""; for ((q=0;q<n;q++)); do fc="$fc[$q:v]scale=$s[a$q];"; lab="$lab[a$q]"; done
+if [ $k = tall ]; then ffmpeg -v error -y $i -filter_complex "$fc${lab}hstack=$n" -update 1 -frames:v 1 all_$k.jpg; else lay="0_0|640_0|1280_0|0_360|640_360|1280_360"; ffmpeg -v error -y $i -filter_complex "$fc${lab}xstack=inputs=$n:layout=$(echo $lay | cut -d'|' -f1-$n):fill=white" -update 1 -frames:v 1 all_$k.jpg; fi; done

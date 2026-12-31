@@ -84,6 +84,8 @@ def main(argv: list[str] | None = None) -> int:
     print(folder, file=sys.stderr)
     if result.status == "evidence_stopped":
         return 3
+    if result.status == "waits":  # a test video that needs a person before it goes on
+        return 4
     if result.status in _STOPPED:
         return 2
     return 1
