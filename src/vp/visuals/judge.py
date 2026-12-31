@@ -250,7 +250,7 @@ def keep(judged: Judgement | None) -> tuple[float, float] | None:
     first, last = answers.get("keep_from"), answers.get("keep_to")
     if any(isinstance(n, bool) or not isinstance(n, int | float) for n in (first, last)):
         return None
-    if not (0 <= first and last <= 10 and 0.5 <= last - first < 9.5):
+    if first < 0 or last > 10 or not 0.5 <= last - first < 9.5:
         return None
     return round(first / 10, 3), round(last / 10, 3)
 
