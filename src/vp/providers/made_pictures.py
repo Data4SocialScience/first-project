@@ -2,7 +2,9 @@
 
 The price is fixed for each picture, whatever its size. Each order is one booked call. Its answer
 is saved like every paid answer, so a video that stopped and goes on gets the same picture again
-without paying. Prices and the limits for a video stand in `vp.ledger.made_pictures`.
+without paying. It belongs to its shot and the spoken words: after a stop the search may end a
+little differently, and then the same picture is ordered in other words. Prices and the limits
+for a video stand in `vp.ledger.made_pictures`.
 
 The file is kept as it arrives: makers forbid removing the marks in it that say it is made by AI.
 """
@@ -28,7 +30,7 @@ from vp.ledger.made_pictures import KEY, orders_left, reserve_minor
 from vp.observability import get_logger
 from vp.providers import openrouter
 from vp.providers.config import get_provider_config
-from vp.providers.http import ProviderHTTPClient
+from vp.providers.http import ProviderHTTPClient, load_stored_call
 from vp.providers.secrets import resolve_secret
 from vp.visuals.made import Order
 
@@ -36,6 +38,7 @@ ADAPTER = "openrouter_pictures"  # its name in the profile
 PROVIDER = "made"  # the name of the source in the finished film
 LICENCE = "AI-made picture"
 AT_ONCE = 4
+_REFUSED = 2  # so many new orders in a row without a picture, and the others are not sent
 _LEAST_WIDTH = 1000
 _KINDS = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG", "image/png"), (b"RIFF", "image/webp"))
 
@@ -123,9 +126,16 @@ def make(
             ctx, order, attempt, model=model, aspect_ratio=aspect_ratio, voice_chars=voice_chars
         )
 
-    first, *others = orders  # a refusal of the first one is not repeated for all
-    data = {first.shot: one(first)}
-    if data[first.shot] is not None and others:
+    # What is paid comes first and always: no limit and no refusal of a new one keeps it away.
+    paid = [o for o in orders if _is_paid(ctx, _key(ctx, o, attempt, model, aspect_ratio))]
+    data = {order.shot: one(order) for order in paid}
+    new = [order for order in orders if order.shot not in data]
+    for order in new[:_REFUSED]:  # a refusal is not repeated for all
+        data[order.shot] = one(order)
+        if data[order.shot] is not None:
+            break
+    others = [order for order in new if order.shot not in data]
+    if others and any(data.get(order.shot) for order in new):
         with ThreadPoolExecutor(min(AT_ONCE, len(others))) as pool:
             waiting = {o.shot: pool.submit(copy_context().run, one, o) for o in others}
             data |= {shot: job.result() for shot, job in waiting.items()}
@@ -167,18 +177,37 @@ def make(
     return found
 
 
+def _key(ctx: Any, order: Order, attempt: int, model: str, aspect_ratio: str) -> str:
+    """The name of an order in the record. How it is worded is no part of it."""
+    after_the_voice = bool(ctx.extra.get("last_look"))
+    named = [model, aspect_ratio, order.shot, order.words, attempt, after_the_voice]
+    return f"{KEY}:{sha256_hex(repr(named).encode())[:40]}"
+
+
+def _client(ctx: Any) -> ProviderHTTPClient:
+    return ProviderHTTPClient(
+        allowed_hosts=get_provider_config(openrouter.PROVIDER).allowed_hosts,
+        redirect_policy="deny",
+        run_id=ctx.extra.get("run_id") or ctx.job_id,
+        transport=ctx.extra.get("http_transport"),
+    )
+
+
+@booking.one_at_a_time
+def _is_paid(ctx: Any, key: str) -> bool:
+    client = _client(ctx)
+    ledger = client._get_ledger()
+    saved = ledger and load_stored_call(ledger, client.tenant_id, f"{key}:{openrouter.PROVIDER}")
+    return bool(saved and saved.status == 200)
+
+
 def _picture(
     ctx: Any, order: Order, attempt: int, *, model: str, aspect_ratio: str, voice_chars: int = 0
 ) -> tuple[bytes, str] | None:
     maker = MAKERS[model]
     run_id = ctx.extra.get("run_id") or ctx.job_id
     cfg = get_provider_config(openrouter.PROVIDER)
-    client = ProviderHTTPClient(
-        allowed_hosts=cfg.allowed_hosts,
-        redirect_policy="deny",
-        run_id=run_id,
-        transport=ctx.extra.get("http_transport"),
-    )
+    client = _client(ctx)
     body = {
         "model": model,
         "prompt": order.prompt,
@@ -191,8 +220,7 @@ def _picture(
             "data_collection": "deny",
         },
     }
-    asked = sha256_hex(repr([model, order.prompt, aspect_ratio, order.shot, attempt]).encode())
-    key = f"{KEY}:{asked[:40]}"
+    key = _key(ctx, order, attempt, model, aspect_ratio)
     try:
         with booking.held():  # nobody takes the place or the money in between
             left = orders_left(
