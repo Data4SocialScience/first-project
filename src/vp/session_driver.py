@@ -29,6 +29,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from itertools import takewhile
 from pathlib import Path
 from typing import Any, Protocol, TextIO
 
@@ -1090,6 +1091,12 @@ def _run_job(
             audit,
         )
         report_path = _write_gate_report(work_dir, gate, shown.stdout, resolved.language)
+        if unattended:
+            # Nobody sits at the keyboard, and a key pressed here would count under the name on
+            # the owner's amount. So the session ends, and the decision is taken outside of it.
+            return _with_job(
+                job_id, spend_path, "waits", _waits_for_a_person(job_id, gate, shown, report_path)
+            )
         summary = _gate_summary(
             gate, job_id, shown.stdout, report_path, resolved, cap, spend_note, work_dir
         )
@@ -1940,6 +1947,23 @@ def _gate_summary(
         question += " A warning is on screen, so type the word yes."
     body.append(question)
     return "\n".join(body)
+
+
+def _waits_for_a_person(job_id: str, gate: str, shown: CommandResult, report_path: Path) -> str:
+    """Why a test video stands still, and how it goes on. No question."""
+    rows = shown.stdout.splitlines()
+    start = next((n for n, row in enumerate(rows) if "THESE LINES SOUND WRITTEN" in row), len(rows))
+    marked = list(takewhile(lambda row: row.startswith(("  - ", "    Why: ")), rows[start + 1 :]))
+    why = ["These sentences still sound written, not spoken:", *marked] if marked else []
+    return "\n".join(
+        [
+            f"This test video waits at {gate} for a person. Nothing more is paid until then.",
+            *why,
+            f"Everything to look at: {report_path}",
+            f"To go on: vp approve {job_id} {gate} --by <your name>, then vp resume {job_id}. "
+            "What is paid is not paid again.",
+        ]
+    )
 
 
 def _approval1_review_lines(shown: str) -> list[str]:

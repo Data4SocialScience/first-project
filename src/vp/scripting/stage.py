@@ -79,6 +79,10 @@ def understand(brief: ScriptBrief, planner: TextModel) -> Plan:
     )
 
 
+def _pages_with_cards(cards: Sequence[FactCard]) -> int:
+    return len({card.source_id for card in cards})
+
+
 def collect_cards(
     brief: ScriptBrief, plan: Plan, pages: Sequence[Page], reader: TextModel
 ) -> list[FactCard]:
@@ -114,21 +118,27 @@ def collect_cards(
         return own
     questions, page_limit, char_limit = research_size(brief.target_seconds)
     used = [p.model_copy(update={"text": p.text[:char_limit]}) for p in pages[:page_limit]]
-    data = ask_json(
-        reader,
-        "cards",
-        prompts.CARDS.format(count=questions * 4),
-        "Questions:\n"
+    system = prompts.CARDS.format(count=questions * 4)
+    user = (
+        f"Subject: {plan.subject or brief.request}\nQuestions:\n"
         + "\n".join(plan.questions)
         + "\n\n"
-        + "\n\n".join(f"[{p.identifier}] {p.title}\n{p.text}" for p in used),
+        + "\n\n".join(f"[{p.identifier}] {p.title}\n{p.text}" for p in used)
     )
-    world = world_cards(rows(data, "cards"), used)
-    if brief.style != "marketing" and len({card.source_id for card in world}) < 2:
+    given = rows(ask_json(reader, "cards", system, user), "cards")
+    world = world_cards(given, used)
+    if brief.style != "marketing" and _pages_with_cards(world) < 2:
+        # The search is paid already, so the pages are read once more before the video stops.
+        have = {card.source_id for card in world}
+        missing = ", ".join(p.identifier for p in used if p.identifier not in have)
+        more = prompts.CARDS_AGAIN.format(pages=missing)
+        given += rows(ask_json(reader, "cards", system, f"{user}\n\n{more}"), "cards")
+        world = world_cards(given, used)
+    if brief.style != "marketing" and _pages_with_cards(world) < 2:
         raise PipelineFailure(
             FailureType.POLICY_BLOCKED,
             "The sources hold too few facts that we can prove. Try a broader topic.",
-            {"cards": len(world)},
+            {"cards": len(world), "cards_given": len(given), "pages": len(used)},
         )
     return own + world
 
