@@ -39,6 +39,7 @@ from vp.providers.http import (
 from vp.providers.secrets import redact_text
 
 PIN_FILE = Path(__file__).resolve().parents[3] / "config" / "presenter_engine.json"
+FETCH_SECONDS = 3 * 3600  # a busy PC is no reason to call finished work unknown
 PROVIDER = "huggingface_jobs"
 PRIVATE_TESTS = ("lips-test", "photo-test")  # clips made outside `vp run`, never a video
 
@@ -226,8 +227,8 @@ class PaidPresenterJob:
         counted = self.folder / "counted_as.json"
         self.entry_key = json.loads(counted.read_text())["key"] if counted.exists() else self.key
 
-    def _ask(self, command: str, *more: str | Path) -> dict[str, Any]:
-        return self.engine.need(command, self.plan, *self.where, *more)
+    def _ask(self, command: str, *more: str | Path, timeout: float = 1800) -> dict[str, Any]:
+        return self.engine.need(command, self.plan, *self.where, *more, timeout=timeout)
 
     def check(self) -> dict[str, Any]:
         """Free, nothing leaves this PC: engine, permission, and what the owner must approve."""
@@ -427,7 +428,8 @@ class PaidPresenterJob:
 
     def fetch(self) -> dict[str, Any]:
         self._ask("status")  # writes down that the job ended
-        return self._ask("fetch")
+        # Also takes the lower face out of every clip, on this PC; again only what is missing.
+        return self._ask("fetch", timeout=FETCH_SECONDS)
 
     def settle(self, *, charged_cents: int, by: str, evidence: str) -> dict[str, Any]:
         """Replace the highest cost by what the billing page shows."""

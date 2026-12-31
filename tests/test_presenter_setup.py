@@ -26,6 +26,7 @@ class FakeEngine(Engine):
     def __init__(self) -> None:
         self.calls: list[tuple[str, ...]] = []
         self.problems: list[str] = []
+        self.tears = False
 
     def run(self, *args: str | Path, timeout: float = 0) -> dict[str, Any]:
         self.calls.append(tuple(str(a) for a in args))
@@ -39,6 +40,13 @@ class FakeEngine(Engine):
                 made |= {name: str(path), f"{name}_sha256": sha256_hex(path.read_bytes())}
             report = {"problems": self.problems, "warnings": ["short"], "face_area": [1, 2, 3, 4]}
             return {"ok": True, **made, **report}
+        if args[0] == "still-body":
+            if self.tears:
+                return {"ok": True, "still": False, "why": "long hair"}
+            clip = Path(args[3]) / "still.mp4"
+            clip.parent.mkdir(parents=True, exist_ok=True)
+            clip.write_bytes(b"still " + Path(args[2]).read_bytes())
+            return {"ok": True, "still": True, "clip": str(clip)}
         if args[0] == "check-photo":
             return {
                 "ok": True,
@@ -302,10 +310,19 @@ def test_a_person_is_prepared_and_looked_at_by_command(
     photo = ("--photo", str(video), "--movement", str(video))
     code, out = run("photo", *photo)
     assert code == 0 and json.loads(out)["highest_cost_cents"] == 90
+    assert fake.calls[-3][-1] == "1920x1080"
+    assert run("photo", *photo, "--tall")[0] == 0
+    assert fake.calls[-3][-1] == "1080x1920"
     clip = tmp_path / "moved.mp4"
     clip.write_bytes(b"moved")
-    assert run("photo-result", "--clip", str(clip), *photo)[0] == 0
+    code, out = run("photo-result", "--clip", str(clip), *photo)
+    assert code == 0 and json.loads(out)["still_body"] is True
     assert person.read()["made_from"] == [sha256_hex(b"video")] * 2
+    assert person.read()["source_sha256"] == sha256_hex(b"still moved")
+    fake.tears = True  # the body does not fit this photo: the clip of the job stays
+    code, out = run("photo-result", "--clip", str(clip), *photo)
+    assert code == 0 and json.loads(out)["still_body"] == "long hair"
+    assert person.read()["source_sha256"] == sha256_hex(b"moved")
     fake.problems = ["The face is too small."]
     clip.write_bytes(b"another")
     assert run("photo-result", "--clip", str(clip), *photo)[0] == 1
