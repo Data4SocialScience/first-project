@@ -779,7 +779,21 @@ def _fades_after(scenes: list[dict[str, Any]], index: int, plain: Collection[int
     """How long the picture fades into the next one. `plain`: pictures that begin with a cut."""
     last = index + 1 >= len(scenes)
     same = last or scenes[index].get("section_id") == scenes[index + 1].get("section_id")
-    return 0.0 if same or index + 1 in plain else SECTION_FADE_S
+    if same or index + 1 in plain or beside_a_face(scenes, index + 1):
+        return 0.0
+    return SECTION_FADE_S
+
+
+def beside_a_face(scenes: Sequence[Mapping[str, Any]], index: int) -> bool:
+    """Whether the speaking person is in this picture or the one before.
+
+    A fade between them would lay another picture over the face, so it is a cut.
+    """
+
+    def source(scene: Mapping[str, Any]) -> Any:
+        return scene.get("visual_source") or (scene.get("source_policy") or {}).get("primary")
+
+    return index > 0 and "avatar" in (source(scenes[index - 1]), source(scenes[index]))
 
 
 def _too_long_beside_a_fade(
