@@ -1,0 +1,95 @@
+REAL CLIPS 16
+SPEND RECORD C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-762\spend0\spend.db
+Spend today (UTC day 2026-12-30, all sessions): $0.00 of $4.00, $4.00 left; warning at $3.00.
+Topic: the impact of AI on society
+Language: ur
+Format: long_form
+Length: 60s
+Vertical extra: yes, a 9:16 cut as well
+Script style: explainer
+Visual style: task15_news
+Profile: openai_elevenlabs_pixabay
+Text model: openrouter (openai/gpt-6-luna)
+Cap: $2.10 (210 cents)
+Presenter: footage
+Options: off, footage, or photo
+From your sentence: none
+Network: allow_listed
+Approver: Test Person
+Start this run? yes/no
+Test video: no questions. It runs on the $2.10 left of the amount Test Person approved for test videos. It is marked as a test and can never be published.
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-762\test_video10\runs\whole-video\job
+Creating the job
+VP run  exit 0 13 s
+VP resume auto exit 0 747 s
+C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-762\test_video10\runs\whole-video\job\outputs\job_71acdc1ea7e1_master.mp4
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-762\test_video10\runs\whole-video\job (job job_71acdc1ea7e1)
+TURN whole video with the person | exit 0 | booked 116 cents, 116 of 210 allowed | {'search': 1, 'page': 3, 'outline': 1, 'script': 1, 'script_again': 1, 'evidence': 1, 'review': 1, 'shots': 1, 'pic_direction': 1, 'stock_search': 31, 'stock_file': 123, 'server_429': 1, 'pic_compare_together': 16, 'refused_429': 1, 'refused_400': 1, 'pic_compare': 1, 'pic_describe': 10, 'pic_judge': 10, 'pic_film': 1, 'look_for_subject': 10, 'voice': 2, 'director': 1, 'metadata': 1}
+APPROVAL approval1 approved automatic (test run) automatic_test approval1 approved automatically (test video, never publishable)
+APPROVAL approval2 approved automatic (test run) automatic_test approval2 approved automatically (test video, never publishable)
+PUBLISH Not published: both approvals must be the owner's. approval1: approved by automatic (test run) [AUTOMATIC TEST: nobody approved this; it can never be published]; approval2: approved by automatic (test run) [AUTOMATIC TEST: nobody approved this; it can never be published]
+PICTURES 39 questions, 8 cents booked, exact 7.41
+STEPS [('brief', 'succeeded', 0.0), ('research', 'succeeded', 1.0), ('script', 'succeeded', 1.0), ('evidence', 'succeeded', 0.0), ('script_review', 'succeeded', 0.0), ('shot_planning', 'succeeded', 0.0), ('stock', 'succeeded', 193.0), ('voice', 'succeeded', 4.0), ('captions', 'succeeded', 0.0), ('edit_planning', 'succeeded', 4.0), ('avatar', 'succeeded', 105.0), ('timeline_building', 'succeeded', 8.0), ('last_look', 'succeeded', 25.0), ('timeline_building', 'succeeded', 2.0), ('render_proxy', 'succeeded', 35.0), ('technical_qc_proxy', 'succeeded', 4.0), ('edit_qc', 'succeeded', 0.0), ('policy_qc', 'succeeded', 0.0), ('render_master', 'succeeded', 134.0), ('technical_qc_master', 'succeeded', 16.0), ('reframing', 'succeeded', 27.0), ('render_vertical', 'succeeded', 156.0), ('technical_qc_vertical', 'succeeded', 22.0), ('metadata', 'succeeded', 0.0), ('publish_dry_run', 'succeeded', 0.0)]
+FRAMING 16:9 clips 18 with a chosen part 0 notes 
+TEXTS
+   9:16
+   61.3
+   s, notes:
+   No face found in 3 of 18 clips. Their middle is shown.
+The text 'دفتروں, کارخانوں' is left out: every place would cover a face.
+TEXTS
+   16:9
+   61.3
+   s, notes:
+   
+   {'kind': 'graphics', 'clip_id': 'text_scene_10_0', 'track_id': 'G1', 'graphic_kind': 'list', 'spec': {'template': 'list', 'language': 'ur', 'text': '', 'accent': [], 'value': '', 'items': ['دفتروں', 'کارخانوں'], 'item_times_s': [0.0, 0.827], 'place': [0.7626, 0.04, 0.1974, 0.3416], 'size': 0.85}, 'timeline_start_s': 31.051, 'timeline_end_s': 33.678}
+TEXTS
+   16:9
+   61.3
+   s, notes:
+   
+   {'kind': 'graphics', 'clip_id': 'text_scene_10_0', 'track_id': 'G1', 'graphic_kind': 'list', 'spec': {'template': 'list', 'language': 'ur', 'text': '', 'accent': [], 'value': '', 'items': ['دفتروں', 'کارخانوں'], 'item_times_s': [0.0, 0.827], 'place': [0.7626, 0.04, 0.1974, 0.3416], 'size': 0.85}, 'timeline_start_s': 31.051, 'timeline_end_s': 33.678}
+SCRIPT names place and example True
+whole-video: finished, 61 s long, the impact of AI on society
+  booked 116 cents; charged 11.4 cents, and 96 booked cents whose real charge is unknown (800 voice credits)
+  12 minutes of work, 401 MB stored, 1 steps done again, 0 cents booked in steps that failed
+  Step                  Booked  Charged  Seconds  Times  Failed
+  Research and facts         5     3.20        1      3       0
+  Script                     4     0.80        1      2       0
+  Shot list                  1     0.20        0      1       0
+  Clips                      6     4.86      193      1       0
+  Voice                     25  unknown        4      1       0
+  Edit plan                  1     0.20       41      5       0
+  Last look                  2     1.98       25      1       0
+  Preview film               0     0.00       35      1       0
+  Wide film                  0     0.00      134      1       0
+  Upright film               0     0.00      156      1       0
+  Checks                     0     0.00       42      5       0
+  Title and text             1     0.20        0      1       0
+  Other                     71  unknown      105      2       0
+CAPTIONS 34 of which run on after a sentence: []
+FKEPT PLAN E:\content-engine\runs\rehearsal-person-cc6e9bf-zeeshan\plan ['edit_plan', 'script', 'shots', 'timeline_tall', 'timeline_wide', 'words'] missing: nothing
+OWN SENTENCE 16:9: 78% of the time; 14 of 18 pictures at least half; 0 not measured
+   scene_2: starts at 3.4 s, its sentence at 7.0 s (3.6 s too early); 0.8 of 4.4 s on it
+   scene_5: starts at 15.1 s, its sentence at 17.1 s (2.0 s too early); 1.0 of 3.0 s on it
+   scene_10: starts at 28.3 s, its sentence at 31.1 s (2.8 s too early); 2.4 of 5.2 s on it
+   scene_11: starts at 33.5 s, its sentence at 35.7 s (2.3 s too early); 1.8 of 4.1 s on it
+OWN SENTENCE 9:16: 78% of the time; 14 of 18 pictures at least half; 0 not measured
+   scene_2: starts at 3.4 s, its sentence at 7.0 s (3.6 s too early); 0.8 of 4.4 s on it
+   scene_5: starts at 15.1 s, its sentence at 17.1 s (2.0 s too early); 1.0 of 3.0 s on it
+   scene_10: starts at 28.3 s, its sentence at 31.1 s (2.8 s too early); 2.4 of 5.2 s on it
+   scene_11: starts at 33.5 s, its sentence at 35.7 s (2.3 s too early); 1.8 of 4.1 s on it
+
+================================== FAILURES ===================================
+_________________________________ test_video1 _________________________________
+rehearsal_video1 with a person:266: in test_video1
+    ???
+tests\test_zz_person.py:70: in look_at_the_person
+    shown = [(round(c["timeline_start_s"], 2), round(c["timeline_end_s"], 2)) for c in plan["video_clips"] if "avatar" in json.dumps(c).lower()]
+                                                     ^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'timeline_end_s'
+=========================== short test summary info ===========================
+FAILED tests/test_zz_person.py::test_video1 - KeyError: 'timeline_end_s'
+
+CODE cc6e9bfb41d5cb28b6bb72abdb306c1dc7914593
+EXIT 1

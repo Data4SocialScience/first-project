@@ -1,0 +1,58 @@
+TEST SHEET: How should our videos speak Urdu?
+For: Script   Sheet: sheet-3bfc8fc7d634
+Answered by: raza, 2026-12-30
+
+[1] Pair 1 of 10: read both aloud
+- Which one would you say like this in a video? B
+- Do A and B say the same thing? Yes
+- Would you say it differently? Then write your sentence. (empty)
+
+[2] Pair 2 of 10: read both aloud
+- Which one would you say like this in a video? B
+- Do A and B say the same thing? Yes
+- Would you say it differently? Then write your sentence. (empty)
+
+[3] Pair 3 of 10: read both aloud
+- Which one would you say like this in a video? A
+- Do A and B say the same thing? Yes
+- Would you say it differently? Then write your sentence. (empty)
+
+[4] Pair 4 of 10: read both aloud
+- Which one would you say like this in a video? A
+- Do A and B say the same thing? Yes
+- Would you say it differently? Then write your sentence. (empty)
+
+[5] Pair 5 of 10: read both aloud
+- Which one would you say like this in a video? B
+- Do A and B say the same thing? Yes
+- Would you say it differently? Then write your sentence. (empty)
+
+[6] Pair 6 of 10: read both aloud
+- Which one would you say like this in a video? B
+- Do A and B say the same thing? Yes
+- Would you say it differently? Then write your sentence. (empty)
+
+[7] Pair 7 of 10: read both aloud
+- Which one would you say like this in a video? A
+- Do A and B say the same thing? Yes
+- Would you say it differently? Then write your sentence. (empty)
+
+[8] Pair 8 of 10: read both aloud
+- Which one would you say like this in a video? B
+- Do A and B say the same thing? Yes
+- Would you say it differently? Then write your sentence. (empty)
+
+[9] Pair 9 of 10: read both aloud
+- Which one would you say like this in a video? A
+- Do A and B say the same thing? Yes
+- Would you say it differently? Then write your sentence. (empty)
+
+[10] Pair 10 of 10: read both aloud
+- Which one would you say like this in a video? A
+- Do A and B say the same thing? Yes
+- Would you say it differently? Then write your sentence. بات سیدھی سی ہے:بجلی کا استعمال سوچ سمجھ کر کریں
+
+[overall] Your opinion on the whole
+- How should most of our videos speak? Like a good teacher
+- English words such as پاس ورڈ or آن لائن: when may we use them? Whenever people really say them
+- Anything else about the Urdu? (empty)

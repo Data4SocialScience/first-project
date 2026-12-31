@@ -1,0 +1,10 @@
+edit check PASS [('visual_shot_sizes', 'scene_3 planned close, got wide; scene_7 planned wide, got close; scene_9 planned close, got wide; scene_12 planned close, got medium; scene_15 planned close, got medium; scene_16 planned wide, got cl')]
+old pictures start at [0.0, 2.88, 8.28, 13.68, 15.76, 17.84, 19.92, 23.92]
+   captions ['مصنوعی ذہانت مالیات، صحت اور تعلیم', 'کے کام کو کیسے بدل رہی', 'ہے؟ مختصر جواب یہ ہے کہ', 'یہ ان شعبوں میں کام کی', 'کارکردگی بہتر کرتی ہے، مگر فائدے', 'سب تک یکساں نہیں پہنچتے۔ مالیاتی،', 'صحت اور تعلیم کے شعبوں میں']
+   texts [('list', None)] ''
+new wide pictures start at [0.0, 2.32, 4.6, 6.72, 10.2, 13.68, 17.04, 19.2]
+   captions ['مصنوعی ذہانت مالیات،', 'صحت اور تعلیم کے کام کو', 'کیسے بدل رہی ہے؟', 'مختصر جواب یہ ہے', 'کہ یہ ان شعبوں میں', 'کام کی کارکردگی بہتر کرتی ہے،', 'مگر فائدے سب تک']
+   texts [('list', [0.7496, 0.0636, 0.2104, 0.6028])] 'No face found in 2 of 2 clips.'
+new tall pictures start at [0.0, 2.32, 4.6, 6.72, 10.2, 13.68, 17.04, 19.2]
+   captions ['مصنوعی ذہانت مالیات،', 'صحت اور تعلیم کے کام کو', 'کیسے بدل رہی ہے؟', 'مختصر جواب یہ ہے', 'کہ یہ ان شعبوں میں', 'کام کی کارکردگی بہتر کرتی ہے،', 'مگر فائدے سب تک']
+   texts [('list', [0.6248, 0.1908, 0.3352, 0.2984])] 'No face found in 2 of 2 clips.\nNo face found in 5 of 18 clips. Their middle is shown.'

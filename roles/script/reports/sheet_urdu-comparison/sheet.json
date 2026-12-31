@@ -1,0 +1,170 @@
+{
+ "title": "Which Urdu text would you take?",
+ "minutes": 10,
+ "from": "Script",
+ "intro": "Our program wrote each of 2 topics twice, as A and B. Read both aloud and choose by ear. A and B are mixed anew for each topic. Judge the Urdu, not the facts. At the end there is one text alone.",
+ "items": [
+  {
+   "id": "1-1",
+   "title": "How solar panels make electricity: the first half",
+   "media": [
+    {
+     "label": "A",
+     "file": "1-1a.png"
+    },
+    {
+     "label": "B",
+     "file": "1-1b.png"
+    }
+   ],
+   "ask": [
+    {
+     "id": "teacher",
+     "q": "Read both aloud. Which one sounds more like a good teacher talking?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "No difference",
+      "Neither"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "1-2",
+   "title": "How solar panels make electricity: the second half",
+   "media": [
+    {
+     "label": "A",
+     "file": "1-2a.png"
+    },
+    {
+     "label": "B",
+     "file": "1-2b.png"
+    }
+   ],
+   "ask": [
+    {
+     "id": "take",
+     "q": "You now know both texts to the end. Which one would you take for a video?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "Both are equally good",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "words",
+     "q": "Is there a word or a sentence that nobody would say? Write it here, with A or B.",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "2-1",
+   "title": "Why cities flood in heavy rain: the first half",
+   "media": [
+    {
+     "label": "A",
+     "file": "2-1a.png"
+    },
+    {
+     "label": "B",
+     "file": "2-1b.png"
+    }
+   ],
+   "ask": [
+    {
+     "id": "teacher",
+     "q": "Read both aloud. Which one sounds more like a good teacher talking?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "No difference",
+      "Neither"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "2-2",
+   "title": "Why cities flood in heavy rain: the second half",
+   "media": [
+    {
+     "label": "A",
+     "file": "2-2a.png"
+    },
+    {
+     "label": "B",
+     "file": "2-2b.png"
+    }
+   ],
+   "ask": [
+    {
+     "id": "take",
+     "q": "You now know both texts to the end. Which one would you take for a video?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "Both are equally good",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "words",
+     "q": "Is there a word or a sentence that nobody would say? Write it here, with A or B.",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "wash",
+   "title": "One text alone: washing hands",
+   "media": [
+    {
+     "label": "One text",
+     "file": "washa.png"
+    }
+   ],
+   "ask": [
+    {
+     "id": "ok",
+     "q": "Would a good teacher say it like this?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "Mostly",
+      "No"
+     ]
+    },
+    {
+     "id": "words",
+     "q": "What would you say differently?",
+     "type": "text"
+    }
+   ]
+  }
+ ],
+ "overall": [
+  {
+   "id": "publish",
+   "q": "Think of the texts you chose. Would you use them in a video?",
+   "type": "choice",
+   "options": [
+    "Yes, as they are",
+    "After small corrections",
+    "No"
+   ]
+  },
+  {
+   "id": "note",
+   "q": "Anything else about the Urdu?",
+   "type": "text"
+  }
+ ]
+}

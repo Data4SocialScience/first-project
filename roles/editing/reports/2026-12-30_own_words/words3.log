@@ -1,0 +1,18 @@
+12:19:24 waiting for a place on the PC
+12:31:13 started
+........................................................................ [ 14%]
+........................................................................ [ 28%]
+........................................................................ [ 43%]
+................................F....................................... [ 57%]
+........................................................................ [ 72%]
+........................................................................ [ 86%]
+..................................................................       [100%]
+================================== FAILURES ===================================
+_ test_pictures_stay_with_the_sentence_they_were_chosen_for[rehearsal-task15_news] _
+tests\test_pictures_with_their_words.py:109: in test_pictures_stay_with_the_sentence_they_were_chosen_for
+    assert share >= 0.85 and len(elsewhere) <= (2 if pacing["max_shot_s"] < 5 else 1)
+E   AssertionError: assert (0.8704424669385736 >= 0.85 and 2 <= 1)
+E    +  where 2 = len(['scene_2', 'scene_6'])
+=========================== short test summary info ===========================
+FAILED tests/test_pictures_with_their_words.py::test_pictures_stay_with_the_sentence_they_were_chosen_for[rehearsal-task15_news]
+1 failed, 497 passed in 1037.29s (0:17:17)

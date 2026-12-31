@@ -1,0 +1,12 @@
+wide pictures only, not packed     10.6 s = 0.88 s for each second  
+wide today: medium 20              23.0 s = 1.92 s for each second    4.2 Mbit/s, likeness 0.9917
+wide fast 20                       20.8 s = 1.73 s for each second    4.6 Mbit/s, likeness 0.9918
+wide veryfast 19                   14.6 s = 1.22 s for each second    4.0 Mbit/s, likeness 0.9907
+wide chip 21                       11.8 s = 0.99 s for each second    8.5 Mbit/s, likeness 0.9931
+wide chip 18                       11.8 s = 0.98 s for each second   15.0 Mbit/s, likeness 0.9945
+tall pictures only, not packed     10.1 s = 0.84 s for each second  
+tall today: medium 20              21.4 s = 1.78 s for each second    4.4 Mbit/s, likeness 0.9915
+tall fast 20                       19.8 s = 1.65 s for each second    4.8 Mbit/s, likeness 0.9917
+tall veryfast 19                   14.1 s = 1.17 s for each second    4.3 Mbit/s, likeness 0.9905
+tall chip 21                       11.6 s = 0.96 s for each second    8.6 Mbit/s, likeness 0.9930
+tall chip 18                       11.5 s = 0.96 s for each second   14.8 Mbit/s, likeness 0.9942

@@ -1,0 +1,209 @@
+{
+ "title": "The same video in two styles",
+ "intro": "Both films have the same voice and the same clips. Only the cutting and the captions differ. A and B are mixed again on every page. Please judge as a viewer, by feeling.",
+ "minutes": 12,
+ "from": "Editing",
+ "items": [
+  {
+   "id": "S",
+   "title": "The first 15 seconds, with sound",
+   "media": [
+    {
+     "label": "A",
+     "file": "SA.mp4"
+    },
+    {
+     "label": "B",
+     "file": "SB.mp4"
+    }
+   ],
+   "ask": [
+    {
+     "id": "go",
+     "q": "Which start makes you want to go on watching?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "fit",
+     "q": "In which one do the pictures fit the spoken words better?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "why",
+     "q": "Why? What disturbs you?",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "W",
+   "title": "The whole film, wide, with sound",
+   "media": [
+    {
+     "label": "A",
+     "file": "WA.mp4"
+    },
+    {
+     "label": "B",
+     "file": "WB.mp4"
+    }
+   ],
+   "ask": [
+    {
+     "id": "moveA",
+     "q": "Film A: the pictures are",
+     "type": "choice",
+     "options": [
+      "Too calm",
+      "Right",
+      "Too restless"
+     ]
+    },
+    {
+     "id": "moveB",
+     "q": "Film B: the pictures are",
+     "type": "choice",
+     "options": [
+      "Too calm",
+      "Right",
+      "Too restless"
+     ]
+    },
+    {
+     "id": "take",
+     "q": "Which film would you rather publish?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "why",
+     "q": "Why? What disturbs you?",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "U",
+   "title": "The whole film, upright, with sound",
+   "media": [
+    {
+     "label": "A",
+     "file": "UA.mp4"
+    },
+    {
+     "label": "B",
+     "file": "UB.mp4"
+    }
+   ],
+   "ask": [
+    {
+     "id": "moveA",
+     "q": "Film A: the pictures are",
+     "type": "choice",
+     "options": [
+      "Too calm",
+      "Right",
+      "Too restless"
+     ]
+    },
+    {
+     "id": "moveB",
+     "q": "Film B: the pictures are",
+     "type": "choice",
+     "options": [
+      "Too calm",
+      "Right",
+      "Too restless"
+     ]
+    },
+    {
+     "id": "take",
+     "q": "Which film would you rather publish?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "why",
+     "q": "Why? What disturbs you?",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "C1",
+   "title": "Only the captions, picture 1 of 1",
+   "media": [
+    {
+     "label": "A",
+     "file": "C1A.jpg"
+    },
+    {
+     "label": "B",
+     "file": "C1B.jpg"
+    }
+   ],
+   "ask": [
+    {
+     "id": "like",
+     "q": "Which captions do you like better?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "read",
+     "q": "Which can you read faster?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same"
+     ]
+    }
+   ]
+  }
+ ],
+ "overall": [
+  {
+   "id": "closer",
+   "q": "In one of the films the picture sometimes jumps closer. How was that?",
+   "type": "choice",
+   "options": [
+    "I did not notice it",
+    "I noticed it, it is good",
+    "I noticed it, it disturbs"
+   ]
+  },
+  {
+   "id": "note",
+   "q": "Anything else?",
+   "type": "text"
+  }
+ ]
+}

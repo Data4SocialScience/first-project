@@ -1,0 +1,90 @@
+SPEND RECORD C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-599\spend0\spend.db
+TURN 1: the picture check is refused (402) exit 1 4 s {'refused_402': 2, 'stock_search': 6, 'stock_file': 8} hosts ['cdn.pixabay.com', 'openrouter.ai', 'pixabay.com']
+2026-12-30 00:47:49 [warning  ] stock.direction_failed         correlation_id=job_bb62dca1bbe0 error='the picture model answered HTTP 402'
+2026-12-30 00:47:49 [info     ] stock.direction                correlation_id=job_bb62dca1bbe0 ideas=0 shots=18 world=
+Spend today (UTC day 2026-12-29, all sessions): $0.00 of $4.00, $4.00 left; warning at $3.00.
+A newer amount for test videos is approved by Test Person. This video has used $0.42 and may now use up to $1.62 in all.
+Brief: cached (brief_normalizer) — 1 file — spent $0.42 of $1.62 cap
+Research: cached (ollama_cloud_research) — 4 sources; 1 supported; 3 risks — spent $0.42 of $1.62 cap
+Script: cached (ollama_cloud_script) — 6 script sections — spent $0.42 of $1.62 cap
+Evidence review: cached (ollama_cloud_evidence_review) — 7 supported, 1 unsupported; 1 risks; repair round 0 — spent $0.42 of $1.62 cap
+claim: آخرکار، مالیاتی، صحت اور تعلیمی خدمات میں بہتر کارکردگی تبھی کافی نہیں جب رسائی کی رکاوٹیں بھی برقرار رہیں۔
+Research: cached (ollama_cloud_research) — 3 sources; 1 supported; 5 risks — spent $0.42 of $1.62 cap
+Evidence review: cached (ollama_cloud_evidence_review) — 7 supported, 1 unsupported; 1 risks; repair round 0 — spent $0.42 of $1.62 cap
+Script: cached (ollama_cloud_script) — 6 script sections — spent $0.42 of $1.62 cap
+Evidence review: cached (ollama_cloud_evidence_review) — 8 supported; repair round 1 — spent $0.42 of $1.62 cap
+Script review: cached (ollama_cloud_script_review) — 1 file — spent $0.42 of $1.62 cap
+Shot plan: cached (ollama_cloud_shot_planner) — 18 shots — spent $0.42 of $1.62 cap
+Stock footage: started (pixabay_stock)
+Stock footage: failed after 0.7s (pixabay_stock) — spent $0.44 of $1.62 cap
+error: Strict visual review unavailable; cannot verify subject/context
+Stopped: Strict visual review unavailable; cannot verify subject/context
+  Type: INTEGRITY_FAILED
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-599\test_continue0\job\vp-log.jsonl
+
+SystemExit(1)
+PAID AGAIN {} | spend file cents 42
+TURN 2: the picture check answers exit 0 1878 s {'pic_direction': 1, 'stock_search': 6, 'stock_file': 42, 'pic_compare_together': 6, 'pic_describe': 6, 'pic_judge': 6, 'pic_film': 1, 'voice': 2, 'director': 1, 'metadata': 1} hosts ['api.elevenlabs.io', 'cdn.pixabay.com', 'openrouter.ai', 'pixabay.com']
+nt $0.72 of $1.62 cap
+last look: started (pixabay_stock)
+last look: finished in 25.2s (pixabay_stock) — spent $0.74 of $1.62 cap
+Preview render: started (ffmpeg_renderer)
+Preview render: still running, 60s
+Preview render: finished in 65.3s (ffmpeg_renderer) — 1 file — spent $0.74 of $1.62 cap
+Preview check: started (ffmpeg_technical_qc)
+Preview check: finished in 7.3s (ffmpeg_technical_qc) — spent $0.74 of $1.62 cap
+Edit check: started (edit_qc_checker)
+Edit check: finished in 0.0s (edit_qc_checker) — spent $0.74 of $1.62 cap
+Policy check: started (policy_checker)
+Policy check: finished in 0.0s (policy_checker) — spent $0.74 of $1.62 cap
+Master render: started (ffmpeg_renderer)
+Master render: still running, 60s
+Master render: still running, 120s
+Master render: still running, 180s
+Master render: still running, 240s
+Master render: still running, 300s
+Master render: finished in 314.4s (ffmpeg_renderer) — 1 file — spent $0.74 of $1.62 cap
+Master check: started (ffmpeg_technical_qc)
+Master check: still running, 66s
+Master check: still running, 126s
+Master check: finished in 146.6s (ffmpeg_technical_qc) — spent $0.74 of $1.62 cap
+Vertical frame: started (fake_reframing)
+Vertical frame: finished in 0.0s (fake_reframing) — 1 file — spent $0.74 of $1.62 cap
+Vertical render: started (ffmpeg_renderer)
+Vertical render: still running, 60s
+Vertical render: still running, 124s
+Vertical render: still running, 184s
+Vertical render: still running, 244s
+Vertical render: still running, 304s
+Vertical render: still running, 364s
+Vertical render: still running, 425s
+Vertical render: still running, 486s
+Vertical render: still running, 546s
+Vertical render: still running, 607s
+Vertical render: still running, 667s
+Vertical render: still running, 727s
+Vertical render: still running, 788s
+Vertical render: still running, 848s
+Vertical render: still running, 908s
+Vertical render: still running, 968s
+Vertical render: still running, 1028s
+Vertical render: still running, 1088s
+Vertical render: still running, 1148s
+Vertical render: finished in 1167.2s (ffmpeg_renderer) — 1 file — spent $0.74 of $1.62 cap
+Vertical check: started (ffmpeg_technical_qc)
+Vertical check: still running, 60s
+Vertical check: finished in 73.5s (ffmpeg_technical_qc) — spent $0.74 of $1.62 cap
+Titles and description: started (ollama_cloud_metadata)
+Titles and description: finished in 0.9s (ollama_cloud_metadata) — 1 file — spent $0.75 of $1.62 cap
+Publish (dry run, nothing posted): started (dry_run_publisher)
+Publish (dry run, nothing posted): finished in 0.1s (dry_run_publisher) — 1 file — spent $0.75 of $1.62 cap
+
+None
+PAID AGAIN {} | spend file cents 73
+SPEND RECORD [('elevenlabs', 'SETTLED', 2, 23), ('openrouter', 'FAILED', 2, 2), ('openrouter', 'SETTLED', 22, 8)]
+PICTURE QUESTIONS in the job 46 cents 30 missing in the shared record [('led_c1fb2e13cb40', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_0aab33d3a013', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_f4814267633d', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_e503cd64fa1c', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_2bae6b49af15', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_485e3929b171', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_5943eb812e3f', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_ab5b274f76de', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_439fe852f2ff', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_a994b41f9975', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_9774ba9d643e', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_58b27c85b257', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_770b98f1edc6', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_5c2521a468db', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_de2417eee7ab', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_53c89ae36b2b', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_8313fa31fd4d', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_44bec71a307f', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_3ad4fb42e812', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_70e091c6ffc7', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_cb5d230d18a5', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_17fdd2ad49ba', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_206392237c1c', 'SETTLED', 1, 'cost from header x-cost-minor=1'), ('led_57db331587c5', 'SETTLED', 1, 'cost from header x-cost-minor=1')]
+ADDED UP: before 24 questions 24 cents | now 20 questions 6 cents booked, exact 5.275
+STAGES [('research', 18, 8), ('script', 5, 5), ('evidence', 3, 3), ('script_review', 1, 1), ('shot_planning', 1, 1), ('stock', 1509, 30), ('voice', 2, 23), ('unassigned', 3, 0), ('edit_planning', 1, 1), ('last_look', 6, 2), ('metadata', 1, 1)]
+VIDEOS [('job_bb62dca1bbe0_master.mp4', 24340401), ('job_bb62dca1bbe0_proxy.mp4', 3758308), ('job_bb62dca1bbe0_vertical.mp4', 24054070)]
+.
+1 passed in 1925.74s (0:32:05)

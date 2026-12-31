@@ -1,0 +1,88 @@
+SPEND RECORD C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-676\spend0\spend.db
+Spend today (UTC day 2026-12-30, all sessions): $0.00 of $4.00, $4.00 left; warning at $3.00.
+Topic: the impact of AI on society
+Language: ur
+Format: long_form
+Length: 60s
+Vertical extra: yes, a 9:16 cut as well
+Script style: explainer
+Visual style: task15_news
+Profile: openai_elevenlabs_pixabay
+Text model: openrouter (openai/gpt-6-luna)
+Cap: $1.20 (120 cents)
+Presenter: off
+Options: off (this profile cannot make a speaking person)
+From your sentence: none
+Network: allow_listed
+Approver: Test Person
+Start this run? yes/no
+Test video: no questions. It runs on the $1.20 left of the amount Test Person approved for test videos. It is marked as a test and can never be published.
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-676\test_video10\runs\whole-video\job
+Creating the job
+VP run  exit 0 2 s
+VP resume auto exit 1 63 s
+The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+Spend by stage:
+research: 4 calls, 4 cents
+script: 2 calls, 2 cents
+evidence: 1 calls, 1 cents
+script_review: 1 calls, 1 cents
+shot_planning: 1 calls, 1 cents
+stock: 118 calls, 6 cents
+Job total: 15 cents
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-676\test_video10\runs\whole-video\job (job job_67aa72a79f4d)
+Spend today (UTC day 2026-12-30, all sessions): $0.00 of $4.00, $4.00 left; warning at $3.00.
+Brief: started (brief_normalizer)
+Brief: finished in 0.0s (brief_normalizer) — 1 file — spent $0.00 of $1.20 cap
+Research: started (ollama_cloud_research)
+query: the impact of AI on society
+Research: finished in 0.2s (ollama_cloud_research) — 3 sources; 1 supported — spent $0.04 of $1.20 cap
+Script: started (ollama_cloud_script)
+Script: finished in 0.2s (ollama_cloud_script) — 6 script sections — spent $0.06 of $1.20 cap
+Evidence review: started (ollama_cloud_evidence_review)
+Evidence review: finished in 0.1s (ollama_cloud_evidence_review) — 12 supported; repair round 0 — spent $0.07 of $1.20 cap
+Script review: started (ollama_cloud_script_review)
+Script review: finished in 0.1s (ollama_cloud_script_review) — 1 file — spent $0.08 of $1.20 cap
+Shot plan: started (ollama_cloud_shot_planner)
+Shot plan: finished in 0.1s (ollama_cloud_shot_planner) — 18 shots — spent $0.09 of $1.20 cap
+Stock footage: started (pixabay_stock)
+Stock footage: still running, 60s
+Stock footage: failed after 61.7s (pixabay_stock) — spent $0.15 of $1.20 cap
+error: The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+Stopped: The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+  Type: BUDGET_BLOCKED
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-676\test_video10\runs\whole-video\job\vp-log.jsonl
+
+SystemExit(1) Exit()
+TURN 1 credit gone at the look for the subject | exit 1 | booked 12 cents, 12 of 120 allowed | {'search': 1, 'page': 3, 'outline': 1, 'script': 1, 'evidence': 1, 'review': 1, 'shots': 1, 'pic_direction': 1, 'stock_search': 29, 'stock_file': 71, 'pic_compare_together': 6, 'refused_429': 1, 'refused_400': 1, 'pic_compare': 1, 'pic_describe': 3, 'pic_judge': 3, 'pic_film': 1, 'refused_402': 1}
+VP resume auto exit 1 94 s
+Spend today (UTC day 2026-12-30, all sessions): $0.12 of $4.00, $3.88 left; warning at $3.00.
+A newer amount for test videos is approved by Test Person. This video has used $0.12 and may now use up to $0.24 in all.
+Brief: cached (brief_normalizer) — 1 file — spent $0.15 of $0.24 cap
+Research: cached (ollama_cloud_research) — 3 sources; 1 supported — spent $0.15 of $0.24 cap
+Script: cached (ollama_cloud_script) — 6 script sections — spent $0.15 of $0.24 cap
+Evidence review: cached (ollama_cloud_evidence_review) — 12 supported; repair round 0 — spent $0.15 of $0.24 cap
+Script review: cached (ollama_cloud_script_review) — 1 file — spent $0.15 of $0.24 cap
+Shot plan: cached (ollama_cloud_shot_planner) — 18 shots — spent $0.15 of $0.24 cap
+Stock footage: started (pixabay_stock)
+Stock footage: still running, 60s
+Stock footage: finished in 93.7s (pixabay_stock) — 18 files — spent $0.18 of $0.24 cap
+Narration: started (elevenlabs_voice)
+Narration: failed after 0.1s (elevenlabs_voice) — spent $0.18 of $0.24 cap
+error: run budget exceeded: committed 15 + 13 > 24 minor (§4.2)
+Stopped: run budget exceeded: committed 15 + 13 > 24 minor (§4.2)
+  Type: BUDGET_BLOCKED
+  job_id: job_67aa72a79f4d
+  committed: 15
+  max_budget_minor: 24
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-676\test_video10\runs\whole-video\job\vp-log.jsonl
+
+SystemExit(1) Exit()
+info     ] stock.checked                  correlation_id=job_67aa72a79f4d reason=seen rung=subject scene_id=scene_15 taken=True verdict=fits
+2026-12-30 05:52:34 [info     ] stock.checked                  correlation_id=job_67aa72a79f4d reason=seen rung=subject scene_id=scene_4 taken=True verdict=fits
+2026-12-30 05:52:39 [info     ] stock.checked                  correlation_id=job_67aa72a79f4d reason=seen rung=symbol scene_id=scene_18 taken=True verdict=fits
+2026-12-30 05:52:39 [info     ] stock.subject_shown            correlation_id=job_67aa72a79f4d gaps=[] of=18 shots=['scene_1', 'scene_4', 'scene_5', 'scene_8', 'scene_10', 'scene_13', 'scene_15', 'scene_18'] shown=8 symbols=['scene_18']
+
+TURN 2 the amount is too small for the voice | exit 1 | booked 15 cents, 3 of 12 allowed | {'stock_file': 95, 'pic_compare_together': 8, 'look_for_subject': 7, 'pic_describe': 3, 'pic_judge': 3, 'stock_search': 2}
+.
+1 passed in 194.26s (0:03:14)

@@ -1,0 +1,80 @@
+SPEND RECORD C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-574\spend0\spend.db
+TURN 1: the picture check is refused (402) exit 1 2 s {'refused_402': 2, 'stock_search': 6, 'stock_file': 8} hosts ['cdn.pixabay.com', 'ollama.com', 'pixabay.com']
+2026-12-29 02:08:54 [warning  ] stock.direction_failed         correlation_id=job_bb62dca1bbe0 error='the picture model answered HTTP 402'
+2026-12-29 02:08:54 [info     ] stock.direction                correlation_id=job_bb62dca1bbe0 ideas=0 shots=18 world=
+Spend today (UTC day 2026-12-28, all sessions): $0.00 of $4.00, $4.00 left; warning at $3.00.
+Brief: cached (brief_normalizer) — 1 file — spent $0.18 of $0.90 cap
+Research: cached (ollama_cloud_research) — 4 sources; 1 supported; 3 risks — spent $0.18 of $0.90 cap
+Script: cached (ollama_cloud_script) — 6 script sections — spent $0.18 of $0.90 cap
+Evidence review: cached (ollama_cloud_evidence_review) — 7 supported, 1 unsupported; 1 risks; repair round 0 — spent $0.18 of $0.90 cap
+claim: آخرکار، مالیاتی، صحت اور تعلیمی خدمات میں بہتر کارکردگی تبھی کافی نہیں جب رسائی کی رکاوٹیں بھی برقرار رہیں۔
+Research: cached (ollama_cloud_research) — 3 sources; 1 supported; 5 risks — spent $0.18 of $0.90 cap
+Evidence review: cached (ollama_cloud_evidence_review) — 7 supported, 1 unsupported; 1 risks; repair round 0 — spent $0.18 of $0.90 cap
+Script: cached (ollama_cloud_script) — 6 script sections — spent $0.18 of $0.90 cap
+Evidence review: cached (ollama_cloud_evidence_review) — 8 supported; repair round 1 — spent $0.18 of $0.90 cap
+Script review: cached (ollama_cloud_script_review) — 1 file — spent $0.18 of $0.90 cap
+Shot plan: cached (ollama_cloud_shot_planner) — 18 shots — spent $0.18 of $0.90 cap
+Stock footage: started (pixabay_stock)
+Stock footage: failed after 0.5s (pixabay_stock) — spent $0.18 of $0.90 cap
+error: Strict visual review unavailable; cannot verify subject/context
+Stopped: Strict visual review unavailable; cannot verify subject/context
+  Type: INTEGRITY_FAILED
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-574\test_continue0\job\vp-log.jsonl
+
+SystemExit(1)
+PAID AGAIN {} | spend file cents 18
+TURN 2: the picture check answers exit 0 836 s {'pic_direction': 1, 'stock_search': 28, 'stock_file': 207, 'pic_compare': 23, 'pic_describe': 12, 'pic_judge': 12, 'pic_film': 2, 'pic_new_ideas': 1, 'voice': 2, 'director': 1, 'metadata': 1} hosts ['api.elevenlabs.io', 'cdn.pixabay.com', 'ollama.com', 'openrouter.ai', 'pixabay.com']
+w) — 1 file — spent $0.18 of $0.90 cap
+Shot plan: cached (ollama_cloud_shot_planner) — 18 shots — spent $0.18 of $0.90 cap
+Stock footage: started (pixabay_stock)
+Stock footage: still running, 60s
+Stock footage: still running, 120s
+Stock footage: still running, 180s
+Stock footage: finished in 205.7s (pixabay_stock) — 18 files — spent $0.18 of $0.90 cap
+Narration: started (elevenlabs_voice)
+Narration: finished in 2.8s (elevenlabs_voice) — 2 files — spent $0.41 of $0.90 cap
+Captions: started (srt_captions)
+Captions: finished in 0.0s (srt_captions) — 1 file — spent $0.41 of $0.90 cap
+Edit plan: started (edit_planner)
+Edit plan: finished in 0.3s (edit_planner) — 1 file — spent $0.42 of $0.90 cap
+Timeline: started (edit_plan_compiler)
+Timeline: finished in 0.1s (edit_plan_compiler) — 1 file — spent $0.42 of $0.90 cap
+last look: started (pixabay_stock)
+last look: finished in 20.4s (pixabay_stock) — spent $0.42 of $0.90 cap
+Preview render: started (ffmpeg_renderer)
+Preview render: finished in 58.9s (ffmpeg_renderer) — 1 file — spent $0.42 of $0.90 cap
+Preview check: started (ffmpeg_technical_qc)
+Preview check: finished in 16.8s (ffmpeg_technical_qc) — spent $0.42 of $0.90 cap
+Edit check: started (edit_qc_checker)
+Edit check: finished in 0.0s (edit_qc_checker) — spent $0.42 of $0.90 cap
+Policy check: started (policy_checker)
+Policy check: finished in 0.0s (policy_checker) — spent $0.42 of $0.90 cap
+Master render: started (ffmpeg_renderer)
+Master render: still running, 60s
+Master render: still running, 120s
+Master render: finished in 173.5s (ffmpeg_renderer) — 1 file — spent $0.42 of $0.90 cap
+Master check: started (ffmpeg_technical_qc)
+Master check: finished in 23.2s (ffmpeg_technical_qc) — spent $0.42 of $0.90 cap
+Vertical frame: started (fake_reframing)
+Vertical frame: finished in 0.0s (fake_reframing) — 1 file — spent $0.42 of $0.90 cap
+Vertical render: started (ffmpeg_renderer)
+Vertical render: still running, 60s
+Vertical render: still running, 144s
+Vertical render: still running, 204s
+Vertical render: still running, 264s
+Vertical render: finished in 317.2s (ffmpeg_renderer) — 1 file — spent $0.42 of $0.90 cap
+Vertical check: started (ffmpeg_technical_qc)
+Vertical check: finished in 15.1s (ffmpeg_technical_qc) — spent $0.42 of $0.90 cap
+Titles and description: started (ollama_cloud_metadata)
+Titles and description: finished in 0.2s (ollama_cloud_metadata) — 1 file — spent $0.43 of $0.90 cap
+Publish (dry run, nothing posted): started (dry_run_publisher)
+Publish (dry run, nothing posted): finished in 0.0s (dry_run_publisher) — 1 file — spent $0.43 of $0.90 cap
+
+None
+PAID AGAIN {} | spend file cents 43
+RECORD TABLES ['meta', 'spend', 'kill_switch', 'release_log', 'sqlite_sequence', 'test_runs', 'test_budget']
+RECORD spend ['entry_key', 'day', 'job_id', 'provider_id', 'state', 'amount_minor', 'updated_at']
+STAGES [('research', 18, 8), ('script', 5, 5), ('evidence', 3, 3), ('script_review', 1, 1), ('shot_planning', 1, 1), ('stock', 308, 0), ('voice', 2, 23), ('unassigned', 3, 0), ('edit_planning', 1, 1), ('last_look', 10, 0), ('metadata', 1, 1)]
+VIDEOS [('job_bb62dca1bbe0_master.mp4', 20123505), ('job_bb62dca1bbe0_proxy.mp4', 3544269), ('job_bb62dca1bbe0_vertical.mp4', 18434618)]
+.
+1 passed in 878.12s (0:14:38)

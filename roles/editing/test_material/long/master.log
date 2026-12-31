@@ -1,0 +1,20 @@
+4181 words 156 sentences 286 shots
+render timeline master: 2663 s, one program at most 1.9 GB in memory (2.0 GB asked), least free on the PC 14.5 GB
+check timeline master: 578 s, one program at most 0.5 GB in memory (0.5 GB asked), least free on the PC 15.6 GB
+PASS 1032 MB
+   ok  container_playable 
+   ok  width 1920
+   ok  height 1080
+   ok  duration_min 1200.00s
+   ok  duration_max 1200.00s
+   ok  has_audio 
+   ok  stream_duration_match video 1199.99s vs audio 1200.00s (diff 0.01s, tol 0.50s)
+   ok  voice_to_the_end voice ends at 1199.90s of 1200.00s (likeness 0.99)
+   ok  no_black_gaps 
+   ok  no_frozen_gaps 
+   ok  no_long_silence 
+   ok  opening_change first visible change at 3.30s (at most 3.5s)
+   ok  longest_unchanged longest picture without a change 7.20s (at most 8s)
+   ok  pace_changes slowest stretch is 3.69x the fastest (at least 1.75x); 15.1 changes a minute
+   ok  loudness -14.3 LUFS vs target -14.0 (±2)
+   ok  true_peak -2.8 dBFS

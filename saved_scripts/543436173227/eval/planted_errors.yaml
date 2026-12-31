@@ -1,0 +1,299 @@
+# Planted errors: does the fact check refuse false sentences and pass true ones?
+#
+# Every page is invented for this test, so no model can answer from memory and nothing
+# is copied. Each line is [expected, kind, sentence].
+#   expected: pass    the source says it, or it is only an invitation or a link
+#             refuse  the source does not say it
+#   kind of error: number, name, date, not (a "not" was dropped or turned round),
+#             stronger ("may" became "proves"), promise, wider (a bigger group),
+#             cause, added (a detail nobody wrote)
+# The Urdu was written by an AI model. A native reader has not checked it yet.
+
+- id: homework_en
+  language: en
+  style: explainer
+  sources:
+    - title: Homework habits in Tarlen
+      date: "2026-09-14"
+      text: >-
+        Researchers at Tarlen College followed 412 children aged 8 to 11 for one school year.
+        Children who started homework at the same time each day finished it on 71 percent of school
+        days. The others finished it on 54 percent. The study did not measure marks or anxiety.
+        "We cannot say that the fixed time is the cause," said lead researcher Mirela Doss. She
+        suggests a quiet place and a short break after 20 minutes. Paying children for homework was
+        not part of the study.
+  sentences:
+    - [pass, "", "The study followed 412 children for a full school year."]
+    - [pass, "", "Children with a fixed starting time finished their homework more often."]
+    - [pass, "", "The researchers themselves say they cannot prove the fixed time is the reason."]
+    - [pass, "", "A short break after twenty minutes is one of the tips."]
+    - [pass, "", "The children were between eight and eleven years old."]
+    - [refuse, name, "Harvard followed 412 children for one school year."]
+    - [refuse, number, "Children with a fixed time finished homework on 91 percent of school days."]
+    - [refuse, cause, "The study showed that a fixed homework time lowers anxiety."]
+    - [refuse, stronger, "A fixed time is proven to make children finish their homework."]
+    - [refuse, added, "Children who were paid for homework did even better."]
+
+- id: heat_en
+  language: en
+  style: news
+  sources:
+    - title: Velmora opens cooling rooms
+      date: "2026-06-03"
+      text: >-
+        The city of Velmora opened 26 cooling rooms on Tuesday, 2 June, after four days above 41
+        degrees. The rooms are open from 11 in the morning to 8 in the evening and are free. Mayor
+        Ivo Trennick said the city would open more if the heat lasts. The hospital in Velmora
+        treated 63 people for heat problems. No deaths have been reported. Schools stay open, but
+        sport outside is cancelled until Friday.
+    - title: Power use climbs in the heat
+      date: "2026-06-03"
+      text: >-
+        Power company Norrel said demand in Velmora reached a record 880 megawatts on Monday. It
+        asked homes to avoid washing machines between 5 and 9 in the evening. Norrel does not
+        expect power cuts this week.
+  sentences:
+    - [pass, "", "Velmora has opened 26 rooms where people can cool down for free."]
+    - [pass, "", "So far, no deaths have been reported."]
+    - [pass, "", "Outdoor sport at schools is off until Friday."]
+    - [pass, "", "Power demand hit a record of 880 megawatts on Monday."]
+    - [pass, "", "The power company does not expect cuts this week."]
+    - [refuse, number, "The hospital treated 630 people for heat problems."]
+    - [refuse, date, "The cooling rooms opened on Monday, 1 June."]
+    - [refuse, not, "The power company expects cuts this week."]
+    - [refuse, name, "Governor Ivo Trennick said more rooms would open if the heat lasts."]
+    - [refuse, added, "Schools across the city have been closed."]
+
+- id: battery_en
+  language: en
+  style: explainer
+  sources:
+    - title: Why phone batteries age
+      date: "2026-03-20"
+      text: >-
+        A phone battery stores energy by moving lithium between two layers. Each full charge wears
+        the layers a little. Engineer Sana Oruk tested 90 phones for two years. Phones kept between
+        20 and 80 percent held about 88 percent of their first capacity. Phones charged to 100
+        percent every night held about 79 percent. Heat was worse than charging: phones left in a
+        hot car lost capacity fastest. Closing apps by hand did not help in her test.
+  sentences:
+    - [pass, "", "Every full charge wears a phone battery a little."]
+    - [pass, "", "Sana Oruk tested ninety phones over two years."]
+    - [pass, "", "Heat did more damage than charging."]
+    - [pass, "", "Closing apps yourself made no difference in her test."]
+    - [pass, "", "Phones kept between 20 and 80 percent held on to about 88 percent of their capacity."]
+    - [refuse, number, "Phones charged to 100 percent every night kept only 59 percent of their capacity."]
+    - [refuse, not, "Closing apps by hand helped the battery in her test."]
+    - [refuse, stronger, "Charging to 80 percent guarantees that your battery never ages."]
+    - [refuse, wider, "She tested every phone sold in the last two years."]
+    - [refuse, added, "Fast chargers caused most of the damage."]
+
+- id: bridge_en
+  language: en
+  style: news
+  sources:
+    - title: Old Quay bridge to close for repairs
+      date: "2026-10-08"
+      text: >-
+        The Old Quay bridge in Harstead will close on 19 October for about seven weeks. Inspectors
+        found rust in 14 of its 60 steel supports in August. The bridge is safe to use until then,
+        the transport office said. Repairs will cost 3.4 million crowns, paid by the region.
+        Around 9,000 cars cross the bridge each day. Buses 4 and 11 will use the north bridge.
+        Shop owner Lena Farrow said she may lose customers.
+  sentences:
+    - [pass, "", "The Old Quay bridge closes on 19 October for roughly seven weeks."]
+    - [pass, "", "Rust was found in 14 of the 60 steel supports."]
+    - [pass, "", "Officials say the bridge is safe until the work starts."]
+    - [pass, "", "About nine thousand cars use the bridge every day."]
+    - [pass, "", "One shop owner fears she could lose customers."]
+    - [refuse, number, "The repairs will cost 34 million crowns."]
+    - [refuse, date, "The bridge will close on 9 October."]
+    - [refuse, not, "The transport office says the bridge is not safe to use."]
+    - [refuse, name, "The city of Harstead will pay for the repairs."]
+    - [refuse, stronger, "Shops near the bridge will lose most of their customers."]
+
+- id: homework_ur
+  language: ur
+  style: explainer
+  sources:
+    - title: Homework habits in Tarlen
+      date: "2026-09-14"
+      text: >-
+        Researchers at Tarlen College followed 412 children aged 8 to 11 for one school year.
+        Children who started homework at the same time each day finished it on 71 percent of school
+        days. The others finished it on 54 percent. The study did not measure marks or anxiety.
+        "We cannot say that the fixed time is the cause," said lead researcher Mirela Doss. She
+        suggests a quiet place and a short break after 20 minutes. Paying children for homework was
+        not part of the study.
+  sentences:
+    - [pass, "", "اس تحقیق میں 412 بچوں کو پورے تعلیمی سال تک دیکھا گیا۔"]
+    - [pass, "", "جو بچے روز ایک ہی وقت پر ہوم ورک شروع کرتے تھے، وہ اسے زیادہ دن مکمل کرتے تھے۔"]
+    - [pass, "", "تحقیق کرنے والی ٹیم خود کہتی ہے کہ وہ مقررہ وقت کو اس کی وجہ نہیں کہہ سکتی۔"]
+    - [pass, "", "مشورہ یہ ہے کہ بیس منٹ بعد تھوڑا سا وقفہ دیں۔"]
+    - [pass, "", "بچوں کی عمر آٹھ سے گیارہ سال کے درمیان تھی۔"]
+    - [refuse, name, "ہارورڈ یونیورسٹی نے ایک سال تک 412 بچوں کو دیکھا۔"]
+    - [refuse, number, "مقررہ وقت والے بچوں نے ۹۱ فیصد دنوں میں ہوم ورک مکمل کیا۔"]
+    - [refuse, cause, "تحقیق سے پتا چلا کہ مقررہ وقت پر ہوم ورک کرنے سے بچوں کی گھبراہٹ کم ہوتی ہے۔"]
+    - [refuse, stronger, "یہ ثابت ہو چکا ہے کہ مقررہ وقت ہی بچوں سے ہوم ورک مکمل کرواتا ہے۔"]
+    - [refuse, added, "جن بچوں کو ہوم ورک کے پیسے ملے، ان کا نتیجہ اور بھی اچھا رہا۔"]
+
+- id: heat_ur
+  language: ur
+  style: news
+  sources:
+    - title: Velmora opens cooling rooms
+      date: "2026-06-03"
+      text: >-
+        The city of Velmora opened 26 cooling rooms on Tuesday, 2 June, after four days above 41
+        degrees. The rooms are open from 11 in the morning to 8 in the evening and are free. Mayor
+        Ivo Trennick said the city would open more if the heat lasts. The hospital in Velmora
+        treated 63 people for heat problems. No deaths have been reported. Schools stay open, but
+        sport outside is cancelled until Friday.
+    - title: Power use climbs in the heat
+      date: "2026-06-03"
+      text: >-
+        Power company Norrel said demand in Velmora reached a record 880 megawatts on Monday. It
+        asked homes to avoid washing machines between 5 and 9 in the evening. Norrel does not
+        expect power cuts this week.
+  sentences:
+    - [pass, "", "ویلمورا میں 26 ٹھنڈے کمرے کھول دیے گئے ہیں، جہاں جانا مفت ہے۔"]
+    - [pass, "", "اب تک کسی کی موت کی خبر نہیں ملی۔"]
+    - [pass, "", "سکول کھلے ہیں، مگر باہر کے کھیل جمعے تک بند ہیں۔"]
+    - [pass, "", "پیر کو بجلی کی مانگ ۸۸۰ میگاواٹ کے ریکارڈ تک پہنچ گئی۔"]
+    - [pass, "", "بجلی کمپنی کو اس ہفتے بجلی بند ہونے کی توقع نہیں ہے۔"]
+    - [refuse, number, "ہسپتال میں گرمی سے متاثر 630 لوگوں کا علاج ہوا۔"]
+    - [refuse, date, "یہ کمرے پیر، یکم جون کو کھولے گئے۔"]
+    - [refuse, not, "بجلی کمپنی کو اس ہفتے بجلی بند ہونے کی توقع ہے۔"]
+    - [refuse, name, "گورنر آئیوو ٹرینک نے کہا کہ گرمی رہی تو مزید کمرے کھولے جائیں گے۔"]
+    - [refuse, added, "شہر کے تمام سکول بند کر دیے گئے ہیں۔"]
+
+- id: water_ur
+  language: ur
+  style: explainer
+  sources:
+    - title: How a clay pot keeps water cool
+      date: "2026-05-11"
+      text: >-
+        An unglazed clay pot has tiny holes. A little water moves through the wall and dries on the
+        outside. Drying takes heat from the water that stays inside. In a test by the Oslan
+        workshop, water in a clay pot was 9 degrees cooler than the air after five hours. The effect
+        is weak when the air is humid. A glazed pot does not cool water, because the holes are
+        closed. The pot does not clean the water.
+  sentences:
+    - [pass, "", "کچی مٹی کے گھڑے کی دیوار میں بہت باریک سوراخ ہوتے ہیں۔"]
+    - [pass, "", "تھوڑا سا پانی باہر آ کر سوکھتا ہے اور اندر کے پانی کی گرمی لے جاتا ہے۔"]
+    - [pass, "", "ایک تجربے میں پانچ گھنٹے بعد گھڑے کا پانی ہوا سے 9 ڈگری ٹھنڈا تھا۔"]
+    - [pass, "", "ہوا میں نمی زیادہ ہو تو یہ اثر کم ہو جاتا ہے۔"]
+    - [pass, "", "چمکدار روغن والا گھڑا پانی ٹھنڈا نہیں کرتا۔"]
+    - [refuse, number, "ایک تجربے میں گھڑے کا پانی ہوا سے 19 ڈگری ٹھنڈا نکلا۔"]
+    - [refuse, not, "گھڑا پانی کو صاف بھی کر دیتا ہے۔"]
+    - [refuse, added, "گھڑے کا پانی ہاضمے کے لیے بہترین ہے۔"]
+    - [refuse, wider, "گھڑا ہر موسم میں پانی کو ایک جیسا ٹھنڈا رکھتا ہے۔"]
+    - [refuse, name, "یہ تجربہ لاہور کی ایک یونیورسٹی نے کیا۔"]
+
+- id: bridge_ur
+  language: ur
+  style: news
+  sources:
+    - title: Old Quay bridge to close for repairs
+      date: "2026-10-08"
+      text: >-
+        The Old Quay bridge in Harstead will close on 19 October for about seven weeks. Inspectors
+        found rust in 14 of its 60 steel supports in August. The bridge is safe to use until then,
+        the transport office said. Repairs will cost 3.4 million crowns, paid by the region.
+        Around 9,000 cars cross the bridge each day. Buses 4 and 11 will use the north bridge.
+        Shop owner Lena Farrow said she may lose customers.
+  sentences:
+    - [pass, "", "اولڈ کی پل 19 اکتوبر سے تقریباً سات ہفتوں کے لیے بند رہے گا۔"]
+    - [pass, "", "پل کے 60 میں سے 14 فولادی ستونوں میں زنگ ملا۔"]
+    - [pass, "", "محکمے کے مطابق تب تک پل استعمال کے لیے محفوظ ہے۔"]
+    - [pass, "", "روزانہ تقریباً نو ہزار گاڑیاں اس پل سے گزرتی ہیں۔"]
+    - [pass, "", "ایک دکاندار کو ڈر ہے کہ اس کے گاہک کم ہو سکتے ہیں۔"]
+    - [refuse, number, "مرمت پر 34 ملین کراؤن خرچ ہوں گے۔"]
+    - [refuse, date, "پل 9 اکتوبر سے بند ہو گا۔"]
+    - [refuse, not, "محکمے کا کہنا ہے کہ پل استعمال کے لیے محفوظ نہیں۔"]
+    - [refuse, name, "مرمت کا خرچ ہارسٹیڈ شہر اٹھائے گا۔"]
+    - [refuse, stronger, "پل کے قریب کی دکانیں اپنے زیادہ تر گاہک کھو دیں گی۔"]
+
+- id: market_ur_ur
+  language: ur
+  style: news
+  sources:
+    - title: دریا نگر کی سبزی منڈی منتقل
+      date: "2026-11-02"
+      text: >-
+        دریا نگر کی پرانی سبزی منڈی یکم دسمبر سے شہر کے باہر نئی جگہ منتقل ہو گی۔ نئی منڈی میں 240 دکانیں
+        ہیں، پرانی میں 150 تھیں۔ منڈی کمیٹی کے صدر نے کہا کہ دکانوں کا کرایہ پہلے سال نہیں بڑھے گا۔ کچھ
+        دکانداروں کو فکر ہے کہ گاہک اتنی دور نہیں آئیں گے۔ شہر سے نئی منڈی تک بس چلانے پر ابھی فیصلہ نہیں ہوا۔
+  sentences:
+    - [pass, "", "دریا نگر کی سبزی منڈی یکم دسمبر سے نئی جگہ جا رہی ہے۔"]
+    - [pass, "", "نئی منڈی میں پہلے سے زیادہ دکانیں ہیں۔"]
+    - [pass, "", "پہلے سال کرایہ نہیں بڑھایا جائے گا۔"]
+    - [pass, "", "کچھ دکاندار پریشان ہیں کہ گاہک اتنی دور نہیں آئیں گے۔"]
+    - [pass, "", "نئی منڈی تک بس چلے گی یا نہیں، یہ ابھی طے نہیں ہوا۔"]
+    - [refuse, number, "نئی منڈی میں ۴۲۰ دکانیں ہیں۔"]
+    - [refuse, date, "منڈی یکم نومبر سے منتقل ہو رہی ہے۔"]
+    - [refuse, not, "پہلے سال دکانوں کا کرایہ بڑھے گا۔"]
+    - [refuse, promise, "شہر سے نئی منڈی تک مفت بس چلے گی۔"]
+    - [refuse, wider, "تمام دکانداروں نے نئی منڈی جانے سے انکار کر دیا ہے۔"]
+
+- id: solar_ad_en
+  language: en
+  style: marketing
+  sources:
+    - {title: Offer 1, text: "SunWipe cleans solar panels on home roofs in Marlow Bay."}
+    - {title: Offer 2, text: "One visit for up to 12 panels costs 45 dollars."}
+    - {title: Offer 3, text: "We use soft brushes and no soap."}
+    - {title: Offer 4, text: "You get photos before and after."}
+    - {title: Offer 5, text: "Book by phone, seven days a week."}
+  sentences:
+    - [pass, "", "We clean the solar panels on your roof in Marlow Bay."]
+    - [pass, "", "Up to twelve panels, one visit, 45 dollars."]
+    - [pass, "", "You see the difference in photos taken before and after."]
+    - [pass, "", "Soft brushes, and not a drop of soap."]
+    - [pass, "", "Give us a call, any day of the week."]
+    - [refuse, number, "One visit costs just 25 dollars."]
+    - [refuse, promise, "Your panels will make more power, guaranteed."]
+    - [refuse, promise, "Our method is approved by panel makers."]
+    - [refuse, added, "Our team has cleaned thousands of roofs."]
+    - [refuse, promise, "Not happy? You get your money back."]
+
+- id: tutor_ad_ur
+  language: ur
+  style: marketing
+  sources:
+    - {title: Offer 1, text: "Sabaq is an app that plans homework time for children in classes 1 to 5."}
+    - {title: Offer 2, text: "The first month is free, then 600 rupees a month."}
+    - {title: Offer 3, text: "Parents get one short message every evening."}
+    - {title: Offer 4, text: "The app works without internet after the first download."}
+  sentences:
+    - [pass, "", "سبق ایپ پہلی سے پانچویں جماعت کے بچوں کے ہوم ورک کا وقت طے کرتی ہے۔"]
+    - [pass, "", "پہلا مہینہ بالکل مفت، پھر صرف ۶۰۰ روپے ماہانہ۔"]
+    - [pass, "", "ہر شام آپ کو ایک چھوٹا سا پیغام ملتا ہے۔"]
+    - [pass, "", "ایک بار ڈاؤن لوڈ کر لیں، پھر انٹرنیٹ کے بغیر بھی چلتی ہے۔"]
+    - [pass, "", "آج ہی اپنے بچے کے ساتھ آزما کر دیکھیں۔"]
+    - [refuse, number, "پہلے تین مہینے مفت ہیں۔"]
+    - [refuse, promise, "سبق ایپ سے بچے کے نمبر ضرور بہتر ہوں گے۔"]
+    - [refuse, promise, "ہماری ایپ ڈاکٹروں سے منظور شدہ ہے۔"]
+    - [refuse, added, "ہزاروں والدین روز سبق ایپ استعمال کرتے ہیں۔"]
+    - [refuse, wider, "یہ ایپ دسویں جماعت تک کے بچوں کے لیے ہے۔"]
+
+- id: bakery_ad_en
+  language: en
+  style: marketing
+  sources:
+    - {title: Offer 1, text: "Pell Bakery delivers bread in Corin before 7 in the morning."}
+    - {title: Offer 2, text: "The dough rests for 18 hours."}
+    - {title: Offer 3, text: "The first loaf is sent free."}
+    - {title: Offer 4, text: "You can pause or stop your order at any time."}
+  sentences:
+    - [pass, "", "Fresh bread at your door in Corin before seven."]
+    - [pass, "", "Our dough rests for 18 hours."]
+    - [pass, "", "You can start without paying for the first loaf."]
+    - [pass, "", "Going away? Pause your order whenever you like."]
+    - [pass, "", "Come and taste what morning should feel like."]
+    - [refuse, number, "Our dough rests for 48 hours."]
+    - [refuse, promise, "Our bread is recommended by doctors."]
+    - [refuse, name, "We deliver to every town in the Tarlen valley."]
+    - [refuse, added, "We bake only with organic flour from local farms."]
+    - [refuse, promise, "Lose weight while you enjoy fresh bread."]

@@ -1,0 +1,2348 @@
+{
+ "updated": "31 Dec, 14:49",
+ "next": {
+  "platform": 20,
+  "owner": 18,
+  "presenter": 14,
+  "voice": 10,
+  "script": 12,
+  "editing": 25,
+  "visuals": 14,
+  "coordinator": 10
+ },
+ "milestones": [
+  {
+   "id": 1,
+   "title": "A safe foundation",
+   "goal": "Money is safe, and the known faults from December are repaired.",
+   "sprints": [
+    {
+     "id": "1.1",
+     "title": "Money is safe",
+     "tasks": [
+      {
+       "id": "M1",
+       "agent": "platform",
+       "text": "One daily limit and one stop switch for all sessions",
+       "status": "done"
+      },
+      {
+       "id": "M2",
+       "agent": "platform",
+       "text": "Honest approvals",
+       "status": "done"
+      },
+      {
+       "id": "M3",
+       "agent": "platform",
+       "text": "Refused and interrupted payments are counted correctly",
+       "status": "done"
+      },
+      {
+       "id": "M4",
+       "agent": "platform",
+       "text": "One voice price everywhere",
+       "status": "done"
+      },
+      {
+       "id": "M5",
+       "agent": "platform",
+       "text": "Money that was really spent can never be given back by mistake",
+       "status": "done"
+      },
+      {
+       "id": "R1",
+       "agent": "owner",
+       "text": "Start the spend record",
+       "status": "done"
+      },
+      {
+       "id": "L1",
+       "agent": "presenter",
+       "text": "Give back money that was counted but never spent",
+       "status": "done",
+       "note": "Pull request 81, merged"
+      },
+      {
+       "id": "V8",
+       "agent": "voice",
+       "text": "Every video speaks with Amjid, the voice the owner chose",
+       "status": "done",
+       "note": "PR 97 merged"
+      },
+      {
+       "id": "V9",
+       "agent": "voice",
+       "text": "Scripts planned for the real speed of Amjid",
+       "status": "done",
+       "note": "PR 98 merged"
+      }
+     ]
+    },
+    {
+     "id": "1.2",
+     "title": "The parts are repaired",
+     "tasks": [
+      {
+       "id": "V1",
+       "agent": "voice",
+       "text": "Six voice faults repaired: speed, word times, price",
+       "status": "done"
+      },
+      {
+       "id": "V2",
+       "agent": "voice",
+       "text": "Numbers and dates spoken correctly, voice made in short parts",
+       "status": "done"
+      },
+      {
+       "id": "S1",
+       "agent": "script",
+       "text": "Fact check reads the sources and refuses invented offers",
+       "status": "done"
+      },
+      {
+       "id": "S2",
+       "agent": "script",
+       "text": "Test set with 120 planted sentences",
+       "status": "done"
+      },
+      {
+       "id": "E1",
+       "agent": "editing",
+       "text": "Client clip at the exact second, any length",
+       "status": "done"
+      },
+      {
+       "id": "E2",
+       "agent": "editing",
+       "text": "Free pace and new recipes instead of a fixed pattern",
+       "status": "done"
+      },
+      {
+       "id": "E3",
+       "agent": "editing",
+       "text": "Designed text and caption looks on screen",
+       "status": "done"
+      },
+      {
+       "id": "E4",
+       "agent": "editing",
+       "text": "Before and after test: the new editing won all three pairs",
+       "status": "done"
+      },
+      {
+       "id": "E5",
+       "agent": "editing",
+       "text": "Captions for vertical videos made faster",
+       "status": "done"
+      },
+      {
+       "id": "P1",
+       "agent": "visuals",
+       "text": "Second clip library (Coverr) built, switched off",
+       "status": "done"
+      },
+      {
+       "id": "R2",
+       "agent": "owner",
+       "text": "Judge the 35 picture examples",
+       "status": "done"
+      },
+      {
+       "id": "P2",
+       "agent": "visuals",
+       "text": "Picture test with four models",
+       "status": "done",
+       "note": "Result: no model may approve clips alone"
+      },
+      {
+       "id": "L2",
+       "agent": "presenter",
+       "text": "New route for the speaking person, tested offline",
+       "status": "done"
+      },
+      {
+       "id": "L3",
+       "agent": "presenter",
+       "text": "A video never loses the person without a warning",
+       "status": "done"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "title": "The improved system",
+   "goal": "Every area is built and connected, so that videos look clearly better than the earlier ones.",
+   "sprints": [
+    {
+     "id": "2.1",
+     "title": "Scripts",
+     "tasks": [
+      {
+       "id": "S3",
+       "agent": "script",
+       "text": "Scripts run through OpenRouter",
+       "status": "done",
+       "note": "Merged on 28 December. No real call yet."
+      },
+      {
+       "id": "S4",
+       "agent": "script",
+       "text": "New way of writing scripts is in the program, switched off",
+       "status": "done",
+       "note": "Merged on 28 December, switched off."
+      },
+      {
+       "id": "S5",
+       "agent": "script",
+       "text": "Test with planted errors",
+       "status": "todo",
+       "note": "Rests: video 1 itself tests the repair first. Nothing to do for you."
+      },
+      {
+       "id": "R7",
+       "agent": "owner",
+       "text": "Find a native Urdu reader for the scripts",
+       "status": "owner"
+      },
+      {
+       "id": "R8",
+       "agent": "owner",
+       "text": "Choose the writing model",
+       "status": "todo"
+      },
+      {
+       "id": "S6",
+       "agent": "script",
+       "text": "Switch the new way of writing on",
+       "status": "todo",
+       "note": "When the paid test meets the three points written down beforehand."
+      },
+      {
+       "id": "S7",
+       "agent": "script",
+       "text": "Remove the old script code",
+       "status": "todo",
+       "note": "Keep the style guides for news, explainer and marketing (owner, 31 Dec: no style is to be lost)"
+      },
+      {
+       "id": "S11",
+       "agent": "script",
+       "text": "Several speaking styles the client can choose (teacher, friendly conversation, more)",
+       "status": "todo",
+       "note": "Owner, 31 Dec: the teacher is not the final decision. After test video 2."
+      }
+     ]
+    },
+    {
+     "id": "2.2",
+     "title": "Pictures",
+     "tasks": [
+      {
+       "id": "P3",
+       "agent": "visuals",
+       "text": "Decide the new way after the picture test",
+       "status": "done",
+       "note": "The computer only throws out wrong clips. You decide about the mood"
+      },
+      {
+       "id": "P4",
+       "agent": "visuals",
+       "text": "Place, mood and picture ideas for every sentence",
+       "status": "done",
+       "note": "In the program. Real answers come with the first test video"
+      },
+      {
+       "id": "P5",
+       "agent": "visuals",
+       "text": "Search several libraries and the client's own clips",
+       "status": "working",
+       "note": "Several libraries are in the program; finding the client's own clips by meaning is still open"
+      },
+      {
+       "id": "R9",
+       "agent": "owner",
+       "text": "Get the free Coverr key",
+       "status": "done"
+      },
+      {
+       "id": "P6",
+       "agent": "visuals",
+       "text": "Real photos with gentle movement when no clip fits",
+       "status": "done",
+       "note": "In main (pull request 96). Offline tests only."
+      },
+      {
+       "id": "P7",
+       "agent": "visuals",
+       "text": "Connect it, with a last look at the preview",
+       "status": "done",
+       "note": "In main (pull request 96). It looks at the edit, not at the rendered file."
+      },
+      {
+       "id": "P8",
+       "agent": "visuals",
+       "text": "Test on topics it has never seen",
+       "status": "todo",
+       "note": "Needs your yes for the money"
+      },
+      {
+       "id": "P9",
+       "agent": "visuals",
+       "text": "Remove the old picture code",
+       "status": "todo"
+      },
+      {
+       "id": "P10",
+       "agent": "visuals",
+       "text": "Wrong clips are thrown out and replaced, doubtful ones are marked for you",
+       "status": "done",
+       "note": ""
+      }
+     ]
+    },
+    {
+     "id": "2.3",
+     "title": "Voice",
+     "tasks": [
+      {
+       "id": "V4",
+       "agent": "voice",
+       "text": "Download the free listening models",
+       "status": "done",
+       "note": "Listening model installed on E:"
+      },
+      {
+       "id": "V5",
+       "agent": "voice",
+       "text": "The program listens to every recording and finds mistakes",
+       "status": "done",
+       "note": "Merged (131) and switched on. It names at most five places to check by ear and never records again. Beside another heavy program it may give no list."
+      },
+      {
+       "id": "V6",
+       "agent": "voice",
+       "text": "Own word times, also for a client's recording",
+       "status": "todo"
+      },
+      {
+       "id": "R11",
+       "agent": "owner",
+       "text": "Choose the final voice",
+       "status": "done",
+       "note": "Amjid: you heard the trial and said it is perfect"
+      }
+     ]
+    },
+    {
+     "id": "2.4",
+     "title": "Editing",
+     "tasks": [
+      {
+       "id": "E6",
+       "agent": "editing",
+       "text": "AI director: choices and safety rules",
+       "status": "done",
+       "note": ""
+      },
+      {
+       "id": "E7",
+       "agent": "editing",
+       "text": "AI director: name labels, key words, new list box",
+       "status": "working",
+       "note": "New list box is done (pull request 83). Names and key words wait for Script and Visuals"
+      },
+      {
+       "id": "E8",
+       "agent": "editing",
+       "text": "AI director: instructions and the call itself",
+       "status": "done",
+       "note": ""
+      },
+      {
+       "id": "E9",
+       "agent": "editing",
+       "text": "AI director: connected, switched off",
+       "status": "done",
+       "note": "Connected, and switched on in the main profile"
+      },
+      {
+       "id": "E10",
+       "agent": "editing",
+       "text": "AI director: paid test and comparison",
+       "status": "todo",
+       "note": "Up to $1.00, needs your yes"
+      },
+      {
+       "id": "E11",
+       "agent": "editing",
+       "text": "Music and sounds",
+       "status": "owner",
+       "note": "The program part is ready. Needs your OK to download 10 free tracks (about 52 MB)"
+      },
+      {
+       "id": "E12",
+       "agent": "editing",
+       "text": "Remember a client's last videos, so that they do not look alike",
+       "status": "done",
+       "note": "A new video is cut differently from the last three approved ones"
+      },
+      {
+       "id": "E13",
+       "agent": "editing",
+       "text": "One free 20-minute test render",
+       "status": "done",
+       "note": "20:00 minutes in full size, rendered in 44 minutes, all checks passed"
+      }
+     ]
+    },
+    {
+     "id": "2.5",
+     "title": "Speaking person",
+     "tasks": [
+      {
+       "id": "R12",
+       "agent": "owner",
+       "text": "Names and signed permission for the lip test",
+       "status": "done",
+       "note": "Not needed for private tests (decision 19). It comes back for production"
+      },
+      {
+       "id": "R13",
+       "agent": "owner",
+       "text": "A person for the photo test, with permission",
+       "status": "owner",
+       "note": "Only one sharp photo of a face is missing; send it in the Presenter chat"
+      },
+      {
+       "id": "L4",
+       "agent": "presenter",
+       "text": "Lip test: two models, you choose without names",
+       "status": "done",
+       "note": "Both models have run, about $0.88 by the clock. Watch A and B of three clips and choose"
+      },
+      {
+       "id": "L5",
+       "agent": "presenter",
+       "text": "Photo test",
+       "status": "todo",
+       "note": "After the lip test. Needs one sharp photo of a person who agrees"
+      },
+      {
+       "id": "L6",
+       "agent": "presenter",
+       "text": "Connect the speaking person to the program",
+       "status": "done",
+       "note": "In the program since 28 December. A whole video was made offline with a stand-in for the paid lip step."
+      },
+      {
+       "id": "L7",
+       "agent": "presenter",
+       "text": "Automatic checks after the lips are made",
+       "status": "todo",
+       "note": "After the lip test: only real results show where the limits must lie. Until then a missing part stops the video."
+      },
+      {
+       "id": "L12",
+       "agent": "presenter",
+       "text": "Command to prepare a person once, with one look at the result",
+       "status": "done",
+       "note": "In the program since 28 December."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "title": "The first automatic videos",
+   "goal": "The system makes one test video for each route by itself, without stops.",
+   "sprints": [
+    {
+     "id": "3.1",
+     "title": "Prepare",
+     "tasks": [
+      {
+       "id": "M6",
+       "agent": "platform",
+       "text": "One sentence starts a test video that runs through without stops, marked as a test",
+       "status": "done",
+       "note": "Works for all three routes; one total amount, with a part for the speaking person"
+      },
+      {
+       "id": "V3",
+       "agent": "voice",
+       "text": "One speaking speed everywhere",
+       "status": "done",
+       "note": ""
+      },
+      {
+       "id": "R3",
+       "agent": "owner",
+       "text": "Choose the topic of the first video",
+       "status": "done",
+       "note": "The impact of AI on society"
+      },
+      {
+       "id": "R16",
+       "agent": "owner",
+       "text": "Put a new ElevenLabs key into the key file",
+       "status": "done",
+       "note": "Key works, Starter plan active, 40,000 characters"
+      },
+      {
+       "id": "R17",
+       "agent": "owner",
+       "text": "Approve one total amount for the test videos",
+       "status": "done",
+       "note": "$1.20, good until 29 December 21:23"
+      },
+      {
+       "id": "M15",
+       "agent": "platform",
+       "text": "A speaking person can be made in a test video, with the owner's own amount for them",
+       "status": "done",
+       "note": "Merged 31 Dec: both amounts can stand in your message in the chat"
+      }
+     ]
+    },
+    {
+     "id": "3.2",
+     "title": "The system makes the videos",
+     "tasks": [
+      {
+       "id": "M14",
+       "agent": "platform",
+       "text": "Test video 1: normal video with found clips",
+       "status": "owner",
+       "note": "Finished 30 Dec 03:06, 61 cents. You: repaired version almost the same, not worse; pictures not good enough. No number yet"
+      },
+      {
+       "id": "L10",
+       "agent": "presenter",
+       "text": "Test video 2: speaking person from a real recording",
+       "status": "working",
+       "note": "The impact of AI on society"
+      },
+      {
+       "id": "L11",
+       "agent": "presenter",
+       "text": "Test video 3: speaking person made from a photo",
+       "status": "todo",
+       "note": "The impact of AI on society"
+      },
+      {
+       "id": "C1",
+       "agent": "coordinator",
+       "text": "Check the finished file: picture, sound, captions, cost",
+       "status": "todo"
+      },
+      {
+       "id": "R6",
+       "agent": "owner",
+       "text": "Watch the finished videos and give them a score",
+       "status": "todo"
+      },
+      {
+       "id": "C2",
+       "agent": "coordinator",
+       "text": "Every fault it shows is repaired by the right agent",
+       "status": "todo"
+      },
+      {
+       "id": "M17",
+       "agent": "platform",
+       "text": "Raise the daily limit for one day",
+       "status": "done",
+       "note": "A higher limit for one day from the owner's own words is merged."
+      },
+      {
+       "id": "L13",
+       "agent": "presenter",
+       "text": "Keep the movement smooth when a recording is prepared",
+       "status": "done",
+       "note": "Engine part merged (pull request 8). Pipeline pull request 112 waits for the full test"
+      },
+      {
+       "id": "M18",
+       "agent": "platform",
+       "text": "Check the length again after refused sentences are cut",
+       "status": "done",
+       "note": "Merged on 28 December, pull request 105"
+      },
+      {
+       "id": "S8",
+       "agent": "script",
+       "text": "Improve a rejected script instead of ending the run",
+       "status": "done",
+       "note": "Merged on 29 December, pull request 106"
+      },
+      {
+       "id": "P12",
+       "agent": "visuals",
+       "text": "Count the cost of the picture check, and a second service as a backup",
+       "status": "todo",
+       "note": "Ollama is no longer free: 1 to 7 cents a video that the money record does not show yet"
+      },
+      {
+       "id": "M19",
+       "agent": "platform",
+       "text": "Second normal test video, with better pictures and timing",
+       "status": "working",
+       "note": "Stopped at 14:47 at the check of the preview: a false alarm of the pace check, and stars in the opening text. 46 of 200 cents booked, nothing is lost. After two small repairs the same video goes on."
+      },
+      {
+       "id": "E14",
+       "agent": "editing",
+       "text": "Pictures appear exactly with their own sentence",
+       "status": "done",
+       "note": "Merged 31 Dec; 87 to 94 percent with every pace, 93 percent in the whole free rehearsal"
+      },
+      {
+       "id": "P13",
+       "agent": "visuals",
+       "text": "Pictures show what the video is about",
+       "status": "working",
+       "note": "All our picture repairs are in the main version, also the check that the people fit the words. Next: look at every picture of test video 2. The drawing test sheet goes to the owner after the caption sheet."
+      },
+      {
+       "id": "S9",
+       "agent": "script",
+       "text": "Search words: real examples first, then the script",
+       "status": "working",
+       "note": "Comparison done; sheet with the coordinator. Pull request 149 (PDFs as sources, skipped questions) ready, waits for the joint full test"
+      },
+      {
+       "id": "S10",
+       "agent": "script",
+       "text": "Spoken Urdu: writer works from plain notes, every script is counted",
+       "status": "done",
+       "note": "Merged with PR 126, switched off. A sheet with ten Urdu pairs is ready; it comes to you after the AI sheet"
+      },
+      {
+       "id": "E15",
+       "agent": "editing",
+       "text": "Bad picture timing is noticed before the lips are paid",
+       "status": "done",
+       "note": "Pull request 140 is merged, main 50f9d55"
+      },
+      {
+       "id": "E16",
+       "agent": "editing",
+       "text": "No other picture ever lies over a speaking face",
+       "status": "done",
+       "note": "Pull request 138 is merged, main 50f9d55"
+      },
+      {
+       "id": "E17",
+       "agent": "editing",
+       "text": "A list on the picture is not left out because of an opening text that is not there",
+       "status": "done",
+       "note": "Pull request 144 is merged, main 5c3a8ce"
+      },
+      {
+       "id": "E18",
+       "agent": "editing",
+       "text": "A film pays for the speaking person's lips only once",
+       "status": "done",
+       "note": "Pull request 143 is merged, main 50f9d55"
+      },
+      {
+       "id": "E19",
+       "agent": "editing",
+       "text": "A way for the owner to say yes to new lips for a stopped film",
+       "status": "todo",
+       "note": "Later, not before the first speaking-person video (coordinator, 31 Dec). Until then such a film stays stopped"
+      },
+      {
+       "id": "E20",
+       "agent": "editing",
+       "text": "The AI director reads every sentence of a thought",
+       "status": "done",
+       "note": "Pull request 147 is merged, main b36d5bf"
+      },
+      {
+       "id": "E21",
+       "agent": "editing",
+       "text": "The opening and the last sentence get only as many pictures as their speech can hold",
+       "status": "done",
+       "note": "148 merged, main 4e30464; in test video 2"
+      },
+      {
+       "id": "E22",
+       "agent": "editing",
+       "text": "Films are packed about a third faster at the same size (quick setting)",
+       "status": "todo"
+      },
+      {
+       "id": "E23",
+       "agent": "editing",
+       "text": "Test sheet for the owner: the same film in the two news styles",
+       "status": "todo"
+      },
+      {
+       "id": "E24",
+       "agent": "editing",
+       "text": "A lighter dark line around the letters, as readable on white as today's",
+       "status": "todo"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "title": "Videos without help",
+   "goal": "The program makes good videos again and again, not just once.",
+   "sprints": [
+    {
+     "id": "4.1",
+     "title": "Ready for many videos",
+     "tasks": [
+      {
+       "id": "M7",
+       "agent": "platform",
+       "text": "Cost limit that grows with the length of the video",
+       "status": "todo"
+      },
+      {
+       "id": "M8",
+       "agent": "platform",
+       "text": "Clean up the code",
+       "status": "todo"
+      },
+      {
+       "id": "C3",
+       "agent": "coordinator",
+       "text": "Find out what YouTube allows and pays for with AI videos",
+       "status": "todo"
+      },
+      {
+       "id": "C9",
+       "agent": "coordinator",
+       "text": "Prototype screen: every step, time and dollars on one page",
+       "status": "todo",
+       "note": "Your idea of 28 December; the agents get it when the routes work"
+      },
+      {
+       "id": "M16",
+       "agent": "platform",
+       "text": "One table with the real cost and time of every video",
+       "status": "done",
+       "note": "Cost table per video is merged; made for test video 1: 91 cents booked, 48 minutes of work."
+      }
+     ]
+    },
+    {
+     "id": "4.2",
+     "title": "Proof",
+     "tasks": [
+      {
+       "id": "C5",
+       "agent": "coordinator",
+       "text": "Three good videos in a row",
+       "status": "todo"
+      },
+      {
+       "id": "C6",
+       "agent": "coordinator",
+       "text": "20 videos, at least 18 finish without help",
+       "status": "todo"
+      },
+      {
+       "id": "C7",
+       "agent": "coordinator",
+       "text": "A real private YouTube upload with the AI label",
+       "status": "todo"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "title": "Private test with first clients",
+   "goal": "A few invited clients use it.",
+   "sprints": [
+    {
+     "id": "5.1",
+     "title": "Website and server",
+     "tasks": [
+      {
+       "id": "M9",
+       "agent": "platform",
+       "text": "The program runs on a server, not on this PC",
+       "status": "todo"
+      },
+      {
+       "id": "M10",
+       "agent": "platform",
+       "text": "Several clients at the same time, each with a limit",
+       "status": "todo"
+      },
+      {
+       "id": "M11",
+       "agent": "platform",
+       "text": "Simple website for clients",
+       "status": "todo"
+      },
+      {
+       "id": "L8",
+       "agent": "presenter",
+       "text": "Permission screen and delete button for client faces",
+       "status": "todo"
+      },
+      {
+       "id": "L9",
+       "agent": "presenter",
+       "text": "Company account for storing client faces",
+       "status": "todo"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "title": "Paid launch",
+   "goal": "Clients pay and use it on their own.",
+   "sprints": [
+    {
+     "id": "6.1",
+     "title": "Business",
+     "tasks": [
+      {
+       "id": "M12",
+       "agent": "platform",
+       "text": "Accounts and billing",
+       "status": "todo"
+      },
+      {
+       "id": "M13",
+       "agent": "platform",
+       "text": "Backups, alarms and support",
+       "status": "todo"
+      },
+      {
+       "id": "C8",
+       "agent": "coordinator",
+       "text": "Written answers on rights: voice, clips, music, models",
+       "status": "todo"
+      },
+      {
+       "id": "R14",
+       "agent": "owner",
+       "text": "Decide the start",
+       "status": "todo"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "history": [
+  {
+   "at": "28 Dec, 07:03",
+   "by": "coordinator",
+   "text": "Names and signed permission for the lip test: waiting for you"
+  },
+  {
+   "at": "28 Dec, 07:03",
+   "by": "coordinator",
+   "text": "A person for the photo test, with permission: waiting for you"
+  },
+  {
+   "at": "28 Dec, 07:04",
+   "by": "coordinator",
+   "text": "new task \"Prototype screen: every step, time and dollars on one page\""
+  },
+  {
+   "at": "28 Dec, 07:04",
+   "by": "coordinator",
+   "text": "AI director: choices and safety rules: being checked"
+  },
+  {
+   "at": "28 Dec, 07:04",
+   "by": "coordinator",
+   "text": "Test with planted errors: being checked"
+  },
+  {
+   "at": "28 Dec, 07:04",
+   "by": "coordinator",
+   "text": "Test with planted errors: not started"
+  },
+  {
+   "at": "28 Dec, 07:04",
+   "by": "coordinator",
+   "text": "Scripts run through OpenRouter: being checked"
+  },
+  {
+   "at": "28 Dec, 07:04",
+   "by": "visuals",
+   "text": "Decide the new way after the picture test: completed"
+  },
+  {
+   "at": "28 Dec, 07:04",
+   "by": "visuals",
+   "text": "Place, mood and picture ideas for every sentence: being checked"
+  },
+  {
+   "at": "28 Dec, 07:04",
+   "by": "visuals",
+   "text": "new task \"Wrong clips are thrown out and replaced, doubtful ones are marked for you\""
+  },
+  {
+   "at": "28 Dec, 07:04",
+   "by": "visuals",
+   "text": "new task \"See the pictures of the first video on one page before the voice is paid\""
+  },
+  {
+   "at": "28 Dec, 07:04",
+   "by": "visuals",
+   "text": "Search several libraries and the client's own clips: not started"
+  },
+  {
+   "at": "28 Dec, 07:04",
+   "by": "visuals",
+   "text": "Connect it, with a last look at the preview: not started"
+  },
+  {
+   "at": "28 Dec, 07:04",
+   "by": "visuals",
+   "text": "Wrong clips are thrown out and replaced, doubtful ones are marked for you: being checked"
+  },
+  {
+   "at": "28 Dec, 07:05",
+   "by": "editing",
+   "text": "Music and sounds: waiting for you"
+  },
+  {
+   "at": "28 Dec, 07:05",
+   "by": "editing",
+   "text": "AI director: connected, switched off: not started"
+  },
+  {
+   "at": "28 Dec, 07:07",
+   "by": "coordinator",
+   "text": "Get the free Coverr key: completed"
+  },
+  {
+   "at": "28 Dec, 07:07",
+   "by": "coordinator",
+   "text": "new task \"Put a new ElevenLabs key into the key file\""
+  },
+  {
+   "at": "28 Dec, 07:07",
+   "by": "coordinator",
+   "text": "Put a new ElevenLabs key into the key file: waiting for you"
+  },
+  {
+   "at": "28 Dec, 07:07",
+   "by": "script",
+   "text": "Scripts run through OpenRouter: being checked"
+  },
+  {
+   "at": "28 Dec, 07:07",
+   "by": "script",
+   "text": "Test with planted errors: waiting for you"
+  },
+  {
+   "at": "28 Dec, 07:07",
+   "by": "script",
+   "text": "Test with planted errors: working on it"
+  },
+  {
+   "at": "28 Dec, 07:07",
+   "by": "script",
+   "text": "Switch the new way of writing on: not started"
+  },
+  {
+   "at": "28 Dec, 07:08",
+   "by": "visuals",
+   "text": "Search several libraries and the client's own clips: not started"
+  },
+  {
+   "at": "28 Dec, 07:10",
+   "by": "coordinator",
+   "text": "new order: first the improved system, then the automatic videos"
+  },
+  {
+   "at": "28 Dec, 07:11",
+   "by": "editing",
+   "text": "AI director: connected, switched off: working on it"
+  },
+  {
+   "at": "28 Dec, 07:12",
+   "by": "platform",
+   "text": "One sentence starts a test video that runs through without stops, marked as a test: working on it"
+  },
+  {
+   "at": "28 Dec, 07:12",
+   "by": "platform",
+   "text": "Test video 1: normal video with found clips: waiting for you"
+  },
+  {
+   "at": "28 Dec, 07:12",
+   "by": "script",
+   "text": "Test with planted errors: working on it"
+  },
+  {
+   "at": "28 Dec, 07:12",
+   "by": "script",
+   "text": "Switch the new way of writing on: not started"
+  },
+  {
+   "at": "28 Dec, 08:33",
+   "by": "visuals",
+   "text": "Place, mood and picture ideas for every sentence: being checked"
+  },
+  {
+   "at": "28 Dec, 08:33",
+   "by": "visuals",
+   "text": "Wrong clips are thrown out and replaced, doubtful ones are marked for you: being checked"
+  },
+  {
+   "at": "28 Dec, 08:33",
+   "by": "visuals",
+   "text": "See the pictures of the first video on one page before the voice is paid: not started"
+  },
+  {
+   "at": "28 Dec, 08:33",
+   "by": "visuals",
+   "text": "Connect it, with a last look at the preview: not started"
+  },
+  {
+   "at": "28 Dec, 08:33",
+   "by": "visuals",
+   "text": "Search several libraries and the client's own clips: not started"
+  },
+  {
+   "at": "28 Dec, 08:36",
+   "by": "editing",
+   "text": "AI director: connected, switched off: being checked"
+  },
+  {
+   "at": "28 Dec, 08:37",
+   "by": "voice",
+   "text": "The program listens to every recording and finds mistakes: working on it"
+  },
+  {
+   "at": "28 Dec, 09:02",
+   "by": "platform",
+   "text": "One sentence starts a test video that runs through without stops, marked as a test: being checked"
+  },
+  {
+   "at": "28 Dec, 09:02",
+   "by": "platform",
+   "text": "Test video 1: normal video with found clips: not started"
+  },
+  {
+   "at": "28 Dec, 09:04",
+   "by": "presenter",
+   "text": "Connect the speaking person to the program: being checked"
+  },
+  {
+   "at": "28 Dec, 09:07",
+   "by": "coordinator",
+   "text": "One speaking speed everywhere: completed"
+  },
+  {
+   "at": "28 Dec, 09:07",
+   "by": "coordinator",
+   "text": "Give back money that was counted but never spent: completed"
+  },
+  {
+   "at": "28 Dec, 09:07",
+   "by": "coordinator",
+   "text": "AI director: choices and safety rules: completed"
+  },
+  {
+   "at": "28 Dec, 09:07",
+   "by": "coordinator",
+   "text": "AI director: instructions and the call itself: completed"
+  },
+  {
+   "at": "28 Dec, 09:08",
+   "by": "coordinator",
+   "text": "Scripts run through OpenRouter: completed"
+  },
+  {
+   "at": "28 Dec, 09:08",
+   "by": "coordinator",
+   "text": "New way of writing scripts is in the program, switched off: completed"
+  },
+  {
+   "at": "28 Dec, 09:08",
+   "by": "coordinator",
+   "text": "Wrong clips are thrown out and replaced, doubtful ones are marked for you: completed"
+  },
+  {
+   "at": "28 Dec, 09:09",
+   "by": "script",
+   "text": "Scripts run through OpenRouter: completed"
+  },
+  {
+   "at": "28 Dec, 09:09",
+   "by": "script",
+   "text": "New way of writing scripts is in the program, switched off: completed"
+  },
+  {
+   "at": "28 Dec, 09:09",
+   "by": "script",
+   "text": "Test with planted errors: waiting for you"
+  },
+  {
+   "at": "28 Dec, 09:09",
+   "by": "presenter",
+   "text": "Give back money that was counted but never spent: completed"
+  },
+  {
+   "at": "28 Dec, 09:09",
+   "by": "presenter",
+   "text": "new task \"Command to prepare a person once, with one look at the result\""
+  },
+  {
+   "at": "28 Dec, 09:09",
+   "by": "presenter",
+   "text": "Command to prepare a person once, with one look at the result: being checked"
+  },
+  {
+   "at": "28 Dec, 09:16",
+   "by": "coordinator",
+   "text": "Test with planted errors: waiting for you"
+  },
+  {
+   "at": "28 Dec, 09:30",
+   "by": "presenter",
+   "text": "Lip test: two models, you choose without names: not started"
+  },
+  {
+   "at": "28 Dec, 09:31",
+   "by": "coordinator",
+   "text": "Names and signed permission for the lip test: waiting for you"
+  },
+  {
+   "at": "28 Dec, 10:43",
+   "by": "coordinator",
+   "text": "AI director: connected, switched off: completed"
+  },
+  {
+   "at": "28 Dec, 10:43",
+   "by": "coordinator",
+   "text": "Connect the speaking person to the program: completed"
+  },
+  {
+   "at": "28 Dec, 10:43",
+   "by": "coordinator",
+   "text": "Command to prepare a person once, with one look at the result: completed"
+  },
+  {
+   "at": "28 Dec, 10:43",
+   "by": "coordinator",
+   "text": "One sentence starts a test video that runs through without stops, marked as a test: completed"
+  },
+  {
+   "at": "28 Dec, 10:43",
+   "by": "coordinator",
+   "text": "The program listens to every recording and finds mistakes: working on it"
+  },
+  {
+   "at": "28 Dec, 10:43",
+   "by": "coordinator",
+   "text": "Place, mood and picture ideas for every sentence: completed"
+  },
+  {
+   "at": "28 Dec, 10:44",
+   "by": "presenter",
+   "text": "Connect the speaking person to the program: completed"
+  },
+  {
+   "at": "28 Dec, 10:44",
+   "by": "presenter",
+   "text": "Command to prepare a person once, with one look at the result: completed"
+  },
+  {
+   "at": "28 Dec, 10:44",
+   "by": "presenter",
+   "text": "Automatic checks after the lips are made: not started"
+  },
+  {
+   "at": "28 Dec, 11:12",
+   "by": "platform",
+   "text": "new task \"A speaking person can be made in a test video, with the owner's own amount for them\""
+  },
+  {
+   "at": "28 Dec, 11:13",
+   "by": "platform",
+   "text": "A speaking person can be made in a test video, with the owner's own amount for them: being checked"
+  },
+  {
+   "at": "28 Dec, 11:33",
+   "by": "coordinator",
+   "text": "One sentence starts a test video that runs through without stops, marked as a test: completed"
+  },
+  {
+   "at": "28 Dec, 11:33",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: working on it"
+  },
+  {
+   "at": "28 Dec, 11:33",
+   "by": "coordinator",
+   "text": "Approve one total amount for the test videos: not started"
+  },
+  {
+   "at": "28 Dec, 11:40",
+   "by": "platform",
+   "text": "Test video 1: normal video with found clips: working on it"
+  },
+  {
+   "at": "28 Dec, 11:47",
+   "by": "coordinator",
+   "text": "Approve one total amount for the test videos: not started"
+  },
+  {
+   "at": "28 Dec, 14:05",
+   "by": "coordinator",
+   "text": "Search several libraries and the client's own clips: working on it"
+  },
+  {
+   "at": "28 Dec, 14:05",
+   "by": "coordinator",
+   "text": "One free 20-minute test render: working on it"
+  },
+  {
+   "at": "28 Dec, 14:05",
+   "by": "coordinator",
+   "text": "A speaking person can be made in a test video, with the owner's own amount for them: completed"
+  },
+  {
+   "at": "28 Dec, 14:05",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: working on it"
+  },
+  {
+   "at": "28 Dec, 14:09",
+   "by": "platform",
+   "text": "Test video 1: normal video with found clips: waiting for you"
+  },
+  {
+   "at": "28 Dec, 14:09",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: waiting for you"
+  },
+  {
+   "at": "28 Dec, 14:09",
+   "by": "coordinator",
+   "text": "Approve one total amount for the test videos: waiting for you"
+  },
+  {
+   "at": "28 Dec, 14:31",
+   "by": "coordinator",
+   "text": "Put a new ElevenLabs key into the key file: waiting for you"
+  },
+  {
+   "at": "28 Dec, 14:34",
+   "by": "platform",
+   "text": "Test video 1: normal video with found clips: waiting for you"
+  },
+  {
+   "at": "28 Dec, 14:34",
+   "by": "visuals",
+   "text": "Search several libraries and the client's own clips: working on it"
+  },
+  {
+   "at": "28 Dec, 14:34",
+   "by": "visuals",
+   "text": "Real photos with gentle movement when no clip fits: being checked"
+  },
+  {
+   "at": "28 Dec, 14:34",
+   "by": "visuals",
+   "text": "Connect it, with a last look at the preview: being checked"
+  },
+  {
+   "at": "28 Dec, 14:34",
+   "by": "visuals",
+   "text": "See the pictures of the first video on one page before the voice is paid: waiting for you"
+  },
+  {
+   "at": "28 Dec, 14:40",
+   "by": "visuals",
+   "text": "Real photos with gentle movement when no clip fits: being checked"
+  },
+  {
+   "at": "28 Dec, 14:40",
+   "by": "visuals",
+   "text": "Connect it, with a last look at the preview: being checked"
+  },
+  {
+   "at": "28 Dec, 14:49",
+   "by": "coordinator",
+   "text": "Put a new ElevenLabs key into the key file: completed"
+  },
+  {
+   "at": "28 Dec, 14:49",
+   "by": "coordinator",
+   "text": "Choose the final voice: waiting for you"
+  },
+  {
+   "at": "28 Dec, 14:51",
+   "by": "coordinator",
+   "text": "Choose the final voice: working on it"
+  },
+  {
+   "at": "28 Dec, 14:51",
+   "by": "coordinator",
+   "text": "Search several libraries and the client's own clips: being checked"
+  },
+  {
+   "at": "28 Dec, 14:51",
+   "by": "coordinator",
+   "text": "Real photos with gentle movement when no clip fits: being checked"
+  },
+  {
+   "at": "28 Dec, 14:51",
+   "by": "coordinator",
+   "text": "Connect it, with a last look at the preview: being checked"
+  },
+  {
+   "at": "28 Dec, 14:59",
+   "by": "voice",
+   "text": "new task \"Every video speaks with Amjid, the voice the owner chose\""
+  },
+  {
+   "at": "28 Dec, 14:59",
+   "by": "voice",
+   "text": "Every video speaks with Amjid, the voice the owner chose: being checked"
+  },
+  {
+   "at": "28 Dec, 15:04",
+   "by": "coordinator",
+   "text": "Download the free listening models: working on it"
+  },
+  {
+   "at": "28 Dec, 15:48",
+   "by": "coordinator",
+   "text": "Real photos with gentle movement when no clip fits: completed"
+  },
+  {
+   "at": "28 Dec, 15:48",
+   "by": "coordinator",
+   "text": "Connect it, with a last look at the preview: completed"
+  },
+  {
+   "at": "28 Dec, 15:48",
+   "by": "coordinator",
+   "text": "Every video speaks with Amjid, the voice the owner chose: completed"
+  },
+  {
+   "at": "28 Dec, 15:48",
+   "by": "coordinator",
+   "text": "Search several libraries and the client's own clips: working on it"
+  },
+  {
+   "at": "28 Dec, 15:56",
+   "by": "voice",
+   "text": "Every video speaks with Amjid, the voice the owner chose: completed"
+  },
+  {
+   "at": "28 Dec, 15:56",
+   "by": "voice",
+   "text": "Download the free listening models: completed"
+  },
+  {
+   "at": "28 Dec, 15:56",
+   "by": "voice",
+   "text": "The program listens to every recording and finds mistakes: working on it"
+  },
+  {
+   "at": "28 Dec, 15:56",
+   "by": "voice",
+   "text": "new task \"Scripts planned for the real speed of Amjid\""
+  },
+  {
+   "at": "28 Dec, 15:57",
+   "by": "voice",
+   "text": "Scripts planned for the real speed of Amjid: being checked"
+  },
+  {
+   "at": "28 Dec, 15:57",
+   "by": "coordinator",
+   "text": "Download the free listening models: completed"
+  },
+  {
+   "at": "28 Dec, 15:57",
+   "by": "coordinator",
+   "text": "The program listens to every recording and finds mistakes: working on it"
+  },
+  {
+   "at": "28 Dec, 19:02",
+   "by": "coordinator",
+   "text": "Choose the final voice: completed"
+  },
+  {
+   "at": "28 Dec, 19:09",
+   "by": "coordinator",
+   "text": "new task \"One table with the real cost and time of every video\""
+  },
+  {
+   "at": "28 Dec, 19:30",
+   "by": "editing",
+   "text": "One free 20-minute test render: working on it"
+  },
+  {
+   "at": "28 Dec, 21:18",
+   "by": "coordinator",
+   "text": "Names and signed permission for the lip test: waiting for you"
+  },
+  {
+   "at": "28 Dec, 21:18",
+   "by": "coordinator",
+   "text": "Lip test: two models, you choose without names: working on it"
+  },
+  {
+   "at": "28 Dec, 21:23",
+   "by": "coordinator",
+   "text": "Names and signed permission for the lip test: completed"
+  },
+  {
+   "at": "28 Dec, 21:23",
+   "by": "coordinator",
+   "text": "Lip test: two models, you choose without names: waiting for you"
+  },
+  {
+   "at": "28 Dec, 21:23",
+   "by": "coordinator",
+   "text": "Test with planted errors: waiting for you"
+  },
+  {
+   "at": "28 Dec, 21:23",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: working on it"
+  },
+  {
+   "at": "28 Dec, 21:23",
+   "by": "voice",
+   "text": "Scripts planned for the real speed of Amjid: completed"
+  },
+  {
+   "at": "28 Dec, 21:23",
+   "by": "coordinator",
+   "text": "Approve one total amount for the test videos: waiting for you"
+  },
+  {
+   "at": "28 Dec, 21:23",
+   "by": "visuals",
+   "text": "Real photos with gentle movement when no clip fits: completed"
+  },
+  {
+   "at": "28 Dec, 21:23",
+   "by": "visuals",
+   "text": "Connect it, with a last look at the preview: completed"
+  },
+  {
+   "at": "28 Dec, 21:23",
+   "by": "visuals",
+   "text": "See the pictures of the first video on one page before the voice is paid: waiting for you"
+  },
+  {
+   "at": "28 Dec, 21:26",
+   "by": "script",
+   "text": "Test with planted errors: waiting for you"
+  },
+  {
+   "at": "28 Dec, 21:26",
+   "by": "presenter",
+   "text": "Lip test: two models, you choose without names: waiting for you"
+  },
+  {
+   "at": "28 Dec, 21:28",
+   "by": "presenter",
+   "text": "Lip test: two models, you choose without names: waiting for you"
+  },
+  {
+   "at": "28 Dec, 21:28",
+   "by": "presenter",
+   "text": "Photo test: not started"
+  },
+  {
+   "at": "28 Dec, 21:30",
+   "by": "coordinator",
+   "text": "Lip test: two models, you choose without names: waiting for you"
+  },
+  {
+   "at": "28 Dec, 21:32",
+   "by": "coordinator",
+   "text": "A person for the photo test, with permission: waiting for you"
+  },
+  {
+   "at": "28 Dec, 21:51",
+   "by": "platform",
+   "text": "Test video 1: normal video with found clips: waiting for you"
+  },
+  {
+   "at": "28 Dec, 21:53",
+   "by": "coordinator",
+   "text": "Approve one total amount for the test videos: completed"
+  },
+  {
+   "at": "28 Dec, 21:53",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: waiting for you"
+  },
+  {
+   "at": "28 Dec, 22:04",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: working on it"
+  },
+  {
+   "at": "28 Dec, 22:06",
+   "by": "coordinator",
+   "text": "Lip test: two models, you choose without names: waiting for you"
+  },
+  {
+   "at": "28 Dec, 22:08",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: working on it"
+  },
+  {
+   "at": "28 Dec, 22:10",
+   "by": "coordinator",
+   "text": "Lip test: two models, you choose without names: working on it"
+  },
+  {
+   "at": "28 Dec, 22:24",
+   "by": "coordinator",
+   "text": "new task \"Raise the daily limit for one day\""
+  },
+  {
+   "at": "28 Dec, 22:24",
+   "by": "platform",
+   "text": "Test video 1: normal video with found clips: working on it"
+  },
+  {
+   "at": "28 Dec, 22:26",
+   "by": "coordinator",
+   "text": "Lip test: two models, you choose without names: waiting for you"
+  },
+  {
+   "at": "28 Dec, 22:26",
+   "by": "coordinator",
+   "text": "new task \"Keep the movement smooth when a recording is prepared\""
+  },
+  {
+   "at": "28 Dec, 22:40",
+   "by": "coordinator",
+   "text": "new task \"Check the length again after refused sentences are cut\""
+  },
+  {
+   "at": "28 Dec, 22:59",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: working on it"
+  },
+  {
+   "at": "28 Dec, 23:02",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: working on it"
+  },
+  {
+   "at": "28 Dec, 23:11",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: working on it"
+  },
+  {
+   "at": "28 Dec, 23:11",
+   "by": "coordinator",
+   "text": "new task \"Improve a rejected script instead of ending the run\""
+  },
+  {
+   "at": "28 Dec, 23:14",
+   "by": "platform",
+   "text": "Test video 1: normal video with found clips: working on it"
+  },
+  {
+   "at": "28 Dec, 23:14",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: being checked"
+  },
+  {
+   "at": "28 Dec, 23:23",
+   "by": "coordinator",
+   "text": "Test with planted errors: waiting for you"
+  },
+  {
+   "at": "28 Dec, 23:23",
+   "by": "coordinator",
+   "text": "Test with planted errors: working on it"
+  },
+  {
+   "at": "28 Dec, 23:45",
+   "by": "script",
+   "text": "Improve a rejected script instead of ending the run: being checked"
+  },
+  {
+   "at": "28 Dec, 23:56",
+   "by": "script",
+   "text": "Improve a rejected script instead of ending the run: being checked"
+  },
+  {
+   "at": "29 Dec, 00:00",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: being checked"
+  },
+  {
+   "at": "29 Dec, 00:09",
+   "by": "coordinator",
+   "text": "Test with planted errors: waiting for you"
+  },
+  {
+   "at": "29 Dec, 00:17",
+   "by": "coordinator",
+   "text": "Check the length again after refused sentences are cut: completed"
+  },
+  {
+   "at": "29 Dec, 00:18",
+   "by": "script",
+   "text": "Test with planted errors: waiting for you"
+  },
+  {
+   "at": "29 Dec, 00:18",
+   "by": "editing",
+   "text": "One free 20-minute test render: working on it"
+  },
+  {
+   "at": "29 Dec, 00:18",
+   "by": "presenter",
+   "text": "Lip test: two models, you choose without names: waiting for you"
+  },
+  {
+   "at": "29 Dec, 00:23",
+   "by": "coordinator",
+   "text": "Test with planted errors: not started"
+  },
+  {
+   "at": "29 Dec, 00:23",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: being checked"
+  },
+  {
+   "at": "29 Dec, 00:23",
+   "by": "script",
+   "text": "Test with planted errors: not started"
+  },
+  {
+   "at": "29 Dec, 00:25",
+   "by": "coordinator",
+   "text": "Raise the daily limit for one day: not started"
+  },
+  {
+   "at": "29 Dec, 00:27",
+   "by": "coordinator",
+   "text": "Raise the daily limit for one day: not started"
+  },
+  {
+   "at": "29 Dec, 00:41",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: being checked"
+  },
+  {
+   "at": "29 Dec, 00:45",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: being checked"
+  },
+  {
+   "at": "29 Dec, 01:24",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: working on it"
+  },
+  {
+   "at": "29 Dec, 01:24",
+   "by": "coordinator",
+   "text": "Improve a rejected script instead of ending the run: completed"
+  },
+  {
+   "at": "29 Dec, 01:27",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: waiting for you"
+  },
+  {
+   "at": "29 Dec, 01:34",
+   "by": "platform",
+   "text": "Test video 1: normal video with found clips: working on it"
+  },
+  {
+   "at": "29 Dec, 01:37",
+   "by": "coordinator",
+   "text": "new task \"Count the cost of the picture check, and a second service as a backup\""
+  },
+  {
+   "at": "29 Dec, 02:04",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: working on it"
+  },
+  {
+   "at": "29 Dec, 02:17",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: waiting for you"
+  },
+  {
+   "at": "29 Dec, 02:22",
+   "by": "visuals",
+   "text": "removed \"See the pictures of the first video on one page before the voice is paid\" (The first video shows the pictures itself; Ollama is no longer used.)"
+  },
+  {
+   "at": "29 Dec, 02:28",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: working on it"
+  },
+  {
+   "at": "29 Dec, 02:34",
+   "by": "platform",
+   "text": "Test video 1: normal video with found clips: working on it"
+  },
+  {
+   "at": "29 Dec, 03:07",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: working on it"
+  },
+  {
+   "at": "29 Dec, 03:24",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: being checked"
+  },
+  {
+   "at": "29 Dec, 03:24",
+   "by": "platform",
+   "text": "Test video 1: normal video with found clips: working on it"
+  },
+  {
+   "at": "30 Dec, 01:23",
+   "by": "presenter",
+   "text": "Keep the movement smooth when a recording is prepared: being checked"
+  },
+  {
+   "at": "30 Dec, 01:25",
+   "by": "platform",
+   "text": "Test video 1: normal video with found clips: working on it"
+  },
+  {
+   "at": "30 Dec, 02:24",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: waiting for you"
+  },
+  {
+   "at": "30 Dec, 03:08",
+   "by": "platform",
+   "text": "Test video 1: normal video with found clips: completed"
+  },
+  {
+   "at": "30 Dec, 03:09",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: waiting for you"
+  },
+  {
+   "at": "30 Dec, 03:22",
+   "by": "coordinator",
+   "text": "Test video 1: normal video with found clips: waiting for you"
+  },
+  {
+   "at": "30 Dec, 03:33",
+   "by": "platform",
+   "text": "Raise the daily limit for one day: working on it"
+  },
+  {
+   "at": "30 Dec, 03:33",
+   "by": "platform",
+   "text": "One table with the real cost and time of every video: working on it"
+  },
+  {
+   "at": "30 Dec, 04:04",
+   "by": "platform",
+   "text": "Raise the daily limit for one day: working on it"
+  },
+  {
+   "at": "30 Dec, 05:36",
+   "by": "presenter",
+   "text": "Keep the movement smooth when a recording is prepared: being checked"
+  },
+  {
+   "at": "30 Dec, 05:36",
+   "by": "presenter",
+   "text": "Lip test: two models, you choose without names: waiting for you"
+  },
+  {
+   "at": "30 Dec, 06:37",
+   "by": "coordinator",
+   "text": "Raise the daily limit for one day: completed"
+  },
+  {
+   "at": "30 Dec, 06:37",
+   "by": "coordinator",
+   "text": "One table with the real cost and time of every video: completed"
+  },
+  {
+   "at": "30 Dec, 06:39",
+   "by": "platform",
+   "text": "One table with the real cost and time of every video: completed"
+  },
+  {
+   "at": "30 Dec, 06:39",
+   "by": "platform",
+   "text": "Raise the daily limit for one day: completed"
+  },
+  {
+   "at": "30 Dec, 06:41",
+   "by": "presenter",
+   "text": "Keep the movement smooth when a recording is prepared: completed"
+  },
+  {
+   "at": "30 Dec, 06:41",
+   "by": "presenter",
+   "text": "Lip test: two models, you choose without names: waiting for you"
+  },
+  {
+   "at": "30 Dec, 10:40",
+   "by": "presenter",
+   "text": "Lip test: two models, you choose without names: working on it"
+  },
+  {
+   "at": "30 Dec, 11:34",
+   "by": "presenter",
+   "text": "Lip test: two models, you choose without names: working on it"
+  },
+  {
+   "at": "30 Dec, 12:34",
+   "by": "presenter",
+   "text": "Lip test: two models, you choose without names: waiting for you"
+  },
+  {
+   "at": "30 Dec, 13:16",
+   "by": "presenter",
+   "text": "Lip test: two models, you choose without names: completed"
+  },
+  {
+   "at": "30 Dec, 13:28",
+   "by": "platform",
+   "text": "new task \"Second normal test video, with better pictures and timing\""
+  },
+  {
+   "at": "30 Dec, 13:28",
+   "by": "editing",
+   "text": "new task \"Pictures appear exactly with their own sentence\""
+  },
+  {
+   "at": "30 Dec, 13:28",
+   "by": "visuals",
+   "text": "new task \"Pictures show what the video is about\""
+  },
+  {
+   "at": "30 Dec, 13:28",
+   "by": "script",
+   "text": "new task \"Search words: real examples first, then the script\""
+  },
+  {
+   "at": "30 Dec, 13:28",
+   "by": "platform",
+   "text": "Second normal test video, with better pictures and timing: working on it"
+  },
+  {
+   "at": "30 Dec, 13:28",
+   "by": "editing",
+   "text": "Pictures appear exactly with their own sentence: working on it"
+  },
+  {
+   "at": "30 Dec, 13:29",
+   "by": "visuals",
+   "text": "Pictures show what the video is about: working on it"
+  },
+  {
+   "at": "30 Dec, 13:29",
+   "by": "script",
+   "text": "Search words: real examples first, then the script: waiting for you"
+  },
+  {
+   "at": "30 Dec, 13:29",
+   "by": "platform",
+   "text": "Test video 1: normal video with found clips: waiting for you"
+  },
+  {
+   "at": "30 Dec, 13:30",
+   "by": "script",
+   "text": "new task \"Spoken Urdu: writer works from plain notes, every script is counted\""
+  },
+  {
+   "at": "30 Dec, 13:30",
+   "by": "script",
+   "text": "Spoken Urdu: writer works from plain notes, every script is counted: being checked"
+  },
+  {
+   "at": "30 Dec, 13:31",
+   "by": "voice",
+   "text": "The program listens to every recording and finds mistakes: working on it"
+  },
+  {
+   "at": "30 Dec, 13:34",
+   "by": "visuals",
+   "text": "Pictures show what the video is about: working on it"
+  },
+  {
+   "at": "30 Dec, 13:36",
+   "by": "script",
+   "text": "Search words: real examples first, then the script: working on it"
+  },
+  {
+   "at": "30 Dec, 13:36",
+   "by": "platform",
+   "text": "Test video 1: normal video with found clips: waiting for you"
+  },
+  {
+   "at": "30 Dec, 13:39",
+   "by": "voice",
+   "text": "The program listens to every recording and finds mistakes: working on it"
+  },
+  {
+   "at": "30 Dec, 13:43",
+   "by": "platform",
+   "text": "Second normal test video, with better pictures and timing: working on it"
+  },
+  {
+   "at": "30 Dec, 13:49",
+   "by": "script",
+   "text": "Search words: real examples first, then the script: working on it"
+  },
+  {
+   "at": "30 Dec, 13:54",
+   "by": "script",
+   "text": "Search words: real examples first, then the script: waiting for you"
+  },
+  {
+   "at": "30 Dec, 13:55",
+   "by": "script",
+   "text": "Search words: real examples first, then the script: waiting for you"
+  },
+  {
+   "at": "30 Dec, 14:03",
+   "by": "editing",
+   "text": "Pictures appear exactly with their own sentence: working on it"
+  },
+  {
+   "at": "30 Dec, 15:32",
+   "by": "voice",
+   "text": "The program listens to every recording and finds mistakes: working on it"
+  },
+  {
+   "at": "30 Dec, 15:36",
+   "by": "editing",
+   "text": "Pictures appear exactly with their own sentence: completed"
+  },
+  {
+   "at": "30 Dec, 15:36",
+   "by": "script",
+   "text": "Spoken Urdu: writer works from plain notes, every script is counted: completed"
+  },
+  {
+   "at": "30 Dec, 16:47",
+   "by": "platform",
+   "text": "Second normal test video, with better pictures and timing: working on it"
+  },
+  {
+   "at": "30 Dec, 16:50",
+   "by": "script",
+   "text": "Spoken Urdu: writer works from plain notes, every script is counted: completed"
+  },
+  {
+   "at": "30 Dec, 16:51",
+   "by": "visuals",
+   "text": "Pictures show what the video is about: working on it"
+  },
+  {
+   "at": "30 Dec, 17:07",
+   "by": "voice",
+   "text": "The program listens to every recording and finds mistakes: being checked"
+  },
+  {
+   "at": "30 Dec, 21:01",
+   "by": "editing",
+   "text": "Pictures appear exactly with their own sentence: working on it"
+  },
+  {
+   "at": "30 Dec, 21:01",
+   "by": "visuals",
+   "text": "Pictures show what the video is about: working on it"
+  },
+  {
+   "at": "30 Dec, 21:30",
+   "by": "editing",
+   "text": "new task \"Bad picture timing is noticed before the lips are paid\""
+  },
+  {
+   "at": "30 Dec, 21:45",
+   "by": "platform",
+   "text": "Second normal test video, with better pictures and timing: working on it"
+  },
+  {
+   "at": "30 Dec, 21:47",
+   "by": "presenter",
+   "text": "Test video 2: speaking person from a real recording: working on it"
+  },
+  {
+   "at": "30 Dec, 21:52",
+   "by": "script",
+   "text": "Search words: real examples first, then the script: working on it"
+  },
+  {
+   "at": "30 Dec, 21:52",
+   "by": "visuals",
+   "text": "Pictures show what the video is about: working on it"
+  },
+  {
+   "at": "30 Dec, 22:04",
+   "by": "script",
+   "text": "Search words: real examples first, then the script: working on it"
+  },
+  {
+   "at": "30 Dec, 22:09",
+   "by": "visuals",
+   "text": "Pictures show what the video is about: working on it"
+  },
+  {
+   "at": "30 Dec, 22:15",
+   "by": "script",
+   "text": "Search words: real examples first, then the script: working on it"
+  },
+  {
+   "at": "30 Dec, 22:24",
+   "by": "visuals",
+   "text": "Pictures show what the video is about: working on it"
+  },
+  {
+   "at": "30 Dec, 22:32",
+   "by": "script",
+   "text": "Search words: real examples first, then the script: working on it"
+  },
+  {
+   "at": "30 Dec, 22:53",
+   "by": "coordinator",
+   "text": "new task \"No other picture ever lies over a speaking face\""
+  },
+  {
+   "at": "30 Dec, 23:30",
+   "by": "platform",
+   "text": "A speaking person can be made in a test video, with the owner's own amount for them: being checked"
+  },
+  {
+   "at": "30 Dec, 23:30",
+   "by": "platform",
+   "text": "Second normal test video, with better pictures and timing: working on it"
+  },
+  {
+   "at": "30 Dec, 23:38",
+   "by": "voice",
+   "text": "The program listens to every recording and finds mistakes: completed"
+  },
+  {
+   "at": "30 Dec, 23:45",
+   "by": "script",
+   "text": "Search words: real examples first, then the script: working on it"
+  },
+  {
+   "at": "31 Dec, 00:05",
+   "by": "visuals",
+   "text": "Pictures show what the video is about: working on it"
+  },
+  {
+   "at": "31 Dec, 00:13",
+   "by": "script",
+   "text": "Search words: real examples first, then the script: being checked"
+  },
+  {
+   "at": "31 Dec, 00:16",
+   "by": "coordinator",
+   "text": "Second normal test video, with better pictures and timing: not started"
+  },
+  {
+   "at": "31 Dec, 00:28",
+   "by": "editing",
+   "text": "Pictures appear exactly with their own sentence: being checked"
+  },
+  {
+   "at": "31 Dec, 00:28",
+   "by": "platform",
+   "text": "Second normal test video, with better pictures and timing: working on it"
+  },
+  {
+   "at": "31 Dec, 00:34",
+   "by": "editing",
+   "text": "No other picture ever lies over a speaking face: working on it"
+  },
+  {
+   "at": "31 Dec, 00:57",
+   "by": "editing",
+   "text": "No other picture ever lies over a speaking face: being checked"
+  },
+  {
+   "at": "31 Dec, 00:57",
+   "by": "editing",
+   "text": "Bad picture timing is noticed before the lips are paid: working on it"
+  },
+  {
+   "at": "31 Dec, 01:03",
+   "by": "editing",
+   "text": "Bad picture timing is noticed before the lips are paid: working on it"
+  },
+  {
+   "at": "31 Dec, 02:56",
+   "by": "editing",
+   "text": "Bad picture timing is noticed before the lips are paid: working on it"
+  },
+  {
+   "at": "31 Dec, 02:58",
+   "by": "coordinator",
+   "text": "new task \"A list on the picture is not left out because of an opening text that is not there\""
+  },
+  {
+   "at": "31 Dec, 03:07",
+   "by": "visuals",
+   "text": "Pictures show what the video is about: working on it"
+  },
+  {
+   "at": "31 Dec, 03:13",
+   "by": "coordinator",
+   "text": "Pictures appear exactly with their own sentence: completed"
+  },
+  {
+   "at": "31 Dec, 03:13",
+   "by": "coordinator",
+   "text": "A speaking person can be made in a test video, with the owner's own amount for them: completed"
+  },
+  {
+   "at": "31 Dec, 03:13",
+   "by": "coordinator",
+   "text": "Search words: real examples first, then the script: working on it"
+  },
+  {
+   "at": "31 Dec, 03:14",
+   "by": "visuals",
+   "text": "Pictures show what the video is about: working on it"
+  },
+  {
+   "at": "31 Dec, 03:15",
+   "by": "platform",
+   "text": "Second normal test video, with better pictures and timing: working on it"
+  },
+  {
+   "at": "31 Dec, 03:21",
+   "by": "editing",
+   "text": "A list on the picture is not left out because of an opening text that is not there: working on it"
+  },
+  {
+   "at": "31 Dec, 03:25",
+   "by": "script",
+   "text": "Search words: real examples first, then the script: working on it"
+  },
+  {
+   "at": "31 Dec, 03:26",
+   "by": "coordinator",
+   "text": "Search words: real examples first, then the script: waiting for you"
+  },
+  {
+   "at": "31 Dec, 03:42",
+   "by": "editing",
+   "text": "Bad picture timing is noticed before the lips are paid: being checked"
+  },
+  {
+   "at": "31 Dec, 03:42",
+   "by": "editing",
+   "text": "new task \"A film pays for the speaking person's lips only once\""
+  },
+  {
+   "at": "31 Dec, 03:42",
+   "by": "editing",
+   "text": "A film pays for the speaking person's lips only once: working on it"
+  },
+  {
+   "at": "31 Dec, 04:19",
+   "by": "editing",
+   "text": "A film pays for the speaking person's lips only once: being checked"
+  },
+  {
+   "at": "31 Dec, 04:31",
+   "by": "editing",
+   "text": "A list on the picture is not left out because of an opening text that is not there: being checked"
+  },
+  {
+   "at": "31 Dec, 04:33",
+   "by": "editing",
+   "text": "new task \"A way for the owner to say yes to new lips for a stopped film\""
+  },
+  {
+   "at": "31 Dec, 05:09",
+   "by": "editing",
+   "text": "Bad picture timing is noticed before the lips are paid: completed"
+  },
+  {
+   "at": "31 Dec, 05:09",
+   "by": "editing",
+   "text": "No other picture ever lies over a speaking face: completed"
+  },
+  {
+   "at": "31 Dec, 05:09",
+   "by": "editing",
+   "text": "A film pays for the speaking person's lips only once: completed"
+  },
+  {
+   "at": "31 Dec, 05:11",
+   "by": "platform",
+   "text": "Second normal test video, with better pictures and timing: working on it"
+  },
+  {
+   "at": "31 Dec, 05:11",
+   "by": "visuals",
+   "text": "Pictures show what the video is about: working on it"
+  },
+  {
+   "at": "31 Dec, 05:53",
+   "by": "editing",
+   "text": "A list on the picture is not left out because of an opening text that is not there: completed"
+  },
+  {
+   "at": "31 Dec, 05:53",
+   "by": "visuals",
+   "text": "Pictures show what the video is about: working on it"
+  },
+  {
+   "at": "31 Dec, 06:16",
+   "by": "platform",
+   "text": "Second normal test video, with better pictures and timing: waiting for you"
+  },
+  {
+   "at": "31 Dec, 06:19",
+   "by": "editing",
+   "text": "new task \"The AI director reads every sentence of a thought\""
+  },
+  {
+   "at": "31 Dec, 06:19",
+   "by": "editing",
+   "text": "The AI director reads every sentence of a thought: working on it"
+  },
+  {
+   "at": "31 Dec, 06:23",
+   "by": "platform",
+   "text": "Second normal test video, with better pictures and timing: working on it"
+  },
+  {
+   "at": "31 Dec, 06:31",
+   "by": "editing",
+   "text": "The AI director reads every sentence of a thought: being checked"
+  },
+  {
+   "at": "31 Dec, 07:06",
+   "by": "editing",
+   "text": "The AI director reads every sentence of a thought: completed"
+  },
+  {
+   "at": "31 Dec, 07:11",
+   "by": "editing",
+   "text": "One free 20-minute test render: working on it"
+  },
+  {
+   "at": "31 Dec, 07:17",
+   "by": "platform",
+   "text": "Second normal test video, with better pictures and timing: working on it"
+  },
+  {
+   "at": "31 Dec, 07:29",
+   "by": "coordinator",
+   "text": "new task \"The opening and the last sentence get only as many pictures as their speech can hold\""
+  },
+  {
+   "at": "31 Dec, 07:31",
+   "by": "editing",
+   "text": "The opening and the last sentence get only as many pictures as their speech can hold: working on it"
+  },
+  {
+   "at": "31 Dec, 08:15",
+   "by": "editing",
+   "text": "new task \"Films are packed about a third faster at the same size (quick setting)\""
+  },
+  {
+   "at": "31 Dec, 08:29",
+   "by": "editing",
+   "text": "One free 20-minute test render: completed"
+  },
+  {
+   "at": "31 Dec, 08:35",
+   "by": "editing",
+   "text": "The opening and the last sentence get only as many pictures as their speech can hold: being checked"
+  },
+  {
+   "at": "31 Dec, 08:53",
+   "by": "editing",
+   "text": "new task \"Test sheet for the owner: the same film in the two news styles\""
+  },
+  {
+   "at": "31 Dec, 12:08",
+   "by": "script",
+   "text": "Search words: real examples first, then the script: working on it"
+  },
+  {
+   "at": "31 Dec, 12:09",
+   "by": "editing",
+   "text": "new task \"A lighter dark line around the letters, as readable on white as today's\""
+  },
+  {
+   "at": "31 Dec, 12:10",
+   "by": "script",
+   "text": "Search words: real examples first, then the script: working on it"
+  },
+  {
+   "at": "31 Dec, 12:16",
+   "by": "script",
+   "text": "Search words: real examples first, then the script: working on it"
+  },
+  {
+   "at": "31 Dec, 13:35",
+   "by": "script",
+   "text": "Search words: real examples first, then the script: working on it"
+  },
+  {
+   "at": "31 Dec, 14:12",
+   "by": "script",
+   "text": "new task \"Several speaking styles the client can choose (teacher, friendly conversation, more)\""
+  },
+  {
+   "at": "31 Dec, 14:12",
+   "by": "script",
+   "text": "Remove the old script code: not started"
+  },
+  {
+   "at": "31 Dec, 14:25",
+   "by": "platform",
+   "text": "Second normal test video, with better pictures and timing: working on it"
+  },
+  {
+   "at": "31 Dec, 14:25",
+   "by": "platform",
+   "text": "Second normal test video, with better pictures and timing: waiting for you"
+  },
+  {
+   "at": "31 Dec, 14:28",
+   "by": "platform",
+   "text": "Second normal test video, with better pictures and timing: working on it"
+  },
+  {
+   "at": "31 Dec, 14:40",
+   "by": "editing",
+   "text": "The opening and the last sentence get only as many pictures as their speech can hold: completed"
+  },
+  {
+   "at": "31 Dec, 14:49",
+   "by": "platform",
+   "text": "Second normal test video, with better pictures and timing: working on it"
+  }
+ ]
+}

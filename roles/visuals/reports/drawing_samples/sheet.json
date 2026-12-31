@@ -1,0 +1,206 @@
+{
+ "title": "Real clip alone, or with a drawing?",
+ "minutes": 5,
+ "from": "Visuals",
+ "items": [
+  {
+   "id": "P1",
+   "title": "Please play both films. They have no sound.",
+   "words": "اس نے فون سے تصویر بھیجی، اور ایک ایپ نے علاج بتا دیا۔",
+   "words_en": "He sent a photo from his phone, and an app told him the cure. (The sentence before: in India, a farmer's mango plants fell ill.)",
+   "ask": [
+    {
+     "id": "belongs",
+     "q": "Which one belongs in the video?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "Both are fine",
+      "Neither"
+     ]
+    },
+    {
+     "id": "once",
+     "q": "Without reading the words below: where do you see at once what it is about?",
+     "type": "choice",
+     "options": [
+      "In A",
+      "In B",
+      "In both",
+      "In neither"
+     ]
+    },
+    {
+     "id": "ai_A",
+     "q": "Is artificial intelligence visible in A?",
+     "type": "choice",
+     "options": [
+      "Clearly",
+      "A little",
+      "No"
+     ]
+    },
+    {
+     "id": "ai_B",
+     "q": "Is artificial intelligence visible in B?",
+     "type": "choice",
+     "options": [
+      "Clearly",
+      "A little",
+      "No"
+     ]
+    },
+    {
+     "id": "disturbs",
+     "q": "What disturbs you, in A or in B?",
+     "type": "text"
+    }
+   ],
+   "media": [
+    {
+     "label": "A",
+     "file": "versions/1_wide_drawing.mp4"
+    },
+    {
+     "label": "B",
+     "file": "versions/1_wide_clip.mp4"
+    }
+   ]
+  },
+  {
+   "id": "P2",
+   "title": "Two pictures for a wide video",
+   "words": "پاکستان میں سو میں سے ترانوے مردوں کے پاس موبائل ہے، مگر عورتوں میں صرف اڑسٹھ کے پاس۔",
+   "words_en": "In Pakistan, 93 of 100 men have a mobile phone, but only 68 of 100 women.",
+   "ask": [
+    {
+     "id": "belongs",
+     "q": "Which one belongs in the video?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "Both are fine",
+      "Neither"
+     ]
+    },
+    {
+     "id": "once",
+     "q": "Without reading the words below: where do you see at once what it is about?",
+     "type": "choice",
+     "options": [
+      "In A",
+      "In B",
+      "In both",
+      "In neither"
+     ]
+    },
+    {
+     "id": "ai_A",
+     "q": "Is artificial intelligence visible in A?",
+     "type": "choice",
+     "options": [
+      "Clearly",
+      "A little",
+      "No"
+     ]
+    },
+    {
+     "id": "ai_B",
+     "q": "Is artificial intelligence visible in B?",
+     "type": "choice",
+     "options": [
+      "Clearly",
+      "A little",
+      "No"
+     ]
+    },
+    {
+     "id": "disturbs",
+     "q": "What disturbs you, in A or in B?",
+     "type": "text"
+    }
+   ],
+   "media": [
+    {
+     "label": "A",
+     "file": "versions/2_wide_clip.jpg"
+    },
+    {
+     "label": "B",
+     "file": "versions/2_wide_drawing.jpg"
+    }
+   ]
+  },
+  {
+   "id": "P3",
+   "title": "The same for an upright video (phone)",
+   "words": "اس نے فون سے تصویر بھیجی، اور ایک ایپ نے علاج بتا دیا۔",
+   "words_en": "He sent a photo from his phone, and an app told him the cure. (The sentence before: in India, a farmer's mango plants fell ill.)",
+   "ask": [
+    {
+     "id": "belongs",
+     "q": "Which one belongs in the video?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "Both are fine",
+      "Neither"
+     ]
+    },
+    {
+     "id": "disturbs",
+     "q": "What disturbs you, in A or in B?",
+     "type": "text"
+    }
+   ],
+   "media": [
+    {
+     "label": "A",
+     "file": "versions/1_tall_clip.jpg"
+    },
+    {
+     "label": "B",
+     "file": "versions/1_tall_drawing.jpg"
+    }
+   ]
+  },
+  {
+   "id": "P4",
+   "title": "And the last one, upright",
+   "words": "پاکستان میں سو میں سے ترانوے مردوں کے پاس موبائل ہے، مگر عورتوں میں صرف اڑسٹھ کے پاس۔",
+   "words_en": "In Pakistan, 93 of 100 men have a mobile phone, but only 68 of 100 women.",
+   "ask": [
+    {
+     "id": "belongs",
+     "q": "Which one belongs in the video?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "Both are fine",
+      "Neither"
+     ]
+    },
+    {
+     "id": "disturbs",
+     "q": "What disturbs you, in A or in B?",
+     "type": "text"
+    }
+   ],
+   "media": [
+    {
+     "label": "A",
+     "file": "versions/2_tall_drawing.jpg"
+    },
+    {
+     "label": "B",
+     "file": "versions/2_tall_clip.jpg"
+    }
+   ]
+  }
+ ],
+ "intro": "In video 1 you missed pictures that show what is said. Here you see two sentences, each with two versions, A and B. Please choose the one you want in your video. The words at the bottom are the captions; they are the same in A and B."
+}

@@ -1,0 +1,240 @@
+{
+ "title": "How should the text in upright videos look?",
+ "intro": "You see the same video twice. Only the letters of the text are different. Please say for each pair which one you like more. Do not think long: the first feeling counts.",
+ "minutes": 4,
+ "from": "Editing",
+ "items": [
+  {
+   "id": "P1",
+   "title": "White coat",
+   "words": "کیسے بدل رہی ہے؟",
+   "media": [
+    {
+     "label": "A",
+     "file": "media/P1_A.jpg"
+    },
+    {
+     "label": "B",
+     "file": "media/P1_B.jpg"
+    }
+   ],
+   "ask": [
+    {
+     "id": "read",
+     "q": "Which text is easier to read?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same"
+     ]
+    },
+    {
+     "id": "look",
+     "q": "Which one looks better?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "why",
+     "q": "Why?",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "P2",
+   "title": "Bright hand and desk",
+   "words": "اور ڈیٹا کا ارتکاز، روزگار",
+   "media": [
+    {
+     "label": "A",
+     "file": "media/P2_A.jpg"
+    },
+    {
+     "label": "B",
+     "file": "media/P2_B.jpg"
+    }
+   ],
+   "ask": [
+    {
+     "id": "read",
+     "q": "Which text is easier to read?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same"
+     ]
+    },
+    {
+     "id": "look",
+     "q": "Which one looks better?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "why",
+     "q": "Why?",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "P3",
+   "title": "White desk",
+   "words": "معاشرے پر مصنوعی ذہانت کا اثر",
+   "media": [
+    {
+     "label": "A",
+     "file": "media/P3_A.jpg"
+    },
+    {
+     "label": "B",
+     "file": "media/P3_B.jpg"
+    }
+   ],
+   "ask": [
+    {
+     "id": "read",
+     "q": "Which text is easier to read?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same"
+     ]
+    },
+    {
+     "id": "look",
+     "q": "Which one looks better?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "why",
+     "q": "Why?",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "P4",
+   "title": "Busy picture, a field",
+   "words": "اشرافیہ اور ٹیکنالوجی سے",
+   "media": [
+    {
+     "label": "A",
+     "file": "media/P4_A.jpg"
+    },
+    {
+     "label": "B",
+     "file": "media/P4_B.jpg"
+    }
+   ],
+   "ask": [
+    {
+     "id": "read",
+     "q": "Which text is easier to read?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same"
+     ]
+    },
+    {
+     "id": "look",
+     "q": "Which one looks better?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "why",
+     "q": "Why?",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "F1",
+   "title": "The same 10 seconds as a film, with sound",
+   "media": [
+    {
+     "label": "A",
+     "file": "media/F1_A.mp4"
+    },
+    {
+     "label": "B",
+     "file": "media/F1_B.mp4"
+    }
+   ],
+   "ask": [
+    {
+     "id": "better",
+     "q": "Which one do you want in your videos?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "score_a",
+     "q": "Text in A",
+     "type": "score"
+    },
+    {
+     "id": "score_b",
+     "q": "Text in B",
+     "type": "score"
+    },
+    {
+     "id": "heavy",
+     "q": "In which one is the text too heavy?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "Both",
+      "Neither"
+     ]
+    },
+    {
+     "id": "change",
+     "q": "What would you change in the text?",
+     "type": "text"
+    }
+   ]
+  }
+ ],
+ "overall": [
+  {
+   "id": "note",
+   "q": "Anything else about the text?",
+   "type": "text"
+  }
+ ]
+}

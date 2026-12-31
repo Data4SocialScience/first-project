@@ -1,0 +1,18 @@
+# The same brief, offline, for the rehearsal. From config/owner_profile.example.yaml
+# in the pipeline, with this run's values. No secrets live here: the keys stay in
+# E:\content-engine\keys\keys.env and run_first_video.ps1 passes them to the one
+# process, never to a file and never to the screen.
+#
+language: ur
+audience_region: Pakistan
+format: long_form          # 16:9
+vertical_version: true     # and a 9:16 cut as well, for Shorts and Reels
+target_duration_s: 60
+stack_profile: ollama_cloud_elevenlabs_pixabay
+script_style: news
+style: task15_news         # calm_plate captions; drawn in Chrome or Edge
+presenter: "off"           # quoted: unquoted off is a YAML boolean and is refused
+approver: "Platform Lead"        # a DEVELOPER TEST name: the rehearsal is offline,
+                                # spends nothing and publishes nothing.
+offline: true              # fixtures only: the driver sets the policy to deny and
+                          # drops the paid keys, so no call can leave this PC.

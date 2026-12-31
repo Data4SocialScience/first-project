@@ -1,0 +1,12 @@
+{
+  "provider": "elevenlabs",
+  "max_budget_minor": 10,
+  "currency": "USD",
+  "purpose": "dry",
+  "approved_by": "dry",
+  "expires_at": "2099-01-01T00:00:00+00:00",
+  "consumed": true,
+  "consumed_at": "2026-12-28T10:06:39.260101+00:00",
+  "consumed_by_run": "voice-trial-amjid-20261228",
+  "spent_minor": 9
+}

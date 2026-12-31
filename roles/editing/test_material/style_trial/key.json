@@ -1,0 +1,23 @@
+{
+ "sides": {
+  "S": {
+   "A": "task16_news",
+   "B": "task15_news"
+  },
+  "W": {
+   "A": "task16_news",
+   "B": "task15_news"
+  },
+  "U": {
+   "A": "task16_news",
+   "B": "task15_news"
+  },
+  "C1": {
+   "A": "task16_news",
+   "B": "task15_news"
+  }
+ },
+ "stills": [
+  56.9
+ ]
+}

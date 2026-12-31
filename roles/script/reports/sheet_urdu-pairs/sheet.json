@@ -1,0 +1,445 @@
+{
+ "title": "How should our videos speak Urdu?",
+ "intro": "Ten times you see two Urdu sentences, A and B. Read both aloud and choose by ear. A and B are mixed. The sentences you approve show our program how to speak. The facts in them are only examples.",
+ "minutes": 8,
+ "from": "Script",
+ "items": [
+  {
+   "id": "1",
+   "title": "Pair 1 of 10: read both aloud",
+   "media": [
+    {
+     "label": "A",
+     "file": "1a.png"
+    },
+    {
+     "label": "B",
+     "file": "1b.png"
+    }
+   ],
+   "ask": [
+    {
+     "id": "say",
+     "q": "Which one would you say like this in a video?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "Both are fine",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "same",
+     "q": "Do A and B say the same thing?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "No"
+     ]
+    },
+    {
+     "id": "better",
+     "q": "Would you say it differently? Then write your sentence.",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "2",
+   "title": "Pair 2 of 10: read both aloud",
+   "media": [
+    {
+     "label": "A",
+     "file": "2a.png"
+    },
+    {
+     "label": "B",
+     "file": "2b.png"
+    }
+   ],
+   "ask": [
+    {
+     "id": "say",
+     "q": "Which one would you say like this in a video?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "Both are fine",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "same",
+     "q": "Do A and B say the same thing?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "No"
+     ]
+    },
+    {
+     "id": "better",
+     "q": "Would you say it differently? Then write your sentence.",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "3",
+   "title": "Pair 3 of 10: read both aloud",
+   "media": [
+    {
+     "label": "A",
+     "file": "3a.png"
+    },
+    {
+     "label": "B",
+     "file": "3b.png"
+    }
+   ],
+   "ask": [
+    {
+     "id": "say",
+     "q": "Which one would you say like this in a video?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "Both are fine",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "same",
+     "q": "Do A and B say the same thing?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "No"
+     ]
+    },
+    {
+     "id": "better",
+     "q": "Would you say it differently? Then write your sentence.",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "4",
+   "title": "Pair 4 of 10: read both aloud",
+   "media": [
+    {
+     "label": "A",
+     "file": "4a.png"
+    },
+    {
+     "label": "B",
+     "file": "4b.png"
+    }
+   ],
+   "ask": [
+    {
+     "id": "say",
+     "q": "Which one would you say like this in a video?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "Both are fine",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "same",
+     "q": "Do A and B say the same thing?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "No"
+     ]
+    },
+    {
+     "id": "better",
+     "q": "Would you say it differently? Then write your sentence.",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "5",
+   "title": "Pair 5 of 10: read both aloud",
+   "media": [
+    {
+     "label": "A",
+     "file": "5a.png"
+    },
+    {
+     "label": "B",
+     "file": "5b.png"
+    }
+   ],
+   "ask": [
+    {
+     "id": "say",
+     "q": "Which one would you say like this in a video?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "Both are fine",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "same",
+     "q": "Do A and B say the same thing?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "No"
+     ]
+    },
+    {
+     "id": "better",
+     "q": "Would you say it differently? Then write your sentence.",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "6",
+   "title": "Pair 6 of 10: read both aloud",
+   "media": [
+    {
+     "label": "A",
+     "file": "6a.png"
+    },
+    {
+     "label": "B",
+     "file": "6b.png"
+    }
+   ],
+   "ask": [
+    {
+     "id": "say",
+     "q": "Which one would you say like this in a video?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "Both are fine",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "same",
+     "q": "Do A and B say the same thing?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "No"
+     ]
+    },
+    {
+     "id": "better",
+     "q": "Would you say it differently? Then write your sentence.",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "7",
+   "title": "Pair 7 of 10: read both aloud",
+   "media": [
+    {
+     "label": "A",
+     "file": "7a.png"
+    },
+    {
+     "label": "B",
+     "file": "7b.png"
+    }
+   ],
+   "ask": [
+    {
+     "id": "say",
+     "q": "Which one would you say like this in a video?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "Both are fine",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "same",
+     "q": "Do A and B say the same thing?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "No"
+     ]
+    },
+    {
+     "id": "better",
+     "q": "Would you say it differently? Then write your sentence.",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "8",
+   "title": "Pair 8 of 10: read both aloud",
+   "media": [
+    {
+     "label": "A",
+     "file": "8a.png"
+    },
+    {
+     "label": "B",
+     "file": "8b.png"
+    }
+   ],
+   "ask": [
+    {
+     "id": "say",
+     "q": "Which one would you say like this in a video?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "Both are fine",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "same",
+     "q": "Do A and B say the same thing?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "No"
+     ]
+    },
+    {
+     "id": "better",
+     "q": "Would you say it differently? Then write your sentence.",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "9",
+   "title": "Pair 9 of 10: read both aloud",
+   "media": [
+    {
+     "label": "A",
+     "file": "9a.png"
+    },
+    {
+     "label": "B",
+     "file": "9b.png"
+    }
+   ],
+   "ask": [
+    {
+     "id": "say",
+     "q": "Which one would you say like this in a video?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "Both are fine",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "same",
+     "q": "Do A and B say the same thing?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "No"
+     ]
+    },
+    {
+     "id": "better",
+     "q": "Would you say it differently? Then write your sentence.",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "10",
+   "title": "Pair 10 of 10: read both aloud",
+   "media": [
+    {
+     "label": "A",
+     "file": "10a.png"
+    },
+    {
+     "label": "B",
+     "file": "10b.png"
+    }
+   ],
+   "ask": [
+    {
+     "id": "say",
+     "q": "Which one would you say like this in a video?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "Both are fine",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "same",
+     "q": "Do A and B say the same thing?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "No"
+     ]
+    },
+    {
+     "id": "better",
+     "q": "Would you say it differently? Then write your sentence.",
+     "type": "text"
+    }
+   ]
+  }
+ ],
+ "overall": [
+  {
+   "id": "tone",
+   "q": "How should most of our videos speak?",
+   "type": "choice",
+   "options": [
+    "Like a friend",
+    "Like a good teacher",
+    "Like a news reader"
+   ]
+  },
+  {
+   "id": "english",
+   "q": "English words such as پاس ورڈ or آن لائن: when may we use them?",
+   "type": "choice",
+   "options": [
+    "Whenever people really say them",
+    "Only when there is no common Urdu word",
+    "As few as possible"
+   ]
+  },
+  {
+   "id": "note",
+   "q": "Anything else about the Urdu?",
+   "type": "text"
+  }
+ ]
+}

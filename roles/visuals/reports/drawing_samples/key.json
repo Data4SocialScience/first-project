@@ -1,0 +1,18 @@
+{
+ "P1": {
+  "A": "drawing",
+  "B": "clip"
+ },
+ "P2": {
+  "A": "clip",
+  "B": "drawing"
+ },
+ "P3": {
+  "A": "clip",
+  "B": "drawing"
+ },
+ "P4": {
+  "A": "drawing",
+  "B": "clip"
+ }
+}

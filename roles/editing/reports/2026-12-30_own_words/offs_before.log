@@ -1,0 +1,9 @@
+film of 29 Dec (89, 17, 18)
+video 1 remade task15_news (65, 13, 18) starts [0.0, 2.3, 4.6, 6.7, 9.5, 12.5, 18.1, 23.9, 26.5, 28.5, 30.8, 36.5, 42.1, 46.7, 48.9, 51.0, 52.5, 54.2] pace 2.98 True
+video 1 remade task16_news (96, 17, 18) starts [0.0, 2.9, 8.8, 13.7, 18.1, 20.6, 23.9, 27.2, 30.8, 33.8, 36.3, 38.7, 42.1, 46.1, 49.5, 51.9, 54.5, 56.1] pace 2.75 True
+NEW VIDEOS  share of the time with its own words: mean, worst; pictures at least half; longest still in 15 s mean/max; passes; seconds
+calm_documentary         78% 39%  402/495  still 5.9/7.5  pass 23/23  3s  ['made45_2 79%', 'made45_3 74%', 'made60_0 64%', 'made60_2 77%', 'made90_0 44%', 'made90_1 39%', 'made90_2 57%', 'made90_3 46%', 'made180_3 74%']
+fast_explainer           88% 62%  640/687  still 3.7/4.0  pass 23/23  0s  ['made20_0 62%', 'made20_1 73%', 'made20_2 69%', 'made20_3 77%', 'made45_3 74%']
+portrait_presenter_top   88% 62%  640/687  still 3.7/4.0  pass 23/23  0s  ['made20_0 62%', 'made20_1 73%', 'made20_2 69%', 'made20_3 77%', 'made45_3 74%']
+task15_news              66% 19%  351/585  still 5.0/6.0  pass 23/23  3s  ['video1 54%', '8414 76%', 'ac61 63%', 'made45_0 65%', 'made45_1 64%', 'made45_2 60%', 'made60_2 35%', 'made90_2 31%', 'made90_3 22%', 'made180_0 49%', 'made180_1 48%', 'made180_2 64%', 'made180_3 19%']
+task16_news              86% 56%  466/585  still 4.7/6.0  pass 23/23  0s  ['made90_1 69%', 'made90_2 56%', 'made90_3 56%', 'made180_0 71%', 'made180_2 69%']
