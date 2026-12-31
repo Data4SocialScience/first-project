@@ -106,7 +106,9 @@ def test_the_subject_must_be_named_again() -> None:
 
 def test_a_short_sentence_among_long_ones_is_not_marked() -> None:
     long = " ".join(["لفظ"] * 23) + "۔"
-    assert set(_marks({"a": long, "b": long, "c": long, "d": "کیوں؟"})) == {"a", "b", "c"}
+    # 5 x 23 words and one of 1 word are 19 on average: more than the 18 of the teacher.
+    parts = {**dict.fromkeys("abcde", long), "f": "کیوں؟"}
+    assert set(_marks(parts)) == set("abcde")
 
 
 def test_english_is_not_judged_by_limits_for_urdu() -> None:
