@@ -2843,7 +2843,7 @@ class PixabayStock:
             grade = {Rank.FITS: "good", Rank.WRONG: "card", Rank.CARD: "card"}.get(
                 found.rank, "weak"
             )
-            picked[shot] = clip.model_copy(update={"grade": grade})
+            picked[shot] = clip.model_copy(update={"grade": grade, "keep": found.keep})
         if too_doubtful(list(settled.values()), shots):
             doubtful = {s: f.reason for s, f in settled.items() if f.rank < Rank.FITS}
             refusals = ctx.extra.get("picture_refusals") or []
@@ -3046,7 +3046,12 @@ class PixabayStock:
                 continue
             grade = "good" if found.rank is Rank.FITS else "weak"
             better.append(
-                clip.model_copy(update={"grade": "card" if clip.media_kind == "card" else grade})
+                clip.model_copy(
+                    update={
+                        "grade": "card" if clip.media_kind == "card" else grade,
+                        "keep": found.keep,
+                    }
+                )
             )
         return _result(
             request,

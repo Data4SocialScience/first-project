@@ -104,6 +104,7 @@ class Farm(Studio):
     def __init__(self, monkeypatch: pytest.MonkeyPatch, library: dict[str, list[dict]]) -> None:
         super().__init__(monkeypatch, library)
         self.hints: set[int] = set()
+        self.keep = (0, 100)
         self.wrong_at: dict[int, str] = {}  # clip -> wrong where these words are on screen
 
     def answer(self, prompt: str, images: list[str]) -> tuple[int, str]:
@@ -115,6 +116,7 @@ class Farm(Studio):
                 address = base64.b64decode(images[number * 3]).decode()
                 clip = int(re.search(r"video-(\d+)", address).group(1))
                 row["words_visible"] = "no" if clip in self.hints else "yes"
+                row["keep_from"], row["keep_to"] = self.keep
                 heard = json.loads(re.search(r"Spoken: (.*)", item).group(1))["WORDS_ON_SCREEN"]
                 if self.wrong_at.get(clip, "never") in heard:
                     row["different_thing"] = True
@@ -326,3 +328,22 @@ def test_the_new_answer_stands_in_the_form_that_is_asked_for() -> None:
     form = asked.split("Return JSON:")[1].split("One entry")[0]
     assert '"words_visible":"yes|no|nothing"' in form
     assert "words_visible" not in str(judge.judge_request([], {})[0])
+
+
+@pytest.mark.parametrize(
+    ("first", "last", "keep"),
+    [(18, 55, (0.18, 0.55)), (0, 100, None), (60, 40, None), (-5, 40, None), ("a", 40, None),
+     (None, None, None), (True, 40, None)],
+)  # fmt: skip
+def test_what_an_upright_cut_must_hold(first: object, last: object, keep: object) -> None:
+    judged = judge.decide(_FINE | {"words_visible": "yes", "keep_from": first, "keep_to": last})
+    assert judge.keep(judged) == keep
+    assert judged.verdict is Verdict.FITS  # it never decides whether a picture fits
+    assert judge.keep(None) is None
+
+
+def test_the_chosen_clip_says_what_an_upright_cut_must_hold(monkeypatch) -> None:
+    studio = _farm(monkeypatch, _idea(1, "soil test"), soil_test=[_hit(TESTS, "soil, test")])
+    studio.keep = (18, 55)
+    (chosen,) = studio.run(_scene(1, FARM, "x"))
+    assert chosen.keep == (0.18, 0.55)

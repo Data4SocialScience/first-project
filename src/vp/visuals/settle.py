@@ -29,7 +29,7 @@ from typing import Any
 from vp.visuals import direct, made, people, places, subject
 from vp.visuals.direct import Ask, Direction, Idea
 from vp.visuals.frames import shows_nothing
-from vp.visuals.judge import Judgement, Line, Verdict
+from vp.visuals.judge import Judgement, Line, Verdict, keep
 
 AskAhead = Callable[[Sequence[Callable[[Ask], Any]], int], None]  # jobs, questions in each
 
@@ -65,6 +65,7 @@ class Settled:
     rung: str  # where the clip came from
     shows_subject: bool = False  # the check saw in it what the video is about
     other_people: bool = False  # a clip of this shot had, or may have, other people than meant
+    keep: tuple[float, float] | None = None  # what an upright cut must hold; see `judge.keep`
 
 
 def too_doubtful(settled: Sequence[Settled], shots: int) -> bool:
@@ -239,7 +240,7 @@ def with_made_pictures(
 
     found = made.fill(
         wanted, lines, direction.world, ask, make, look,
-        good, frame, note,
+        good, frame, note, direction.subject.see,
     )  # fmt: skip
     return {
         shot: replace(one, other_people=settled[shot].other_people) for shot, one in found.items()
@@ -300,7 +301,7 @@ def _look(
             rank, reason = Rank.WEAK, "only related to the words, or the wrong light or mood"
         shows = rank is not Rank.WRONG and direct.sees_subject(judged)
         other = bool(judged and judged.reason.startswith((people.REASON, people.NO_ANSWER)))
-        found[shot] = Settled(clip, rank, reason, rung, shows, other)
+        found[shot] = Settled(clip, rank, reason, rung, shows, other, keep(judged))
     return found
 
 

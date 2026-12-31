@@ -123,12 +123,22 @@ _VISIBLE = (
     "related, and has to imagine the rest: somebody who stands in a kitchen is not cooking. "
     '"nothing" if these words name no action and no thing that a camera could film. It changes '
     "none of the other answers.\n"
+    '- "keep_from", "keep_to": an upright film shows only a strip of a wide picture. Between which '
+    "two edges stands what must stay: the person who does what the words say, together with the "
+    "hands and the thing in use, or the thing the words are about. In percent of the width, 0 is "
+    "the left edge, 100 the right one, in the middle frame. As narrow as possible without cutting "
+    "it. 0 and 100 if the whole picture is needed or nothing in it stands out.\n"
 )
 # The answer also stands in the form that is asked for. With the text alone the model left it out
 # for 8 of 51 pictures in the paid check of 31 December 2026, each time for a whole request.
 _FORM = '"brand":true/false,"reason"'
 _JUDGE_VISIBLE = (
-    _JUDGE.replace(_FORM, '"brand":true/false,"words_visible":"yes|no|nothing","reason"') + _VISIBLE
+    _JUDGE.replace(
+        _FORM,
+        '"brand":true/false,"words_visible":"yes|no|nothing",'
+        '"keep_from":0-100,"keep_to":0-100,"reason"',
+    )
+    + _VISIBLE
 )
 ONLY_A_HINT = "what the words say is not to be seen"
 
@@ -231,6 +241,17 @@ def decide(
     if visible and answers.get("words_visible") not in ("yes", "nothing"):
         return Judgement(Verdict.HINT, f"{ONLY_A_HINT}; {reason}", answers)
     return Judgement(Verdict.FITS, reason, answers)
+
+
+def keep(judged: Judgement | None) -> tuple[float, float] | None:
+    """The part of the width that an upright cut must hold, as shares. None: no usable answer."""
+    answers = judged.answers if judged else {}
+    first, last = answers.get("keep_from"), answers.get("keep_to")
+    if any(isinstance(n, bool) or not isinstance(n, int | float) for n in (first, last)):
+        return None
+    if not 0 <= first < last <= 100 or last - first >= 95:
+        return None
+    return round(first / 100, 3), round(last / 100, 3)
 
 
 def read_judgements(

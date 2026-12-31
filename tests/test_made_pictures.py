@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import base64
 import json
+import tomllib
+from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -49,6 +51,7 @@ class Workshop(Studio):
         self.real: set[str] = set()
         self.order_text = "A woman pours tea at a kitchen table."
         self.broken: set[int] = set()
+        self.misused: set[int] = set()
         self.hints: set[int] = set()  # belong to the words without showing what they say
         self.refused = False
         self.made: list[tuple[str, int]] = []
@@ -73,7 +76,8 @@ class Workshop(Studio):
             ids = json.loads(prompt.rsplit("Ids in picture order: ", 1)[1])
             seen = [int(base64.b64decode(i).decode().split("video-")[1]) for i in images]
             return 200, json.dumps({"pictures": [
-                {"id": i, "broken": n in self.broken, "real_one": False, "what": "six fingers"}
+                {"id": i, "broken": n in self.broken, "wrong_use": n in self.misused,
+                 "real_one": False, "what": "six fingers"}
                 for i, n in zip(ids, seen, strict=True)]})  # fmt: skip
         status, text = super().answer(prompt, images)
         if status == 200 and self.calls[-1][0] == "judge":
@@ -154,6 +158,30 @@ def test_after_two_failures_the_found_picture_stays(monkeypatch) -> None:
     )
 
 
+def test_a_thing_held_the_wrong_way_is_a_fault(monkeypatch) -> None:
+    """The owner saw a phone with its back at the ear (31 December 2026)."""
+    shop = Workshop(monkeypatch)
+    shop.misused = {301}
+    assert _clips(shop.film())[1] == "made"
+    assert ("scene_1", 2) in shop.made
+    row = {"id": "a", "broken": False, "real_one": False}
+    assert made.faults({"a": b"x"}, lambda *a: json.dumps({"pictures": [row]}))["a"]
+    assert not made.faults(
+        {"a": b"x"}, lambda *a: json.dumps({"pictures": [row | {"wrong_use": False}]})
+    )["a"]
+
+
+def test_the_order_knows_how_the_subject_of_the_film_is_shown(monkeypatch) -> None:
+    asked = []
+
+    def ask(prompt: str, *more: object) -> str:
+        asked.append(prompt)
+        return "{}"
+
+    made.orders([_scene(1, SAID[1], "x")], "w", ask, None, "a hive with bees at work")
+    assert '"shown_as": "a hive with bees at work"' in asked[0]
+
+
 def test_general_words_get_their_made_picture_in_the_opening(monkeypatch) -> None:
     """Where the words name no action, no picture can show more than belonging to them."""
     shop = Workshop(monkeypatch)
@@ -190,7 +218,9 @@ def test_a_good_enough_made_picture_is_not_ordered_again_after_the_voice() -> No
 
 def test_no_answer_about_the_faults_is_no_yes() -> None:
     assert made.faults({"a": b"1"}, lambda *_: "") == {"a": "no answer about its faults"}
-    reply = json.dumps({"pictures": [{"id": "a", "broken": False, "real_one": True}]})
+    reply = json.dumps(
+        {"pictures": [{"id": "a", "broken": False, "wrong_use": False, "real_one": True}]}
+    )
     assert made.faults({"a": b"1"}, lambda *_: reply)["a"]
 
 
@@ -332,8 +362,22 @@ def test_a_made_picture_is_named_as_one() -> None:
     assert PROVIDER_ADAPTERS[made_pictures.ADAPTER].manifest().synthetic_output
 
 
-@pytest.mark.parametrize("name", ["ollama_cloud_elevenlabs_pixabay", "openai_elevenlabs_pixabay"])
-def test_they_stay_switched_off_until_the_model_is_chosen(name: str) -> None:
+def test_the_profile_of_real_videos_makes_pictures() -> None:
+    """The owner chose the model on 31 December 2026. The name of the part must be installed too."""
+    profile = load_stack_profile(ROOT / "config/profiles/openai_elevenlabs_pixabay.yaml")
+    chosen = profile.bindings["image_generation"]
+    assert "image_generation" not in profile.not_used
+    assert (chosen.adapter, chosen.model) == (made_pictures.ADAPTER, MODEL)
+    assert "video_generation" in profile.not_used  # no made moving pictures
+    parts = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    module, name = parts["entry-points"]["vp.adapters"][made_pictures.ADAPTER].split(":")
+    assert getattr(import_module(module), name) is PROVIDER_ADAPTERS[made_pictures.ADAPTER]
+
+
+@pytest.mark.parametrize(
+    "name", ["ollama_cloud_elevenlabs_pixabay", "ollama_cloud_elevenlabs_pixabay_lipsync"]
+)
+def test_the_profiles_without_openrouter_make_none(name: str) -> None:
     profile = load_stack_profile(ROOT / f"config/profiles/{name}.yaml")
     assert "image_generation" in profile.not_used
 
