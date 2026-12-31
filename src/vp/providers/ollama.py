@@ -40,6 +40,7 @@ from vp.providers.m1_backend import (
     m1_model,
     page_text_and_date,
     resolve_m1_provider,
+    skipped_queries,
     text_client,
     web_search,
 )
@@ -503,6 +504,7 @@ from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
 from vp.providers.config import get_provider_config
 from vp.providers.http import ProviderHTTPClient
+from vp.providers.pdf_text import is_pdf, pdf_text
 
 MODEL_LICENCES: dict[str, dict[str, str]] = {
     "gemma4:31b": {
@@ -1362,8 +1364,10 @@ def _content_type(headers: dict[str, str]) -> str:
     return ""
 
 
-def _read_cited_page(client: ProviderHTTPClient, url: str) -> tuple[str, str | None] | None:
-    """Read one cited page. A link-only citation is not a source."""
+def _read_cited_page(
+    client: ProviderHTTPClient, url: str, *, pdf: bool = True
+) -> tuple[str, str | None] | None:
+    """Read one cited page or PDF. A link-only citation is not a source."""
     try:
         call = client.read_public_page(
             url,
@@ -1375,6 +1379,9 @@ def _read_cited_page(client: ProviderHTTPClient, url: str) -> tuple[str, str | N
         raise
     if call.status != 200 or not call.body:
         return None
+    if is_pdf(call.body):
+        text = pdf_text(call.body) if pdf else ""
+        return (text, None) if text else None
     content_type = _content_type(call.headers)
     kind = content_type.lower()
     if any(token in kind for token in ("pdf", "image/", "video/", "audio/", "zip", "octet-stream")):
@@ -1442,12 +1449,38 @@ def _research_with_selected_provider(
     date_sources: dict[str, str] = {}
     per_domain: dict[str, int] = {}
     seen_copy: set[str] = set()
+    tried: set[str] = set()
     unresolved: list[str] = []
     usable: list[dict[str, Any]] = []
     reads = 0
-    for hit in hits:
+    skipped = [] if recheck else skipped_queries(search_call.json(), search_queries, bool(hits))
+    waiting = list(hits)
+    while True:
+        if not waiting:
+            # The run would stop here. Only then the questions the model left out are asked, once.
+            if (
+                not skipped
+                or len(independent_source_groups(usable)) >= 2
+                or time.monotonic() - started > _NO_MORE_READS_AFTER_S
+            ):
+                break
+            more_text, waiting, _, _ = web_search(
+                client,
+                base_url,
+                key,
+                provider=provider,
+                model=model,
+                topic=topic,
+                queries=skipped,
+                language=language,
+                region=audience_region,
+                idempotency_key=search_request_key(topic, skipped, language, audience_region),
+            )
+            text, skipped = f"{text}\n\n{more_text}", []
+            continue
+        hit = waiting.pop(0)
         url = str(hit.get("url") or "")
-        if not url.startswith("https://"):
+        if not url.startswith("https://") or url in tried:
             continue
         domain = source_domain(url)
         if per_domain.get(domain, 0) >= 2:
@@ -1461,7 +1494,9 @@ def _research_with_selected_provider(
         ):
             break
         reads += 1
-        read = _read_cited_page(client, url)
+        tried.add(url)
+        # A PDF states no date, and news needs one on every source: there it could only stop the run.
+        read = _read_cited_page(client, url, pdf=not dated_only)
         if read is None:
             unresolved.append(f"could not read cited page {url}")
             continue

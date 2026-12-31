@@ -311,6 +311,19 @@ def web_search(
     return text, sources, call, model
 
 
+def skipped_queries(payload: Any, queries: list[str], found: bool) -> list[str]:
+    """The questions the model did not search for. It is asked to search once for each, in order,
+    but on 31 December 2026 it seems to have searched once for three."""
+    output = payload.get("output") if isinstance(payload, dict) else None
+    done = sum(
+        isinstance(item, dict) and item.get("type") in ("openrouter:web_search", "web_search_call")
+        for item in output or []
+    )
+    if not done and found:
+        return []  # this provider does not say how often it searched
+    return queries[done:]
+
+
 def gemini_text(payload: dict[str, Any]) -> str:
     parts: list[str] = []
     for candidate in payload.get("candidates") or []:
