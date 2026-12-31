@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from vp.client_clips import timeline_spans
+from vp.visuals.parts import one_thought
 from vp.visuals.shown import NOT_FROM_A_LIBRARY
 
 NEIGHBOUR_WORDS = 14
@@ -49,6 +50,8 @@ def shots_on_screen(
         if not heard:
             continue
         first, last = heard[0], heard[-1] + 1
+        begins, ends = one_thought([word for _, word in spoken[first:last]])
+        first, last = first + begins, first + ends
         found[shot] = {
             "words": " ".join(word for _, word in spoken[first:last]),
             "before": " ".join(word for _, word in spoken[max(0, first - NEIGHBOUR_WORDS) : first]),

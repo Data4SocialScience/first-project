@@ -50,12 +50,12 @@ from vp.providers.http import MAX_RESPONSE_BYTES, ProviderHTTPClient
 from vp.providers.secrets import resolve_secret
 from vp.visual_story import _stock_tokens
 from vp.visuals import direct as picture_direct
+from vp.visuals import parts as picture_parts
 from vp.visuals import people as picture_people
 from vp.visuals import picture_questions
 from vp.visuals import subject as picture_subject
 from vp.visuals.ahead import Ahead, BusyError, questions_at_once
 from vp.visuals.frames import nearly_black, screen_crop, shot_frames, shows_nothing
-from vp.visuals.judge import Line
 from vp.visuals.settle import (
     Rank,
     Settled,
@@ -1411,13 +1411,15 @@ class PixabayStock:
         last_look = (request.params or {}).get("last_look")
         if last_look:
             ctx.extra["last_look"] = True
-            meant = {str(scene["scene_id"]): picture_people.meant(scene) for scene in scenes}
-            spoken_lines = {
-                shot: Line(row["words"], row["before"], row["after"], people=meant.get(shot, ""))
-                for shot, row in last_look["shots"].items()
-            }
+            scenes = [
+                picture_parts.with_notes_for(scene, row["words"])
+                | {"own_words": {name: row[name] for name in ("words", "before", "after")}}
+                for scene in scenes
+                for row in (last_look["shots"][str(scene["scene_id"])],)
+            ]
         else:
-            spoken_lines = picture_direct.lines_of(scenes)
+            scenes = picture_parts.give_own_words(scenes) if directed else scenes
+        spoken_lines = picture_direct.lines_of(scenes)
 
         paid_questions = os.environ.get("VP_M1_PROVIDER", "").strip().lower() == "openrouter"
         ahead = Ahead(questions_at_once() if directed else 1)
@@ -2950,7 +2952,17 @@ class PixabayStock:
             _logger.info("stock.last_look", **row)
             rows.append(row)
 
-        settled = settle(scenes, picked, frames=frames, note=note, only_wrong=True, **parts)
+        def fits_in(clip: StockCandidate, shot: str) -> StockCandidate | None:
+            """The clip in another shot of its sentence. A film must be long enough for it."""
+            short = float(clip.duration_s or 0) < shots[shot]["length_s"]
+            if clip.clip is None or (short and clip.media_kind != "photo"):
+                return None
+            # Its grade was given for other words; the check looks at it anew.
+            return clip.model_copy(update={"scene_id": shot, "grade": "good"})
+
+        settled = settle(
+            scenes, picked, frames=frames, note=note, only_wrong=True, fits_in=fits_in, **parts
+        )
         order = [str(scene["scene_id"]) for scene in scenes]
         if parts["direction"].ideas.keys() - settled.keys():
             self._show_subject(

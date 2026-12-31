@@ -9,6 +9,9 @@ further, each time for all open shots together:
 4. a real photo, shown with a gentle movement;
 5. a calm shot of the video's world, which can stand anywhere.
 
+A clip that belongs to the words, but does not show what they say, is only a hint. Its shot goes
+through the first steps for a better one and then keeps it, so a hint never stops a film.
+
 Then `show_subject` looks at the film as a whole: does it show what the video is about?
 
 The best clip seen so far is kept. A clip that goes against its words is never used: a text card
@@ -23,7 +26,7 @@ from enum import IntEnum
 from functools import partial
 from typing import Any
 
-from vp.visuals import direct, people, subject
+from vp.visuals import direct, people, places, subject
 from vp.visuals.direct import Ask, Direction, Idea
 from vp.visuals.frames import shows_nothing
 from vp.visuals.judge import Judgement, Line, Verdict
@@ -33,6 +36,7 @@ AskAhead = Callable[[Sequence[Callable[[Ask], Any]], int], None]  # jobs, questi
 DOUBTFUL_SHARE = 0.25  # more than this, and the pictures are not good enough for a video
 RUNGS = ("next clip", "new idea", "same words", "no person", "photo", "world")
 _FREE_RUNGS = ("next clip", "same words")  # here a place seen before may look for another one
+_FOR_A_HINT = ("next clip", "new idea", "same words")  # the later ones know less of the words
 
 
 class Rank(IntEnum):
@@ -40,13 +44,15 @@ class Rank(IntEnum):
     CARD = 1
     UNCHECKED = 2
     WEAK = 3
-    FITS = 4
+    HINT = 4  # belongs to the words, but what they say is not to be seen
+    FITS = 5
 
 
 _RANK = {
     Verdict.WRONG: Rank.WRONG,
     Verdict.UNCHECKED: Rank.UNCHECKED,
     Verdict.WEAK: Rank.WEAK,
+    Verdict.HINT: Rank.HINT,
     Verdict.FITS: Rank.FITS,
 }
 
@@ -64,9 +70,10 @@ class Settled:
 def too_doubtful(settled: Sequence[Settled], shots: int) -> bool:
     """One doubtful shot is always allowed, so that a short video is not stopped by it.
 
-    A shot that is only open because a clip had other people than its words never stops a film.
+    A shot that is only open because a clip had other people than its words never stops a film,
+    and neither does one with a hint.
     """
-    doubtful = sum(one.rank < Rank.FITS and not one.other_people for one in settled)
+    doubtful = sum(one.rank < Rank.HINT and not one.other_people for one in settled)
     return doubtful > max(1, int(shots * DOUBTFUL_SHARE))
 
 
@@ -84,6 +91,7 @@ def settle(
     ask_ahead: AskAhead = lambda jobs, each: None,
     only_wrong: bool = False,
     seen_before: Callable[[Any], bool] = lambda clip: False,
+    fits_in: Callable[[Any, str], Any] | None = None,
 ) -> dict[str, Settled]:
     """`picked` holds the first clip of every shot. `find` gives another, unused clip or None.
     `prepare` sees all scenes of a step first, so that they can be compared in one call.
@@ -95,6 +103,9 @@ def settle(
 
     `seen_before` knows a clip that shows the place of another shot again. It counts as fitting,
     so it never stops a film, but its shot looks for another fitting clip where that is free.
+
+    `fits_in` is for the last look too: the clip as it would be in another shot of its sentence,
+    or None when it is too short there. With it the pictures may change places first.
     """
     enough = Rank.WEAK if only_wrong else Rank.FITS
     topic = subject.known(scenes[0], "topic") if scenes else ""
@@ -104,7 +115,8 @@ def settle(
     new = {shot: picked[shot] for shot in open_scenes}
     for rung in ("first", *RUNGS):
         if rung != "first":
-            wanted = {s: scene for s, scene in open_scenes.items() if best[s].rank < enough}
+            most = min(enough, Rank.FITS if rung in _FOR_A_HINT else Rank.HINT)
+            wanted = {s: scene for s, scene in open_scenes.items() if best[s].rank < most}
             if rung in _FREE_RUNGS or (rung == "new idea" and wanted):  # asked for others anyway
                 wanted = dict(open_scenes)
             if not wanted:
@@ -124,6 +136,9 @@ def settle(
                 best[shot] = one
             best[shot] = replace(best[shot], other_people=other)
         if only_wrong and rung == "first":
+            if fits_in:
+                best |= _change_places(scenes, best, lines, direction.world, ask, frames, topic,
+                                       ask_ahead, fits_in, note)  # fmt: skip
             open_scenes = {s: x for s, x in open_scenes.items() if best[s].rank is Rank.WRONG}
         open_scenes = {
             s: scene
@@ -133,6 +148,45 @@ def settle(
         if not open_scenes:
             break
     return best
+
+
+def _change_places(
+    scenes: Sequence[dict[str, Any]],
+    best: dict[str, Settled],
+    lines: dict[str, Line],
+    world: str,
+    ask: Ask,
+    frames: Callable[[Any], tuple[bytes, ...]],
+    topic: str,
+    ask_ahead: AskAhead,
+    fits_in: Callable[[Any, str], Any],
+    note: Callable[[dict[str, Any]], None],
+) -> dict[str, Settled]:
+    """The shots that show better with the picture of another shot of their sentence."""
+    seen: dict[tuple[str, str], Settled] = {}
+
+    def look(pairs: list[tuple[str, str]]) -> dict[tuple[str, str], int]:
+        names = {
+            f"{shot} with the picture of {picture}": (picture, shot) for picture, shot in pairs
+        }
+        clips = {name: fits_in(best[picture].clip, shot) for name, (picture, shot) in names.items()}
+        clips = {name: clip for name, clip in clips.items() if clip is not None}
+        words = {name: lines[names[name][1]] for name in clips}
+        looked = _look(clips, "other place", words, world, ask, frames, False, topic, ask_ahead)
+        seen.update({names[name]: one for name, one in looked.items()})
+        return {pair: int(one.rank) for pair, one in seen.items()}
+
+    there = {shot: int(one.rank) for shot, one in best.items() if one.rank is not Rank.CARD}
+    moves = places.better_places(
+        scenes, there, look, good=int(Rank.FITS), never=int(Rank.UNCHECKED)
+    )
+    found: dict[str, Settled] = {}
+    for shot, picture in moves.items():
+        one = seen[picture, shot]
+        found[shot] = replace(one, other_people=best[shot].other_people or one.other_people)
+        note({"scene_id": shot, "rung": "other place", "verdict": one.rank.name.lower(),
+              "reason": one.reason, "from": picture})  # fmt: skip
+    return found
 
 
 def _look(
@@ -164,7 +218,8 @@ def _look(
     ]
     if lost:
         verdicts |= direct.check(lost, ask, topic)
-    fitting = {s: shown[s][len(shown[s]) // 2] for s in shown if _verdict(verdicts, s) == "fits"}
+    belongs = [s for s in shown if _verdict(verdicts, s) in (Verdict.FITS, Verdict.HINT)]
+    fitting = {s: shown[s][len(shown[s]) // 2] for s in belongs}
     outside = direct.outsiders(fitting, world, ask) if whole_film else set()
     found: dict[str, Settled] = {}
     for shot, clip in clips.items():
@@ -177,9 +232,9 @@ def _look(
         judged = verdicts.get(shot)
         rank = _RANK[judged.verdict] if judged else Rank.UNCHECKED
         reason = judged.reason if judged else "no answer from the check"
-        if rank is Rank.FITS and shot in outside:
+        if rank >= Rank.HINT and shot in outside:
             rank, reason = Rank.WEAK, "it does not look like the other pictures of this video"
-        elif rank is Rank.FITS and clip.grade != "good":
+        elif rank >= Rank.HINT and clip.grade != "good":
             # The check is blind for mood; the comparison before it was not convinced.
             rank, reason = Rank.WEAK, "only related to the words, or the wrong light or mood"
         shows = rank is not Rank.WRONG and direct.sees_subject(judged)
@@ -255,7 +310,8 @@ def show_subject(
                 break
             looked = _look(new, rung, lines, direction.world, ask, frames, False, topic, ask_ahead)
             for shot, one in looked.items():
-                better = one.rank is Rank.FITS and one.shows_subject
+                least = max(Rank.HINT, settled[shot].rank)
+                better = one.rank >= least and one.shows_subject
                 note({"scene_id": shot, "rung": rung, "verdict": one.rank.name.lower(),
                       "reason": one.reason, "taken": better})  # fmt: skip
                 if better:
@@ -274,7 +330,7 @@ def _with_subject(
     asked = directed_scene(scene, Idea(see, "", searches), line, direction.world)
     score = float(getattr(old.clip, "visual_score", None) or 0)
     # The words stay first: a picture that fits them clearly better is not given up.
-    least = score - 1 if old.rank is Rank.FITS else 0
+    least = score - 1 if old.rank >= Rank.HINT else 0
     return asked | {
         "visual_queries": (),
         "subject_searches": (),

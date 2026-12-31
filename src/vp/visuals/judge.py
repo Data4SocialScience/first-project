@@ -26,6 +26,7 @@ FRAME_NAMES = ("start", "middle", "end")
 
 class Verdict(StrEnum):
     FITS = "fits"
+    HINT = "hint"  # belongs to the words, but what they say is not to be seen
     WEAK = "weak"  # harmless, but no connection to the words
     WRONG = "wrong"  # shows something else, or goes against the words
     UNCHECKED = "unchecked"  # no usable answer
@@ -48,6 +49,7 @@ class Line:
     after: str = ""
     topic: str = ""
     people: str = ""  # who is meant, when the script says it; see `people.meant`
+    does: str = ""  # what somebody does, as the script means it; see `people.does`
 
 
 @dataclass(frozen=True)
@@ -111,6 +113,19 @@ _JUDGE = (
     '"brand":true/false,"reason":"..."}]}. One entry for every item id.'
 )
 
+# The owner heard of a harvest and saw a man on the phone in a field (31 December 2026). In three
+# videos 99 of 136 clips passed only as "idea", often with the reason "but it is not visible".
+_VISIBLE = (
+    "\nOne answer more for every item:\n"
+    '- "words_visible": does the clip itself show what WORDS_ON_SCREEN say? "yes" if one sees the '
+    "action that somebody does in them, or the thing they are about. "
+    '"no" if one sees only the place, the right kind of person, a tool, a symbol or something '
+    "related, and has to imagine the rest: somebody who stands in a kitchen is not cooking. "
+    '"nothing" if these words name no action and no thing that a camera could film. It changes '
+    "none of the other answers.\n"
+)
+ONLY_A_HINT = "what the words say is not to be seen"
+
 _FLAGS = ("different_thing", "against_words", "text_card", "brand")
 
 
@@ -131,15 +146,23 @@ def describe_request(pictures: Sequence[Picture]) -> list[Part]:
 
 
 def judge_request(
-    items: Sequence[Item], descriptions: dict[str, dict[str, Any]], topic: str = ""
+    items: Sequence[Item],
+    descriptions: dict[str, dict[str, Any]],
+    topic: str = "",
+    *,
+    visible: bool = False,
 ) -> list[Part]:
     """Step 2. The spoken words against the picture and its blind description.
 
     `topic` asks for one answer more, `subject_visible`. `decide` never uses it.
+    `visible` asks whether the action or thing of the words is in the clip itself.
     """
     asked = any(item.line.people for item in items)
     parts: list[Part] = [
-        _JUDGE + (people.FOR_THE_CHECK if asked else "") + (for_the_check(topic) if topic else "")
+        _JUDGE
+        + (_VISIBLE if visible else "")
+        + (people.FOR_THE_CHECK if asked else "")
+        + (for_the_check(topic) if topic else "")
     ]
     for item in items:
         seen = {k: v for k, v in descriptions.get(item.picture.id, {}).items() if k != "id"}
@@ -152,7 +175,7 @@ def judge_request(
         parts += [
             f"Item id: {json.dumps(item.id)}\n"
             f"Spoken: {json.dumps({k: v for k, v in spoken.items() if v}, ensure_ascii=False)}\n"
-            f"{people.line(item.line.people)}"
+            f"{people.line(item.line.people)}{people.sense(item.line.does)}"
             f"Neutral description: {json.dumps(seen, ensure_ascii=False)}",
             *_frames(item.picture),
         ]
@@ -181,7 +204,10 @@ def read_descriptions(reply: str, pictures: Sequence[Picture]) -> dict[str, dict
     return {p.id: entries[p.id] for p in pictures if p.id in entries}
 
 
-def decide(answers: dict[str, Any] | None, people_meant: str = "") -> Judgement:
+def decide(
+    answers: dict[str, Any] | None, people_meant: str = "", *, visible: bool = False
+) -> Judgement:
+    """`visible`: only a clip that shows what the words say fits. No clear answer is no yes."""
     if not answers:
         return Judgement(Verdict.UNCHECKED, "no answer for this item", {})
     reason = str(answers.get("reason") or "").strip()
@@ -197,9 +223,15 @@ def decide(answers: dict[str, Any] | None, people_meant: str = "") -> Judgement:
         return Judgement(Verdict.WRONG, reason, answers)
     if shows == "none":
         return Judgement(Verdict.WEAK, reason, answers)
+    if visible and answers.get("words_visible") not in ("yes", "nothing"):
+        return Judgement(Verdict.HINT, f"{ONLY_A_HINT}; {reason}", answers)
     return Judgement(Verdict.FITS, reason, answers)
 
 
-def read_judgements(reply: str, items: Sequence[Item]) -> dict[str, Judgement]:
+def read_judgements(
+    reply: str, items: Sequence[Item], *, visible: bool = False
+) -> dict[str, Judgement]:
     entries = _entries(reply, "items")
-    return {item.id: decide(entries.get(item.id), item.line.people) for item in items}
+    return {
+        item.id: decide(entries.get(item.id), item.line.people, visible=visible) for item in items
+    }
