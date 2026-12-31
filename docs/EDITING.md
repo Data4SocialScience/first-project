@@ -136,7 +136,8 @@ A profile switches it on with `model: script` at `edit_planning`; it then uses t
 provider and the model of the script. One AI call chooses pace and treatment for every sentence, and lists of names to show while they
 are spoken. For each phrase it is told what can happen there (`possible_treatments`): no jump in
 a style that has none, no windows in the opening, beside a fade or where time and pictures do not
-allow them. Where three windows have no room, two are shown. It only picks from the menu:
+allow them. When the planner gets `keep` (scene id to edges), windows are offered only where the
+main things fit them. Where three windows have no room, two are shown. It only picks from the menu:
 
 - Words on screen must be spoken there, word for word. A quote is refused when its
   sentence holds a denial, a doubt, a source or a limit that the quote leaves out.
