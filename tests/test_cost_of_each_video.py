@@ -21,7 +21,7 @@ from vp.cli import app
 from vp.db.base import Base
 from vp.db.models import Job, LedgerEntry, StageRun
 from vp.db.session import make_engine, session_scope
-from vp.ledger import cost_table, shared
+from vp.ledger import cost_table, made_pictures, shared
 
 START = datetime(2026, 12, 28, 18, 0)
 
@@ -32,6 +32,7 @@ def _run(
     state: str,
     steps: list[tuple[str, str, int]],
     calls: list[tuple[str, int, int, float | None]],
+    start_of_key: str = "",
 ) -> None:
     """A run's folder. Steps: name, status, seconds, one after the other. Calls: step, minute it
     was made, booked cents, charged cents or None when the answer names no price."""
@@ -73,7 +74,7 @@ def _run(
                 )
                 at = end
             for number, (stage, minute, booked, charged) in enumerate(calls):
-                key = f"{job}-call-{number}"
+                key = f"{start_of_key}{job}-call-{number}"
                 session.add(
                     LedgerEntry(
                         id=f"led_{job}_{number}",
@@ -148,6 +149,23 @@ def test_booked_and_charged_stand_beside_each_other(runs: Path) -> None:
     assert line["Charged cents (known)"] == "7.25"
     assert (line["Voice: booked cents"], line["Voice: charged cents"]) == ("10", "unknown")
     assert line["Booked cents with unknown charge"] == "10"
+
+
+def test_made_pictures_and_the_new_way_of_writing_have_their_own_lines(runs: Path) -> None:
+    _run(
+        runs / "video-2", "job_two", "delivered_dry_run",
+        [("script_plan", "succeeded", 5), ("script_stage", "succeeded", 9), ("stock", "succeeded", 60)],
+        [("stock", 1, 2, 1.48)], made_pictures.KEY,
+    )  # fmt: skip
+    _, line = _table(runs)
+    assert (line["Made pictures: booked cents"], line["Made pictures: charged cents"]) == (
+        "2",
+        "1.48",
+    )
+    assert (line["Clips: booked cents"], line["Booked cents"]) == ("0", "2")
+    assert (line["Script: times done"], line["Other: times done"]) == ("2", "0")
+    video = cost_table.read_videos(runs)[0][1]
+    assert "Made pictures" in cost_table.as_text(video)
 
 
 def test_time_and_steps_that_failed(runs: Path) -> None:

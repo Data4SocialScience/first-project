@@ -826,6 +826,27 @@ def test_a_style_word_before_the_delimiter_sets_script_style(tmp_path: Path) -> 
     assert "Wheat support price" in log
 
 
+@pytest.mark.parametrize("speaking", ["friend", ""])
+def test_the_speaking_style_of_the_settings_file_reaches_the_brief(
+    tmp_path: Path, speaking: str
+) -> None:
+    profile = _profile(tmp_path / "owner.yaml", offline=True, speaking_style=speaking)
+    run_once(
+        "Green tea harvest",
+        profile_path=profile,
+        work_dir=tmp_path / "work",
+        answers=ScriptedAnswers(["yes"] * 4),
+        runner=_FakeVp(),
+        env={"VP_NETWORK_POLICY": "deny"},
+    )
+    (brief,) = (tmp_path / "work").rglob("*brief*.yaml")
+    saved = yaml.safe_load(brief.read_text(encoding="utf-8"))
+    # Without a choice the brief stays as it was, so saved steps are found again.
+    assert saved.get("speaking_style") == (speaking or None)
+    log = (tmp_path / "work" / "session.jsonl").read_text(encoding="utf-8")
+    assert f"Speaking style: {speaking or 'unset'}" in log
+
+
 def test_a_style_word_inside_the_topic_stays_in_the_topic(tmp_path: Path) -> None:
     profile = _profile(tmp_path / "owner.yaml", offline=True, script_style="explainer")
     result = run_once(
