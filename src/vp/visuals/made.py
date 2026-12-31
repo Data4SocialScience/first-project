@@ -67,6 +67,13 @@ _ORDER = (
     'Return JSON: {"shots":[{"id":"...","real":true/false,"order":"..."}]}. One entry for every '
     "shot id."
 )
+_FIRST = (
+    '\nShots with "opening" are the first seconds of the film: there the viewer decides whether to '
+    "stay. Choose for their words the moment that draws the eye: near, somebody in the middle of "
+    "doing it, a true feeling in the face or a result just coming into being, light that sets the "
+    "main thing apart. Each one differs from the others in person, place and distance. It stays "
+    "believable and shows only what the words say: nothing exaggerated, no promise, no pose."
+)
 _AGAIN = (
     '\nSome shots carry "failed": an order that was tried and what was wrong with its picture. '
     "Write a clearly simpler one that avoids this."
@@ -147,13 +154,16 @@ def orders(
         row |= {name: around[name] for name in ("before", "after") if around.get(name)}
         if meant := people.for_the_editor(scene):
             row["meant"] = meant
+        if scene.get("opening"):
+            row["opening"] = True
         if failed and shot in failed:
             row["failed"] = dict(zip(("order", "wrong"), failed[shot], strict=True))
         rows.append(row)
     about = {name: scenes[0][name] for name in ("topic", "audience") if scenes[0].get(name)}
     if subject_seen:  # how the picture editor would show what the film is about
         about["shown_as"] = subject_seen
-    prompt = _ORDER + (_AGAIN if failed else "")
+    prompt = _ORDER + (_FIRST if any("opening" in row for row in rows) else "")
+    prompt += _AGAIN if failed else ""
     prompt += f"\nThe film is about: {json.dumps(about, ensure_ascii=False)}" if about else ""
     prompt += f"\nIts look: {json.dumps(world, ensure_ascii=False)}\nShots:\n"
     prompt += "\n".join(json.dumps(row, ensure_ascii=False) for row in rows)

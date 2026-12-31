@@ -72,6 +72,14 @@ _WHOLE = (
     'what "words" say; what the rest of "whole" says is shown by the neighbours.'
 )
 
+# The owner, 1 January 2027: the film must hold the attention of its viewers.
+_OPENING = (
+    "\nThe first three shots are the opening: there the viewer decides whether to stay. Show in them "
+    "the most telling moment of their words, near and in the middle of the action, each one "
+    "clearly different from the others; never only an empty room, a desk or a device. They must "
+    "still show what the words say, and nothing that the film does not tell."
+)
+
 _RETHINK = (
     "\nThe world of the video is already decided. These shots are still open. For each you see the "
     "idea that was tried and why its clip was not good enough. Give ideas that are really "
@@ -189,6 +197,7 @@ def direct(scenes: Sequence[dict[str, Any]], ask: Ask) -> Direction:
         prompt = (
             _DIRECT
             + _about(scenes[0])
+            + (_OPENING if start == 0 else "")
             + (_WHOLE if any("whole" in row for row in rows) else "")
             + (people.EDITOR_NOTE if any(map(_meant, part)) else "")
             + (f"\nThe world is already decided: {world}" if world else "")
