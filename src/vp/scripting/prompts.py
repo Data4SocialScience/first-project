@@ -17,7 +17,9 @@ _FOR_THE_EAR = (
     "name each time it comes up: once you have said اے آئی پالیسی, never only پالیسی or یہ. "
     "Somebody does something in every sentence: 'the farmer asks which crop to plant', not 'help "
     "with crop choices'. No form that hides who acts, such as بات کی گئی ہے. One thought in a "
-    "sentence, about 12 words. Never more than three things in a row.\n"
+    "sentence, about 12 words and never more than 18, and now and then a very short one, so that it "
+    "does not sound even. A thought ends with a full stop, never with ؛. Never more than three "
+    "things in a row. Write اِن and اُن with their mark, because a voice reads them.\n"
     "Use the word a young person in Pakistan says at school, in a shop or on the phone. Often that "
     "is the English word, in Urdu letters. Where a note tells you which word the page says, prefer "
     "it. Nobody says these: "
@@ -186,12 +188,27 @@ GAPS = (
     "list.\n" + DATA_RULE + '\nShape: {{"things": [""], "missing": [""], "searches": [""]}}'
 )
 
+# The owner, 1 January 2027: the final video "should grasp audience attention". Test video 3 opened
+# with a doubt that nobody has ("do you only need design?") and then went through a list.
+_ATTENTION = (
+    "Anybody can swipe away at any second. So every sentence gives the viewer something they did "
+    "not know, or makes them want the next one. Take the concrete before the general: a person, a "
+    "place, a sum, a moment, never a sentence that could stand in any video. Put something strong "
+    "early and keep something strong for the last third. Win attention only with what the cards "
+    "prove: never blow anything up, and never hold back an answer that you then do not give.\n"
+)
+
 OPENINGS = (
     "Write three clearly different openings for this video. Each has a title that promises "
     "something the cards keep, the first spoken line, the first picture, and at most six words of "
     "bold screen text (or none). Give each a story shape that suits the topic: question, myth, "
     "how-to, story, or problem and solution. Promise nothing the cards do not hold. Each opening "
     "raises one question, and the cards must hold its answer and the reasons for it.\n"
+    "The first spoken line has at most 15 words and decides whether anybody stays. Begin in the "
+    "middle: with a person and what happened to them, a sum that surprises, or a mistake that this "
+    "viewer could make today. No greeting, no 'in this video', no general remark about our times, "
+    "and no doubt or belief that nobody really has. At least one of the three begins with a real "
+    "person or case, when the cards hold one.\n"
     "{language}\n" + DATA_RULE + "\n"
     'Shape: {{"openings": [{{"title": "", "spoken_line": "", "first_picture": "", '
     '"screen_text": "", "shape": ""}}]}}'
@@ -218,7 +235,8 @@ WRITE = (
     "and take them in that order. Finish one matter before the next and never come back to it. "
     "Where the matter changes, say in the sentence itself what the new one has to do with the one "
     "before.\n"
-    "The cards are notes, not wording: tell them the way a person would say them aloud. "
+    + _ATTENTION
+    + "The cards are notes, not wording: tell them the way a person would say them aloud. "
     "Every fact comes from a card, and the sentence lists the cards it uses. You may link, ask and "
     "invite without a card, but not claim. Keep the strength of the source: 'may' stays 'may'. What "
     "somebody earned, won or reached is their case and no promise to the viewer.\n"
@@ -248,8 +266,9 @@ PROMISED = (
     "to tell. Tell exactly {count}, each a different one that the cards hold, and each in one to "
     "three short sentences: what somebody does, then what it needs or brings. They differ in kind, "
     "not only in name. Do not build them all alike: where the cards tell of a real person for one "
-    "of them, tell that one through the person, and give it more room than the others. Let the listener hear "
-    "where the next one begins, with the word for first, second, next or last, never with a digit. "
+    "of them, tell that one through the person, and give it more room than the others. Let the "
+    "listener hear where the next one begins: a short sentence of its own that names it, with the "
+    "word for first, second, next or last, never with a digit. "
     "Say the number once near the beginning, as a word. When the cards hold fewer, tell only those: "
     "never invent one and never split one into two.\n"
     'Give every sentence also a "point": 1 for each sentence about the first of them, 2 for the '
@@ -294,6 +313,17 @@ THREAD = (
     + '\nShape: {{"question": "", "answer": "", "items": [{{"id": "", "reason": ""}}]}}'
 )
 
+# Asked only at the first look, when the script can still be written once more.
+DULL = (
+    "Then look once more, now as somebody whose thumb is ready to swipe. Put into 'dull' the "
+    "sentences where you would leave: an opening that does not touch you, a sentence that says "
+    "nothing new or could stand in any video, a row of sentences built alike. At most three, the "
+    "worst first, each with what is missing there. Do not ask for anything louder than the facts. "
+    "An empty list is a normal answer.\n"
+    'Shape now: {"question": "", "answer": "", "items": [{"id": "", "reason": ""}], '
+    '"dull": [{"id": "", "reason": ""}]}'
+)
+
 THREAD_OF_A_LIST = (
     "This script promises a number of separate things and tells them one after the other. Going on "
     "to the next one is no break. Mark a sentence there only when it belongs to none of them, or "
@@ -302,9 +332,10 @@ THREAD_OF_A_LIST = (
 
 STRONGER = (
     "You have written the script below. An editor has laid it beside the notes and says what it "
-    "leaves out. Write the whole script once more with that in it. Give up a weaker sentence for "
-    "it, so that the script does not get longer. Keep the sentences that were good, the question "
-    "of the opening and its answer."
+    "leaves out, or where a viewer would swipe away. Write the whole script once more and put that "
+    "right with what the cards hold. Give up a weaker sentence for a stronger one, so that the "
+    "script does not get longer. Keep the sentences that were good. The opening may change when it "
+    "is what makes the viewer leave; it still raises one question, and the script answers it."
 )
 
 WRITE_AGAIN = (

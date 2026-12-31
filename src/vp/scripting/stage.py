@@ -7,6 +7,7 @@ search and holds no key; it gets saved pages and two models.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
@@ -47,7 +48,7 @@ from vp.scripting.research import (
     short_searches,
     unused_strengths,
 )
-from vp.scripting.thread import jumps
+from vp.scripting.thread import first_look, jumps
 from vp.source_gate import sourced_material_failure
 from vp.writing_marks import without_marks
 
@@ -234,10 +235,15 @@ def _point(value: Any) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 
 
+def _spoken(text: str) -> str:
+    """Without writing marks, and a full stop for ؛: nobody knows how long a voice waits there."""
+    return " ".join(re.sub(r"\s*؛\s*", "۔ ", without_marks(text)).split())  # noqa: RUF001
+
+
 def _sentences(data: Mapping[str, Any]) -> list[Sentence]:
     out: list[Sentence] = []
     for row in rows(data, "sentences"):
-        text = " ".join(without_marks(str(row.get("text") or "")).split())
+        text = _spoken(str(row.get("text") or ""))
         if not text:
             continue
         importance = row.get("importance")
@@ -328,7 +334,7 @@ class _Draft:
         return extra | {s.sentence_id: s.text for s in self.sentences}
 
     def replace(self, item_id: str, text: str, cards: tuple[str, ...] | None = None) -> None:
-        text = " ".join(without_marks(text).split())
+        text = _spoken(text)
         if item_id in self.extra:
             self.extra[item_id] = text
         elif not text:
@@ -548,14 +554,20 @@ def _one_thread(
     Also returns the text in which nobody lost it, or nothing: then the end has to be looked at.
     """
     lines = {s.sentence_id: s.text for s in sentences}
-    lost = jumps(lines, checker, counted=plan.things)
+    lost, dull = first_look(lines, checker, counted=plan.things)
     weak = unused_strengths(sentences, cards)
-    if not lost and not weak:
+    if not lost and not weak and not dull:
         return sentences, lines
-    marked = "\n".join([*(f"[{m.item_id}] {m.reason}" for m in lost), *(f"- {w}" for w in weak)])
+    marked = "\n".join(
+        [
+            *(f"[{m.item_id}] {m.reason}" for m in lost),
+            *(f"[{m.item_id}] a viewer would leave here: {m.reason}" for m in dull),
+            *(f"- {w}" for w in weak),
+        ]
+    )
     script = json.dumps(lines, ensure_ascii=False)
     why = "\n".join(
-        text for text, on in ((prompts.WRITE_AGAIN, lost), (prompts.STRONGER, weak)) if on
+        text for text, on in ((prompts.WRITE_AGAIN, lost), (prompts.STRONGER, weak or dull)) if on
     )
     again = f"{task}\n\n{why}\nScript:\n{script}\nMarked:\n{marked}"
     try:
@@ -566,7 +578,8 @@ def _one_thread(
         # The first text still stands, and a person sees where it breaks.
         return sentences, {} if lost else lines
     worse = told(new) < min(told(sentences), plan.promised)
-    if not lost and (worse or len(unused_strengths(new, cards)) >= len(weak)):
+    still = len(unused_strengths(new, cards))
+    if not lost and (worse or still > len(weak) or (still == len(weak) and not dull)):
         return sentences, lines  # nothing gained, and nobody lost the thread in the first text
     return (sentences if worse else new), {}
 

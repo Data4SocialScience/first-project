@@ -12,13 +12,35 @@ import json
 from collections.abc import Mapping
 
 from vp.scripting import prompts
-from vp.scripting.ear import marks_of
+from vp.scripting.ear import answer_or_nothing, marks_in
 from vp.scripting.models import Refusal, TextModel
+
+MOST_DULL = 3
+
+
+def first_look(
+    parts: Mapping[str, str], reader: TextModel, *, counted: str = ""
+) -> tuple[list[Refusal], list[Refusal]]:
+    """Where a viewer loses the thread, and where they would swipe away. One question for both.
+
+    The second list is a matter of taste: it helps the writer once and never stops a video.
+    """
+    return _look(parts, reader, counted, f"{prompts.THREAD.format()}\n\n{prompts.DULL}")
 
 
 def jumps(parts: Mapping[str, str], reader: TextModel, *, counted: str = "") -> list[Refusal]:
     """The sentences where a viewer loses the thread. `counted`: the script tells a list of things."""
+    return _look(parts, reader, counted, prompts.THREAD.format())[0]
+
+
+def _look(
+    parts: Mapping[str, str], reader: TextModel, counted: str, system: str
+) -> tuple[list[Refusal], list[Refusal]]:
     script = json.dumps(dict(parts), ensure_ascii=False)
     ask = f"{prompts.THREAD_OF_A_LIST}\n\n" if counted else ""
-    marks = marks_of(reader, "thread", prompts.THREAD.format(), f"{ask}Script:\n{script}", parts)
-    return [m.model_copy(update={"reason": f"the thread breaks here: {m.reason}"}) for m in marks]
+    data = answer_or_nothing(reader, "thread", system, f"{ask}Script:\n{script}")
+    lost = [
+        m.model_copy(update={"reason": f"the thread breaks here: {m.reason}"})
+        for m in marks_in(data, "items", parts)
+    ]
+    return lost, marks_in(data, "dull", parts)[:MOST_DULL]

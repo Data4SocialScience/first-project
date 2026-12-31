@@ -131,7 +131,8 @@ pages; they take the place of the one or two calls that made the notes before.
 
 The script must use what was found. Code compares the finished text with the notes: fewer than three pages used, or a
 real person or a limit in the strong notes and none in the text, and the writer writes it once more, together with what
-the reader of the thread marked (never a second extra call). When every fact in the script still comes from one publisher, a person
+the reader of the thread marked (never a second extra call). The same reader also names, in the same call, up to three
+places where a viewer would swipe away; they help that one rewrite and never stop a video. When every fact in the script still comes from one publisher, a person
 decides at approval 1.
 
 Too long: the least important sentences go. Too little material: the video gets shorter. Approval 1 compares the

@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
+from typing import Any
 
 from vp.failures import FailureType, PipelineFailure
 from vp.scripting import prompts
@@ -109,14 +110,23 @@ def marks_of(
     An unusable reply marks nothing: this is about how the text is told, and the fact check is
     another step. A stop for money or a missing key still stops.
     """
+    return marks_in(answer_or_nothing(model, step, system, ask), "items", parts, only)
+
+
+def answer_or_nothing(model: TextModel, step: str, system: str, ask: str) -> Mapping[str, Any]:
     try:
-        data = ask_json(model, step, system, ask)
+        return ask_json(model, step, system, ask)
     except PipelineFailure as exc:
         if exc.failure_type != FailureType.INTEGRITY_FAILED:
             raise
-        return []
+        return {}
+
+
+def marks_in(
+    data: Mapping[str, Any], key: str, parts: Mapping[str, str], only: set[str] | None = None
+) -> list[Refusal]:
     found: dict[str, Refusal] = {}
-    for row in rows(data, "items"):
+    for row in rows(data, key):
         part, reason = str(row.get("id") or ""), " ".join(str(row.get("reason") or "").split())
         if part in parts and reason and (only is None or part in only):
             found.setdefault(part, Refusal(item_id=part, text=parts[part], reason=reason))
