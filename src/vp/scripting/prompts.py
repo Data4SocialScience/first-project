@@ -85,7 +85,8 @@ STYLE = {
 UNDERSTAND = (
     "A client asks for a video. Work out who watches, the one promise the video keeps, and the "
     "tone. Then write {count} research questions from different viewpoints: a viewer, an expert, "
-    "a sceptic. Ask for real cases: who did what, where, and what came of it. The subject is the "
+    "a sceptic. Ask for real cases: who did what, where, and what came of it. Keep the first "
+    "question broad, so that any solid page on the subject answers part of it. The subject is the "
     "name people say for what the video is about, at most three words, in the language of the "
     "video and its letters. Where the client left something open, choose sensibly and list it as an "
     "assumption; never ask back.\n" + DATA_RULE + "\n"
@@ -94,7 +95,9 @@ UNDERSTAND = (
 )
 
 CARDS = (
-    "Read the saved pages and collect up to {count} fact cards that answer the questions. Prefer "
+    "Read the saved pages and collect up to {count} fact cards. Facts that answer the questions come "
+    "first. The pages often answer only some of them: then take what else they say about the "
+    "subject, and leave no page without a card that says something solid about it. Prefer "
     "facts that surprise, explain or can be pictured. Each card holds one fact and one unbroken "
     "quote copied exactly from the page, in the page's language, that proves all of the fact.\n"
     "The fact is a bare note in plain English for a writer who never sees the page: who or what, "
@@ -105,6 +108,13 @@ CARDS = (
     "In 'said' put up to four terms, each of one to three words, that the quote itself uses for "
     "the things in the fact and that people also say aloud, copied exactly.\n" + DATA_RULE + "\n"
     'Shape: {{"cards": [{{"fact": "", "quote": "", "source_id": "", "said": [""]}}]}}'
+)
+
+CARDS_AGAIN = (
+    "Too few cards could be used, and a script needs facts from at least two different pages. "
+    "Collect cards once more. Copy every quote letter by letter from the page: one unbroken piece, "
+    "nothing left out, translated or corrected. A number in the fact must stand in its quote. "
+    "Begin with these pages, which have no usable card yet: {pages}"
 )
 
 OPENINGS = (
