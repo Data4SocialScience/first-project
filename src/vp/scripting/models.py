@@ -8,6 +8,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from vp.contracts.capabilities import PictureNote
 
+# How the voice speaks. A choice of its own, beside the kind of video (news, explainer, marketing).
+SpeakingStyle = Literal["teacher", "friend"]
+
 
 class TextModel(Protocol):
     """One paid text model. The caller owns keys, prices and the spend record."""
@@ -33,6 +36,7 @@ class ScriptBrief(_Frozen):
     call_to_action: str = ""
     presenter: Literal["none", "video", "photo"] = "none"
     time_sensitive: bool = False
+    speaking_style: SpeakingStyle = "teacher"
 
 
 class Page(_Frozen):
@@ -52,6 +56,8 @@ class FactCard(_Frozen):
     quote: str
     source_id: str
     date: str | None = None
+    # Single words the page itself uses, copied from the quote: "math" and not "mathematics".
+    said: tuple[str, ...] = ()
 
 
 class Plan(_Frozen):
@@ -60,6 +66,8 @@ class Plan(_Frozen):
     tone: str
     questions: tuple[str, ...]
     assumptions: tuple[str, ...] = ()
+    # What people call the subject, in the language of the video.
+    subject: str = ""
 
 
 class Opening(_Frozen):
@@ -109,3 +117,5 @@ class FinishedScript(_Frozen):
     removed: tuple[Refusal, ...] = ()
     # One per sentence, plus "title" and "screen" when they are not empty.
     verdicts: tuple[Verdict, ...] = ()
+    # Sentences that still sound written after one rewriting. A person looks before the voice.
+    for_readers: tuple[Refusal, ...] = ()

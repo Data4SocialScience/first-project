@@ -688,6 +688,8 @@ def approvals_show(
                 lines.append("\n--- RESEARCH & SOURCES ---")
                 if bundle.get("script_style"):
                     lines.append(f"Script style: {bundle['script_style']}")
+                if bundle.get("speaking_style"):
+                    lines.append(f"Speaking style: {bundle['speaking_style']}")
                 summary = bundle.get("research_summary")
                 if isinstance(summary, dict):
                     lines.append(
@@ -758,6 +760,12 @@ def approvals_show(
                         note = uc.get("note", "Fails evidence verification")
                         lines.append(f"  - [{cid}] {stmt}")
                         lines.append(f"    Failure Reason: {note}")
+
+                if for_readers := bundle.get("for_readers"):
+                    lines.append("\n*** WARNING: THESE LINES SOUND WRITTEN, NOT SPOKEN ***")
+                    for mark in for_readers:
+                        lines.append(f"  - {mark.get('text', '')}")
+                        lines.append(f"    Why: {mark.get('reason', '')}")
 
                 is_time_sensitive = bool(bundle.get("time_sensitive", False))
                 undated_factual_claims = bundle.get("undated_factual_claims", [])
@@ -1627,6 +1635,8 @@ def run_job(
     typer.echo(f"Style: {style_name}")
     if brief_check.script_style:
         typer.echo(f"Script style: {brief_check.script_style}")
+    if brief_check.speaking_style:
+        typer.echo(f"Speaking style: {brief_check.speaking_style}")
     if "ollama" in profile_name:
         _echo_text_model()
     typer.echo(f"Time-sensitive: {time_sensitive}")

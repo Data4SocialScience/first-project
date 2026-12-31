@@ -8,6 +8,19 @@ from typing import Any
 from vp.scripting.models import FactCard, Page
 from vp.source_gate import numbers_in, quote_is_in_source
 
+SAID_WORDS, SAID_TERMS = 3, 4
+
+
+def _said(raw: Any, quote: str) -> tuple[str, ...]:
+    """Short terms that stand in the quote. Longer pieces would make the writer follow the page."""
+    terms = (
+        [" ".join(t.split()) for t in raw if isinstance(t, str)] if isinstance(raw, list) else []
+    )
+    known = " ".join(quote.split())
+    return tuple(
+        dict.fromkeys(t for t in terms if t and t in known and len(t.split()) <= SAID_WORDS)
+    )[:SAID_TERMS]
+
 
 def client_cards(facts: Iterable[str]) -> list[FactCard]:
     """Only the client's own words can say something about the client's product.
@@ -51,6 +64,7 @@ def world_cards(raw: Iterable[Any], pages: Iterable[Page]) -> list[FactCard]:
                 quote=quote,
                 source_id=page.identifier,
                 date=page.publication_date,
+                said=_said(item.get("said"), quote),
             )
         )
     return cards

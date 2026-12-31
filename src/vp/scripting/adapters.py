@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, get_args
 
 from vp.adapters.builtins.text_adapters import LIC_MIT, _need_ctx, _result
 from vp.adapters.context import AdapterRunContext
@@ -22,7 +22,7 @@ from vp.contracts.capabilities import ClaimMapEntry, ClaimStatus
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
 from vp.scripting.check import refusal
-from vp.scripting.models import FactCard, Page, Plan, ScriptBrief
+from vp.scripting.models import FactCard, Page, Plan, ScriptBrief, SpeakingStyle
 from vp.scripting.output import script_payload
 from vp.scripting.pictures import with_picture_notes
 from vp.scripting.stage import understand, write_script
@@ -181,6 +181,13 @@ def _script_brief(ctx: AdapterRunContext, request: Any, brief_id: str) -> Script
             "Choose what kind of video this is: news, explainer or marketing",
             {"script_style": style},
         )
+    speaking = str(data.get("speaking_style") or "teacher")
+    if speaking not in get_args(SpeakingStyle):
+        raise PipelineFailure(
+            FailureType.USER_INPUT,
+            f"Choose how the voice speaks: {' or '.join(get_args(SpeakingStyle))}",
+            {"speaking_style": speaking},
+        )
     seconds = float(data.get("target_duration_s") or 0)
     if not 0 < seconds <= MAX_SECONDS:
         raise PipelineFailure(
@@ -202,6 +209,7 @@ def _script_brief(ctx: AdapterRunContext, request: Any, brief_id: str) -> Script
             "call_to_action": str(data.get("cta") or "").strip(),
             "presenter": _PRESENTER.get(str(data.get("presenter") or ""), "none"),
             "time_sensitive": bool(request.params.get("time_sensitive")),
+            "speaking_style": speaking,
         }
     )
 
