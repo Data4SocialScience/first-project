@@ -87,11 +87,17 @@ UNDERSTAND = (
     "tone. Then write {count} research questions from different viewpoints: a viewer, an expert, "
     "a sceptic. Ask for real cases: who did what, where, and what came of it. Keep the first "
     "question broad, so that any solid page on the subject answers part of it. The subject is the "
-    "name people say for what the video is about, at most three words, in the language of the "
-    "video and its letters. Where the client left something open, choose sensibly and list it as an "
+    "shortest name people say aloud for what the video is about, اے آئی and not مصنوعی ذہانت, at "
+    "most three words, in the language of the video and its letters.\n"
+    "Some requests promise a number of things, such as five ways or three mistakes. Then give the "
+    "number as promised, and as things the bare word for them in the language of the video, as it "
+    "stands behind the number. The first question then asks for more such things than promised, "
+    "each with what a person really does; the others ask what each one needs or brings, and what "
+    "goes wrong. Otherwise promised is 0.\n"
+    "Where the client left something open, choose sensibly and list it as an "
     "assumption; never ask back.\n" + DATA_RULE + "\n"
-    'Shape: {{"audience": "", "promise": "", "tone": "", "subject": "", "questions": [""], '
-    '"assumptions": [""]}}'
+    'Shape: {{"audience": "", "promise": "", "tone": "", "subject": "", "promised": 0, "things": "", '
+    '"questions": [""], "assumptions": [""]}}'
 )
 
 CARDS = (
@@ -135,17 +141,55 @@ PICK = (
 WRITE = (
     "Write the whole script as speech for one voice. Begin with the chosen opening line. Aim for "
     "about {chars} characters in total; shorter is right when the cards hold less. Never pad "
-    "and never tell the same thing twice; the name of the subject does come back in every part.\n"
+    "and never tell the same thing twice. Name the subject again wherever a listener could lose it, "
+    "but not in every sentence.\n"
     "You need not use every card. Choose the few that make one line from the first sentence to "
     "the last, tell those properly, and leave the others out.\n"
     "The cards are notes, not wording: tell them the way a person would say them aloud. "
     "Every fact comes from a card, and the sentence lists the cards it uses. You may link, ask and "
-    "invite without a card, but not claim. Keep the strength of the source: 'may' stays 'may'.\n"
+    "invite without a card, but not claim. Keep the strength of the source: 'may' stays 'may'. What "
+    "somebody earned, won or reached is their case and no promise to the viewer.\n"
+    "Never stop after a fact. Close with one or two short sentences to the viewer that round it "
+    "off: what they can try or ask themselves now. They claim nothing new.\n"
     "Give each sentence an importance from 1 (can go) to 5 (the video fails without it), a short "
     "tone word, and the words to stress.\n"
     "{style}\n{language}\n{presenter}\n" + DATA_RULE + "\n"
     'Shape: {{"sentences": [{{"text": "", "cards": [""], "importance": 3, "tone": "", '
     '"stress": [""], "on_camera": false}}]}}'
+)
+
+# A request such as "five ways to ...". Added to the writer's instructions only then.
+PROMISED = (
+    "The viewer is promised exactly {count} {things}. This comes before every rule about how much "
+    "to tell. Tell exactly {count}, each a different one that the cards hold, and each in two or "
+    "three short sentences: what somebody does, then what it needs or brings. Let the listener hear "
+    "where the next one begins, with the word for first, second, next or last, never with a digit. "
+    "Say the number once near the beginning, as a word. When the cards hold fewer, tell only those: "
+    "never invent one and never split one into two.\n"
+    'Give every sentence also a "point": 1 for each sentence about the first of them, 2 for the '
+    "second and so on, and 0 for the opening, a link and the end."
+)
+
+MISSING = (
+    "Your script promises {count} {things} but tells only {told}. Write the sentences for the "
+    "missing ones: each a different one that the cards hold and the script does not tell yet, in two "
+    "or three short sentences. They come before the end of the script, after the last one told. "
+    'Give them the "point" numbers from {first} to {count}. Every fact comes from a card. If the '
+    "cards hold no other, return an empty list; never invent one and never split one into two.\n"
+    "{language}\n" + DATA_RULE + "\n"
+    'Shape: {{"sentences": [{{"text": "", "cards": [""], "importance": 4, "tone": "", '
+    '"stress": [""], "on_camera": false, "point": 0}}]}}'
+)
+
+REPAIR_PROMISED = (
+    "The viewer is promised {count} {things}. Never take away the last sentence about one of them: "
+    "say about it what a card does prove, or tell in its place another one that the cards hold and "
+    "the script does not tell yet. Here that comes before the rule against another fact."
+)
+
+COUNTED = (
+    "The script itself tells {told} separate things of one kind ({things}). That there are {told} "
+    "of them, and counting them off, is no_fact. What is said about each of them needs a card."
 )
 
 MODEL_TEXT = (

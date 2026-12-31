@@ -110,6 +110,7 @@ def check_all(
     checker: TextModel,
     *,
     call_to_action: str = "",
+    counted: str = "",
 ) -> tuple[list[Refusal], tuple[Verdict, ...]]:
     """What failed, and the verdicts that stand. An item the checker forgot has failed, too."""
     if not items:
@@ -118,6 +119,8 @@ def check_all(
     user = f"Cards:\n{show_cards(cards)}\n\n"
     if call_to_action:
         user += f"The client's call to action (allowed as it stands): {call_to_action}\n\n"
+    if counted:
+        user += f"{counted}\n\n"
     user += f"Script items:\n{listing}"
     verdicts: dict[str, Mapping[str, Any]] = {}
     doubled: set[str] = set()
