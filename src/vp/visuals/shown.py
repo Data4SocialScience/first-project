@@ -17,7 +17,7 @@ from vp.observability import get_logger
 
 LAST_VIDEOS = 12
 # Not from a library: the client's own media may come back, and cards are made here.
-NOT_FROM_A_LIBRARY = frozenset({"owner", "local_card", "card"})
+NOT_FROM_A_LIBRARY = frozenset({"owner", "local_card", "card", "made"})
 
 _logger = get_logger("vp.visuals.shown")
 

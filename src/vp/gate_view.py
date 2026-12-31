@@ -168,6 +168,8 @@ def licence_label(clip: dict[str, Any]) -> str:
         if recorded and recorded not in {"CC0-1.0", "CC0"}:
             return recorded
         return "Pexels License"
+    if provider == "made":
+        return "AI-made picture"
     if provider == "openverse" or "openverse" in url:
         return recorded or "licence not recorded"
     if is_card:
