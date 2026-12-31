@@ -34,6 +34,8 @@ from typing import Any, Protocol, TextIO
 
 import yaml
 
+from vp.ledger.shared import SMALLEST_PERSON_MINOR
+
 _YES = frozenset({"yes", "y"})
 _NO = frozenset({"", "no", "n", "stop"})
 _SPEND_TTL = timedelta(hours=3)
@@ -74,7 +76,7 @@ _GATE = re.compile(r"vp approve \S+ (approval[12])")
 # person, which counts 75 cents. Presenter lead measured it with the real engine.
 # Below this a run would pay for the script and the voice and then be refused at
 # the person, so it is better not to start at all.
-_PRESENTER_SMALLEST_JOB_MINOR = 75
+_PRESENTER_SMALLEST_JOB_MINOR = SMALLEST_PERSON_MINOR
 _OWNER_MEDIA_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".mp4", ".mov"})
 _MAX_OWNER_MEDIA_FILES = 40
 
@@ -1302,14 +1304,24 @@ def renew_test_spend_file(folder: Path, job_id: str) -> str:
         return ""
     if not str(data.get("confirmed_with", "")).startswith("test-budget"):
         return ""
+    person: dict[str, int] = {}
     if data.get("presenter_max_minor"):
-        return (
-            "A newer amount for test videos is approved, but this video shows a person, whose "
-            "part is a figure of its own. It goes on with the limit it started with."
-        )
+        # The person's part is a figure of its own, so the newer yes has to name one too.
+        # What this video has counted for the person stays counted, like the rest. When the
+        # lips are paid already, a yes without a person's part lets the rest go on, no more.
+        jobs = data.get("presenter_jobs") or {}
+        if not isinstance(jobs, dict) or any(type(v) is not int or v <= 0 for v in jobs.values()):
+            return ""
+        left = min(budget["presenter_left_minor"], budget["left_minor"])
+        if not jobs and not left:
+            return (
+                "A newer amount for test videos is approved, but it has nothing for the speaking "
+                "person of this video. It goes on with the limit it started with."
+            )
+        person = {"presenter_max_minor": sum(jobs.values()) + left}
     chat = budget["chat"]
     fields = ["max_budget_minor", "approved_by", "confirmed_with", "created_at", "expires_at"]
-    fields += ["amount_approved_at", "owner_message"]
+    fields += ["amount_approved_at", "owner_message", "presenter_max_minor"]
     data.setdefault("earlier_limits", []).append({k: data[k] for k in fields if k in data})
     data.pop("owner_message", None)
     data |= {
@@ -1319,6 +1331,7 @@ def renew_test_spend_file(folder: Path, job_id: str) -> str:
         "tty": chat is None,
         "expires_at": _stamp(until),
         "amount_approved_at": _stamp(approved),
+        **person,
     }
     if chat:
         data["owner_message"] = dict(chat)
