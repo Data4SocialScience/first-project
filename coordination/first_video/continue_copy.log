@@ -1,0 +1,53 @@
+EXIT 1 282 s 8079920 reason=seen rung=first scene_id=scene_16 verdict=fits
+2026-12-31 15:09:05 [info     ] stock.last_look                correlation_id=job_74ace8079920 reason=seen rung=first scene_id=scene_17 verdict=fits
+2026-12-31 15:09:05 [info     ] stock.last_look                correlation_id=job_74ace8079920 reason=seen rung=first scene_id=scene_18 verdict=fits
+2026-12-31 15:09:05 [warning  ] stock.subject_shown            correlation_id=job_74ace8079920 gaps=[['scene_1', 'scene_2'], ['scene_3', 'scene_4', 'scene_5'], ['scene_6', 'scene_7', 'scene_8'], ['scene_9', 'scene_10', 'scene_11'], ['scene_12', 'scene_13', 'scene_14'], ['scene_15', 'scene_16', 'scene_17']] of=18 shots=[] shown=0 symbols=[]
+2026-12-31 15:09:05 [info     ] stock.people_fit               correlation_id=job_74ace8079920 of=6 only_a_card=[] turned_away=[]
+PACE subject.mp4 1.0 1 changes
+PACE without the false changes 1.0 0
+ 0 cap
+Edit plan: started (edit_planner)
+Edit plan: finished in 0.7s (edit_planner) — 1 file — spent $0.51 of $2.00 cap
+Timeline: started (edit_plan_compiler)
+Timeline: finished in 8.8s (edit_plan_compiler) — 1 file — spent $0.51 of $2.00 cap
+last look: started (pixabay_stock)
+last look: finished in 28.2s (pixabay_stock) — spent $0.52 of $2.00 cap
+Preview render: started (ffmpeg_renderer)
+Preview render: still running, 60s
+Preview render: finished in 103.0s (ffmpeg_renderer) — 1 file — spent $0.52 of $2.00 cap
+Preview check: started (ffmpeg_technical_qc)
+Preview check: finished in 11.6s (ffmpeg_technical_qc) — spent $0.52 of $2.00 cap
+Edit check: started (edit_qc_checker)
+Edit check: finished in 0.0s (edit_qc_checker) — spent $0.52 of $2.00 cap
+Policy check: started (policy_checker)
+Policy check: finished in 0.0s (policy_checker) — spent $0.52 of $2.00 cap
+Stopped: Quality gate blocked: proxy_technical: fail (edit: [], proxy: [{'check': 'opening_change', 'passed': False, 'message': 'first visible change at 66.87s (at most 3.5s)'}, {'check': 'longest_unchanged', 'passed': False, 'message': 'longest picture without a change 66.87s (at most 8s)'}])
+  Type: INTEGRITY_FAILED
+  qc: {'voice': {'listened': True, 'check_by_ear': [], 'more': 0}, 'proxy_technical': {'overall': 'fail', 'checks': [{'check': 'container_playable', 'passed': True, 'message': ''}, {'check': 'width', 'passe
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-843\test_continue0\job\vp-log.jsonl
+ SystemExit(1)
+ASKED {"free search": 76, "free file": 201, "PAID picture compare_together": 12, "PAID picture describe": 8, "PAID picture judge": 8, "PAID picture film": 1} []
+BOOKED before 46 now 52 more 6
+STEP brief cached None
+STEP script_plan cached None
+STEP research cached None
+STEP script_stage cached None
+STEP evidence cached None
+STEP script_review cached None
+STEP shot_planning cached None
+STEP stock succeeded 0.2.0
+STEP voice cached None
+STEP captions succeeded 1.1.0
+STEP edit_planning succeeded 1.9.0
+STEP timeline_building succeeded 1.5.0
+STEP last_look succeeded 0.2.0
+STEP render_proxy succeeded 1.3.0
+STEP technical_qc_proxy succeeded 1.2.0
+STEP edit_qc succeeded 1.3.0
+STEP policy_qc succeeded 1.0.0
+STARS in new files {}
+TEXTS 16:9 ['اے آئی: مدد یا تبدیلی؟', ['اے آئی', 'نئے کاروبار شروع کرنے والوں'], ['تخلیقی انداز سے سوچنا', 'مسئلے حل کرنا', 'بات چیت کرنا', 'قانون سمجھنا']]
+.
+1 passed in 295.57s (0:04:55)
+CODE 4e30464fbb59ff3a206f3455234414a247f62c3e CHANGED
+WRITING new
