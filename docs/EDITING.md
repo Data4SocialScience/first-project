@@ -230,6 +230,8 @@ paid. `tests/test_every_style_passes_its_own_check.py` plans narrations of 30 to
   drawn looks belong to the look, not to the style. The news styles use the looks from
   the owner's blind test: `task15_news` has `calm_plate` and `task16_news` has `box_word`
   in 16:9, both have `pop_word` in 9:16.
+- `box_word` and `pop_word` have a firm dark line around every letter, so they can be read
+  on a white picture too. `calm_plate` has its dark plate.
 - Before footage and voice are paid, the pipeline refuses a saved job whose style can
   never pass the rhythm check. A voice that comes back without a length stops the run.
 - Words without a length (a voice service sometimes returns these) get a short
