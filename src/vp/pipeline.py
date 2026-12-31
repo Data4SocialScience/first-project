@@ -609,6 +609,13 @@ class OfflinePipeline:
         brief_ref = _as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id))
         # The new script stage is off unless the operator sets VP_SCRIPT_STAGE=new.
         new_script = not supplied and new_stage_is_on()
+        if brief.get("speaking_style") == "friend" and not new_script and not supplied:
+            # Said before anything is paid: the old way knows one style and would ignore the choice.
+            raise PipelineFailure(
+                FailureType.USER_INPUT,
+                "The speaking style 'friend' needs the new way of writing (VP_SCRIPT_STAGE=new)",
+                {"speaking_style": "friend"},
+            )
 
         # 2. research (format policy: pass time_sensitive and claim_bearing) ---
         is_time_sensitive = bool(
@@ -1603,6 +1610,8 @@ class OfflinePipeline:
             approval1_bundle["title"] = script_data["title"]
             approval1_bundle["opening_text"] = script_data["opening_text"]
             approval1_bundle["promised_duration_s"] = brief["promised_duration_s"]
+            approval1_bundle["speaking_style"] = script_data["speaking_style"]
+            approval1_bundle["for_readers"] = script_data["for_readers"]
         for w in pipeline_relaxed_warnings:
             if w not in report.warnings:
                 report.warnings.append(w)
@@ -1613,7 +1622,10 @@ class OfflinePipeline:
             kind="approval1",
             bundle=approval1_bundle,
         )
-        if auto_approve:
+        # A text that still sounds written waits for a person, also in a test video: the voice is the
+        # next thing that costs money. Approved and resumed, the job goes on from here.
+        for_readers = approval1_bundle.get("for_readers") or []
+        if auto_approve and not for_readers:
             _refuse_auto_approve_on_real_job(self.session, job)
             decide(
                 self.session,

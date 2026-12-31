@@ -67,7 +67,9 @@ def script_payload(script: FinishedScript, brief: ScriptBrief) -> dict[str, Any]
         "cards": [card.model_dump(mode="json") for card in script.cards],
         "verdicts": [verdict.model_dump(mode="json") for verdict in script.verdicts],
         "spoken_seconds": script.seconds,
-        # Information for us. Nothing reads it to stop or change a script.
+        "speaking_style": brief.speaking_style,
+        # What still sounds written. Not empty: nobody but a person may pass approval 1.
+        "for_readers": [mark.model_dump(mode="json") for mark in script.for_readers],
         "spoken_counts": spoken_counts([s.text for s in script.sentences], brief.language),
         "warnings": list(script.messages),
     }

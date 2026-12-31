@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 SCRIPT_STYLES: tuple[str, ...] = ("news", "explainer", "marketing")
+# How the voice speaks; without it the teacher. Only in the new way of writing.
+SPEAKING_STYLES: tuple[str, ...] = ("teacher", "friend")
 PRESENTERS: tuple[str, ...] = ("off", "footage", "photo")
 LANGUAGES: tuple[str, ...] = ("ur", "en")
 FORMATS: tuple[str, ...] = ("long_form", "shorts")
@@ -39,6 +41,7 @@ class BriefCheck:
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     script_style: str | None = None
+    speaking_style: str = ""
     presenter: str = "off"
     offer_facts: tuple[str, ...] = ()
     cta: str = ""
@@ -54,6 +57,8 @@ class BriefCheck:
         out: dict[str, Any] = {}
         if self.script_style:
             out["script_style"] = self.script_style
+        if self.speaking_style:
+            out["speaking_style"] = self.speaking_style
         # Always carry presenter, including off. Dropping off made the shot
         # planner treat a missing key as permission to add avatar.
         out["presenter"] = self.presenter
@@ -114,6 +119,17 @@ def validate_brief(data: Mapping[str, Any]) -> BriefCheck:
             err(f"'script_style' must be one of {', '.join(SCRIPT_STYLES)} (got {style_text!r})")
         else:
             check.script_style = style_text
+
+    speaking = data.get("speaking_style")
+    if speaking is not None:
+        speaking_text = _text(speaking)
+        if speaking_text not in SPEAKING_STYLES:
+            err(
+                f"'speaking_style' must be one of {', '.join(SPEAKING_STYLES)} "
+                f"(got {speaking_text!r})"
+            )
+        else:
+            check.speaking_style = speaking_text
 
     presenter = _presenter_value(data)
     if presenter not in PRESENTERS:

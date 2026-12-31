@@ -134,6 +134,7 @@ def _run(
     *,
     repair: Reply = None,
     read_aloud: Reply = None,
+    ear: Reply = None,
     check: Callable[[str], Any] = honest,
     brief: ScriptBrief = BRIEF,
     pages: list[Page] = PAGES,
@@ -146,7 +147,7 @@ def _run(
         repair=repair if repair is not None else {"items": []},
         read_aloud=read_aloud or {"items": []},
     )
-    checker = Recorded("beta", pick={"choice": 1}, check=check)
+    checker = Recorded("beta", pick={"choice": 1}, check=check, ear=ear or {"items": []})
     result = write_script(brief, PLAN, pages, reader=writer, writer=writer, checker=checker)
     return result, writer, checker
 
