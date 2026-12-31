@@ -11,6 +11,7 @@ When nobody fits, a thing or a place of the sentence is shown without a person.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -55,8 +56,41 @@ EDITOR_NOTE = (
 )
 
 
+_SMALL_WORDS = frozenset(
+    [
+        "a",
+        "an",
+        "the",
+        "of",
+        "in",
+        "on",
+        "at",
+        "to",
+        "for",
+        "from",
+        "by",
+        "with",
+        "and",
+        "or",
+        "his",
+        "her",
+        "its",
+        "their",
+        "this",
+        "that",
+    ]
+)
+
+
 def _words(raw: Any) -> list[str]:
-    return [w for w in str(raw or "").lower().split() if w.isascii() and w.isalpha()]
+    """English words, also "x-ray" and "3d". A word without a letter is no name of anything."""
+    words = [w.strip(".,;:!?()\"'") for w in str(raw or "").lower().split() if w.isascii()]
+    return [w for w in words if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", w) and not w.isdigit()]
+
+
+def _named(raw: Any) -> list[str]:
+    """The words a search is made of: "x-ray on a screen" is an x-ray and a screen."""
+    return [w for w in _words(raw) if w not in _SMALL_WORDS]
 
 
 def country_searches(scene: Mapping[str, Any]) -> tuple[str, ...]:
@@ -66,7 +100,7 @@ def country_searches(scene: Mapping[str, Any]) -> tuple[str, ...]:
         country = " ".join(str(note.get("country") or "").lower().split())
         if not country or not country.isascii():
             continue
-        who, place = _words(note.get("who")), _words(note.get("place"))
+        who, place = _named(note.get("who")), _named(note.get("place"))
         found += [f"{country} {word}" for word in (*who[-1:], *place[-1:], *place[:1])]
     return tuple(dict.fromkeys(found))[:_COUNTRY_SEARCHES]
 
@@ -82,11 +116,12 @@ def without_people(scene: Mapping[str, Any]) -> tuple[str, tuple[str, ...]] | No
             wanted += [
                 " ".join(_words(x)) for x in (raw if isinstance(raw, list | tuple) else [raw])
             ]
-    wanted = [text for text in dict.fromkeys(wanted) if text]
+    wanted = [text for text in dict.fromkeys(wanted) if _named(text)]
     if not wanted:
         return None
     see = f"No person at all, only a thing or a place of these words: {', '.join(wanted)}."
-    return see, tuple(" ".join(text.split()[-3:]) for text in wanted[:_SEARCHES])
+    searches = dict.fromkeys(" ".join(_named(text)[-3:]) for text in wanted)
+    return see, tuple(searches)[:_SEARCHES]
 
 
 _QUESTION = (

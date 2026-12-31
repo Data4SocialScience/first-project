@@ -259,7 +259,8 @@ def show_subject(
                 note({"scene_id": shot, "rung": rung, "verdict": one.rank.name.lower(),
                       "reason": one.reason, "taken": better})  # fmt: skip
                 if better:
-                    settled[shot] = one
+                    # The report still says that other people were turned away here.
+                    settled[shot] = replace(one, other_people=settled[shot].other_people)
                     symbols_left -= rung == "symbol"
 
 

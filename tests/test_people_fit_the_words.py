@@ -12,6 +12,7 @@ import re
 
 import pytest
 
+from test_film_shows_its_subject import Film
 from test_picture_direction import BRIGHT, Studio, _hit, _idea, _last_look, _review, _scene, _trail
 from vp.visuals import direct, judge, people
 from vp.visuals.ahead import SETTING
@@ -95,6 +96,54 @@ def test_a_thing_without_a_person_when_nobody_fits(monkeypatch) -> None:
     (chosen,) = studio.run(_farmer())
     assert (chosen.provider_clip_id, chosen.grade) == (str(LEAF), "good")
     assert "No person at all" in studio.prompts("compare")[-1]
+
+
+@pytest.mark.parametrize(
+    ("thing", "search"),
+    [
+        ("chest X-ray", "chest x-ray"),
+        ("self-driving car", "self-driving car"),
+        ("3D printer", "3d printer"),
+        ("X-ray on a screen", "x-ray screen"),
+        ("a mobile phone.", "mobile phone"),
+    ],
+)
+def test_a_thing_is_searched_by_its_whole_name(thing: str, search: str) -> None:
+    see, searches = people.without_people(_farmer(things=[thing], place=""))
+    assert searches == (search,)
+    assert thing.lower().strip(".") in see
+
+
+@pytest.mark.parametrize("thing", ["2024", "the", "کسان", ""])
+def test_no_name_of_a_thing_is_no_search(thing: str) -> None:
+    assert people.without_people(_farmer(things=[thing], place="")) is None
+
+
+def test_the_report_names_the_shot_also_when_the_subject_took_its_place(monkeypatch) -> None:
+    """The first clip shows somebody else, the second fits, then one of the subject comes in."""
+
+    class Somebody(Film):
+        clips_checked: tuple[int, ...] = ()
+
+        def answer(self, prompt: str, images: list[str]) -> tuple[int, str]:
+            status, text = super().answer(prompt, images)
+            if status == 200 and self.calls[-1][0] == "judge":
+                rows = json.loads(text)["items"]
+                for number, row in enumerate(rows):
+                    address = base64.b64decode(images[number * 3]).decode()
+                    clip = int(re.search(r"video-(\d+)", address).group(1))
+                    if clip not in self.clips_checked:
+                        self.clips_checked += (clip,)
+                    row["people_fit"] = "no" if clip == self.clips_checked[0] else "yes"
+                text = json.dumps({"items": rows})
+            return status, text
+
+    film = Somebody(monkeypatch, 1)
+    (clip,) = film.make(scene_1={"picture_notes": [FARMER]})
+    first, second, *_ = film.clips_checked
+    assert first < 500 and second < 500
+    assert (int(clip.provider_clip_id) >= 500, clip.grade) == (True, "good")
+    assert film.metrics["people_fit"].detail["turned_away"] == ["scene_1"]
 
 
 @pytest.mark.parametrize("where", ["comparison", "check"])
@@ -204,6 +253,7 @@ def test_no_country_no_search_for_one() -> None:
     assert people.country_searches(_farmer(country="")) == ()
     assert people.country_searches(_farmer(who="", place="")) == ()
     assert people.country_searches(_farmer(who="کسان")) == ("india field", "india village")
+    assert people.country_searches(_farmer(place="the field")) == ("india farmer", "india field")
 
 
 def test_four_questions_at_once_are_the_same_questions(monkeypatch) -> None:
