@@ -17,6 +17,7 @@ SHOTS_PER_BEAT = 3
 PICTURE_BEAT_S = 9.0
 OPENING_BEAT = 0.75  # the first beat says this much of a usual one, so its pictures change sooner
 TORN_PART = 0.5  # as bad as one beat with twice as much to say as usual
+PERSON_COSTS = (0.0, 4.0)  # for the planner: what a second with the person costs
 VOICE_MAY_RUN_LONGER = 1.15  # the pipeline stops a voice that runs over by more
 
 
@@ -657,8 +658,71 @@ def fit_beats_to_speech(
     return kept
 
 
-def story_plan(scenes: list[dict[str, Any]], params: dict[str, Any]) -> list[dict[str, Any]]:
-    """Place the pictures on the clock (`vp.recipes`), keeping their order.
+def fit_ends_to_speech(
+    scenes: list[dict[str, Any]], params: dict[str, Any], *, more: int = 0
+) -> list[dict[str, Any]]:
+    """Leave the first and the last beat only as many pictures as their speech can hold.
+
+    Three pictures of at least 2 s need 6 s. An opening sentence of 3 s kept its last picture
+    into the second sentence, whose own picture came 3 s late; a short last sentence began its
+    pictures early. The medium shot goes first, then the close one. A picture stays when it is
+    the only one of its sentence, holds a client's clip, or parts two scenes with the person.
+    Pictures that the director wants side by side at the end stay together. `more` pictures
+    than fit may stay in the first beat.
+    """
+    from vp.recipes import beat_starts
+
+    beats: list[list[int]] = []
+    for i, scene in enumerate(scenes):
+        if not scene.get("beat_id"):
+            return scenes
+        if i and scene["beat_id"] == scenes[i - 1]["beat_id"]:
+            beats[-1].append(i)
+        else:
+            beats.append([i])
+    if len(beats) < 3:
+        return scenes
+    heard = beat_starts(scenes, params.get("word_timings", []))
+    total = float(params["total_duration_s"])
+    pinned = {(i.get("anchor") or {}).get("scene_id") for i in params.get("owner_inserts") or ()}
+    kept = list(range(len(scenes)))
+
+    def may_go(i: int, beat: list[int]) -> bool:
+        scene, at = scenes[i], kept.index(i)
+        beside = [scenes[k].get("visual_source") for k in (*kept[:at][-1:], *kept[at + 1 :][:1])]
+        return (
+            (scene.get("visual_source") or "stock") == "stock"
+            and not scene.get("card_kind")
+            and scene["scene_id"] not in pinned
+            and beside != ["avatar", "avatar"]
+            and any(k != i and scenes[k].get("sentence") == scene.get("sentence") for k in beat)
+        )
+
+    ends_at = [(beats[0][0], beats[1][0], more)]
+    if not any(str(scenes[i].get("wanted_treatment")).startswith("windows") for i in beats[-1]):
+        ends_at.append((beats[-1][0], len(scenes), 0))
+    for first, after, extra in ends_at:
+        begins, ends = heard.get(first), total if after == len(scenes) else heard.get(after)
+        if begins is None or ends is None:  # not heard in the voice: nothing is known
+            continue
+        speech = ends - (begins if first else 0.0)
+        least = float(params["pacing"]["min_shot_s"])
+        room = max(1, math.floor(speech / least + 1e-6)) + extra
+        while len(beat := [i for i in kept if first <= i < after]) > room:
+            gone = [
+                i
+                for size in ("medium", "close", "wide")
+                for i in reversed(beat)
+                if scenes[i].get("shot_size") == size and may_go(i, beat)
+            ]
+            if not gone:
+                break
+            kept.remove(gone[0])
+    return [scenes[i] for i in kept]
+
+
+def _cut_plan(scenes: list[dict[str, Any]], params: dict[str, Any]) -> list[dict[str, Any]]:
+    """The cuts for exactly these pictures, or for a few less.
 
     When too little speech leaves no legal cut, one more medium shot is dropped
     (latest beat first) and the cuts are chosen again.
@@ -676,6 +740,48 @@ def story_plan(scenes: list[dict[str, Any]], params: dict[str, Any]) -> list[dic
             if not speech_end or not mediums or "No legal narration cut" not in str(failure):
                 raise
             scenes = scenes[: mediums[-1]] + scenes[mediums[-1] + 1 :]
+
+
+def story_plan(scenes: list[dict[str, Any]], params: dict[str, Any]) -> list[dict[str, Any]]:
+    """Place the pictures on the clock (`vp.recipes`), keeping their order.
+
+    A short first or last sentence gets fewer pictures, when that plan passes the check of the
+    finished film and is in nothing worse than the plan with all pictures: not further from the
+    words, no picture at the start stands still for longer, no more paid seconds with the person.
+    """
+    from vp.recipes import (
+        longest_at_the_start,
+        opening_still_s,
+        person_seconds,
+        plan_passes,
+        planned_share,
+    )
+
+    full = _cut_plan(scenes, params)
+    wished = 1.1 * opening_still_s(float(params["pacing"]["max_shot_s"]))
+    still = max(wished, longest_at_the_start(full, params) + 0.1)
+    paid = person_seconds(full, params)
+    share = planned_share(full, params)
+    tried = [len(scenes)]
+    for more in range(SHOTS_PER_BEAT):  # at last all three at the start, and fewer at the end
+        fewer = fit_ends_to_speech(scenes, params, more=more)
+        if len(fewer) in tried:
+            continue
+        tried.append(len(fewer))
+        for costs in PERSON_COSTS if paid else (0.0,):
+            try:
+                plan = _cut_plan(fewer, {**params, "person_costs": costs})
+            except PipelineFailure:
+                continue
+            if longest_at_the_start(plan, params) > still:
+                break  # the person's seconds are not the reason
+            if (
+                plan_passes(plan, params)
+                and person_seconds(plan, params) <= paid + 0.1
+                and planned_share(plan, params) >= share
+            ):
+                return plan
+    return full
 
 
 def visual_story_rows(timeline: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:

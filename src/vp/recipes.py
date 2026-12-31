@@ -81,6 +81,7 @@ _HARDLY_STRAYS = 1  # good enough to stop at once, when all else is good, too
 # the fastest one faster, at the lowest of these prices per second that gives enough change.
 _LEANS = (1.0, 2.0, 4.0, 8.0)
 _LEAN_ON = 2  # how many of the slowest, and of the fastest stretches are tried
+_PLAIN_CUT_TRIES = 6  # with a person in the film, besides a plan that is already good
 _LEAN_TRIES = 3  # of the first round, besides those without clips side by side, which find most
 # In a very short film the first seconds are most of it. When no plan with a quick opening has
 # enough change of pace, the later tries plan without that wish: the check comes first.
@@ -194,8 +195,10 @@ def _group(
             and all(i > g + n + 1 or i + size + 1 < g for g, n in groups.items())
             and (
                 not directed
-                or (all(s["wanted_treatment"] == f"windows_{size}" for s in scenes[i : i + size])
-                and scenes[i].get("beat_id") == scenes[i + size - 1].get("beat_id"))
+                or (
+                    all(s["wanted_treatment"] == f"windows_{size}" for s in scenes[i : i + size])
+                    and scenes[i].get("beat_id") == scenes[i + size - 1].get("beat_id")
+                )
             )
         ]
         if places:
@@ -534,6 +537,28 @@ def plan_passes(plan: list[dict[str, Any]], params: dict[str, Any]) -> bool:
     return _passes(planned_rhythm(plan, total, client), params.get("recent_changes_s") or ())
 
 
+def longest_at_the_start(plan: list[dict[str, Any]], params: dict[str, Any]) -> float:
+    """How long the picture stands still at most in the first seconds."""
+    total = float(params["total_duration_s"])
+    client = planned_spans(plan, params.get("owner_inserts") or (), params.get("insert_meta") or {})
+    rhythm = planned_rhythm(plan, total, client)
+    starts = (0.0, *rhythm.changes_s)
+    return max(
+        (length for at, length in zip(starts, rhythm.shots_s, strict=True) if at < OPENING_S),
+        default=0.0,
+    )
+
+
+def person_seconds(plan: list[dict[str, Any]], params: dict[str, Any]) -> float:
+    """How long the speaking person is seen. The lips are paid by the second."""
+    ends = [*(float(s["timeline_start_s"]) for s in plan[1:]), float(params["total_duration_s"])]
+    return sum(
+        end - float(s["timeline_start_s"])
+        for s, end in zip(plan, ends, strict=True)
+        if s.get("visual_source") == "avatar"
+    )
+
+
 def planned_share(plan: list[dict[str, Any]], params: dict[str, Any]) -> float:
     """The share of this plan in which its pictures are shown with their own words.
 
@@ -650,6 +675,12 @@ def plan_edit(
     forced = _card_starts(scenes, words)
     sentences = beat_starts(scenes, words)
     too_long = _too_long_beside_a_fade(scenes, sentences, total)
+    # The person's pictures beside a shortened fade grew by a second each, and their lips are paid
+    # by the second. So with a person the round with plain cuts there is always tried.
+    person = [scene.get("visual_source") == "avatar" for scene in scenes]
+    person_costs = float(params.get("person_costs") or 0.0)
+    plain_cuts_until = _TRIES + _PLAIN_CUT_TRIES if any(person) and too_long else 0
+    go_on_at = 0
     seed = sha256_hex(
         " ".join(
             [str(w.get("word", "")) for w in words] + [str(s["scene_id"]) for s in scenes]
@@ -701,14 +732,13 @@ def plan_edit(
 
     tables: dict[tuple[float, float], tuple[list[int], list[list[float]]]] = {}
     for number in range(_MOST_TRIES):
+        if number < go_on_at:
+            continue
         # Go on past the usual tries only while the best plan could fail its own check, and a
         # little longer while it shows many pictures away from their sentences.
         enough = best is not None and best[0][0] < TOO_CLOSE and number >= _TRIES
-        if (
-            enough
-            and best
-            and ((best[0][0] == 0.0 and best[0][1] <= _FEW_STRAYS) or number >= 3 * _TRIES)
-        ):
+        few = 0 if number < plain_cuts_until else _FEW_STRAYS
+        if enough and best and ((best[0][0] == 0.0 and best[0][1] <= few) or number >= 3 * _TRIES):
             break
         attempt = number % _TRIES
         rng = random.Random(f"{seed}:{number}")
@@ -746,10 +776,11 @@ def plan_edit(
         ]  # fmt: skip
         away = _AWAY_PRICE[number // _TRIES]
         for near in (NEAR_SENTENCE_S, math.inf):
+            costs = [person_costs * person[u.first] for u in units]
             search = _search(
                 units, bounds, total, quality, sentences, forced, pull, near, opening, away, tables
             )
-            cut = search(())
+            cut = search(costs if any(costs) else ())
             # A voice that leaves no legal cut there: look everywhere, unless a good plan exists.
             if cut is not None or (best is not None and best[0][0] == 0.0):
                 break
@@ -765,7 +796,9 @@ def plan_edit(
         ):
             for lean in _leans(cut):
                 for price in _LEANS:
-                    leaned = search([price * side for side in lean])
+                    leaned = search(
+                        [price * side + cost for side, cost in zip(lean, costs, strict=True)]
+                    )
                     if leaned and judge(leaned, number, rng, limit, plain, strong=strong) == 0.0:
                         break
         # The later tries loosen pictures from their sentences, so stop before them if possible.
@@ -775,10 +808,53 @@ def plan_edit(
             and best[0][1] <= _HARDLY_STRAYS
             and (best[0][3] < 0.02 or attempt >= _VERY_LOOSE_FROM - 1 or attempt == _LOOSE_FROM - 1)
         ):
-            break
+            if best[0][1] == 0 or number >= plain_cuts_until - 1:
+                break
+            go_on_at = _TRIES
     if best is None:
         raise PipelineFailure(FailureType.INTEGRITY_FAILED, "No legal narration cut for this voice")
-    return best[1]
+    if not (allow_recipes and may_jump):
+        return best[1]
+    return _closer_at_the_start(best[1], params, sorted(quality), still, scales)
+
+
+def _closer_at_the_start(
+    plan: list[dict[str, Any]],
+    params: dict[str, Any],
+    times: list[float],
+    still_s: float,
+    scales: tuple[float, ...],
+) -> list[dict[str, Any]]:
+    """Move closer in pictures that still stand too long at the start, where the check allows it.
+
+    The search prefers a good pace, and its later tries let a picture stand for longer.
+    """
+    total = float(params["total_duration_s"])
+    for index, scene in enumerate(plan):
+        start = scene["timeline_start_s"]
+        end = plan[index + 1]["timeline_start_s"] if index + 1 < len(plan) else total
+        if scene["recipe"] != "full" or scene.get("card_kind"):
+            continue
+        if not _too_long(Unit(index, start_s=start, end_s=end), scene, still_s):
+            continue
+        inside = [t for t in times if start + 1.1 <= t <= end - 1.1]
+        if not inside:
+            continue
+        at = min(inside, key=lambda t: max(t - start, end - t))
+        closer = {
+            **scene, "recipe": "jump_closer", "emphasis_points": [round(at - start, 3)],
+            "punch_in_scale": scales[index % len(scales)],
+        }  # fmt: skip
+        changed = [*plan[:index], closer, *plan[index + 1 :]]
+        client = planned_spans(
+            changed, params.get("owner_inserts") or (), params.get("insert_meta") or {}
+        )
+        rhythm = planned_rhythm(changed, total, client)
+        if _pace_counts(rhythm) and rhythm.pace_range < SAFE_PACE_RANGE:
+            continue
+        if _passes(rhythm, params.get("recent_changes_s") or ()):
+            plan = changed
+    return plan
 
 
 def _fades_after(scenes: list[dict[str, Any]], index: int, plain: Collection[int] = ()) -> float:
