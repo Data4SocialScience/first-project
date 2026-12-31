@@ -23,7 +23,6 @@ from vp.visuals.direct import Ask, _payload, _spoken
 from vp.visuals.judge import Line
 
 OPENING = 3  # the first pictures of a film are always made
-MOST = 12  # orders for one video, second tries included
 TRIES = 2
 
 # How every picture looks. The model that writes the order says only what is in it.

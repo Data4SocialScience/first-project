@@ -19,8 +19,9 @@ from test_picture_direction import Studio, _hit, _idea, _scene
 from test_picture_questions import JOB, desk  # noqa: F401  the fixture with a real spend record
 from vp.adapters.builtins.render_adapters import _stock_licence_allowed
 from vp.contracts.capabilities import StockSearchRequest, StockSearchResult
-from vp.failures import FailureType, PipelineFailure
+from vp.failures import PipelineFailure
 from vp.gate_view import stock_source_provider
+from vp.ledger.made_pictures import MOST_ORDERS, PRICES_USD
 from vp.profiles.stack_profile import load_stack_profile
 from vp.providers import PROVIDER_ADAPTERS, made_pictures, pixabay
 from vp.visuals import made, picture_questions
@@ -232,13 +233,13 @@ def test_a_video_that_goes_on_does_not_pay_for_its_pictures_again(desk) -> None:
 
 
 def test_a_video_gets_a_fixed_number_of_made_pictures(desk) -> None:  # noqa: F811
-    desk.replies += [_image_reply(0.007) for _ in range(made.MOST + 2)]
-    got = [_paint(desk, _order(f"room with {'x' * n} light")) for n in range(made.MOST + 2)]
-    assert [g is not None for g in got] == [True] * made.MOST + [False] * 2
-    assert len(desk.sent) == made.MOST
+    desk.replies += [_image_reply(0.007) for _ in range(MOST_ORDERS + 2)]
+    got = [_paint(desk, _order(f"room with {'x' * n} light")) for n in range(MOST_ORDERS + 2)]
+    assert [g is not None for g in got] == [True] * MOST_ORDERS + [False] * 2
+    assert len(desk.sent) == MOST_ORDERS
     assert _paint(desk, _order("room with  light")) is not None  # an old one is still there
     client = pixabay.ProviderHTTPClient(allowed_hosts=("openrouter.ai",), run_id=JOB)
-    assert picture_questions.booked_minor(client, JOB) <= made.MOST
+    assert picture_questions.booked_minor(client, JOB) == 0  # the check keeps its own money
 
 
 @pytest.mark.parametrize(
@@ -257,12 +258,15 @@ def test_a_picture_that_is_too_small_is_not_used(desk) -> None:  # noqa: F811
     assert _paint(desk, _order()) is None
 
 
-def test_the_limit_of_the_run_still_stops_it(desk, tmp_path) -> None:  # noqa: F811
+def test_no_picture_is_ordered_with_the_money_the_film_still_needs(desk, tmp_path) -> None:  # noqa: F811
     approval = tmp_path / "approvals" / f"{JOB}.json"
-    approval.write_text(json.dumps(json.loads(approval.read_text()) | {"max_budget_minor": 1}))
-    with pytest.raises(PipelineFailure) as stopped:
-        _paint(desk, _order())
-    assert stopped.value.failure_type is FailureType.BUDGET_BLOCKED
+    approval.write_text(json.dumps(json.loads(approval.read_text()) | {"max_budget_minor": 30}))
+    assert _paint(desk, _order()) is None
+    assert desk.sent == []
+
+
+def test_every_picture_model_has_a_price() -> None:
+    assert set(made_pictures.MAKERS) == set(PRICES_USD)
 
 
 def test_a_model_without_a_known_price_is_refused() -> None:
@@ -288,7 +292,7 @@ def test_they_stay_switched_off_until_the_model_is_chosen(name: str) -> None:
     assert "image_generation" in profile.not_used
 
 
-def test_a_whole_film_with_made_pictures(studio) -> None:  # noqa: F811
+def test_a_whole_film_with_made_pictures(studio, monkeypatch) -> None:  # noqa: F811
     """The picture model is named in the profile; the film, wide and upright, says what it holds."""
     pipe, library, preview, approve = studio
     pipe.registry.register(
@@ -303,22 +307,23 @@ def test_a_whole_film_with_made_pictures(studio) -> None:  # noqa: F811
     def clip(self, scene: str, name: str, number: int) -> dict:
         if scene != "s0wide":
             return found(self, scene, name, number)
-        art = self.ctx.write_artifact(
-            base64.b64decode(_png(2048, 1152)), media_type="image/png",
-            adapter_id=self.adapter_id, adapter_version=self.version, synthetic=True,
+        monkeypatch.setattr(
+            made_pictures, "_picture",
+            lambda *a, **k: (base64.b64decode(_png(2048, 1152)), "image/png"),
         )  # fmt: skip
-        return found(self, scene, name, number) | {
-            "provider": "made", "licence_type": made_pictures.LICENCE, "clip": art,
-            "attribution_required": False, "duration_s": 6.0, "media_kind": "photo",
-            "provider_clip_id": "made-1",
-        }  # fmt: skip
+        scene_plan = {str(s["scene_id"]): dict(s) for s in self.asked[-1].scenes}
+        one = made_pictures.make(
+            self.ctx, [_order(shot=scene)], 1, model=MODEL, scenes=scene_plan,
+            aspect_ratio="16:9", adapter_id=self.adapter_id, adapter_version=self.version,
+        )[scene]  # fmt: skip
+        return one.model_dump(mode="json")
 
     library.clip = clip
     report = preview()
     assert report.status == "waiting_approval", report.errors
     assert library.asked[0].params["made_pictures"] == {"model": MODEL}
     first = json.loads(pipe.store.get_bytes(report.artifacts["timeline"]))["video_clips"][0]
-    assert first["visual_intent"]["provider_clip_id"] == "made-1"
+    assert first["visual_intent"]["provider_clip_id"].startswith("made-")
     assert report.qc["policy"]["publishing_blocked"] is False
 
     report = approve(report.job_id, "approval2")

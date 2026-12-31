@@ -2,8 +2,7 @@
 
 The price is fixed for each picture, whatever its size. Each order is one booked call. Its answer
 is saved like every paid answer, so a video that stopped and goes on gets the same picture again
-without paying. The number of orders for a video is limited in the spend record itself
-(`vp.visuals.made.MOST`), and their cost counts in the limit of all picture questions.
+without paying. Prices and the limits for a video stand in `vp.ledger.made_pictures`.
 
 The file is kept as it arrives: makers forbid removing the marks in it that say it is made by AI.
 """
@@ -25,14 +24,13 @@ from vp.contracts.capabilities import StockCandidate
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
 from vp.ledger import booking
-from vp.ledger.estimate import openrouter_minor
+from vp.ledger.made_pictures import KEY, orders_left, reserve_minor
 from vp.observability import get_logger
 from vp.providers import openrouter
 from vp.providers.config import get_provider_config
 from vp.providers.http import ProviderHTTPClient
 from vp.providers.secrets import resolve_secret
-from vp.visuals import picture_questions
-from vp.visuals.made import MOST, Order
+from vp.visuals.made import Order
 
 ADAPTER = "openrouter_pictures"  # its name in the profile
 PROVIDER = "made"  # the name of the source in the finished film
@@ -40,7 +38,6 @@ LICENCE = "AI-made picture"
 AT_ONCE = 4
 _LEAST_WIDTH = 1000
 _KINDS = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG", "image/png"), (b"RIFF", "image/webp"))
-_KEY = "picture-made"  # exact costs are added up, as for all keys with `picture-`
 
 _logger = get_logger("vp.providers.made_pictures")
 
@@ -48,15 +45,14 @@ _logger = get_logger("vp.providers.made_pictures")
 @dataclass(frozen=True)
 class Maker:
     provider: str  # the only one that may answer
-    dollars: float  # for one picture, OpenRouter's list of 31 December 2026
     size: dict[str, str] = field(default_factory=dict)
 
 
 # No model whose maker does not offer it in our region: OpenRouter's terms (5.7) forbid it.
 MAKERS = {
-    "recraft/recraft-v4.1-flash-v2": Maker("recraft", 0.007),
+    "recraft/recraft-v4.1-flash-v2": Maker("recraft"),
     "black-forest-labs/flux-3-image-klein": Maker(
-        "black-forest-labs", 0.014, {"resolution": "2K", "output_format": "jpeg"}
+        "black-forest-labs", {"resolution": "2K", "output_format": "jpeg"}
     ),
 }
 
@@ -115,6 +111,7 @@ def make(
     aspect_ratio: str,
     adapter_id: str,
     adapter_version: str,
+    voice_chars: int = 0,
 ) -> dict[str, StockCandidate]:
     """The pictures that could be made. What is missing was refused, lost or over the limit."""
     maker_of(model)
@@ -122,7 +119,9 @@ def make(
         return {}
 
     def one(order: Order) -> tuple[bytes, str] | None:
-        return _picture(ctx, order, attempt, model=model, aspect_ratio=aspect_ratio)
+        return _picture(
+            ctx, order, attempt, model=model, aspect_ratio=aspect_ratio, voice_chars=voice_chars
+        )
 
     first, *others = orders  # a refusal of the first one is not repeated for all
     data = {first.shot: one(first)}
@@ -153,7 +152,8 @@ def make(
                 attribution_required=False,
                 retrieval_date=datetime.now(UTC).isoformat(),
                 duration_s=6,
-                query=order.text,
+                # The edit finds a picture by the planned query of its shot; the order is in `params`.
+                query=str(scene.get("visual_query") or order.text),
                 provider_clip_id=f"made-{sha256_hex(picture)[:16]}",
                 scene_id=order.shot,
                 media_kind="photo",
@@ -167,34 +167,8 @@ def make(
     return found
 
 
-@booking.one_at_a_time
-def _orders_so_far(client: ProviderHTTPClient, job_id: str, key: str) -> int:
-    """Orders of this video in the spend record, without this one. A refused one is none."""
-    ledger = client._get_ledger()
-    if ledger is None:
-        return 0
-    from sqlalchemy import func, select
-
-    from vp.db.models import LedgerEntry
-
-    return int(
-        ledger.session.scalar(
-            select(func.count())
-            .select_from(LedgerEntry)
-            .where(
-                LedgerEntry.job_id == job_id,
-                LedgerEntry.provider_id == openrouter.PROVIDER,
-                LedgerEntry.idempotency_key.like(f"{_KEY}%"),
-                LedgerEntry.idempotency_key.not_like(f"{key}%"),
-                LedgerEntry.state.not_in(("FAILED", "RELEASED")),
-            )
-        )
-        or 0
-    )
-
-
 def _picture(
-    ctx: Any, order: Order, attempt: int, *, model: str, aspect_ratio: str
+    ctx: Any, order: Order, attempt: int, *, model: str, aspect_ratio: str, voice_chars: int = 0
 ) -> tuple[bytes, str] | None:
     maker = MAKERS[model]
     run_id = ctx.extra.get("run_id") or ctx.job_id
@@ -218,20 +192,24 @@ def _picture(
         },
     }
     asked = sha256_hex(repr([model, order.prompt, aspect_ratio, order.shot, attempt]).encode())
-    key = f"{_KEY}:{asked[:40]}"
-    reserve = openrouter_minor(maker.dollars)
-    last_look = bool(ctx.extra.get("last_look"))
+    key = f"{KEY}:{asked[:40]}"
     try:
         with booking.held():  # nobody takes the place or the money in between
-            booked = picture_questions.booked_minor(client, run_id)
-            if _orders_so_far(client, run_id, key) >= MOST:
-                _logger.info("made.no_more", shot=order.shot, most=MOST)
-                return None
-            if booked + reserve > picture_questions._limit(last_look):
-                _logger.warning("made.money_used_up", shot=order.shot)
+            left = orders_left(
+                client,
+                run_id,
+                model,
+                key=key,
+                before_voice_chars=voice_chars,
+                last_look=bool(ctx.extra.get("last_look")),
+            )
+            if left < 1:
+                _logger.info("made.no_more", shot=order.shot)
                 return None
             url = f"{cfg.base_url.rstrip('/')}/images"
-            call = openrouter._send(client, url, resolve_secret(cfg.secret_env), body, key, reserve)
+            call = openrouter._send(
+                client, url, resolve_secret(cfg.secret_env), body, key, reserve_minor(model)
+            )
     except PipelineFailure as exc:
         if exc.failure_type not in (FailureType.UNKNOWN_OUTCOME, FailureType.RETRYABLE):
             raise

@@ -2879,6 +2879,8 @@ class PixabayStock:
         from vp.providers import made_pictures
 
         by_id = {str(scene["scene_id"]): scene for scene in scenes}
+        # What the voice still has to read: its money is kept back. After the voice it is paid.
+        said = {str(scene.get("sentence") or "") for scene in scenes} if opening else set()
 
         def make(orders: Any, attempt: int) -> dict[str, StockCandidate]:
             return made_pictures.make(
@@ -2890,6 +2892,7 @@ class PixabayStock:
                 aspect_ratio=str(request.aspect_ratio or ""),
                 adapter_id=self.adapter_id,
                 adapter_version=self.version,
+                voice_chars=sum(map(len, said)),
             )
 
         names = ("lines", "direction", "ask", "ask_ahead")
