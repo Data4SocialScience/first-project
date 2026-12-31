@@ -318,3 +318,11 @@ def test_a_clip_that_is_too_short_does_not_change_places(monkeypatch) -> None:
     heard = {"scene_1": (FARM, CALLS, 2.5, 2.6), "scene_2": (DOCTOR, TESTS, 3.0, 6.0)}
     found, _ = _look_again(studio, heard)
     assert str(CALLS) not in found.values()
+
+
+def test_the_new_answer_stands_in_the_form_that_is_asked_for() -> None:
+    """A paid check left it out for whole requests while only the text asked for it."""
+    asked = str(judge.judge_request([], {}, visible=True)[0])
+    form = asked.split("Return JSON:")[1].split("One entry")[0]
+    assert '"words_visible":"yes|no|nothing"' in form
+    assert "words_visible" not in str(judge.judge_request([], {})[0])
