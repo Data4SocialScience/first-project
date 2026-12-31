@@ -110,7 +110,8 @@ def _fit_filters(mode: str, w: int, h: int, middle: float = 0.5) -> list[str]:
 # What players expect of an HD film. Without it the film, and each part of a long one, took the
 # colours of its first picture: other numbers for a PNG, a JPEG and a stock clip.
 FILM_COLOURS = (
-    "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,"
+    "scale=out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,"
+    "format=yuv420p,"
     "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"
 )
 
