@@ -40,7 +40,8 @@ SAID = ["She pours the tea.", "He cuts the bread.", "They open the shop.", "A ch
 
 
 class Workshop(Studio):
-    """A library with one clip for each shot, and a picture model. Clips 300 and up are made."""
+    """A library with one clip for each shot, and a picture model. Made ones are 310 and up, and 320
+    and up at the second try."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch, shots: int = 5) -> None:
         hits = {f"thing {'abcde'[n]}": [_hit(100 + n, f"thing, {'abcde'[n]}")]
@@ -163,7 +164,7 @@ def test_after_two_failures_the_found_picture_stays(monkeypatch) -> None:
 def test_a_thing_held_the_wrong_way_is_a_fault(monkeypatch) -> None:
     """The owner saw a phone with its back at the ear (31 December 2026)."""
     shop = Workshop(monkeypatch)
-    shop.misused = {301}
+    shop.misused = {311}
     assert _clips(shop.film())[1] == "made"
     assert ("scene_1", 2) in shop.made
     row = {"id": "a", "broken": False, "real_one": False}
@@ -187,21 +188,23 @@ def test_the_order_knows_how_the_subject_of_the_film_is_shown(monkeypatch) -> No
 def test_general_words_get_their_made_picture_in_the_opening(monkeypatch) -> None:
     """Where the words name no action, no picture can show more than belonging to them."""
     shop = Workshop(monkeypatch)
-    shop.hints = {100, 300}
+    shop.hints = {100, 310}
     assert _clips(shop.film())[0] == "made"
     assert ("scene_0", 2) not in shop.made
 
 
 def test_a_made_picture_never_replaces_one_that_shows_the_words_better(monkeypatch) -> None:
     shop = Workshop(monkeypatch)
-    shop.hints = {300, 310, 104, 304, 314}
+    shop.hints = {310, 320, 104, 314, 324}
     assert _clips(shop.film()) == ["100", "made", "made", "103", "104"]
+    assert {("scene_0", 2), ("scene_4", 2)} <= set(shop.made)
 
 
 def test_elsewhere_a_made_picture_replaces_one_without_connection(monkeypatch) -> None:
     shop = Workshop(monkeypatch)
-    shop.weak, shop.hints = {104}, {304}
+    shop.weak, shop.hints = {104}, {314}
     assert _clips(shop.film())[4] == "made"
+    assert ("scene_4", 2) not in shop.made
 
 
 def test_a_good_enough_made_picture_is_not_ordered_again_after_the_voice() -> None:

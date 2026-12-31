@@ -247,12 +247,14 @@ def decide(
 def keep(judged: Judgement | None) -> tuple[float, float] | None:
     """The part of the width that an upright cut must hold, as shares. None: no usable answer."""
     answers = judged.answers if judged else {}
-    first, last = answers.get("keep_from"), answers.get("keep_to")
-    if any(isinstance(n, bool) or not isinstance(n, int | float) for n in (first, last)):
+    edges = [
+        float(n)
+        for n in (answers.get("keep_from"), answers.get("keep_to"))
+        if isinstance(n, int | float) and not isinstance(n, bool)
+    ]
+    if len(edges) != 2 or edges[0] < 0 or edges[1] > 10 or not 0.5 <= edges[1] - edges[0] < 9.5:
         return None
-    if first < 0 or last > 10 or not 0.5 <= last - first < 9.5:
-        return None
-    return round(first / 10, 3), round(last / 10, 3)
+    return round(edges[0] / 10, 3), round(edges[1] / 10, 3)
 
 
 def read_judgements(
