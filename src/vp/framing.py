@@ -46,6 +46,7 @@ _logger = get_logger("vp.framing")
 NO_FACE = "No face found in"  # begins a note that is only for information
 MOST_COVERED = 0.02  # of a face, by the box around a text; the text itself is smaller
 CLOSER_FROM = 1.15
+FASTEST_MOVE = 0.09  # of the picture in a second, for a still picture
 NEARLY_ALL = 0.9  # of a clip: a window that shows so much loses nothing important
 # The rows where a text may stand: above the captions, below the edge (and the phone's bars).
 TEXT_ROWS_WIDE = (0.04, 0.69)
@@ -532,22 +533,37 @@ def _keeps_the_person(clip: Clip, seen: Seen, timeline: Timeline) -> bool:
     return True
 
 
-def _one_after_another(clip: Clip) -> Clip:
-    """A clip of a split screen as a full picture. It covers the one before it from its start.
+def _one_after_another(clip: Clip, joined_s: float) -> Clip:
+    """A clip of a split screen as a full picture in a time of its own.
 
-    The others of a split screen all join at once, so of three the last one waits for its turn."""
+    The others all join at `joined_s`: there the first one ends, and of three the last one waits
+    for its turn."""
     assert clip.window is not None
     intent = {k: v for k, v in clip.visual_intent.items() if k != "window"}
     if "recipe" in intent:
         intent["recipe"] = "full"
-    changes: dict[str, Any] = {"window": None, "visual_intent": intent}
-    turn = max(0, clip.window.index - 1) * clip.timeline_duration_s / (clip.window.count - 1)
-    if turn:
-        changes["timeline_start_s"] = round(clip.timeline_start_s + turn, 6)
-        changes["source_out_s"] = round(clip.source_out_s - turn * clip.speed, 6)
+    begins, length = clip.timeline_start_s, clip.timeline_duration_s
+    if clip.window.index == 0:
+        ends = min(begins + length, joined_s)
+    else:
+        turn = length / (clip.window.count - 1)
+        ends = begins + clip.window.index * turn
+        begins = ends - turn
+    lasts = ends - begins
+    changes: dict[str, Any] = {
+        "window": None,
+        "visual_intent": intent,
+        "timeline_start_s": round(begins, 6),
+        "source_out_s": round(clip.source_in_s + lasts * clip.speed, 6),
+    }
+    if isinstance(clip, StillClip) and len(clip.transforms) == 2:
+        # The whole movement in less time, but not hectic.
+        first, last = clip.transforms
+        way = max(abs(first.scale - last.scale), abs(first.x - last.x), 1e-6)
+        less = min(1.0, FASTEST_MOVE * lasts / way)
         changes["transforms"] = tuple(
-            key.model_copy(update={"t_s": max(0.0, min(key.t_s, clip.timeline_duration_s - turn))})
-            for key in clip.transforms
+            Transform(t_s=at, scale=1 + (k.scale - 1) * less, x=k.x * less, y=k.y * less)
+            for at, k in ((0.0, first), (lasts, last))
         )
     return clip.model_copy(update=changes)
 
@@ -566,8 +582,15 @@ def _without_bad_splits(timeline: Timeline, seen: dict[str, Seen]) -> Timeline:
     if not bad:
         return timeline
     _logger.info("framing.no_split_screen", groups=sorted(bad))
+    joined = {
+        c.window.group: c.timeline_start_s
+        for c in timeline.video_clips
+        if c.window is not None and c.window.index
+    }
     clips = tuple(
-        _one_after_another(c) if c.window is not None and c.window.group in bad else c
+        _one_after_another(c, joined.get(c.window.group, timeline.duration_s))
+        if c.window is not None and c.window.group in bad
+        else c
         for c in timeline.video_clips
     )
     return timeline.model_copy(update={"video_clips": clips})

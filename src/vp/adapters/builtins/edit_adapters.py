@@ -44,7 +44,7 @@ from vp.domain.timeline import (
     timeline_hash,
 )
 from vp.failures import FailureType, PipelineFailure
-from vp.framing import with_people_in_view
+from vp.framing import FASTEST_MOVE, with_people_in_view
 from vp.recipes import OWN_WORDS_LEAST, beside_a_face, planned_share
 from vp.writing_marks import without_marks
 
@@ -116,6 +116,12 @@ class FakeEditPlanner:
         direction: dict[str, Any] = {}
         if visual_story:
             from vp.visual_story import story_plan
+            # Which part of each picture must stay whole, when the picture check named it.
+            keep = params.get("keep") or {}
+            scenes_in = [
+                {**s, "keep": keep[s["scene_id"]]} if keep.get(s.get("scene_id")) else s
+                for s in scenes_in
+            ]
             if wanted := params.get("director"):  # off unless the pipeline asks for it
                 from vp.director import direct, text_ask
 
@@ -327,7 +333,7 @@ def _jump_closer(
 # A still photo is never dead: closer, along it, back, or along it the other way. The first ones
 # moved by 12 percent, and the owner did not see it (test video 2). A long shot moves further, so
 # the speed stays the same: seen at once, and never hectic. Edges stay outside the screen.
-_PHOTO_SPEED, _PHOTO_FASTEST = 0.065, 0.09  # of the picture in a second
+_PHOTO_SPEED = 0.065  # of the picture in a second; at most `FASTEST_MOVE`
 _PHOTO_LEAST, _PHOTO_MOST = 0.18, 0.3  # of the picture in a shot
 
 
@@ -335,7 +341,7 @@ def _photo_movement(number: int, dur: float) -> tuple[Transform, ...]:
     """One slow, even movement over the whole shot; the next photo gets another one.
 
     `vp.framing` turns it to the person or the main thing."""
-    least = min(_PHOTO_LEAST, _PHOTO_FASTEST * dur)
+    least = min(_PHOTO_LEAST, FASTEST_MOVE * dur)
     way = round(min(_PHOTO_MOST, max(least, _PHOTO_SPEED * dur)), 3)
     rim = round(way / 2, 4)
     (size, across), (last_size, last_across) = (

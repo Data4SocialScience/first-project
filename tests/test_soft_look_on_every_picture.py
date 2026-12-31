@@ -249,6 +249,26 @@ def test_where_three_windows_have_no_room_two_are_shown() -> None:
     assert [s["recipe"] for s in plan].count("windows_2") == 2
 
 
+def test_windows_are_offered_only_where_the_main_things_fit_them() -> None:
+    scenes, params = _job()
+    count = len({s["beat_id"] for s in scenes})
+    rows = next(
+        list(range(3 * n, 3 * n + 3))
+        for n in range(count)
+        if "windows_3" in possible_treatments(scenes, range(3 * n, 3 * n + 3), params)
+    )
+
+    def offered(*edges: tuple[float, float]) -> list[str]:
+        known = [dict(s) for s in scenes]
+        for i, keep in zip(rows, edges, strict=False):
+            known[i]["keep"] = keep
+        return possible_treatments(known, rows, params)[1:]
+
+    assert offered((0.3, 0.6), (0.4, 0.7), (0.1, 0.4))[-2:] == ["windows_2", "windows_3"]
+    assert offered((0.3, 0.8), (0.4, 0.7), (0.1, 0.4))[-1] == "windows_2"
+    assert not any("windows" in w for w in offered((0.1, 0.9), (0.1, 0.9), (0.1, 0.4)))
+
+
 def test_every_split_screen_that_is_offered_can_come_true() -> None:
     scenes, params = _job()
     count = len({s["beat_id"] for s in scenes})

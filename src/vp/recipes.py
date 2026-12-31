@@ -166,9 +166,12 @@ def beat_starts(scenes: list[dict[str, Any]], words: list[dict[str, Any]]) -> di
     return found
 
 
-def _may_stand_beside(scenes: Sequence[Mapping[str, Any]], i: int) -> bool:
-    """Whether this picture may be part of a split screen: not in the opening, no fade, no person."""
+def _may_stand_beside(scenes: Sequence[Mapping[str, Any]], i: int, size: int) -> bool:
+    """Whether this picture may be one of `size` windows: not in the opening, no fade, no person,
+    and its main thing (`keep`, when the picture check named it) is not wider than a window."""
     scene = scenes[i]
+    if (keep := scene.get("keep")) and keep[1] - keep[0] > 1 / size + 0.05:
+        return False
     source = scene.get("visual_source") or "stock"
     fades = scene.get("section_id") != scenes[i - 1].get("section_id") or (
         i + 1 < len(scenes) and scene.get("section_id") != scenes[i + 1].get("section_id")
@@ -200,7 +203,7 @@ def possible_treatments(
         return found
     for size in (2, 3):
         together = any(
-            all(_may_stand_beside(scenes, k) for k in run)
+            all(_may_stand_beside(scenes, k, size) for k in run)
             for run in zip(*(indexes[n:] for n in range(size)), strict=False)
         )
         lasts = (len(indexes) - size + WINDOWS_LAST) * longest
@@ -230,7 +233,7 @@ def _group(
         places = [
             i
             for i in range(OPENING_SHOTS, len(scenes) - size + 1)
-            if all(_may_stand_beside(scenes, k) for k in range(i, i + size))
+            if all(_may_stand_beside(scenes, k, size) for k in range(i, i + size))
             and all(i > g + n + 1 or i + size + 1 < g for g, n in groups.items())
             and (
                 not directed

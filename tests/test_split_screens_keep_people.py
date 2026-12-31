@@ -13,7 +13,15 @@ from tests.test_editing_repairs import _ref
 from tests.test_people_stay_in_view import WIDE, _face, _film
 
 from vp import framing
-from vp.domain.timeline import Timeline, Track, TrackKind, VideoClip, WindowSlot
+from vp.domain.timeline import (
+    StillClip,
+    Timeline,
+    Track,
+    TrackKind,
+    Transform,
+    VideoClip,
+    WindowSlot,
+)
 from vp.framing import Seen, _keeps_the_person, _without_bad_splits, with_people_in_view
 from vp.media.ffmpeg import run_ffmpeg
 from vp.media.people import Face, FaceFinderError
@@ -80,7 +88,22 @@ def test_three_pictures_that_may_not_stand_together_each_get_their_time() -> Non
         (None, 1.0),
         (None, 2.0),
     ]
-    assert {c.timeline_start_s + c.timeline_duration_s for c in clips} == {3.0}
+    assert [c.timeline_start_s + c.timeline_duration_s for c in clips] == [1.0, 2.0, 3.0]
+
+
+def test_a_still_picture_that_loses_its_split_screen_moves_calmly_in_its_shorter_time() -> None:
+    timeline = _split()
+    first, second = timeline.video_clips
+    photo = StillClip(
+        clip_id="a", track_id="V1", artifact=_ref("a", "image/png"), source_in_s=0.0,
+        source_out_s=3.0, timeline_start_s=0.0, window=first.window,
+        transforms=(Transform(t_s=0, scale=1.3, x=-0.15), Transform(t_s=3.0, scale=1.3, x=0.15)),
+    )  # fmt: skip
+    second = second.model_copy(update={"timeline_start_s": 2.0, "source_out_s": 1.0})
+    timeline = timeline.model_copy(update={"video_clips": (photo, second)})
+    begin, end = _without_bad_splits(timeline, {}).video_clips[0].transforms
+    assert end.t_s == 2.0 and end.x - begin.x == pytest.approx(0.18)
+    assert abs(end.x) <= (end.scale - 1) / 2 + 1e-9  # no edge on the screen
 
 
 @pytest.mark.parametrize("tall", [False, True])
@@ -188,8 +211,12 @@ def test_the_same_pictures_follow_each_other_at_the_same_moments(
     assert "1 split screen(s) became single pictures" in after.notes
     assert [c.window for c in after.video_clips] == [None, None]
     assert [c.visual_intent for c in after.video_clips] == [{"recipe": "full"}] * 2
-    for old, new in zip(before.video_clips, after.video_clips, strict=True):
-        assert (old.timeline_start_s, old.source_out_s) == (new.timeline_start_s, new.source_out_s)
+    # The first one ends where the second begins; nothing else moves.
+    assert [(c.timeline_start_s, c.source_out_s) for c in after.video_clips] == [
+        (0.0, 0.5),
+        (0.5, 2.5),
+    ]
+    assert before.video_clips[1].timeline_start_s == 0.5
     out = tmp_path / "out.mp4"
     execute_plan(build_render_plan(after, media, out, preset="proxy"))
     shown = _picture(out, 2.0)
