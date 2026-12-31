@@ -81,6 +81,7 @@ _HARDLY_STRAYS = 1  # good enough to stop at once, when all else is good, too
 # the fastest one faster, at the lowest of these prices per second that gives enough change.
 _LEANS = (1.0, 2.0, 4.0, 8.0)
 _LEAN_ON = 2  # how many of the slowest, and of the fastest stretches are tried
+_PLAIN_CUT_TRIES = 6  # with a person in the film, besides a plan that is already good
 _LEAN_TRIES = 3  # of the first round, besides those without clips side by side, which find most
 # In a very short film the first seconds are most of it. When no plan with a quick opening has
 # enough change of pace, the later tries plan without that wish: the check comes first.
@@ -678,7 +679,8 @@ def plan_edit(
     # by the second. So with a person the round with plain cuts there is always tried.
     person = [scene.get("visual_source") == "avatar" for scene in scenes]
     person_costs = float(params.get("person_costs") or 0.0)
-    plain_cuts_until = 2 * _TRIES if any(person) and too_long else 0
+    plain_cuts_until = _TRIES + _PLAIN_CUT_TRIES if any(person) and too_long else 0
+    go_on_at = 0
     seed = sha256_hex(
         " ".join(
             [str(w.get("word", "")) for w in words] + [str(s["scene_id"]) for s in scenes]
@@ -730,6 +732,8 @@ def plan_edit(
 
     tables: dict[tuple[float, float], tuple[list[int], list[list[float]]]] = {}
     for number in range(_MOST_TRIES):
+        if number < go_on_at:
+            continue
         # Go on past the usual tries only while the best plan could fail its own check, and a
         # little longer while it shows many pictures away from their sentences.
         enough = best is not None and best[0][0] < TOO_CLOSE and number >= _TRIES
@@ -801,10 +805,12 @@ def plan_edit(
         if (
             best is not None
             and best[0][0] == best[0][2] == 0.0
-            and best[0][1] <= (0 if number < plain_cuts_until else _HARDLY_STRAYS)
+            and best[0][1] <= _HARDLY_STRAYS
             and (best[0][3] < 0.02 or attempt >= _VERY_LOOSE_FROM - 1 or attempt == _LOOSE_FROM - 1)
         ):
-            break
+            if best[0][1] == 0 or number >= plain_cuts_until - 1:
+                break
+            go_on_at = _TRIES
     if best is None:
         raise PipelineFailure(FailureType.INTEGRITY_FAILED, "No legal narration cut for this voice")
     if not (allow_recipes and may_jump):
