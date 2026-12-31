@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from functools import partial
 from typing import Literal
 
 from vp.scripting.models import Sentence
@@ -21,6 +22,14 @@ def too_long(
     sentences: Sequence[Sentence], *, target_seconds: float, chars_per_second: float
 ) -> bool:
     return spoken_seconds(sentences, chars_per_second) > target_seconds * LONGEST
+
+
+def _worth(kept: Sequence[Sentence], part: Sequence[int]) -> tuple[bool, int, int]:
+    """What the script loses with these sentences. The smallest goes first."""
+    points = [s.point for s in kept]
+    own = [points[i] for i in part]
+    only = any(p and own.count(p) == points.count(p) for p in own)
+    return only, max(kept[i].importance for i in part), -part[0]
 
 
 def cut_to_length(
@@ -46,17 +55,7 @@ def cut_to_length(
         parts: dict[str, list[int]] = {}
         for i in range(1, len(kept) - 1):
             parts.setdefault(of.get(kept[i].sentence_id) or f"alone {i}", []).append(i)
-        points = [s.point for s in kept]
-        weight = [s.importance for s in kept]
-
-        def rank(
-            part: list[int], points: list[int] = points, weight: list[int] = weight
-        ) -> tuple[bool, int, int]:
-            own = [points[i] for i in part]
-            only = any(p and own.count(p) == points.count(p) for p in own)
-            return only, max(weight[i] for i in part), -part[0]
-
-        gone = set(min(parts.values(), key=rank))
+        gone = set(min(parts.values(), key=partial(_worth, kept)))
         kept = [s for i, s in enumerate(kept) if i not in gone]
     return kept
 
