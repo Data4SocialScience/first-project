@@ -120,9 +120,11 @@ def test_no_name_of_a_thing_is_no_search(thing: str) -> None:
 
 
 def test_the_report_names_the_shot_also_when_the_subject_took_its_place(monkeypatch) -> None:
-    """Its own clips show somebody else; the picture it gets is one of the subject."""
+    """The first clip shows somebody else, the second fits, then one of the subject comes in."""
 
     class Somebody(Film):
+        clips_checked: tuple[int, ...] = ()
+
         def answer(self, prompt: str, images: list[str]) -> tuple[int, str]:
             status, text = super().answer(prompt, images)
             if status == 200 and self.calls[-1][0] == "judge":
@@ -130,12 +132,16 @@ def test_the_report_names_the_shot_also_when_the_subject_took_its_place(monkeypa
                 for number, row in enumerate(rows):
                     address = base64.b64decode(images[number * 3]).decode()
                     clip = int(re.search(r"video-(\d+)", address).group(1))
-                    row["people_fit"] = "nobody" if clip >= 500 else "no"
+                    if clip not in self.clips_checked:
+                        self.clips_checked += (clip,)
+                    row["people_fit"] = "no" if clip == self.clips_checked[0] else "yes"
                 text = json.dumps({"items": rows})
             return status, text
 
     film = Somebody(monkeypatch, 1)
     (clip,) = film.make(scene_1={"picture_notes": [FARMER]})
+    first, second, *_ = film.clips_checked
+    assert first < 500 and second < 500
     assert (int(clip.provider_clip_id) >= 500, clip.grade) == (True, "good")
     assert film.metrics["people_fit"].detail["turned_away"] == ["scene_1"]
 
