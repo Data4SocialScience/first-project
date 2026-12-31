@@ -16,7 +16,9 @@ import pytest
 
 from test_last_look import _clip, _word
 from test_picture_direction import Studio, _hit, _idea, _review, _scene, _trail
+from vp.contracts.base import ArtifactRef
 from vp.contracts.capabilities import StockCandidate, StockSearchRequest, StockSearchResult
+from vp.pipeline import _stock_clip_dict
 from vp.providers import pixabay
 from vp.visuals import direct, judge, parts
 from vp.visuals.judge import Verdict
@@ -104,7 +106,7 @@ class Farm(Studio):
     def __init__(self, monkeypatch: pytest.MonkeyPatch, library: dict[str, list[dict]]) -> None:
         super().__init__(monkeypatch, library)
         self.hints: set[int] = set()
-        self.keep = (0, 100)
+        self.keep = (0, 10)
         self.wrong_at: dict[int, str] = {}  # clip -> wrong where these words are on screen
 
     def answer(self, prompt: str, images: list[str]) -> tuple[int, str]:
@@ -332,8 +334,8 @@ def test_the_new_answer_stands_in_the_form_that_is_asked_for() -> None:
 
 @pytest.mark.parametrize(
     ("first", "last", "keep"),
-    [(18, 55, (0.18, 0.55)), (0, 100, None), (60, 40, None), (-5, 40, None), ("a", 40, None),
-     (None, None, None), (True, 40, None)],
+    [(2, 6, (0.2, 0.6)), (0, 10, None), (6, 4, None), (5, 5, None), (-1, 4, None), (4, 55, None),
+     ("a", 4, None), (None, None, None), (True, 4, None)],
 )  # fmt: skip
 def test_what_an_upright_cut_must_hold(first: object, last: object, keep: object) -> None:
     judged = judge.decide(_FINE | {"words_visible": "yes", "keep_from": first, "keep_to": last})
@@ -344,6 +346,9 @@ def test_what_an_upright_cut_must_hold(first: object, last: object, keep: object
 
 def test_the_chosen_clip_says_what_an_upright_cut_must_hold(monkeypatch) -> None:
     studio = _farm(monkeypatch, _idea(1, "soil test"), soil_test=[_hit(TESTS, "soil, test")])
-    studio.keep = (18, 55)
+    studio.keep = (2, 6)
     (chosen,) = studio.run(_scene(1, FARM, "x"))
-    assert chosen.keep == (0.18, 0.55)
+    assert chosen.keep == (0.2, 0.6)
+    # The edit gets only the fields that the pipeline hands on.
+    ref = ArtifactRef.model_validate(chosen["clip"])
+    assert _stock_clip_dict(ref, chosen)["keep"] == (0.2, 0.6)

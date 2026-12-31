@@ -471,6 +471,11 @@ def picture_direction_on() -> bool:
     return os.environ.get("VP_PICTURE_DIRECTION", "on").strip().lower() != "off"
 
 
+def _keep(found: Settled, request: Any) -> tuple[float, float] | None:
+    """What an upright cut must hold. In a film that is upright already the picture is cut."""
+    return found.keep if str(request.aspect_ratio or "") == "16:9" else None
+
+
 def _shown_frames(
     data: bytes, kind: str, to_s: float, from_s: float = 0.0, aspect_ratio: str = ""
 ) -> tuple[bytes, ...]:
@@ -2843,7 +2848,7 @@ class PixabayStock:
             grade = {Rank.FITS: "good", Rank.WRONG: "card", Rank.CARD: "card"}.get(
                 found.rank, "weak"
             )
-            picked[shot] = clip.model_copy(update={"grade": grade, "keep": found.keep})
+            picked[shot] = clip.model_copy(update={"grade": grade, "keep": _keep(found, request)})
         if too_doubtful(list(settled.values()), shots):
             doubtful = {s: f.reason for s, f in settled.items() if f.rank < Rank.FITS}
             refusals = ctx.extra.get("picture_refusals") or []
@@ -3049,7 +3054,7 @@ class PixabayStock:
                 clip.model_copy(
                     update={
                         "grade": "card" if clip.media_kind == "card" else grade,
-                        "keep": found.keep,
+                        "keep": _keep(found, request),
                     }
                 )
             )

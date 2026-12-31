@@ -164,6 +164,7 @@ _STOCK_CLIP_FIELDS = (
     "requested_shot_size",
     "grade",
     "grounded_from",
+    "keep",
 )
 
 
