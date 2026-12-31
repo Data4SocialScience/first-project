@@ -68,6 +68,9 @@ class Plan(_Frozen):
     assumptions: tuple[str, ...] = ()
     # What people call the subject, in the language of the video.
     subject: str = ""
+    # "Five ways to ...": how many things the request promises, and what it calls them. 0: none.
+    promised: int = 0
+    things: str = ""
 
 
 class Opening(_Frozen):
@@ -86,6 +89,8 @@ class Sentence(_Frozen):
     tone: str = ""
     stress: tuple[str, ...] = ()
     on_camera: bool = False
+    # Which of the promised things this sentence belongs to. 0: none of them.
+    point: int = 0
     picture: PictureNote | None = None
 
 

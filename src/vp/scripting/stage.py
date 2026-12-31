@@ -38,6 +38,7 @@ from vp.scripting.models import (
     TextModel,
     Verdict,
 )
+from vp.scripting.promise import WORDS, in_order, promised_by, told, with_number
 from vp.source_gate import sourced_material_failure
 from vp.writing_marks import without_marks
 
@@ -69,6 +70,7 @@ def understand(brief: ScriptBrief, planner: TextModel) -> Plan:
         raise PipelineFailure(
             FailureType.INTEGRITY_FAILED, "The plan holds no research question", {}
         )
+    promised, things = promised_by(brief.request, data.get("promised"), data.get("things"))
     return Plan(
         audience=brief.audience or str(data.get("audience") or ""),
         promise=str(data.get("promise") or ""),
@@ -76,6 +78,8 @@ def understand(brief: ScriptBrief, planner: TextModel) -> Plan:
         questions=questions,
         assumptions=names(data.get("assumptions")),
         subject=" ".join(str(data.get("subject") or "").split()),
+        promised=promised,
+        things=things,
     )
 
 
@@ -117,10 +121,20 @@ def collect_cards(
     if not pages:
         return own
     questions, page_limit, char_limit = research_size(brief.target_seconds)
+    count, wanted = questions * 4, ""
+    if plan.promised:
+        # A page with a list holds only two or three of its things in the first 5,000 characters.
+        page_limit, char_limit = max(page_limit, 6), max(char_limit, 8_000)
+        count = max(count, plan.promised * 3)
+        wanted = (
+            f"The video promises {plan.promised} {plan.things}. Collect cards about at least "
+            f"{plan.promised + 1} different ones, and for each what a person does and what it "
+            "needs or brings.\n"
+        )
     used = [p.model_copy(update={"text": p.text[:char_limit]}) for p in pages[:page_limit]]
-    system = prompts.CARDS.format(count=questions * 4)
+    system = prompts.CARDS.format(count=count)
     user = (
-        f"Subject: {plan.subject or brief.request}\nQuestions:\n"
+        f"Subject: {plan.subject or brief.request}\n{wanted}Questions:\n"
         + "\n".join(plan.questions)
         + "\n\n"
         + "\n\n".join(f"[{p.identifier}] {p.title}\n{p.text}" for p in used)
@@ -147,6 +161,12 @@ def _aim(brief: ScriptBrief, plan: Plan) -> str:
     aim = f"Audience: {plan.audience}\nPromise: {plan.promise}"
     if plan.subject:
         aim += f"\nName of the subject: {plan.subject}"
+    if plan.promised:
+        word = WORDS[brief.language][plan.promised]
+        aim += (
+            f"\nThe client promises the viewer {plan.promised} {plan.things}. The title says so, "
+            f"with the number as a word: {word}"
+        )
     # The planner's tone ("balanced and informative" for video 2) would speak against the friend.
     return aim if brief.speaking_style == "friend" else f"{aim}\nTone: {plan.tone}"
 
@@ -182,6 +202,10 @@ def _opening(
     return openings[choice - 1 if isinstance(choice, int) and 0 < choice <= len(openings) else 0]
 
 
+def _point(value: Any) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+
 def _sentences(data: Mapping[str, Any]) -> list[Sentence]:
     out: list[Sentence] = []
     for row in rows(data, "sentences"):
@@ -200,6 +224,7 @@ def _sentences(data: Mapping[str, Any]) -> list[Sentence]:
                     w for w in map(without_marks, names(row.get("stress"))) if w and w in text
                 ),
                 on_camera=bool(row.get("on_camera")),
+                point=_point(row.get("point")),
             )
         )
     if not out:
@@ -229,10 +254,30 @@ def _with_model(system: str, model: ModelText | None) -> str:
 class _Draft:
     """The script while it changes: title, screen text and sentences share one check."""
 
-    def __init__(self, opening: Opening, sentences: list[Sentence]) -> None:
+    def __init__(
+        self, opening: Opening, sentences: list[Sentence], plan: Plan, language: str
+    ) -> None:
         self.extra = {"title": opening.title, "screen": opening.screen_text}
         self.sentences = sentences
+        self.plan, self.language = plan, language
+        self.said = plan.promised
         self.verdicts: tuple[Verdict, ...] = ()
+
+    def say_the_number(self) -> str:
+        """The number that is announced is the number that is told. Returns a word for the checker."""
+        count = told(self.sentences) if self.plan.promised else 0
+        if not count:
+            return ""
+
+        def said(text: str) -> str:
+            return with_number(text, self.plan.things, self.said, count, self.language)
+
+        self.extra = {key: said(text) for key, text in self.extra.items()}
+        self.sentences = [
+            s if (new := said(s.text)) == s.text else _with_text(s, new) for s in self.sentences
+        ]
+        self.said = count if count in WORDS[self.language] else self.said
+        return prompts.COUNTED.format(told=count, things=self.plan.things)
 
     def items(self) -> dict[str, str]:
         extra = {key: text for key, text in self.extra.items() if text}
@@ -272,18 +317,18 @@ def write_script(
     language = prompts.how_to_speak(brief.language, brief.speaking_style)
     model = model_text(brief.language, brief.request, cards, brief.speaking_style)
     material = f"Cards:\n{show_points(cards)}"
+    how = prompts.WRITE.format(
+        chars=round(brief.target_seconds * brief.chars_per_second),
+        style=prompts.STYLE[brief.style],
+        language=language,
+        presenter=prompts.PRESENTER[brief.presenter],
+    )
+    if plan.promised:
+        how += "\n" + prompts.PROMISED.format(count=plan.promised, things=plan.things)
     written = ask_json(
         writer,
         "write",
-        _with_model(
-            prompts.WRITE.format(
-                chars=round(brief.target_seconds * brief.chars_per_second),
-                style=prompts.STYLE[brief.style],
-                language=language,
-                presenter=prompts.PRESENTER[brief.presenter],
-            ),
-            model,
-        ),
+        _with_model(how, model),
         f"Request: {brief.request}\n{_aim(brief, plan)}\n"
         f"Opening: {opening.model_dump_json()}\n"
         f"Call to action: {brief.call_to_action or 'none'}\n{material}",
@@ -292,7 +337,13 @@ def write_script(
     if len(opening.screen_text.split()) > MAX_SCREEN_WORDS[brief.language]:
         left_out = opening.screen_text
         opening = opening.model_copy(update={"screen_text": ""})
-    draft = _Draft(opening, _sentences(written))
+    sentences = _sentences(written)
+    if plan.promised:
+        sentences = _missing_things(in_order(sentences), plan, language, material, writer)
+    draft = _Draft(opening, sentences, plan, brief.language)
+    repairing = prompts.REPAIR.format(language=language)
+    if plan.promised:
+        repairing += "\n" + prompts.REPAIR_PROMISED.format(count=plan.promised, things=plan.things)
 
     def refused() -> list[Refusal]:
         # Cut first, so the text that was checked is exactly the text that is kept.
@@ -301,8 +352,9 @@ def write_script(
             target_seconds=brief.target_seconds,
             chars_per_second=brief.chars_per_second,
         )
+        counted = draft.say_the_number()
         found, draft.verdicts = check_all(
-            draft.items(), cards, checker, call_to_action=brief.call_to_action
+            draft.items(), cards, checker, call_to_action=brief.call_to_action, counted=counted
         )
         known = {refusal.item_id for refusal in found}
         return found + [r for r in copied(draft.items(), model) if r.item_id not in known]
@@ -315,7 +367,7 @@ def write_script(
         fixes = ask_json(
             writer,
             "repair",
-            prompts.REPAIR.format(language=language),
+            repairing,
             f"{material}\n\nScript:\n{json.dumps(draft.items(), ensure_ascii=False)}\n\n"
             "Refused:\n" + "\n".join(f"[{r.item_id}] {r.reason}" for r in failing),
         )
@@ -341,6 +393,7 @@ def write_script(
         )
 
     for_readers = _read_aloud(draft, cards, language, brief, plan, writer, checker, model)
+    unkept = _unkept_promise(draft, brief, plan)
     sentences = settle_presenter(
         draft.sentences,
         presenter=brief.presenter,
@@ -358,6 +411,7 @@ def write_script(
     messages += [
         f"Still sounds written, not spoken: {mark.text} ({mark.reason})" for mark in for_readers
     ]
+    messages += [f"A person has to look at this before the voice: {m.reason}" for m in unkept]
     return FinishedScript(
         title=draft.extra["title"],
         screen_text=draft.extra["screen"],
@@ -368,8 +422,45 @@ def write_script(
         messages=tuple(messages),
         removed=tuple(removed),
         verdicts=draft.verdicts,
-        for_readers=tuple(for_readers),
+        for_readers=tuple([*unkept, *for_readers]),
     )
+
+
+def _missing_things(
+    sentences: list[Sentence], plan: Plan, language: str, material: str, writer: TextModel
+) -> list[Sentence]:
+    """One more call when the writer told fewer things than the request promises."""
+    have = told(sentences)
+    if not 0 < have < plan.promised:
+        return sentences
+    script = "\n".join(f"(point {s.point}) {s.text}" for s in sentences)
+    data = ask_json(
+        writer,
+        "missing",
+        prompts.MISSING.format(
+            count=plan.promised, things=plan.things, told=have, first=have + 1, language=language
+        ),
+        f"{material}\n\nScript:\n{script}",
+    )
+    if not any(str(row.get("text") or "").strip() for row in rows(data, "sentences")):
+        return sentences
+    more = [s for s in _sentences(data) if have < s.point <= plan.promised]
+    end = max(n for n, s in enumerate(sentences, start=1) if s.point)
+    every = in_order([*sentences[:end], *more, *sentences[end:]])
+    return [s.model_copy(update={"sentence_id": f"s{n:02d}"}) for n, s in enumerate(every, start=1)]
+
+
+def _unkept_promise(draft: _Draft, brief: ScriptBrief, plan: Plan) -> list[Refusal]:
+    """The request promised a number and the script tells another. Nobody but a person decides."""
+    count = told(draft.sentences)
+    if not plan.promised or count == plan.promised:
+        return []
+    reason = (
+        f"the request promises {plan.promised} {plan.things}, "
+        + (f"the script tells {count}" if count else "and nobody counted what the script tells")
+        + "; look whether the title and the counting in the text fit"
+    )
+    return [Refusal(item_id="title", text=draft.extra["title"] or brief.request, reason=reason)]
 
 
 def _read_aloud(
@@ -394,7 +485,8 @@ def _read_aloud(
             {s.sentence_id: s.text for s in draft.sentences},
             language=brief.language,
             style=brief.speaking_style,
-            subject=plan.subject,
+            # Told one by one, each thing has a name of its own, and the subject need not come back.
+            subject="" if plan.promised else plan.subject,
         )
 
     def listened(only: set[str] | None = None) -> list[Refusal]:
@@ -425,8 +517,9 @@ def _read_aloud(
 
     def check() -> set[str]:
         """The items that fail. The verdicts stay with the draft only when nothing does."""
+        number = draft.say_the_number()
         failing, verdicts = check_all(
-            draft.items(), cards, checker, call_to_action=brief.call_to_action
+            draft.items(), cards, checker, call_to_action=brief.call_to_action, counted=number
         )
         bad = {r.item_id for r in [*failing, *copied(draft.items(), model)]}
         if not bad:
