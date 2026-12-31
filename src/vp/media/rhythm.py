@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 import tempfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
@@ -18,7 +18,7 @@ from typing import Any
 from vp.client_clips import Span, joined, timeline_spans
 from vp.media.ffmpeg import run_ffmpeg
 
-METRIC_REVISION = "rhythm-v1"
+METRIC_REVISION = "rhythm-v2"
 
 # The four December videos first change after 4.2-5.2 s, and any three shots in a
 # row last about as long as any other three (pace range 1.3-1.7).
@@ -37,6 +37,13 @@ _SURE_COLOURS = 0.5
 _WEAK_COLOURS = 0.25
 _SOFT_STEP_S = 0.5
 _SOFT_SIDE_PX = 48
+# Text on the picture is no new picture. The picture is laid out in 16 x 16 fields, and the part
+# that changes most, as large as a caption or a text box, is left out. Measured on 15 films: a
+# new picture keeps at least 0.55 of its change outside that part, a text at most 0.29.
+_FIELDS = 16
+_TEXT_SIZES = ((5, 16), (9, 9))  # rows, columns
+_TEXT_KEEPS = 0.4
+_AT_THE_CUT_S = 0.1
 _FRAME = re.compile(r"Parsed_metadata_\d+ .*?pts_time:([\d.]+)")
 _SCORE = re.compile(r"Parsed_metadata_\d+ .*?lavfi\.scd\.score=([\d.]+)")
 
@@ -94,6 +101,23 @@ def _peaks(frames: list[tuple[float, float]]) -> list[float]:
     return found
 
 
+def _only_text(fields: Sequence[int]) -> bool:
+    """True when what changed lies in one part, as large as a text, and nearly nothing outside."""
+    whole, side = sum(fields), _FIELDS
+    if not whole:
+        return False
+    for high, wide in _TEXT_SIZES:
+        # What each run of `wide` fields changed, then the strongest `high` of them in a column.
+        runs = [
+            [sum(fields[y * side + x : y * side + x + wide]) for y in range(side)]
+            for x in range(side - wide + 1)
+        ]
+        most = max(sum(run[y : y + high]) for run in runs for y in range(side - high + 1))
+        if (whole - most) / (side**2 - high * wide) < _TEXT_KEEPS * whole / side**2:
+            return True
+    return False
+
+
 def _colours(pixels: bytes) -> list[float]:
     """Share of the picture in each of 64 colours."""
     counts = [0] * 64
@@ -102,7 +126,9 @@ def _colours(pixels: bytes) -> list[float]:
     return [3 * count / len(pixels) for count in counts]
 
 
-def _soft_changes(pictures: list[list[float]], hard: Sequence[float]) -> list[float]:
+def _soft_changes(
+    pictures: list[list[float]], hard: Sequence[float], is_text: Callable[[float], bool]
+) -> list[float]:
     """Cross-fades: other colours than a second ago, with no cut close by.
 
     Colours are compared, not pixels, because things that move inside a shot
@@ -123,6 +149,7 @@ def _soft_changes(pictures: list[list[float]], hard: Sequence[float]) -> list[fl
             moved >= _WEAK_COLOURS
             and (moved >= _SURE_COLOURS or moved >= _WEAK_OVER_MOTION * max([0.0, *around]))
             and all(abs(t - other) >= 2.0 for other in found)
+            and not is_text(t)
         ):
             # A change shows in two or three steps in a row; its middle is the moment.
             seen = [o for o, d in calm if abs(o - t) <= 2 * _SOFT_STEP_S and d >= 0.8 * moved]
@@ -160,11 +187,11 @@ def without_client(changes_s: Iterable[float], duration_s: float, client: Iterab
     return rhythm_of(map(own_clock, moments), max(0.0, own_clock(duration_s)))
 
 
-def timeline_rhythm(timeline: Mapping[str, Any]) -> Rhythm:
-    """Our own changes in a finished edit, read from its stored timeline."""
+def picture_moments(timeline: Mapping[str, Any], *, client: bool = False) -> list[float]:
+    """When a picture starts or jumps closer in a stored timeline; `client`: their clips too."""
     moments: list[float] = []
     for clip in timeline.get("video_clips", ()):
-        if clip.get("is_pinned_insert"):
+        if clip.get("is_pinned_insert") and not client:
             continue
         start = float(clip["timeline_start_s"])
         moments.append(start)
@@ -175,28 +202,43 @@ def timeline_rhythm(timeline: Mapping[str, Any]) -> Rhythm:
             for a, b in pairwise(keys)
             if a["t_s"] == b["t_s"] and a.get("scale", 1.0) != b.get("scale", 1.0)
         ]
+    return moments
+
+
+def timeline_rhythm(timeline: Mapping[str, Any]) -> Rhythm:
+    """Our own changes in a finished edit, read from its stored timeline."""
     duration = float(timeline.get("duration_s") or 0.0)
-    return without_client(moments, duration, timeline_spans(timeline))
+    return without_client(picture_moments(timeline), duration, timeline_spans(timeline))
 
 
-def measure_rhythm(path: Path, duration_s: float, *, timeout_s: float = 600.0) -> Rhythm:
-    """Find hard changes at full frame rate and soft ones between half seconds."""
+def measure_rhythm(
+    path: Path, duration_s: float, *, cuts_s: Sequence[float] = (), timeout_s: float = 600.0
+) -> Rhythm:
+    """Find hard changes at full frame rate and soft ones between half seconds.
+
+    A caption that comes or goes over a still photo jumps like a weak cut, so a jump that
+    lies in one text-sized part of the picture does not count. A small window can open in such
+    a part too: `cuts_s`, the moments of the edit, keeps it. A moment without a jump adds nothing.
+    """
     size = _SOFT_SIDE_PX
     with tempfile.TemporaryDirectory(prefix="vp_rhythm_") as folder:
-        small = Path(folder) / "small.rgb"
+        small, moved = Path(folder) / "small.rgb", Path(folder) / "moved.gray"
         log = run_ffmpeg(
             [
                 "-loglevel", "info", "-i", str(path), "-an", "-filter_complex",
-                "[0:v]split[a][b];"
+                "[0:v]split=3[a][b][c];"
                 "[a]scale=320:-2,scdet=t=100,metadata=mode=print:key=lavfi.scd.score[full];"
-                f"[b]fps={1 / _SOFT_STEP_S:g},scale={size}:{size}:flags=area[slow]",
+                f"[b]fps={1 / _SOFT_STEP_S:g},scale={size}:{size}:flags=area[slow];"
+                "[c]scale=320:-2,format=gray,tblend=all_mode=difference,"
+                f"scale={_FIELDS}:{_FIELDS}:flags=area[fields]",
                 "-map", "[full]", "-f", "null", "-",
                 "-map", "[slow]", "-pix_fmt", "rgb24", "-f", "rawvideo", str(small),
+                "-map", "[fields]", "-fps_mode", "passthrough", "-f", "rawvideo", str(moved),
             ],
             timeout_s=timeout_s,
             full_stderr=True,
         )  # fmt: skip
-        raw = small.read_bytes()
+        raw, fields = small.read_bytes(), moved.read_bytes()
     frames: list[tuple[float, float]] = []
     at = 0.0
     for line in log.splitlines():
@@ -204,10 +246,33 @@ def measure_rhythm(path: Path, duration_s: float, *, timeout_s: float = 600.0) -
             at = float(frame.group(1))
         elif score := _SCORE.search(line):
             frames.append((at, float(score.group(1))))
-    hard = [t for t in _peaks(frames) if t >= _OPENING_FLASH_S]
+    # The first frame has none before it, so its difference can be missing: count from the end.
+    area = _FIELDS**2
+    first = len(frames) - len(fields) // area
+    index = {t: (i - first) * area for i, (t, _) in enumerate(frames) if i >= first}
+
+    def jump_is_text(t: float) -> bool:
+        if t not in index or any(abs(t - cut) <= _AT_THE_CUT_S for cut in cuts_s):
+            return False
+        return _only_text(fields[index[t] : index[t] + area])
+
+    hard = [t for t in _peaks(frames) if t >= _OPENING_FLASH_S and not jump_is_text(t)]
     step = size * size * 3
     pictures = [_colours(raw[i : i + step]) for i in range(0, len(raw) - step + 1, step)]
-    soft = _soft_changes(pictures, hard)
+
+    def fade_is_text(t: float) -> bool:
+        if any(abs(t - cut) <= 1.5 * _SOFT_STEP_S for cut in cuts_s):
+            return False
+        i, each = round(t / _SOFT_STEP_S), size // _FIELDS
+        before, after = raw[(i - 1) * step : i * step], raw[(i + 1) * step : (i + 2) * step]
+        # The colour of each field, not its pixels: fine lines in a slow zoom also move.
+        moved_by = [[0, 0, 0] for _ in range(area)]
+        for n, (a, b) in enumerate(zip(before, after, strict=True)):
+            row, column = divmod(n // 3, size)
+            moved_by[row // each * _FIELDS + column // each][n % 3] += a - b
+        return _only_text([sum(map(abs, colours)) for colours in moved_by])
+
+    soft = _soft_changes(pictures, hard, fade_is_text)
     return rhythm_of((*hard, *soft), duration_s)
 
 
