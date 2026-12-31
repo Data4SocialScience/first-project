@@ -31,6 +31,7 @@ frozen timeline version.
 | Karaoke captions | `CaptionClip(words=…)` from narration timings | libass `\k` tags, explicit `fontsdir`, RTL via HarfBuzz/FriBidi |
 | Music ducking + fades | `AudioClip(duck_under_speech, fades)` | `sidechaincompress` keyed by the levelled voice (about 12 dB under speech, back in pauses), `afade`, `amix`, `loudnorm` |
 | Colour look | `ColorMetadata.look` (style profile) | normalization chain (M3+ LUT hook) |
+| Colours of the file | none | `FILM_COLOURS`: every film and every part of a long film is converted to bt709 and marked so |
 | Derived 9:16 | separate timeline version (own crops/layout) | same renderer, vertical preset (540×960) |
 | Text on screen: openings, number, list, chapter | `GraphicsClip(spec=GraphicSpec(...))` | drawn by Chrome or Edge as a transparent film, laid over the video |
 | Captions `box_word`, `pop_word`, `calm_plate` | `CaptionClip(animation=...)` | same way; `word_highlight` stays with libass |
@@ -105,6 +106,9 @@ A split screen the director asked for may last up to one and a half times the lo
 (`WINDOWS_LAST`), because the picture changes when the others join. The edit check counts the
 time before and after that moment one by one; its limit for each is the style's longest shot.
 A first clip too short for its split screen is shown alone, and the others follow it.
+A wished split screen that is lost counts as much as two pictures away from their words
+(`_LOST_WISH`), so it does not lose by a hair. When two wished ones leave fewer than nine in ten
+pictures on their own words, the director tries each alone.
 
 A picture belongs to its sentence. Every second it is shown away from that sentence costs
 in the search, more than an uneven length or a slow opening. Among plans that pass the
