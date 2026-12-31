@@ -76,6 +76,14 @@ def test_a_caption_does_not_hide_a_picture_that_stands_too_long(tmp_path: Path) 
     assert not passed["longest_unchanged"]
 
 
+def test_a_large_opening_text_that_leaves_is_not_the_first_new_picture(tmp_path: Path) -> None:
+    box = "x=iw*0.51:w=iw*0.46:y=ih*0.12:h=ih*0.49"
+    film = _film(tmp_path / "film.mp4", (5.0,), 9.0, [(0.0, 2.6)], box)
+    seen = measure_rhythm(film, 9.0)
+    assert seen.first_change_s == pytest.approx(5.0, abs=0.06)
+    assert not {name: ok for name, ok, _ in rhythm_checks(seen)}["opening_change"]
+
+
 def test_a_window_in_a_narrow_band_still_counts(tmp_path: Path) -> None:
     upper = "x=0:w=iw:y=0:h=ih*0.28"
     film = _film(tmp_path / "film.mp4", (3.0,), 9.0, [(6.0, 9.0)], upper)

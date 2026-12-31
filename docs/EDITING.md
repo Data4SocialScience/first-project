@@ -144,8 +144,8 @@ explainer `calm`, marketing `upbeat`, everything else `neutral`.
 ## Rhythm of the finished file (`vp/media/rhythm.py`, revision `rhythm-v2`)
 
 The technical check measures what the viewer sees change in the rendered file.
-Text that comes or goes is not a new picture: a jump that stays in one band, as high as a
-caption, does not count, unless the edit has a new picture or window at that moment.
+Text that comes or goes is not a new picture: a change that stays in one part, as large as
+a caption or a text box, does not count, unless the edit has a new picture or window at that moment.
 This replaced the fixed "wide, medium, close" order (owner, 27 Dec 2026).
 
 | Check | Passes when |

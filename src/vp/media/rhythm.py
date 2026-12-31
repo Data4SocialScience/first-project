@@ -37,10 +37,11 @@ _SURE_COLOURS = 0.5
 _WEAK_COLOURS = 0.25
 _SOFT_STEP_S = 0.5
 _SOFT_SIDE_PX = 48
-# Text on the picture is no new picture. Measured on 13 films: with the band of rows that
-# changes most left out, a new picture keeps at least 0.56 of its change, a caption at most 0.29.
+# Text on the picture is no new picture. The picture is laid out in 16 x 16 fields, and the part
+# that changes most, as large as a caption or a text box, is left out. Measured on 15 films: a
+# new picture keeps at least 0.55 of its change outside that part, a text at most 0.29.
 _FIELDS = 16
-_TEXT_BAND = 5 / 16  # of the height
+_TEXT_SIZES = ((5, 16), (9, 9))  # rows, columns
 _TEXT_KEEPS = 0.4
 _AT_THE_CUT_S = 0.1
 _FRAME = re.compile(r"Parsed_metadata_\d+ .*?pts_time:([\d.]+)")
@@ -100,20 +101,21 @@ def _peaks(frames: list[tuple[float, float]]) -> list[float]:
     return found
 
 
-def _only_text(rows: Sequence[int]) -> bool:
-    """True when what changed lies in one band, as high as a caption, and nearly nothing outside.
-
-    `rows` says how much changed in each row of the picture, from top to bottom.
-    """
-    whole, band = sum(rows), round(len(rows) * _TEXT_BAND)
+def _only_text(fields: Sequence[int]) -> bool:
+    """True when what changed lies in one part, as large as a text, and nearly nothing outside."""
+    whole, side = sum(fields), _FIELDS
     if not whole:
         return False
-    outside = min(whole - sum(rows[i : i + band]) for i in range(len(rows) - band + 1))
-    return outside / (len(rows) - band) < _TEXT_KEEPS * whole / len(rows)
-
-
-def _by_row(values: Sequence[int], width: int) -> list[int]:
-    return [sum(values[i : i + width]) for i in range(0, len(values), width)]
+    for high, wide in _TEXT_SIZES:
+        # What each run of `wide` fields changed, then the strongest `high` of them in a column.
+        runs = [
+            [sum(fields[y * side + x : y * side + x + wide]) for y in range(side)]
+            for x in range(side - wide + 1)
+        ]
+        most = max(sum(run[y : y + high]) for run in runs for y in range(side - high + 1))
+        if (whole - most) / (side**2 - high * wide) < _TEXT_KEEPS * whole / side**2:
+            return True
+    return False
 
 
 def _colours(pixels: bytes) -> list[float]:
@@ -215,8 +217,8 @@ def measure_rhythm(
     """Find hard changes at full frame rate and soft ones between half seconds.
 
     A caption that comes or goes over a still photo jumps like a weak cut, so a jump that
-    lies in one band of the picture does not count. A small window can open in such a band
-    too: `cuts_s`, the moments of the edit, keeps it. A moment without a jump adds nothing.
+    lies in one text-sized part of the picture does not count. A small window can open in such
+    a part too: `cuts_s`, the moments of the edit, keeps it. A moment without a jump adds nothing.
     """
     size = _SOFT_SIDE_PX
     with tempfile.TemporaryDirectory(prefix="vp_rhythm_") as folder:
@@ -244,24 +246,31 @@ def measure_rhythm(
             at = float(frame.group(1))
         elif score := _SCORE.search(line):
             frames.append((at, float(score.group(1))))
-    index = {t: i * _FIELDS**2 for i, (t, _) in enumerate(frames)}
+    # The first frame has none before it, so its difference can be missing: count from the end.
+    area = _FIELDS**2
+    first = len(frames) - len(fields) // area
+    index = {t: (i - first) * area for i, (t, _) in enumerate(frames) if i >= first}
 
     def jump_is_text(t: float) -> bool:
-        return not any(abs(t - cut) <= _AT_THE_CUT_S for cut in cuts_s) and _only_text(
-            _by_row(fields[index[t] : index[t] + _FIELDS**2], _FIELDS)
-        )
+        if t not in index or any(abs(t - cut) <= _AT_THE_CUT_S for cut in cuts_s):
+            return False
+        return _only_text(fields[index[t] : index[t] + area])
 
     hard = [t for t in _peaks(frames) if t >= _OPENING_FLASH_S and not jump_is_text(t)]
     step = size * size * 3
     pictures = [_colours(raw[i : i + step]) for i in range(0, len(raw) - step + 1, step)]
 
     def fade_is_text(t: float) -> bool:
-        i = round(t / _SOFT_STEP_S)
+        if any(abs(t - cut) <= 1.5 * _SOFT_STEP_S for cut in cuts_s):
+            return False
+        i, each = round(t / _SOFT_STEP_S), size // _FIELDS
         before, after = raw[(i - 1) * step : i * step], raw[(i + 1) * step : (i + 2) * step]
-        moved_by = [abs(a - b) for a, b in zip(before, after, strict=True)]
-        return not any(abs(t - cut) <= 1.5 * _SOFT_STEP_S for cut in cuts_s) and _only_text(
-            _by_row(moved_by, 3 * size)
-        )
+        # The colour of each field, not its pixels: fine lines in a slow zoom also move.
+        moved_by = [[0, 0, 0] for _ in range(area)]
+        for n, (a, b) in enumerate(zip(before, after, strict=True)):
+            row, column = divmod(n // 3, size)
+            moved_by[row // each * _FIELDS + column // each][n % 3] += a - b
+        return _only_text([sum(map(abs, colours)) for colours in moved_by])
 
     soft = _soft_changes(pictures, hard, fade_is_text)
     return rhythm_of((*hard, *soft), duration_s)
