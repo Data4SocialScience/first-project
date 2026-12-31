@@ -137,6 +137,7 @@ from vp.storage import ArtifactStore, ObjectStore
 from vp.visuals import shown
 from vp.visuals.last_look import shots_on_screen
 from vp.voice import listen
+from vp.writing_marks import without_marks
 
 _logger = get_logger("vp.pipeline")
 
@@ -2347,7 +2348,8 @@ class OfflinePipeline:
         else:
             edit_plan_ref = plan_edit()
         planned_ref = edit_plan_ref
-        if opening_text := str(script_dict.get("opening_text") or ""):
+        # A saved script may hold marks such as **; it stays as it is, or paid steps would run again.
+        if opening_text := without_marks(str(script_dict.get("opening_text") or "")):
             edit_plan_ref = self._with_opening_text(job, report, edit_plan_ref, opening_text)
         report.artifacts["edit_plan"] = edit_plan_ref.artifact_id
         if person:

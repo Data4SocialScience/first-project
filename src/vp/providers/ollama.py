@@ -59,6 +59,7 @@ from vp.source_gate import (
     unknown_links,
     without_phone_numbers,
 )
+from vp.writing_marks import without_marks
 
 _logger = get_logger("vp.providers.ollama")
 
@@ -309,7 +310,7 @@ def canonical_article_url(url: str) -> str:
 
 
 def clean_narration_citations(text: str) -> tuple[str, list[str]]:
-    """Strip citation markers from narration text so ElevenLabs never speaks them.
+    """Strip citation markers and bold marks from narration text so ElevenLabs never speaks them.
     Returns cleaned text and list of extracted source IDs."""
     extracted: list[str] = []
     for m in re.finditer(r"\[([a-zA-Z0-9_-]+)\]|\(([a-zA-Z0-9_-]+)\)", text):
@@ -317,6 +318,7 @@ def clean_narration_citations(text: str) -> tuple[str, list[str]]:
         if val and (val.startswith("src_") or val.startswith("source_")):
             extracted.append(val)
     cleaned = re.sub(r"\s*\[[a-zA-Z0-9_-]+\]|\s*\([a-zA-Z0-9_-]+\)", "", text)
+    cleaned = without_marks(cleaned)
     cleaned = re.sub(r"\s+([۔،?!.,])", r"\1", cleaned)
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
     return cleaned, extracted

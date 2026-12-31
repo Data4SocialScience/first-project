@@ -38,6 +38,7 @@ from vp.scripting.models import (
     Verdict,
 )
 from vp.source_gate import sourced_material_failure
+from vp.writing_marks import without_marks
 
 REPAIR_ROUNDS = 2
 SHORT_NOTICE = 0.85
@@ -143,7 +144,7 @@ def _opening(
         writer, "openings", prompts.OPENINGS.format(language=language), aim + show_points(cards)
     )
     openings = [
-        Opening(**{key: str(row.get(key) or "") for key in Opening.model_fields})
+        Opening(**{key: without_marks(str(row.get(key) or "")) for key in Opening.model_fields})
         for row in rows(found, "openings")
         if row.get("title") and row.get("spoken_line")
     ]
@@ -164,7 +165,7 @@ def _opening(
 def _sentences(data: Mapping[str, Any]) -> list[Sentence]:
     out: list[Sentence] = []
     for row in rows(data, "sentences"):
-        text = " ".join(str(row.get("text") or "").split())
+        text = " ".join(without_marks(str(row.get("text") or "")).split())
         if not text:
             continue
         importance = row.get("importance")
@@ -175,7 +176,9 @@ def _sentences(data: Mapping[str, Any]) -> list[Sentence]:
                 cards=names(row.get("cards")),
                 importance=min(max(importance, 1), 5) if isinstance(importance, int) else 3,
                 tone=str(row.get("tone") or ""),
-                stress=tuple(word for word in names(row.get("stress")) if word in text),
+                stress=tuple(
+                    w for w in map(without_marks, names(row.get("stress"))) if w and w in text
+                ),
                 on_camera=bool(row.get("on_camera")),
             )
         )
@@ -216,7 +219,7 @@ class _Draft:
         return extra | {s.sentence_id: s.text for s in self.sentences}
 
     def replace(self, item_id: str, text: str, cards: tuple[str, ...] | None = None) -> None:
-        text = " ".join(text.split())
+        text = " ".join(without_marks(text).split())
         if item_id in self.extra:
             self.extra[item_id] = text
         elif not text:
