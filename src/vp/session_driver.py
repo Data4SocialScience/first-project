@@ -138,6 +138,8 @@ class _Resolved:
     # A test video: it runs through without waiting at approval 1 and 2, against
     # the one total amount the owner approved beforehand. Never publishable.
     test_run: bool = False
+    # How the voice speaks (teacher, friend): from the owner profile. Empty: the brief decides.
+    speaking_style: str = ""
     # A 16:9 video can also be cut as a vertical version for Shorts and Reels.
     # Off unless the owner profile asks for it, so no run changes by itself.
     vertical_extra: bool = False
@@ -770,6 +772,7 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
             stack_profile=stack,
             style=_visual_style(profile, script_style),
             script_style=script_style,
+            speaking_style=_text(profile.get("speaking_style"), ""),
             audience_region=audience,
             presenter=presenter,
             cap_minor=cap,
@@ -1377,6 +1380,8 @@ def _brief_yaml(resolved: _Resolved, topic: str) -> str:
         data["render_short"] = resolved.vertical_extra
     if resolved.script_style:
         data["script_style"] = resolved.script_style
+    if resolved.speaking_style:  # the brief knows the styles and refuses another word
+        data["speaking_style"] = resolved.speaking_style
     if resolved.audience_region:
         data["audience_region"] = resolved.audience_region
     if resolved.offer_facts:
@@ -1450,6 +1455,7 @@ def _confirm_text(
         f"Length: {resolved.duration_s:g}s\n"
         f"{_vertical_line(resolved)}"
         f"Script style: {resolved.script_style or 'unset'}\n"
+        f"Speaking style: {resolved.speaking_style or 'unset'}\n"
         f"Visual style: {resolved.style}\n"
         f"{_offer_lines(resolved)}"
         f"{mode}"
