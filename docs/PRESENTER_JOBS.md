@@ -29,7 +29,7 @@ brings the recording to 25 pictures a second without jumps.
 
 It prints problems, the clip to `watch` and its fingerprint (`seen`). The owner watches the clip and
 says yes; then: `approve NAME --settings SETTINGS.json --by "THEIR NAME" --seen FINGERPRINT`.
-For a private test: `--by "coordinator, for a private test" --private-test`.
+For a private test: `--private-test` instead of a name.
 
 From a photo: `photo NAME --photo P --movement M` checks both and plans one paid job for
 `lipsync_jobs`. After it, `photo-result NAME --clip CLIP --photo P --movement M` prepares the person;
@@ -117,6 +117,9 @@ When its lips are paid already, a newer amount without a part is enough, and no 
 - A confirmed consent record covers every face and voice file, for this purpose and account.
 - Outside `vp run`: `run_approvals/presenter_<first 24 signs of the plan>.json` is written by the owner for exactly
   this plan and its highest cost. `check` prints what it must contain. It needs `expires_at`.
+  A private test (`lips-test`, `photo-test`) needs no name: `approved_by: "the owner, in the chat"` and
+  `chat_yes: {words, said_at, recorded_by, amount_minor}`. The words hold "run the test" and one
+  amount, count for 24 hours, and cover all jobs of that sentence together.
 - The shared spend record exists, the kill switch is off, and today has enough left.
 
 ## Money

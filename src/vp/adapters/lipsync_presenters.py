@@ -381,7 +381,7 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--photo", required=True)
         command.add_argument("--movement", required=True, help="the recorded head movement")
     look = commands.add_parser("approve", help="a person has watched the clip and says yes")
-    look.add_argument("--by", required=True, help="name of the person who watched it")
+    look.add_argument("--by", default="", help="name of the person who watched it")
     look.add_argument(
         "--private-test", action="store_true", help="the look opens only videos marked as a test"
     )
@@ -394,7 +394,8 @@ def main(argv: list[str] | None = None) -> int:
         settings = json.loads(Path(a.settings).read_text(encoding="utf-8"))
         presenter = Presenter(settings["library"], a.name)
         if a.command == "approve":
-            seen = presenter.approve(by=a.by, seen_sha256=a.seen, private_test=a.private_test)
+            by = a.by or ("coordinator, for a private test" if a.private_test else "")
+            seen = presenter.approve(by=by, seen_sha256=a.seen, private_test=a.private_test)
             print(json.dumps(seen["approved"], indent=2))
             return 0
         engine = Engine(settings["engine"], settings["python"])

@@ -295,6 +295,8 @@ def test_a_person_is_prepared_and_looked_at_by_command(
     look = ("--by", "coordinator, for a private test", "--seen", shown["seen"])
     assert run("approve", *look)[0] == 1
     assert run("approve", *look, "--private-test")[0] == 0
+    assert run("approve", "--seen", shown["seen"])[0] == 1  # a real look needs a name
+    assert run("approve", "--seen", shown["seen"], "--private-test")[0] == 0
     assert person.ready(private_test=True)["frames"] == 1000
 
     photo = ("--photo", str(video), "--movement", str(video))
