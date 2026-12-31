@@ -2,7 +2,9 @@
 
 The price is fixed for each picture, whatever its size. Each order is one booked call. Its answer
 is saved like every paid answer, so a video that stopped and goes on gets the same picture again
-without paying. Prices and the limits for a video stand in `vp.ledger.made_pictures`.
+without paying. It belongs to its shot and the spoken words: after a stop the search may end a
+little differently, and then the same picture is ordered in other words. Prices and the limits
+for a video stand in `vp.ledger.made_pictures`.
 
 The file is kept as it arrives: makers forbid removing the marks in it that say it is made by AI.
 """
@@ -17,10 +19,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy import select
+
 from vp.adapters.builtins.text_adapters import LIC_MIT
 from vp.adapters.manifest import AdapterManifest, NetworkPolicy
 from vp.contracts.base import Capability
 from vp.contracts.capabilities import StockCandidate
+from vp.db.models import LedgerEntry
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
 from vp.ledger import booking
@@ -36,6 +41,7 @@ ADAPTER = "openrouter_pictures"  # its name in the profile
 PROVIDER = "made"  # the name of the source in the finished film
 LICENCE = "AI-made picture"
 AT_ONCE = 4
+_REFUSED = 2  # so many new orders in a row without a picture, and the others are not sent
 _LEAST_WIDTH = 1000
 _KINDS = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG", "image/png"), (b"RIFF", "image/webp"))
 
@@ -123,9 +129,16 @@ def make(
             ctx, order, attempt, model=model, aspect_ratio=aspect_ratio, voice_chars=voice_chars
         )
 
-    first, *others = orders  # a refusal of the first one is not repeated for all
-    data = {first.shot: one(first)}
-    if data[first.shot] is not None and others:
+    # What is paid comes first and always: no limit and no refusal of a new one keeps it away.
+    paid = [o for o in orders if _is_paid(ctx, _key(ctx, o, attempt, model, aspect_ratio))]
+    data = {order.shot: one(order) for order in paid}
+    new = [order for order in orders if order.shot not in data]
+    for order in new[:_REFUSED]:  # a refusal is not repeated for all
+        data[order.shot] = one(order)
+        if data[order.shot] is not None:
+            break
+    others = [order for order in new if order.shot not in data]
+    if others and any(data.get(order.shot) for order in new):
         with ThreadPoolExecutor(min(AT_ONCE, len(others))) as pool:
             waiting = {o.shot: pool.submit(copy_context().run, one, o) for o in others}
             data |= {shot: job.result() for shot, job in waiting.items()}
@@ -167,18 +180,44 @@ def make(
     return found
 
 
+def _key(ctx: Any, order: Order, attempt: int, model: str, aspect_ratio: str) -> str:
+    """The name of an order in the record. How it is worded is no part of it."""
+    after_the_voice = bool(ctx.extra.get("last_look"))
+    video = ctx.extra.get("run_id") or ctx.job_id
+    named = [video, model, aspect_ratio, order.shot, order.words, attempt, after_the_voice]
+    return f"{KEY}:{sha256_hex(repr(named).encode())[:40]}"
+
+
+def _client(ctx: Any) -> ProviderHTTPClient:
+    return ProviderHTTPClient(
+        allowed_hosts=get_provider_config(openrouter.PROVIDER).allowed_hosts,
+        redirect_policy="deny",
+        run_id=ctx.extra.get("run_id") or ctx.job_id,
+        transport=ctx.extra.get("http_transport"),
+    )
+
+
+@booking.one_at_a_time
+def _is_paid(ctx: Any, key: str) -> bool:
+    """Only the money record of this video knows it."""
+    ledger = _client(ctx)._get_ledger()
+    if ledger is None:
+        return False
+    paid = select(LedgerEntry.id).where(
+        LedgerEntry.job_id == (ctx.extra.get("run_id") or ctx.job_id),
+        LedgerEntry.idempotency_key.like(f"{key}%"),
+        LedgerEntry.state == "SETTLED",
+    )
+    return ledger.session.scalars(paid).first() is not None
+
+
 def _picture(
     ctx: Any, order: Order, attempt: int, *, model: str, aspect_ratio: str, voice_chars: int = 0
 ) -> tuple[bytes, str] | None:
     maker = MAKERS[model]
     run_id = ctx.extra.get("run_id") or ctx.job_id
     cfg = get_provider_config(openrouter.PROVIDER)
-    client = ProviderHTTPClient(
-        allowed_hosts=cfg.allowed_hosts,
-        redirect_policy="deny",
-        run_id=run_id,
-        transport=ctx.extra.get("http_transport"),
-    )
+    client = _client(ctx)
     body = {
         "model": model,
         "prompt": order.prompt,
@@ -191,8 +230,7 @@ def _picture(
             "data_collection": "deny",
         },
     }
-    asked = sha256_hex(repr([model, order.prompt, aspect_ratio, order.shot, attempt]).encode())
-    key = f"{KEY}:{asked[:40]}"
+    key = _key(ctx, order, attempt, model, aspect_ratio)
     try:
         with booking.held():  # nobody takes the place or the money in between
             left = orders_left(

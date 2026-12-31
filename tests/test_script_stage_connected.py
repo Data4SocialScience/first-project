@@ -508,7 +508,7 @@ def test_a_reply_that_is_not_json_gets_one_more_call_and_then_stops(
 def test_the_number_of_paid_calls_has_a_fixed_upper_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The checker refuses the same sentence each time, and the last polish fails as well."""
+    """Refused each time, the last polish fails as well, and the viewer gets lost each time."""
     stubborn = "Harvard proved that clay pots cure thirst."
     steps: list[str] = []
 
@@ -519,6 +519,8 @@ def test_the_number_of_paid_calls_has_a_fixed_upper_limit(
             data["sentences"].insert(2, {"text": stubborn, "cards": ["w1"], "importance": 5})
         if system.startswith("Read this script aloud"):
             data = {"items": [{"id": "s01", "text": "Harvard loves this pot."}]}
+        if system.startswith("You watch a video once"):
+            data = {"items": [{"id": "s02", "reason": "why now?"}]}
         for item in data["items"] if system.startswith("You are a strict") else []:
             line = user.split(f"[{item['id']}] ", 1)[1].splitlines()[0]
             if "Harvard" in line:
@@ -530,8 +532,11 @@ def test_the_number_of_paid_calls_has_a_fixed_upper_limit(
     checks = sum(step.startswith("You are a strict") for step in steps)
     # First check, two repair rounds, one after deleting, one after reading aloud.
     assert checks == 5
-    # The 13th is the picture note: at most 1 cent, in a stage that is switched off.
-    assert len(sent) <= 13
+    # One of them is the picture note. Since 1 January 2027 up to three are for the thread: the
+    # look at the whole, the script written once more, and the look at the end.
+    assert sum(step.startswith("You watch a video once") for step in steps) == 2
+    assert sum(step.startswith("Write the whole script") for step in steps) == 2
+    assert len(sent) == 16
 
 
 def test_a_missing_second_key_stops_before_anything_is_paid(
