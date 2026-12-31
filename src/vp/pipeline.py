@@ -1923,7 +1923,7 @@ class OfflinePipeline:
             "scenes": ranked_scenes if ranked_reuse else (),
             "language": language,
         }
-        made_by = self.resolved_bindings.get("image_generation", {})
+        made_by = getattr(self, "resolved_bindings", {}).get("image_generation", {})
         picture_model = made_by.get("adapter") == "openrouter_pictures" and not is_not_used(
             "image_generation"
         )
