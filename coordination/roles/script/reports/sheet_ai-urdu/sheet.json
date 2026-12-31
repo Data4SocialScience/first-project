@@ -1,0 +1,433 @@
+{
+ "title": "Video about AI, in Urdu: which way is better?",
+ "intro": "On each page you see the same part of the video made in two ways, A and B. A and B are mixed: A is not always the same way. The pictures are still, there is no sound. Please judge as a viewer, quickly and by feeling.",
+ "minutes": 10,
+ "from": "Script",
+ "items": [
+  {
+   "id": "1",
+   "title": "Pictures only: two whole films, without sound or words",
+   "media": [
+    {
+     "label": "A",
+     "file": "1a.jpg"
+    },
+    {
+     "label": "B",
+     "file": "1b.jpg"
+    }
+   ],
+   "ask": [
+    {
+     "id": "aiA",
+     "q": "Film A: do you see that it is about artificial intelligence?",
+     "type": "choice",
+     "options": [
+      "Clearly",
+      "A little",
+      "No"
+     ]
+    },
+    {
+     "id": "aiB",
+     "q": "Film B: do you see that it is about artificial intelligence?",
+     "type": "choice",
+     "options": [
+      "Clearly",
+      "A little",
+      "No"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "2",
+   "title": "Part 1 of 6: read the words, then look at the pictures",
+   "media": [
+    {
+     "label": "A",
+     "file": "2a.jpg"
+    },
+    {
+     "label": "B",
+     "file": "2b.jpg"
+    }
+   ],
+   "ask": [
+    {
+     "id": "fitA",
+     "q": "A: do the pictures show what the words say?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "Partly",
+      "No"
+     ]
+    },
+    {
+     "id": "fitB",
+     "q": "B: do the pictures show what the words say?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "Partly",
+      "No"
+     ]
+    },
+    {
+     "id": "talk",
+     "q": "Which Urdu sounds more like a person talking?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same"
+     ]
+    },
+    {
+     "id": "watch",
+     "q": "Which one would you rather watch?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "why",
+     "q": "What disturbs you most here?",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "3",
+   "title": "Part 2 of 6: read the words, then look at the pictures",
+   "media": [
+    {
+     "label": "A",
+     "file": "3a.jpg"
+    },
+    {
+     "label": "B",
+     "file": "3b.jpg"
+    }
+   ],
+   "ask": [
+    {
+     "id": "fitA",
+     "q": "A: do the pictures show what the words say?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "Partly",
+      "No"
+     ]
+    },
+    {
+     "id": "fitB",
+     "q": "B: do the pictures show what the words say?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "Partly",
+      "No"
+     ]
+    },
+    {
+     "id": "talk",
+     "q": "Which Urdu sounds more like a person talking?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same"
+     ]
+    },
+    {
+     "id": "watch",
+     "q": "Which one would you rather watch?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "why",
+     "q": "What disturbs you most here?",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "4",
+   "title": "Part 3 of 6: read the words, then look at the pictures",
+   "media": [
+    {
+     "label": "A",
+     "file": "4a.jpg"
+    },
+    {
+     "label": "B",
+     "file": "4b.jpg"
+    }
+   ],
+   "ask": [
+    {
+     "id": "fitA",
+     "q": "A: do the pictures show what the words say?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "Partly",
+      "No"
+     ]
+    },
+    {
+     "id": "fitB",
+     "q": "B: do the pictures show what the words say?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "Partly",
+      "No"
+     ]
+    },
+    {
+     "id": "talk",
+     "q": "Which Urdu sounds more like a person talking?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same"
+     ]
+    },
+    {
+     "id": "watch",
+     "q": "Which one would you rather watch?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "why",
+     "q": "What disturbs you most here?",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "5",
+   "title": "Part 4 of 6: read the words, then look at the pictures",
+   "media": [
+    {
+     "label": "A",
+     "file": "5a.jpg"
+    },
+    {
+     "label": "B",
+     "file": "5b.jpg"
+    }
+   ],
+   "ask": [
+    {
+     "id": "fitA",
+     "q": "A: do the pictures show what the words say?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "Partly",
+      "No"
+     ]
+    },
+    {
+     "id": "fitB",
+     "q": "B: do the pictures show what the words say?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "Partly",
+      "No"
+     ]
+    },
+    {
+     "id": "talk",
+     "q": "Which Urdu sounds more like a person talking?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same"
+     ]
+    },
+    {
+     "id": "watch",
+     "q": "Which one would you rather watch?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "why",
+     "q": "What disturbs you most here?",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "6",
+   "title": "Part 5 of 6: read the words, then look at the pictures",
+   "media": [
+    {
+     "label": "A",
+     "file": "6a.jpg"
+    },
+    {
+     "label": "B",
+     "file": "6b.jpg"
+    }
+   ],
+   "ask": [
+    {
+     "id": "fitA",
+     "q": "A: do the pictures show what the words say?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "Partly",
+      "No"
+     ]
+    },
+    {
+     "id": "fitB",
+     "q": "B: do the pictures show what the words say?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "Partly",
+      "No"
+     ]
+    },
+    {
+     "id": "talk",
+     "q": "Which Urdu sounds more like a person talking?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same"
+     ]
+    },
+    {
+     "id": "watch",
+     "q": "Which one would you rather watch?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "why",
+     "q": "What disturbs you most here?",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "7",
+   "title": "Part 6 of 6: read the words, then look at the pictures",
+   "media": [
+    {
+     "label": "A",
+     "file": "7a.jpg"
+    },
+    {
+     "label": "B",
+     "file": "7b.jpg"
+    }
+   ],
+   "ask": [
+    {
+     "id": "fitA",
+     "q": "A: do the pictures show what the words say?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "Partly",
+      "No"
+     ]
+    },
+    {
+     "id": "fitB",
+     "q": "B: do the pictures show what the words say?",
+     "type": "choice",
+     "options": [
+      "Yes",
+      "Partly",
+      "No"
+     ]
+    },
+    {
+     "id": "talk",
+     "q": "Which Urdu sounds more like a person talking?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same"
+     ]
+    },
+    {
+     "id": "watch",
+     "q": "Which one would you rather watch?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "The same",
+      "Neither is good"
+     ]
+    },
+    {
+     "id": "why",
+     "q": "What disturbs you most here?",
+     "type": "text"
+    }
+   ]
+  }
+ ],
+ "overall": [
+  {
+   "id": "visible",
+   "q": "With the sound off: must a viewer see that the video is about AI?",
+   "type": "choice",
+   "options": [
+    "Yes, in most shots",
+    "Yes, now and then",
+    "Not needed, if words and pictures fit together"
+   ]
+  },
+  {
+   "id": "note",
+   "q": "What is the most important thing to change?",
+   "type": "text"
+  }
+ ]
+}

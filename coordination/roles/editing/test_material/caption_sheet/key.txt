@@ -1,0 +1,6 @@
+Key of the caption sheet. Never show before the answers are in.
+P1: A = new, B = old
+P2: A = new, B = old
+P3: A = old, B = new
+P4: A = old, B = new
+F1: A = old, B = new

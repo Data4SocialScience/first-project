@@ -1,0 +1,55 @@
+10:51:12 waiting for a place on the PC
+11:18:08 started
+TURN 11:18:08
+fresh 26 clips 299 s
+saved 0 left 26
+9d0a.0 repeat2 [ہے؟ عالمی] 14s took 48s share 0.981 FAULTS [] DOUBTS [('', 'والی ہے؟ عالمی')]
+9d0a.1 repeat3 [اور آبنائے ہرمز] 13s took 36s share 0.928 FAULTS [] DOUBTS [('ساتھ سعودی', ''), ('حوثی', 'ہوسی'), ('آبنائے ہرمز', 'آبناء حرمز')]
+9d0a.2 repeat5 [ڈالر فی بیرل تک پہنچ] 14s took 32s share 0.889 FAULTS [] DOUBTS [('پوائنٹ', 'دو اعشاریہ آٹھ ایک'), ('پوائنٹ', 'ایک سو سترہ اعشاریہ چار پانچ'), ('امریکی ڈبلیو', '')]
+9d0a.3 skip3 [اپنے ظہران ہیڈکوارٹرز] 11s took 31s share 0.839 FAULTS ['it skips "نے اپنے ظہران ہیڈکوارٹرز"'] DOUBTS [('حوثی حملوں', 'حسی عملوں')]
+9d0a.4 repeat2 [جو عالمی] 13s took 34s share 0.945 FAULTS [] DOUBTS [('وسطیٰ', 'حسطہ'), ('برقرار', 'برترہ')]
+9d0a.5 repeat3 [لیے روزمرہ کی] 12s took 33s share 1.0 FAULTS ['it adds "کیلئے روزمرہ کی"'] DOUBTS []
+9d0a.6 repeat5 [کریں گے کہ آنے والے] 11s took 28s share 0.976 FAULTS [] DOUBTS [('طے', 'تیہ')]
+fbfe.1 skip3 [ذہانت کام کی] 12s took 30s share 0.917 FAULTS ['it skips "ذہانت کام کی کارکردگی"'] DOUBTS []
+fbfe.2 repeat2 [تک پہنچا] 16s took 34s share 0.958 FAULTS [] DOUBTS []
+fbfe.3 repeat3 [اس بات سے] 16s took 32s share 0.96 FAULTS [] DOUBTS [('مطالعہ', 'متعلیہ')]
+3ab3.0 repeat5 [نے عالمی توانائی کی مارکیٹوں] 7s took 26s share 0.959 FAULTS [] DOUBTS []
+3ab3.1 skip3 [پر پہنچ گئی] 9s took 28s share 0.902 FAULTS [] DOUBTS [('سطح پر پہنچ گئی', 'ستاہی')]
+3ab3.2 repeat2 [اضافے کی] 7s took 26s share 0.988 FAULTS [] DOUBTS [('', 'اضافے کی')]
+3ab3.3 repeat3 [فوجی حملے شروع] 12s took 31s share 0.993 FAULTS [] DOUBTS []
+3ab3.4 repeat5 [بلکہ زمین پر ہونے والے] 7s took 27s share 1.0 FAULTS [] DOUBTS []
+3ab3.5 skip3 [حملات، جن میں] 13s took 31s share 0.896 FAULTS ['it skips "کے حملات، جن میں"'] DOUBTS []
+3ab3.6 repeat2 [ہونے والے] 13s took 32s share 0.973 FAULTS [] DOUBTS [('ہرمز', 'حرموز')]
+3ab3.7 repeat3 [معلوم ہوتا ہے،] 17s took 34s share 0.965 FAULTS [] DOUBTS [('قیمتوں', 'تیموتوں')]
+ba4e.0 repeat5 [میں بڑھتی ہوئی کشیدگی نے] 6s took 26s share 0.984 FAULTS [] DOUBTS []
+ba4e.1 skip3 [بھی تجاوز کر] 14s took 33s share 0.905 FAULTS ['it skips "بھی تجاوز کر"'] DOUBTS []
+ba4e.2 repeat2 [کی تنصیبات] 13s took 31s share 0.986 FAULTS [] DOUBTS []
+ba4e.3 repeat3 [بلکہ زمین پر] 7s took 26s share 0.971 FAULTS [] DOUBTS []
+ba4e.4 repeat5 [سعودی عرب کے توانائی کے] 10s took 30s share 0.958 FAULTS [] DOUBTS [('حوثی', 'ہوسی')]
+ba4e.5 skip3 [مزید گہرا کر] 11s took 30s share 0.887 FAULTS ['it skips "مزید گہرا کر"'] DOUBTS []
+ba4e.6 repeat2 [سفارتی حل] 11s took 32s share 1.0 FAULTS [] DOUBTS [('', 'سفارتی حل')]
+time is up
+turn 1 ended with 3 at 11:31:10
+11:32:11 waiting for a place on the PC
+12:18:30 started
+TURN 12:18:30
+fresh 26 clips 299 s
+saved 25 left 1
+ba4e.7 repeat3 [اپریل کے بعد] 10s took 94s share 0.974 FAULTS [] DOUBTS []
+sum 10 s in 94 s
+good 11 clips 299 s
+saved 0 left 11
+9d0a.0 good [] 25s took 95s share 0.961 FAULTS [] DOUBTS [('ساتھ سعودی', ''), ('آبنائے ہرمز', 'آبناء حرمز')]
+9d0a.1 good [] 25s took 67s share 0.926 FAULTS [] DOUBTS [('پوائنٹ', 'دو اعشاریہ آٹھ ایک'), ('پوائنٹ', 'ایک سو سترہ اعشاریہ چار پانچ'), ('امریکی ڈبلیو', ''), ('حوثی حملوں', 'حسی عملوں')]
+9d0a.2 good [] 34s took 73s share 0.973 FAULTS [] DOUBTS [('وسطیٰ', 'حسطہ'), ('برقرار', 'بڑھترہ')]
+fbfe.0 good [] 34s took 60s share 0.988 FAULTS [] DOUBTS []
+fbfe.1 good [] 24s took 37s share 0.951 FAULTS [] DOUBTS [('مطالعہ', 'متعلیہ')]
+3ab3.0 good [] 22s took 39s share 0.985 FAULTS [] DOUBTS []
+3ab3.1 good [] 26s took 64s share 0.991 FAULTS [] DOUBTS []
+3ab3.2 good [] 33s took 65s share 0.971 FAULTS [] DOUBTS [('ہرمز', 'حرموز'), ('قیمتوں', 'تیموتوں')]
+ba4e.0 good [] 31s took 67s share 0.984 FAULTS [] DOUBTS [('وسطیٰ', 'بستہ')]
+ba4e.1 good [] 26s took 65s share 0.97 FAULTS [] DOUBTS [('حوثی', 'ہوسی')]
+ba4e.2 good [] 19s took 35s share 0.992 FAULTS [] DOUBTS []
+sum 299 s in 667 s
+turn 2 ended with 3 at 12:31:13
+12:32:14 waiting for a place on the PC

@@ -1,0 +1,23 @@
+# Test video 1: a normal video with found clips, nobody speaking on camera.
+#
+# It runs as a TEST VIDEO, the owner's decision of 28 December: no waiting at
+# Approval 1 and 2, marked as a test, and it can never be published. It runs
+# against the one total amount the owner approves beforehand, in their own
+# terminal:
+#
+#     uv run --directory E:\content-engine\work\platform vp spend test-budget --amount 1.20 --by "<your own name>"
+#
+# There is nothing in this file for anybody to fill in. The name on the
+# approvals is the name in that command, typed by the owner, and no lead can
+# write it here or anywhere else. The keys stay in E:\content-engine\keys\keys.env
+# and run_first_video.ps1 passes them to the one process, never to a file.
+language: ur
+audience_region: Pakistan
+format: long_form          # 16:9
+vertical_version: true     # and a 9:16 cut as well, for Shorts and Reels
+target_duration_s: 60
+stack_profile: openai_elevenlabs_pixabay   # the main profile: the AI director is on
+script_style: explainer    # suits this topic better than news
+style: task15_news         # calm_plate captions; drawn in Chrome or Edge
+presenter: "off"           # quoted: unquoted off is a YAML boolean and is refused
+test_run: true             # runs through without stops; never publishable

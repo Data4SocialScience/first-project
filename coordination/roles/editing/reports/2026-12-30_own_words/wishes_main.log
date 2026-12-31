@@ -1,0 +1,6 @@
+task15_news       films 25 mean 90 strict 86 below85 6 strict 6 below75 0 stopped 0 worst [(76, 71, 24, 'calm'), (76, 72, 6, 'mixed'), (78, 74, 18, 'none')] wish left out 0 fails [] 92s slowest 10.0s
+task15_news       films 25 mean 94 strict 91 below85 2 strict 2 below75 0 stopped 0 worst [(77, 74, 1, 'calm'), (83, 80, 1, 'normal'), (91, 86, 7, 'mixed')] wish left out 1 fails [] 78s slowest 19.7s
+task15_news       films 25 mean 88 strict 84 below85 8 strict 12 below75 0 stopped 0 worst [(77, 73, 26, 'normal'), (79, 76, 26, 'mixed'), (80, 76, 20, 'normal')] wish left out 4 fails [] 114s slowest 16.8s
+task15_news       films 25 mean 94 strict 91 below85 1 strict 1 below75 1 stopped 1 worst [(34, 32, 15, 'mixed'), (92, 88, 15, 'none'), (93, 90, 9, 'quick')] wish left out 0 fails [] 44s slowest 5.4s
+task15_news       films 20 mean 93 strict 88 below85 1 strict 5 below75 0 stopped 0 worst [(77, 71, 10, 'mixed'), (88, 84, 10, 'calm'), (88, 84, 10, 'none')] wish left out 3 fails [] 65s slowest 12.5s
+task15_news       films 20 mean 97 strict 93 below85 0 strict 0 below75 0 stopped 0 worst [(94, 90, 5, 'none'), (94, 91, 11, 'mixed'), (94, 91, 11, 'none')] wish left out 0 fails [] 41s slowest 4.0s

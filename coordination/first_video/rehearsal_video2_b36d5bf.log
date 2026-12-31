@@ -1,0 +1,196 @@
+REAL CLIPS 16
+SPEND RECORD C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-829\spend0\spend.db
+Spend today (UTC day 2026-12-31, all sessions): $0.00 of $4.00, $4.00 left; warning at $3.00.
+Topic: the impact of AI on society
+Language: ur
+Format: long_form
+Length: 60s
+Vertical extra: yes, a 9:16 cut as well
+Script style: explainer
+Visual style: task15_news
+Profile: openai_elevenlabs_pixabay
+Text model: openrouter (openai/gpt-6-luna)
+Cap: $1.20 (120 cents)
+Presenter: off
+Options: off (this profile cannot make a speaking person)
+From your sentence: none
+Network: allow_listed
+Approver: Test Person
+Start this run? yes/no
+Test video: no questions. It runs on the $1.20 left of the amount Test Person approved for test videos. It is marked as a test and can never be published.
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-829\test_video10\runs\whole-video\job
+Creating the job
+VP run  exit 0 1 s
+VP resume auto exit 1 90 s
+The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+Spend by stage:
+script_plan: 1 calls, 1 cents
+research: 4 calls, 4 cents
+script_stage: 11 calls, 11 cents
+script_review: 1 calls, 1 cents
+shot_planning: 1 calls, 1 cents
+stock: 174 calls, 9 cents
+Job total: 27 cents
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-829\test_video10\runs\whole-video\job (job job_ad827f81b707)
+Spend today (UTC day 2026-12-31, all sessions): $0.00 of $4.00, $4.00 left; warning at $3.00.
+Brief: started (brief_normalizer)
+Brief: finished in 0.0s (brief_normalizer) — 1 file — spent $0.00 of $1.20 cap
+script plan: started (script_stage_plan)
+script plan: finished in 0.1s (script_stage_plan) — 1 file — spent $0.01 of $1.20 cap
+Research: started (ollama_cloud_research)
+query: Where does artificial intelligence help in villages?
+query: What does it do in hospitals?
+query: Who is left out?
+Research: finished in 0.2s (ollama_cloud_research) — 3 sources; 1 supported — spent $0.05 of $1.20 cap
+script stage: started (script_stage)
+script stage: finished in 0.8s (script_stage) — 6 script sections — spent $0.16 of $1.20 cap
+Evidence review: started (script_stage_evidence)
+Evidence review: finished in 0.0s (script_stage_evidence) — 5 opinion, 10 supported; repair round 0 — spent $0.16 of $1.20 cap
+Script review: started (ollama_cloud_script_review)
+Script review: finished in 0.1s (ollama_cloud_script_review) — 1 file — spent $0.17 of $1.20 cap
+Shot plan: started (ollama_cloud_shot_planner)
+Shot plan: finished in 0.1s (ollama_cloud_shot_planner) — 18 shots — spent $0.18 of $1.20 cap
+Stock footage: started (pixabay_stock)
+Stock footage: still running, 60s
+Stock footage: failed after 88.4s (pixabay_stock) — spent $0.27 of $1.20 cap
+error: The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+Stopped: The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+  Type: BUDGET_BLOCKED
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-829\test_video10\runs\whole-video\job\vp-log.jsonl
+
+SystemExit(1) Exit()
+TURN 1 credit gone at the look for the subject | exit 1 | booked 24 cents, 24 of 120 allowed | {'understand': 1, 'search': 1, 'page': 3, 'cards': 1, 'openings': 2, 'pick': 1, 'write': 1, 'check': 3, 'repair': 1, 'read_aloud': 1, 'pictures': 1, 'review': 1, 'shots': 1, 'pic_direction': 1, 'stock_search': 42, 'stock_file': 102, 'server_429': 1, 'pic_compare_together': 8, 'refused_429': 1, 'refused_400': 1, 'pic_compare': 4, 'pic_describe': 6, 'pic_judge': 6, 'pic_film': 1, 'pic_new_ideas': 1, 'refused_402': 1}
+NEW SCRIPT 61.3 s, 13 sentences, 10 cards | مصنوعی ذہانت آپ کے کتنے قریب ہے؟ | یہ مشین کس کی ہے؟ | []
+SHOTS 18 of which with notes 18 | shots about {'man': 1, 'woman': 2, 'poor': 1}
+VP resume auto exit 1 110 s
+Spend today (UTC day 2026-12-31, all sessions): $0.24 of $4.00, $3.76 left; warning at $3.00.
+A newer amount for test videos is approved by Test Person. This video has used $0.24 and may now use up to $0.36 in all.
+Brief: cached (brief_normalizer) — 1 file — spent $0.27 of $0.36 cap
+script plan: cached (script_stage_plan) — 1 file — spent $0.27 of $0.36 cap
+Research: cached (ollama_cloud_research) — 3 sources; 1 supported — spent $0.27 of $0.36 cap
+script stage: cached (script_stage) — 6 script sections — spent $0.27 of $0.36 cap
+Evidence review: cached (script_stage_evidence) — 5 opinion, 10 supported; repair round 0 — spent $0.27 of $0.36 cap
+Script review: cached (ollama_cloud_script_review) — 1 file — spent $0.27 of $0.36 cap
+Shot plan: cached (ollama_cloud_shot_planner) — 18 shots — spent $0.27 of $0.36 cap
+Stock footage: started (pixabay_stock)
+Stock footage: still running, 60s
+Stock footage: finished in 109.1s (pixabay_stock) — 18 files — spent $0.30 of $0.36 cap
+Narration: started (elevenlabs_voice)
+Narration: failed after 0.0s (elevenlabs_voice) — spent $0.30 of $0.36 cap
+error: run budget exceeded: committed 27 + 14 > 36 minor (§4.2)
+Stopped: run budget exceeded: committed 27 + 14 > 36 minor (§4.2)
+  Type: BUDGET_BLOCKED
+  job_id: job_ad827f81b707
+  committed: 27
+  max_budget_minor: 36
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-829\test_video10\runs\whole-video\job\vp-log.jsonl
+
+SystemExit(1) Exit()
+2026-12-31 07:11:06 [info     ] stock.checked                  correlation_id=job_ad827f81b707 reason=seen rung=subject scene_id=scene_4 taken=True verdict=fits
+2026-12-31 07:11:06 [info     ] stock.checked                  correlation_id=job_ad827f81b707 reason=seen rung=subject scene_id=scene_16 taken=True verdict=fits
+2026-12-31 07:11:06 [info     ] stock.subject_shown            correlation_id=job_ad827f81b707 gaps=[] of=18 shots=['scene_1', 'scene_4', 'scene_5', 'scene_8', 'scene_11', 'scene_13', 'scene_16', 'scene_17'] shown=8 symbols=[]
+2026-12-31 07:11:06 [info     ] stock.people_fit               correlation_id=job_ad827f81b707 of=4 only_a_card=[] turned_away=['scene_4', 'scene_7']
+
+TURN 2 the amount is too small for the voice | exit 1 | booked 27 cents, 3 of 12 allowed | {'stock_file': 92, 'pic_compare_together': 7, 'pic_describe': 5, 'pic_judge': 5, 'pic_film': 1, 'look_for_subject': 5}
+PEOPLE 136 answers: {'yes': 59, 'no': 48, 'nobody': 28, 'none': 1}
+PEOPLE FIT
+   of=4 only_a_card=[] turned_away=['scene_4', 'scene_7']
+VP resume auto exit 0 352 s
+      },
+      {
+        "of": 18,
+        "shots": [
+          "scene_5",
+          "scene_6",
+          "scene_7",
+          "scene_8",
+          "scene_11",
+          "scene_12"
+        ],
+        "symbols": [],
+        "gaps": [
+          [
+            "scene_1",
+            "scene_2"
+          ],
+          [
+            "scene_13",
+            "scene_14",
+            "scene_15"
+          ],
+          [
+            "scene_16",
+            "scene_17",
+            "scene_18"
+          ]
+        ]
+      },
+      {
+        "of": 4,
+        "turned_away": [],
+        "only_a_card": []
+      }
+    ]
+  },
+  "warnings": [
+    "TEST approvals: dry run only; this job can never be published"
+  ]
+}
+
+TURN 3 to the end | exit 0 | booked 56 cents, 29 of 100 allowed | {'voice': 2, 'director': 1, 'pic_describe': 3, 'pic_judge': 3, 'metadata': 1}
+APPROVAL approval1 approved automatic (test run) automatic_test approval1 approved automatically (test video, never publishable)
+APPROVAL approval1 approved automatic (test run) automatic_test approval1 approved automatically (test video, never publishable)
+APPROVAL approval1 approved automatic (test run) automatic_test approval1 approved automatically (test video, never publishable)
+APPROVAL approval2 approved automatic (test run) automatic_test approval2 approved automatically (test video, never publishable)
+PUBLISH Not published: both approvals must be the owner's. approval1: approved by automatic (test run) [AUTOMATIC TEST: nobody approved this; it can never be published]; approval2: approved by automatic (test run) [AUTOMATIC TEST: nobody approved this; it can never be published]
+PICTURES 51 questions, 10 cents booked, exact 9.68
+STEPS [('brief', 'succeeded', 0.0), ('script_plan', 'succeeded', 0.0), ('research', 'succeeded', 0.0), ('script_stage', 'succeeded', 1.0), ('evidence', 'succeeded', 0.0), ('script_review', 'succeeded', 0.0), ('shot_planning', 'succeeded', 0.0), ('stock', 'failed', 88.0), ('stock', 'succeeded', 109.0), ('voice', 'failed', 0.0), ('voice', 'succeeded', 1.0), ('captions', 'succeeded', 0.0), ('edit_planning', 'succeeded', 0.0), ('timeline_building', 'succeeded', 1.0), ('last_look', 'succeeded', 9.0), ('render_proxy', 'succeeded', 30.0), ('technical_qc_proxy', 'succeeded', 4.0), ('edit_qc', 'succeeded', 0.0), ('policy_qc', 'succeeded', 0.0), ('render_master', 'succeeded', 140.0), ('technical_qc_master', 'succeeded', 18.0), ('reframing', 'succeeded', 12.0), ('render_vertical', 'succeeded', 120.0), ('technical_qc_vertical', 'succeeded', 15.0), ('metadata', 'succeeded', 0.0), ('publish_dry_run', 'succeeded', 0.0)]
+FRAMING 16:9 clips 18 with a chosen part 0 notes 
+TEXTS
+   9:16
+   64.534
+   s, notes:
+   No face found in 2 of 18 clips. Their middle is shown.
+   {'kind': 'graphics', 'clip_id': 'text_scene_1_0', 'track_id': 'G1', 'graphic_kind': 'hook_pop', 'spec': {'template': 'hook_pop', 'language': 'ur', 'text': 'یہ مشین کس کی ہے؟', 'accent': [], 'value': '', 'items': [], 'item_times_s': [], 'place': [0.03, 0.3608, 0.94, 0.2192], 'size': 0.72}, 'timeline_start_s': 0.0, 'timeline_end_s': 2.6}
+   {'kind': 'graphics', 'clip_id': 'text_scene_11_0', 'track_id': 'G1', 'graphic_kind': 'list', 'spec': {'template': 'list', 'language': 'ur', 'text': '', 'accent': [], 'value': '', 'items': ['دفتروں', 'کارخانوں'], 'item_times_s': [0.0, 0.827], 'place': [0.5915, 0.3108, 0.3685, 0.199], 'size': 1.0}, 'timeline_start_s': 38.195, 'timeline_end_s': 40.822}
+TEXTS
+   16:9
+   64.534
+   s, notes:
+   
+   {'kind': 'graphics', 'clip_id': 'text_scene_1_0', 'track_id': 'G1', 'graphic_kind': 'hook_pop', 'spec': {'template': 'hook_pop', 'language': 'ur', 'text': 'یہ مشین کس کی ہے؟', 'accent': [], 'value': '', 'items': [], 'item_times_s': [], 'place': [0.03, 0.2365, 0.46, 0.2569], 'size': 1.0}, 'timeline_start_s': 0.0, 'timeline_end_s': 2.6}
+   {'kind': 'graphics', 'clip_id': 'text_scene_11_0', 'track_id': 'G1', 'graphic_kind': 'list', 'spec': {'template': 'list', 'language': 'ur', 'text': '', 'accent': [], 'value': '', 'items': ['دفتروں', 'کارخانوں'], 'item_times_s': [0.0, 0.827], 'place': [0.3839, 0.1641, 0.2323, 0.4019], 'size': 1.0}, 'timeline_start_s': 38.195, 'timeline_end_s': 40.822}
+FILMS IN THE LIBRARY 27 clip numbers, 16 real films, the others changed from them
+SCRIPT names place and example False
+whole-video: finished, 65 s long, the impact of AI on society
+  booked 56 cents; charged 14.8 cents, and 27 booked cents whose real charge is unknown (843 voice credits)
+  9 minutes of work, 706 MB stored, 2 steps done again, 6 cents booked in steps that failed
+  Step                  Booked  Charged  Seconds  Times  Failed
+  Research and facts         4     3.00        0      3       0
+  Script                     1     0.20        0      1       0
+  Shot list                  1     0.20        0      1       0
+  Clips                      9  unknown      198      2       1
+  Voice                     26  unknown        1      2       1
+  Edit plan                  1     0.20       14      4       0
+  Last look                  1     1.08        9      1       0
+  Preview film               0     0.00       30      1       0
+  Wide film                  0     0.00      140      1       0
+  Upright film               0     0.00      120      1       0
+  Checks                     0     0.00       37      5       0
+  Title and text             1     0.20        0      1       0
+  Other                     12     2.40        1      3       0
+CAPTIONS 37 of which run on after a sentence: []
+VIDEOS [('job_ad827f81b707_master.mp4', 32290137), ('job_ad827f81b707_proxy.mp4', 3825048), ('job_ad827f81b707_vertical.mp4', 36117294)]
+KEPT E:\content-engine\runs\rehearsal-video2
+KEPT PLAN E:\content-engine\runs\rehearsal-video2\plan ['edit_plan', 'shots', 'timeline_tall', 'timeline_wide', 'words'] missing: ['script']
+OWN SENTENCE 16:9: 91% of the time; 16 of 18 pictures at least half; 0 not measured
+   scene_3: starts at 4.1 s, its sentence at 0.0 s (4.1 s too late); 0.0 of 2.0 s on it
+   scene_16: starts at 57.7 s, its sentence at 59.4 s (1.7 s too early); 0.5 of 2.1 s on it
+OWN SENTENCE 9:16: 91% of the time; 16 of 18 pictures at least half; 0 not measured
+   scene_3: starts at 4.1 s, its sentence at 0.0 s (4.1 s too late); 0.0 of 2.0 s on it
+   scene_16: starts at 57.7 s, its sentence at 59.4 s (1.7 s too early); 0.5 of 2.1 s on it
+LIST planned True | shown {'16:9': True, '9:16': True} | left out with a reason {'16:9': False, '9:16': False} | []
+.
+1 passed in 587.99s (0:09:47)
+CODE b36d5bf13f93b0d62605460c4d2a1b5209fff56a
+WRITING new

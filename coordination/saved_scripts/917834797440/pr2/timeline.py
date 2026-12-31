@@ -1,0 +1,397 @@
+"""Canonical declarative timeline schema v1 (brief §5.14).
+
+The timeline is the single canonical record of the edit, independent of any
+renderer. Renderers consume a frozen timeline version; none may create a
+second competing timeline. Pinned owner inserts are recorded here and are
+immutable under automated editing (brief §5.8).
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from itertools import pairwise
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from vp.contracts.base import ArtifactRef
+
+TIMELINE_SCHEMA_VERSION = "1"
+
+
+class Easing(StrEnum):
+    LINEAR = "linear"
+    EASE_IN = "ease_in"
+    EASE_OUT = "ease_out"
+    EASE_IN_OUT = "ease_in_out"
+
+
+class Transform(BaseModel):
+    """Keyframed transform state at a point in clip-local time."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    t_s: float = Field(ge=0)
+    x: float = 0.0  # normalized centre offset (-1..1 of canvas)
+    y: float = 0.0
+    scale: float = Field(default=1.0, gt=0)
+    rotation_deg: float = 0.0
+    opacity: float = Field(default=1.0, ge=0.0, le=1.0)
+    easing: Easing = Easing.LINEAR
+
+
+class CropFit(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    mode: Literal["cover", "contain", "blur_fill", "reframe"] = "cover"
+    rect: tuple[float, float, float, float] | None = None  # x,y,w,h normalized for reframe
+
+
+class WindowSlot(BaseModel):
+    """One of several clips shown side by side. The renderer owns the layout, so
+    the same timeline stacks windows in 9:16 and sets them side by side in 16:9."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    group: str
+    index: int = Field(ge=0, le=4)
+    count: int = Field(ge=2, le=5)
+
+    @model_validator(mode="after")
+    def _inside(self) -> WindowSlot:
+        if self.index >= self.count:
+            raise ValueError("window index must be below its count")
+        return self
+
+
+class BaseClip(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    clip_id: str
+    track_id: str
+    artifact: ArtifactRef
+    source_in_s: float = Field(ge=0)
+    source_out_s: float = Field(gt=0)
+    timeline_start_s: float = Field(ge=0)
+    speed: float = Field(default=1.0, gt=0, le=4.0)  # within source limits (§5.13)
+    transforms: tuple[Transform, ...] = ()
+    crop_fit: CropFit = CropFit()
+    panel: Literal["full", "top", "bottom"] = "full"
+    window: WindowSlot | None = None
+    is_pinned_insert: bool = False  # owner inserts may be video clips or photos (§5.8)
+    insert_id: str | None = None  # set when this clip realises a pinned insert
+    continuity_group: str = ""
+    visual_intent: dict[str, Any] = Field(default_factory=dict)
+
+    @property
+    def timeline_duration_s(self) -> float:
+        return (self.source_out_s - self.source_in_s) / self.speed
+
+    @model_validator(mode="after")
+    def _times(self) -> BaseClip:
+        if self.source_out_s <= self.source_in_s:
+            raise ValueError(f"clip {self.clip_id}: source_out_s must exceed source_in_s")
+        return self
+
+
+class FreezeFrame(BaseModel):
+    at_source_s: float
+    hold_s: float = Field(gt=0)
+
+
+class VideoClip(BaseClip):
+    kind: Literal["video"] = "video"
+    freeze: FreezeFrame | None = None  # time manipulation: freeze frames (§5.13)
+
+
+class StillClip(BaseClip):
+    kind: Literal["still"] = "still"  # AI image or owner photo, animated in the edit
+    pan_zoom: bool = True
+
+
+class AudioClip(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: Literal["audio", "music", "sfx"] = "audio"
+    clip_id: str
+    track_id: str
+    artifact: ArtifactRef
+    source_in_s: float = Field(ge=0)
+    source_out_s: float = Field(gt=0)
+    timeline_start_s: float = Field(ge=0)
+    gain_db: float = 0.0
+    fade_in_s: float = Field(default=0.0, ge=0)
+    fade_out_s: float = Field(default=0.0, ge=0)
+    duck_under_speech: bool = False  # music bed ducking (§5.13)
+    crossfade_in_s: float = Field(default=0.0, ge=0)  # crossfades at every audio cut (§5.13)
+    crossfade_out_s: float = Field(default=0.0, ge=0)
+
+    @property
+    def timeline_duration_s(self) -> float:
+        return self.source_out_s - self.source_in_s
+
+
+class CaptionWord(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    word: str
+    start_s: float = Field(ge=0)
+    end_s: float = Field(gt=0)
+    highlight: bool = False
+
+
+class CaptionClip(BaseModel):
+    """Animated caption driven by word timings (§5.13); RTL handled at render."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: Literal["caption"] = "caption"
+    clip_id: str
+    track_id: str
+    language: str  # ur | en
+    direction: str = "ltr"  # ur → rtl
+    text: str
+    words: tuple[CaptionWord, ...] = ()
+    animation: str = "word_highlight"
+    font_asset_id: str | None = None  # bundled font record (licence-verified)
+    font_size_px: int = Field(default=54, ge=8)
+    position: str = "lower_third"
+    timeline_start_s: float = Field(ge=0)
+    timeline_end_s: float = Field(gt=0)
+    safe_area_margin_pct: float = Field(default=0.08, ge=0.0, lt=0.5)
+
+    @model_validator(mode="after")
+    def _times(self) -> CaptionClip:
+        if self.timeline_end_s <= self.timeline_start_s:
+            raise ValueError(f"caption {self.clip_id}: end must exceed start")
+        return self
+
+
+class GraphicsClip(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: Literal["graphics"] = "graphics"
+    clip_id: str
+    track_id: str
+    graphic_kind: str  # title|lower_third|callout|chapter_card|end_screen
+    artifact: ArtifactRef
+    timeline_start_s: float = Field(ge=0)
+    timeline_end_s: float = Field(gt=0)
+    transforms: tuple[Transform, ...] = ()
+
+
+class Transition(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    transition_id: str
+    kind: str  # cut|j_cut|l_cut|cross_dissolve|dip_to_color|zoom|slide
+    at_s: float = Field(ge=0)
+    duration_s: float = Field(default=0.0, ge=0)  # 0 for cuts
+    from_clip_id: str | None = None
+    to_clip_id: str | None = None
+
+
+# --- pinned owner inserts -----------------------------------------------------
+
+
+class ScriptSegmentAnchor(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: Literal["script_segment"] = "script_segment"
+    segment_id: str
+
+
+class SceneAnchor(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: Literal["scene"] = "scene"
+    scene_id: str
+
+
+class SemanticAnchor(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: Literal["semantic"] = "semantic"
+    description: str
+    confirmed_by_human: bool = False  # requires human confirmation (§5.8)
+
+
+class TimecodeAnchor(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: Literal["timecode"] = "timecode"
+    t_s: float = Field(ge=0)
+    narration_frozen: bool = False  # timecode fallback only after timings frozen (§5.8)
+
+
+Anchor = Annotated[
+    ScriptSegmentAnchor | SceneAnchor | SemanticAnchor | TimecodeAnchor,
+    Field(discriminator="kind"),
+]
+
+
+class InsertTreatment(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    placement: Literal["full_frame", "pip", "split_screen", "background"] = "full_frame"
+    trim_in_s: float | None = None
+    trim_out_s: float | None = None
+    photo_animation: Literal["none", "pan", "zoom", "pan_zoom"] = "pan_zoom"
+    hold_s: float | None = None  # photo hold duration
+    fit: Literal["crop", "blur_fill", "reframe"] = "crop"
+    audio: Literal["mute", "duck", "use_own", "clip_audio", "duck_under_narration"] = "duck"
+
+
+class PinnedInsert(BaseModel):
+    """Owner insert pinned to an anchor. Timing reconciliation, automated
+    editing and fallback must never drop, move or cover it (brief §5.8)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    insert_id: str
+    anchor: Anchor
+    media: ArtifactRef
+    treatment: InsertTreatment
+    realized_clip_id: str | None = None  # set during compilation; identity persists
+
+
+# --- timeline ----------------------------------------------------------------
+
+
+class TrackKind(StrEnum):
+    VIDEO = "video"
+    AUDIO = "audio"
+    CAPTION = "caption"
+    OVERLAY = "overlay"
+    GRAPHICS = "graphics"
+    TRANSITION = "transition"
+    MUSIC = "music"
+    SFX = "sfx"
+
+
+class Track(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    track_id: str
+    kind: TrackKind
+    name: str = ""
+
+
+class ColorMetadata(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    colorspace: str = "bt709"
+    transfer: str = "bt709"
+    primaries: str = "bt709"
+    look: str = "neutral"  # optional per-style LUT/look (§5.13)
+
+
+class Timeline(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    schema_version: str = TIMELINE_SCHEMA_VERSION
+    timeline_id: str
+    job_id: str
+    tenant_id: str
+    version: int = 1  # immutable versions; every human edit creates a new one (§5.13)
+    parent_version: int | None = None
+    fps: float = Field(default=30.0, gt=0)
+    width: int = Field(default=1920, ge=1)
+    height: int = Field(default=1080, ge=1)
+    aspect_ratio: str = "16:9"
+    audio_sample_rate: int = Field(default=48000, gt=0)
+    color: ColorMetadata = ColorMetadata()
+    tracks: tuple[Track, ...] = ()
+    video_clips: tuple[VideoClip | StillClip, ...] = ()
+    audio_clips: tuple[AudioClip, ...] = ()
+    caption_clips: tuple[CaptionClip, ...] = ()
+    graphics_clips: tuple[GraphicsClip, ...] = ()
+    transitions: tuple[Transition, ...] = ()
+    pinned_inserts: tuple[PinnedInsert, ...] = ()
+    duration_s: float = Field(gt=0)
+    notes: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _deterministic_order(cls, data: Any) -> Any:
+        """Deterministic ordering within each collection (§5.14): sort by
+        (timeline_start_s, clip_id) before validation freezes the model."""
+        if isinstance(data, dict):
+            for name in ("video_clips", "audio_clips", "caption_clips", "graphics_clips"):
+                items = data.get(name) or []
+                data[name] = sorted(
+                    items,
+                    key=lambda c: (
+                        float(getattr(c, "timeline_start_s", 0.0) or 0.0),
+                        str(getattr(c, "clip_id", "")),
+                    ),
+                )
+        return data
+
+    @model_validator(mode="after")
+    def _validate(self) -> Timeline:
+        track_ids = [t.track_id for t in self.tracks]
+        if len(track_ids) != len(set(track_ids)):
+            raise ValueError("duplicate track ids")
+        track_kinds = {t.track_id: t.kind for t in self.tracks}
+
+        clips: list[Any] = [
+            *self.video_clips,
+            *self.audio_clips,
+            *self.caption_clips,
+            *self.graphics_clips,
+        ]
+        ids = [c.clip_id for c in clips]
+        if len(ids) != len(set(ids)):
+            raise ValueError("duplicate clip ids")
+
+        for c in clips:
+            if c.track_id not in track_kinds:
+                raise ValueError(f"clip {c.clip_id} references unknown track {c.track_id}")
+            expected = {
+                "video": (TrackKind.VIDEO,),
+                "still": (TrackKind.VIDEO,),
+                "audio": (TrackKind.AUDIO,),
+                "music": (TrackKind.MUSIC,),
+                "sfx": (TrackKind.SFX,),
+                "caption": (TrackKind.CAPTION,),
+                "graphics": (TrackKind.GRAPHICS,),
+            }[getattr(c, "kind", "audio")]
+            if track_kinds[c.track_id] not in expected:
+                raise ValueError(
+                    f"clip {c.clip_id} of kind {getattr(c, 'kind', 'audio')} on wrong-kind "
+                    f"track {c.track_id} ({track_kinds[c.track_id]})"
+                )
+
+        # Video clips on the same video track must not overlap.
+        per_track_clips: dict[str, list[BaseClip]] = {}
+        for c in self.video_clips:
+            per_track_clips.setdefault(c.track_id, []).append(c)
+        for track_id, tclips in per_track_clips.items():
+            ordered = sorted(tclips, key=lambda c: c.timeline_start_s)
+            for prev, nxt in pairwise(ordered):
+                if prev.timeline_start_s + prev.timeline_duration_s > nxt.timeline_start_s + 1e-6:
+                    raise ValueError(
+                        f"video clips overlap on track {track_id}: {prev.clip_id} and {nxt.clip_id}"
+                    )
+
+        # Pinned inserts: unique, and realized exactly once when realized.
+        insert_ids = [p.insert_id for p in self.pinned_inserts]
+        if len(insert_ids) != len(set(insert_ids)):
+            raise ValueError("duplicate pinned insert ids")
+        realized = [c.insert_id for c in self.video_clips if c.is_pinned_insert]
+        for p in self.pinned_inserts:
+            count = realized.count(p.insert_id)
+            if p.realized_clip_id is not None and count != 1:
+                raise ValueError(
+                    f"pinned insert {p.insert_id} marked realized but appears {count}x"
+                )
+        if self.duration_s <= 0:
+            raise ValueError("duration_s must be positive")
+        return self
+
+
+def timeline_hash(timeline: Timeline) -> str:
+    from vp.hashing import canonical_hash
+
+    return canonical_hash(timeline)

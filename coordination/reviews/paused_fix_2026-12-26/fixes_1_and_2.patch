@@ -1,0 +1,172 @@
+diff --git a/src/vp/adapters/lipsync_avatar.py b/src/vp/adapters/lipsync_avatar.py
+index 339da1e..7696a16 100644
+--- a/src/vp/adapters/lipsync_avatar.py
++++ b/src/vp/adapters/lipsync_avatar.py
+@@ -204,6 +204,7 @@ class LipsyncAvatarAdapter:
+                 FailureType.INTEGRITY_FAILED, "Execution attempt differs from backend"
+             )
+         engine_revision = None
++        submitted_now = False
+         if config["kind"] == "hf-jobs":
+             approval_id = opts.get("approval_id", req.job_id)
+             if not isinstance(approval_id, str) or not re.fullmatch(
+@@ -261,10 +262,18 @@ class LipsyncAvatarAdapter:
+                 currency="USD",
+                 idempotency_key="lipsync:" + opts["identity"] + ":" + attempt,
+             )
++            # Same rule as every paid call (#47): a job starts only from the
++            # attempt that has just passed the caps and the kill switch and
++            # recorded SUBMITTED. A RESERVED entry was never sent; it goes
++            # through submit, and so the kill switch, now.
+             if entry.state == "ESTIMATED":
+                 ledger.reserve(entry.id)
++            if entry.state == "RESERVED":
+                 ledger.submit(entry.id)
+-            ctx.store.session.commit()  # durable reservation/stage/input refs before external work
++                submitted_now = True
++            # Durable SUBMITTED/stage/input refs before external work; if this
++            # cannot be saved, nothing is sent.
++            ctx.store.session.commit()
+         elif config["kind"] != "fake":
+             raise PipelineFailure(
+                 FailureType.NOT_SUPPORTED,
+@@ -280,6 +289,22 @@ class LipsyncAvatarAdapter:
+             "backend_sha256": sha256_hex(backend_path.read_bytes()),
+         }
+         operation = opts.get("operation", "render")
++        if config["kind"] == "hf-jobs" and not submitted_now and not dispatch.is_file():
++            # Recorded as sent by an earlier attempt, but there is no dispatch
++            # record to recover from: the outcome is unknown, so never send.
++            assert ledger is not None
++            if entry.state == "SUBMITTED":
++                ledger.mark_unknown(
++                    entry.id, "Recorded SUBMITTED without a dispatch record; outcome unknown"
++                )
++                ctx.store.session.commit()
++            raise PipelineFailure(
++                FailureType.UNKNOWN_OUTCOME,
++                f"Paid presenter job {entry.idempotency_key} was recorded as sent ({entry.state}) "
++                "but has no dispatch record; it is not sent again. Check the Hugging Face "
++                f"jobs page, then run `vp ledger unknown {req.job_id}` and `vp ledger settle`.",
++                {"entry_id": entry.id, "state": entry.state},
++            )
+         try:
+             with dispatch.open("x", encoding="utf-8") as handle:
+                 json.dump(dispatch_binding, handle, sort_keys=True)
+diff --git a/src/vp/ledger/service.py b/src/vp/ledger/service.py
+index 69e546b..ff0769a 100644
+--- a/src/vp/ledger/service.py
++++ b/src/vp/ledger/service.py
+@@ -171,7 +171,7 @@ class LedgerService:
+             job_id=entry.job_id,
+             provider_id=entry.provider_id,
+             amount_minor=amount,
+-            daily_cap_minor=self.targets.daily_spend_cap_minor,
++            daily_cap_minor=self._owner_daily_limits()[0],
+         )
+         self._transition(entry, LedgerState.RESERVED)
+         entry.reserved_minor = amount
+@@ -276,29 +276,48 @@ class LedgerService:
+                 f"per-job cap exceeded: committed {self.committed_for_job(entry.tenant_id, entry.job_id)} + {amount} > {job_cap} minor",
+                 {"job_id": entry.job_id, "cap_minor": job_cap},
+             )
+-        if (
+-            self.committed_for_provider_day(entry.tenant_id, entry.provider_id) + amount
+-            > self.targets.daily_spend_cap_minor
+-        ):
++        owner_cap, _ = self._owner_daily_limits()
++        job_daily = self.targets.daily_spend_cap_minor
++        if job_daily < owner_cap:
++            # A brief lowered the daily limit for this job: it limits this job
++            # only, and never turns the shared kill switch on.
++            spent = self.committed_for_job(entry.tenant_id, entry.job_id)
++            if spent + amount > job_daily:
++                raise PipelineFailure(
++                    FailureType.BUDGET_BLOCKED,
++                    f"this job's own daily limit is reached: {spent} + {amount} > "
++                    f"{job_daily} minor (the ${owner_cap / 100:.2f} daily cap is not)",
++                    {"job_id": entry.job_id, "cap_minor": job_daily},
++                )
++        if self.committed_for_provider_day(entry.tenant_id, entry.provider_id) + amount > owner_cap:
+             raise PipelineFailure(
+                 FailureType.BUDGET_BLOCKED,
+                 "daily provider cap exceeded",
+                 {"provider_id": entry.provider_id},
+             )
+-        if self.committed_for_day(entry.tenant_id) + amount > self.targets.daily_spend_cap_minor:
++        if self.committed_for_day(entry.tenant_id) + amount > owner_cap:
+             self.set_kill_switch(
+                 True, reason="global daily spend cap exceeded — kill switch triggers (§2.4)"
+             )
+             raise PipelineFailure(
+                 FailureType.BUDGET_BLOCKED,
+                 "global daily spend cap exceeded — kill switch triggers (§2.4)",
+-                {"cap_minor": self.targets.daily_spend_cap_minor},
++                {"cap_minor": owner_cap},
+             )
+ 
++    def _owner_daily_limits(self) -> tuple[int, int]:
++        """The configured daily cap and warning, before any brief lowered them."""
++        cap = getattr(self.targets, "owner_daily_spend_cap_minor", None)
++        warn = getattr(self.targets, "owner_daily_spend_warn_minor", None)
++        if not isinstance(cap, int):
++            cap = self.targets.daily_spend_cap_minor
++        if not isinstance(warn, int):
++            warn = self.targets.daily_spend_warn_minor
++        return cap, warn
++
+     def _warn_near_daily_cap(self, day_total_minor: int) -> None:
+         """Say clearly, once a day per job, when today's spend passes the warning point."""
+-        warn = self.targets.daily_spend_warn_minor
+-        cap = self.targets.daily_spend_cap_minor
++        cap, warn = self._owner_daily_limits()
+         today = self._today()
+         if day_total_minor <= warn or self._warned_day == today:
+             return
+diff --git a/src/vp/profiles/targets.py b/src/vp/profiles/targets.py
+index db7df71..f5309e5 100644
+--- a/src/vp/profiles/targets.py
++++ b/src/vp/profiles/targets.py
+@@ -14,7 +14,7 @@ from pathlib import Path
+ from typing import Any
+ 
+ import yaml
+-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
++from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, field_validator
+ 
+ from vp.hashing import canonical_hash
+ 
+@@ -80,6 +80,24 @@ class ResolvedTargets(BaseModel):
+     currency: str = "USD"
+     avatar_cost_per_accepted_minute_minor: int = Field(default=60, ge=0)  # $0.60
+ 
++    # The daily cap and warning before any brief lowered them. Set by
++    # resolve_targets, never from a document or brief. The shared record and the
++    # kill switch use these; a job's own lower limit only limits that job.
++    _owner_daily_cap_minor: int | None = PrivateAttr(default=None)
++    _owner_daily_warn_minor: int | None = PrivateAttr(default=None)
++
++    @property
++    def owner_daily_spend_cap_minor(self) -> int:
++        if self._owner_daily_cap_minor is None:
++            return self.daily_spend_cap_minor
++        return self._owner_daily_cap_minor
++
++    @property
++    def owner_daily_spend_warn_minor(self) -> int:
++        if self._owner_daily_warn_minor is None:
++            return self.daily_spend_warn_minor
++        return self._owner_daily_warn_minor
++
+     # AI-generated footage budget per video (seconds)
+     gen_footage_max_long_s: int = Field(default=45, ge=0)
+     gen_footage_max_short_s: int = Field(default=10, ge=0)
+@@ -186,6 +204,8 @@ def resolve_targets(
+     except ValidationError as exc:
+         raise ValueError(f"invalid resolved targets: {exc}") from exc
+     _check_spend_caps(resolved)
++    resolved._owner_daily_cap_minor = configured.daily_spend_cap_minor
++    resolved._owner_daily_warn_minor = configured.daily_spend_warn_minor
+ 
+     # Cross-field sanity: lengths must stay ordered.
+     if not (
