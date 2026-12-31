@@ -3002,13 +3002,27 @@ class PixabayStock:
             _logger.info("stock.last_look", **row)
             rows.append(row)
 
+        by_id = {str(scene["scene_id"]): scene for scene in scenes}
+
         def fits_in(clip: StockCandidate, shot: str) -> StockCandidate | None:
             """The clip in another shot of its sentence. A film must be long enough for it."""
             short = float(clip.duration_s or 0) < shots[shot]["length_s"]
             if clip.clip is None or (short and clip.media_kind != "photo"):
                 return None
             # Its grade was given for other words; the check looks at it anew.
-            return clip.model_copy(update={"scene_id": shot, "grade": "good"})
+            # The edit finds a clip by the planned query of its shot, so it takes over those words.
+            scene = by_id[shot]
+            return clip.model_copy(
+                update={
+                    "scene_id": shot,
+                    "grade": "good",
+                    "query": str(scene.get("visual_query") or clip.query),
+                    "subject": str(scene.get("main_subject") or ""),
+                    "context": str(scene.get("context") or ""),
+                    "sentence": str(scene.get("sentence") or ""),
+                    "requested_shot_size": str(scene.get("shot_size") or ""),
+                }
+            )
 
         settled = settle(
             scenes, picked, frames=frames, note=note, only_wrong=True, fits_in=fits_in, **parts
@@ -3023,7 +3037,6 @@ class PixabayStock:
             )
         self._report_subject(ctx, scenes, order, settled)
         self._report_people(ctx, scenes, settled)
-        by_id = {str(scene["scene_id"]): scene for scene in scenes}
         better: list[StockCandidate] = []
         for shot, found in settled.items():
             clip = found.clip
