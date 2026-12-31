@@ -17,6 +17,7 @@ dependencies = [
     "opentimelineio>=0.17,<1",
     "opencv-python-headless==4.11.0.86",
     "numpy==1.26.4",
+    "pypdf>=7.4,<8",
 ]
 
 [project.scripts]
