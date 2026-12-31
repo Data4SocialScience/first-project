@@ -464,7 +464,7 @@ def test_a_test_video_that_needs_a_person_ends_and_asks_nobody(tmp_path: Any) ->
     job = "job_waits"
     shown = (
         "GATE approval1\n*** WARNING: THESE LINES SOUND WRITTEN, NOT SPOKEN ***\n"
-        "  - یہ جملہ بہت لمبا ہے\n    Why: one sentence has 30 words\n\nSomething else\n"
+        "  - یہ جملہ بہت لمبا ہے\n    Why: one sentence has 30 words\nSomething else\n"
     )
     calls: list[list[str]] = []
 

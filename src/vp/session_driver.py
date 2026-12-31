@@ -1953,7 +1953,7 @@ def _waits_for_a_person(job_id: str, gate: str, shown: CommandResult, report_pat
     """Why a test video stands still, and how it goes on. No question."""
     rows = shown.stdout.splitlines()
     start = next((n for n, row in enumerate(rows) if "THESE LINES SOUND WRITTEN" in row), len(rows))
-    marked = list(takewhile(str.strip, rows[start + 1 :]))
+    marked = list(takewhile(lambda row: row.startswith(("  - ", "    Why: ")), rows[start + 1 :]))
     why = ["These sentences still sound written, not spoken:", *marked] if marked else []
     return "\n".join(
         [
