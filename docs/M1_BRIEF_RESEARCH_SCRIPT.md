@@ -100,6 +100,9 @@ judgement is not measured yet.
 operator sets `VP_SCRIPT_STAGE=new`. Unset or `old` keeps the stage above. A brief cannot switch it on, and a
 supplied recording always takes its own path.
 
+A stopped job goes on only in the way it began with, unless it already waits at approval 1 or later. With the other setting
+`vp resume` refuses before anything is paid and names the setting it needs.
+
 It needs `VP_M1_PROVIDER=openai` or `gemini` and the keys of **both**: one company writes, the other checks.
 `VP_M1_MODEL` must be unset, because it names one model for every company.
 
