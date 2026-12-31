@@ -2,6 +2,8 @@
 
 [**Start Here: Project Status & Audits**](docs/PROJECT_STATUS.md)
 
+[**Take over the work on another PC (coordinator and all leads)**](coordination/START_HERE.md)
+
 An automated pipeline that turns an approved idea into a verified, publishable YouTube video in Urdu or English. The system orchestrates AI avatars, B-roll visuals, licensed stock, AI-generated footage/images, owner media inserts, graphics, and music — all edited automatically to contemporary YouTube standards and rendered for long-form (16:9) and Shorts (9:16).
 
 ## Current State

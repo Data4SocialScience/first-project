@@ -35,7 +35,12 @@ def changed_python(revision: str | None = None) -> list[str]:
     output = subprocess.check_output(
         ["git", "diff", "--name-only", "-z", "--diff-filter=ACMR", revision, "HEAD"]
     ).decode("utf-8", errors="replace")
-    return [p for p in output.split("\0") if p.endswith(".py") and Path(p).is_file()]
+    return [
+        p
+        for p in output.split("\0")
+        # `coordination` holds the leads' notes and one-time tools, not the product.
+        if p.endswith(".py") and not p.startswith("coordination/") and Path(p).is_file()
+    ]
 
 
 def ruff(text: str, path: str, *args: str) -> str:
