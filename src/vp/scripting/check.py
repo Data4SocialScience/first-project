@@ -41,9 +41,11 @@ def names(value: Any) -> tuple[str, ...]:
     return tuple(str(item) for item in value if item) if isinstance(value, list) else ()
 
 
-def show_cards(cards: Sequence[FactCard]) -> str:
+def show_cards(cards: Sequence[FactCard], *, near: bool = False) -> str:
+    """`near`: with the words beside each quote, for the one who checks the facts."""
     return "\n".join(
         f"[{c.card_id}] ({c.kind}, {c.date or 'no date'}) {c.fact} | quote: {c.quote}"
+        + (f" | beside it: {c.near}" if near and c.near else "")
         for c in cards
     )
 
@@ -121,7 +123,7 @@ def check_all(
     if not items:
         return [], ()
     listing = "\n".join(f"[{item_id}] {text}" for item_id, text in items.items())
-    user = f"Cards:\n{show_cards(cards)}\n\n"
+    user = f"Cards:\n{show_cards(cards, near=True)}\n\n"
     if call_to_action:
         user += f"The client's call to action (allowed as it stands): {call_to_action}\n\n"
     if counted:

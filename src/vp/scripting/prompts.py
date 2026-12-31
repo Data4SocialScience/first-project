@@ -153,7 +153,8 @@ READ_PAGES = (
     "Then collect up to {count} notes from each page that is not off, the most useful first. A "
     "page with little to say gets few. Each note holds one fact and one unbroken quote copied "
     "letter by letter from the page, in the page's language, that proves all of the fact. A "
-    "number in the fact must stand in its quote. Say with 'role' what the note is good for:\n"
+    "number in the fact must stand in its quote. When the page denies or doubts it, or reports it "
+    "as somebody's claim, the quote holds these words too. Say with 'role' what the note is good for:\n"
     "- person: a real person or case with a name or place: who did what, where, and what came of "
     "it. Two notes about one person are better than one that leaves out how it ended;\n"
     "- figure: a number that shows how large or how common it is, with whose count it is;\n"
@@ -181,11 +182,17 @@ GAPS = (
     "number, name the two to four points that answer the request.\n"
     "- missing: what a viewer would want and no strong note gives: for one of the things a real "
     "person and what came of it, or what it takes; for the whole a current official figure; what "
-    "goes wrong and for whom.\n"
+    "goes wrong and for whom; what could show that the answer is wrong.\n"
+    "- goal: one short sentence: what this viewer can do or explain after the video and could not "
+    "before.\n"
+    "- link: one real person, place, object or decision from the notes that can lead the viewer "
+    "from one point to the next. Empty when it would be forced; never make one up.\n"
     "- searches: up to {searches}, one for each thing that is missing, the most important first. "
     + _SEARCHES
     + "Do not repeat a search that was made. When nothing important is missing, return an empty "
-    "list.\n" + DATA_RULE + '\nShape: {{"things": [""], "missing": [""], "searches": [""]}}'
+    "list.\n"
+    + DATA_RULE
+    + '\nShape: {{"things": [""], "missing": [""], "goal": "", "link": "", "searches": [""]}}'
 )
 
 # The owner, 1 January 2027: the final video "should grasp audience attention". Test video 3 opened
@@ -200,7 +207,7 @@ _ATTENTION = (
 
 OPENINGS = (
     "Write three clearly different openings for this video. Each has a title that promises "
-    "something the cards keep, the first spoken line, the first picture, and at most six words of "
+    "something the cards keep, the first spoken line, the first picture, and at most {words} words of "
     "bold screen text (or none). Give each a story shape that suits the topic: question, myth, "
     "how-to, story, or problem and solution. Promise nothing the cards do not hold. Each opening "
     "raises one question, and the cards must hold its answer and the reasons for it.\n"
@@ -304,7 +311,8 @@ THREAD = (
     "- the opening, when its question is not answered, or only long after;\n"
     "- a sentence where you would ask 'why do you tell me this now?', because it has nothing to do "
     "with that question and nothing says what it has to do with it;\n"
-    "- a sentence that goes back to a matter which the script had already left.\n"
+    "- a sentence that goes back to a matter which the script had already left;\n"
+    "- the title, when the script does not give what it promises.\n"
     "A reason, an example, a limit, a consequence and the last word to the viewer belong to the "
     "thread. So do several things that the opening itself names, taken one after the other. Do not "
     "judge whether something is true or well said. An empty list is a normal answer.\n"
@@ -320,7 +328,7 @@ DULL = (
     "nothing new or could stand in any video, a row of sentences built alike. At most three, the "
     "worst first, each with what is missing there. Do not ask for anything louder than the facts. "
     "An empty list is a normal answer.\n"
-    'Shape now: {"question": "", "answer": "", "items": [{"id": "", "reason": ""}], '
+    'Shape: {"question": "", "answer": "", "items": [{"id": "", "reason": ""}], '
     '"dull": [{"id": "", "reason": ""}]}'
 )
 
@@ -380,6 +388,9 @@ CHECK = (
     "question that presents nothing as already true.\n"
     "Set about_client to true when the item says something about the client's own product, price, "
     "results, customers or company.\n"
+    "Some cards show what stands 'beside' the quote on its page, with [...] in place of the quote. "
+    "It proves nothing. Read it only to see whether the page denies or doubts the quote, or only "
+    "reports that somebody claims it. Then an item that leaves this out is unsupported.\n"
     "Read the items in order; an item can lean on the one before it. Say in one short sentence "
     "what is wrong.\n" + DATA_RULE + "\n"
     'Shape: {{"items": [{{"id": "", "verdict": "", "cards": [""], "about_client": false, '

@@ -9,6 +9,7 @@ from vp.scripting.models import FactCard, Page
 from vp.source_gate import numbers_in, quote_is_in_source
 
 SAID_WORDS, SAID_TERMS = 3, 4
+NEAR_CHARS = 100
 
 
 def _said(raw: Any, quote: str) -> tuple[str, ...]:
@@ -20,6 +21,17 @@ def _said(raw: Any, quote: str) -> tuple[str, ...]:
     return tuple(
         dict.fromkeys(t for t in terms if t and t in known and len(t.split()) <= SAID_WORDS)
     )[:SAID_TERMS]
+
+
+def near_it(quote: str, text: str) -> str:
+    """What stands right before and after the quote, or nothing when it is not there word by word."""
+    page, words = " ".join(text.split()), " ".join(quote.split())
+    start = page.find(words)
+    if not words or start < 0:
+        return ""
+    end = start + len(words)
+    before, after = page[max(0, start - NEAR_CHARS) : start], page[end : end + NEAR_CHARS]
+    return f"{before}[...]{after}".strip() if before.strip() or after.strip(" .\u06d4") else ""
 
 
 def client_cards(facts: Iterable[str]) -> list[FactCard]:

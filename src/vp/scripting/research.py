@@ -14,9 +14,18 @@ from pydantic import Field
 
 from vp.failures import FailureType, PipelineFailure
 from vp.scripting import prompts
-from vp.scripting.cards import world_cards
+from vp.scripting.cards import near_it, world_cards
 from vp.scripting.check import ask_json, names, rows, show_points
-from vp.scripting.models import FactCard, Page, Plan, ScriptBrief, Sentence, TextModel, _Frozen
+from vp.scripting.models import (
+    FactCard,
+    Page,
+    Plan,
+    ScriptBrief,
+    Sentence,
+    TextModel,
+    Verdict,
+    _Frozen,
+)
 from vp.source_gate import independent_source_groups
 
 FIRST_SEARCHES, MORE_SEARCHES = 6, 6
@@ -42,6 +51,9 @@ class Notes(_Frozen):
     things: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
     searches: tuple[str, ...] = ()
+    # What the viewer can do or explain in the end, and what can lead from one point to the next.
+    goal: str = ""
+    link: str = ""
 
 
 def short_searches(raw: Any, most: int, known: Sequence[str] = ()) -> tuple[str, ...]:
@@ -97,6 +109,32 @@ def read_pages(
     return given, kinds
 
 
+def _fair_share(cards: Sequence[FactCard]) -> list[FactCard]:
+    """At most MOST_CARDS, taken in turns: one note of every page, then a second one, and so on.
+
+    Eight long pages of offices filled the list alone, and the only warning stood on the ninth. Of
+    its own notes a page gives the one whose role is rarest so far. Blogs and traders come in with
+    the second turn.
+    """
+    if len(cards) <= MOST_CARDS:
+        return list(cards)
+    left: dict[str, list[FactCard]] = {}
+    for card in cards:
+        left.setdefault(card.source_id, []).append(card)
+    taken: dict[str, int] = dict.fromkeys(ROLES, 0)
+    kept: set[str] = set()
+    turn = 0
+    while len(kept) < MOST_CARDS:
+        for own in left.values():
+            if own and len(kept) < MOST_CARDS and (turn or own[0].page_kind in SOLID):
+                card = min(own, key=lambda c: taken[c.role])
+                own.remove(card)
+                taken[card.role] += 1
+                kept.add(card.card_id)
+        turn += 1
+    return [card for card in cards if card.card_id in kept]
+
+
 def best_cards(
     given: Sequence[Any], kinds: Mapping[str, str], pages: Sequence[Page]
 ) -> list[FactCard]:
@@ -112,6 +150,7 @@ def best_cards(
     )
     cut = [p.model_copy(update={"text": p.text[:PAGE_CHARS]}) for p in used]
     extra = {(row["source_id"], str(row.get("quote") or "").strip()): row for row in ordered}
+    text_of = {p.identifier: p.text for p in used}
     cards = []
     for card in world_cards(ordered, cut):
         row = extra[card.source_id, card.quote]
@@ -122,10 +161,11 @@ def best_cards(
                     "page_kind": kind_of[card.source_id],
                     "role": role if role in ROLES else "what",
                     "about": " ".join(str(row.get("about") or "").split())[:60],
+                    "near": near_it(card.quote, text_of[card.source_id]),
                 }
             )
         )
-    return cards[:MOST_CARDS]
+    return _fair_share(cards)
 
 
 def look_for_gaps(
@@ -156,6 +196,8 @@ def look_for_gaps(
         things=names(data.get("things")),
         missing=names(data.get("missing")),
         searches=short_searches(data.get("searches"), MORE_SEARCHES, plan.searches),
+        goal=" ".join(str(data.get("goal") or "").split()),
+        link=" ".join(str(data.get("link") or "").split()),
     )
 
 
@@ -168,7 +210,7 @@ def all_cards(
     return best_cards([*notes.given, *given], {**notes.kinds, **kinds}, pages)
 
 
-def _used(sentences: Sequence[Sentence], cards: Sequence[FactCard]) -> list[FactCard]:
+def _used(sentences: Sequence[Sentence | Verdict], cards: Sequence[FactCard]) -> list[FactCard]:
     cited = {name for s in sentences for name in s.cards}
     return [c for c in cards if c.kind == "world" and c.card_id in cited]
 
@@ -198,9 +240,12 @@ def unused_strengths(sentences: Sequence[Sentence], cards: Sequence[FactCard]) -
 
 
 def rests_on_one_page(
-    sentences: Sequence[Sentence], cards: Sequence[FactCard], pages: Sequence[Page]
+    sentences: Sequence[Sentence | Verdict], cards: Sequence[FactCard], pages: Sequence[Page]
 ) -> bool:
-    """Two addresses of one publisher are one source, as in the check before the writing."""
+    """Two addresses of one publisher are one source, as in the check before the writing.
+
+    With verdicts it counts the cards that the checker accepted, not those the writer names.
+    """
     world = [c for c in cards if c.kind == "world"]
     if not any(c.page_kind for c in world):
         return False
