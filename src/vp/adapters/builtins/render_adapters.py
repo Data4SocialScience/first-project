@@ -38,7 +38,13 @@ from vp.media.renderer import (
     execute_plan,
     probe_or_raise,
 )
-from vp.media.rhythm import METRIC_REVISION, measure_rhythm, rhythm_checks, without_client
+from vp.media.rhythm import (
+    METRIC_REVISION,
+    measure_rhythm,
+    picture_moments,
+    rhythm_checks,
+    without_client,
+)
 from vp.media.voice_check import voice_to_the_end
 from vp.recipes import OWN_WORDS_LEAST, OWN_WORDS_WANTED, with_own_words
 
@@ -330,7 +336,7 @@ def _voice_check(
 
 class FFMpegTechnicalQC:
     adapter_id = "ffmpeg_technical_qc"
-    version = "1.2.0"
+    version = "1.3.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -485,9 +491,15 @@ class FFMpegTechnicalQC:
                 # What the viewer sees change, from the pixels of this file.
                 assert timeline is not None
                 limit = growing_limit_s(probe.duration_s, 1.0, 600.0)
-                seen = measure_rhythm(p, probe.duration_s, timeout_s=limit)
+                edit = timeline.model_dump(mode="json")
+                seen = measure_rhythm(
+                    p,
+                    probe.duration_s,
+                    cuts_s=picture_moments(edit, client=True),
+                    timeout_s=limit,
+                )
                 # A client's own clip may be as long as the client wants; only our part counts.
-                client = timeline_spans(timeline.model_dump(mode="json"))
+                client = timeline_spans(edit)
                 rhythm = without_client(seen.changes_s, seen.duration_s, client)
                 filled = sum(b - a for a, b in client)
                 if filled > probe.duration_s / 2:
