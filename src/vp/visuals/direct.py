@@ -45,7 +45,9 @@ _DIRECT = (
     "one person or group, one place, one action, as simple as a common stock clip. No invented "
     "details; light or mood only where the words have one. "
     "If the words name a thing or an action, show exactly that, being done where possible: the "
-    "process tells more than an object standing still. If the words are abstract, show a person "
+    "process tells more than an object standing still. If the film counts several ways, things or "
+    "steps, a viewer must tell them apart without sound: show what is made, sold, taught or done "
+    "in each one, not a person at a device every time. If the words are abstract, show a person "
     "in that very situation: the real people, work and places that the words touch.\n"
     '- "wrong": what a keyword search would bring that does not fit: a related but different '
     "thing or action, the opposite light, weather, season or mood, anything unpleasant.\n"

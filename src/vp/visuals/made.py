@@ -47,7 +47,11 @@ _ORDER = (
     "front is seen, with a few simple shapes on it that show what it does for the person. Somebody "
     "who only holds or uses a device does not show it. Show one clear moment "
     "with few people and large main things; no split picture, no arrows, no writing, no numbers, "
-    "no screen that must be read.\n"
+    "no screen that must be read. No banknotes, coins or bank cards: show the work that brings "
+    "the money, or what it is used for.\n"
+    "The photographs of one film must not repeat each other. Where the words count several ways, "
+    "things or steps, show in each one what is made, sold, taught or done there, with other "
+    "people and another place.\n"
     "The people belong to the words. If the words leave it open, they are ordinary people from the "
     "viewers' part of the world, named only as a large region, for example South Asian. Clothes, "
     "homes and work are everyday ones, neither poor nor rich unless the words say so.\n"
@@ -88,6 +92,8 @@ _PARTS_OF_THE_WORLD = frozenset(
     ["african", "american", "arab", "asian", "central", "east", "eastern", "european", "latin",
      "middle", "north", "northern", "south", "southeast", "southern", "west", "western"]
 )  # fmt: skip
+_THINGS_IN_CAPITALS = frozenset(["LCD", "LED", "T", "TV", "USB", "V"])  # a T-shirt, a V-neck
+_NAMES = "the order names somebody, a company, a language, a country or a town, has a number, or is not plain English"
 
 
 @dataclass(frozen=True)
@@ -106,7 +112,8 @@ def allowed(text: str) -> bool:
         return False
     for sentence in re.split(r"(?<=[.!?:])\s+", text):
         for word in re.findall(r"[A-Za-z][A-Za-z']*", sentence)[1:]:
-            if word[0].isupper() and word.lower() not in _PARTS_OF_THE_WORLD:
+            plain = word in _THINGS_IN_CAPITALS or word.lower() in _PARTS_OF_THE_WORLD
+            if word[0].isupper() and not plain:
                 return False
     return True
 
@@ -117,8 +124,12 @@ def orders(
     ask: Ask,
     failed: Mapping[str, tuple[str, str]] | None = None,
     subject_seen: str = "",
+    refused: dict[str, tuple[str, str]] | None = None,
 ) -> dict[str, Order]:
-    """What to make for these shots. A shot without a usable order is left out."""
+    """What to make for these shots. A shot without a usable order is left out.
+
+    `refused` takes the orders that only failed because of a name or a number in them, and why.
+    """
     if not scenes:
         return {}
     rows = []
@@ -141,8 +152,12 @@ def orders(
     found: dict[str, Order] = {}
     for row in _rows(ask(prompt, (), "order"), "shots"):
         shot, text = str(row.get("id")), " ".join(str(row.get("order") or "").split())
-        if shot in asked and row.get("real") is False and allowed(text):
+        if shot not in asked or row.get("real") is not False or not text:
+            continue
+        if allowed(text):
             found[shot] = Order(shot, text)
+        elif refused is not None:
+            refused[shot] = (text[:300], _NAMES)
     return found
 
 
@@ -192,15 +207,19 @@ def fill(
     failed: dict[str, tuple[str, str]] = {}
     left = [scene for scene in wanted if str(scene["scene_id"]) in lines]
     for attempt in range(1, TRIES + 1):
-        ordered = orders(left, world, ask, failed or None, subject_seen)
+        refused: dict[str, tuple[str, str]] = {}
+        ordered = orders(left, world, ask, failed or None, subject_seen, refused)
         in_order = [ordered[s] for scene in left if (s := str(scene["scene_id"])) in ordered]
         made = dict(make(in_order, attempt)) if in_order else {}
-        if not made:
+        if not made and not refused:
             break
-        looked = look(made)
+        looked = look(made) if made else {}
         fits = {shot: frame(made[shot]) for shot, one in looked.items() if good(shot, one)}
         wrong = faults(fits, ask)
-        failed = {}
+        failed = dict(refused)  # nothing was paid for these: written once more, without names
+        for shot, (text, reason) in refused.items():
+            note({"scene_id": shot, "rung": "made", "attempt": attempt, "taken": False,
+                  "verdict": "not ordered", "reason": reason, "order": text})  # fmt: skip
         for shot, one in looked.items():
             reason = wrong.get(shot, one.reason)
             if shot in fits and not reason:

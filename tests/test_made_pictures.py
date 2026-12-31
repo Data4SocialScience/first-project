@@ -258,10 +258,36 @@ def test_an_order_with_a_name_or_a_number_is_not_sent(monkeypatch, text: str) ->
 
 
 @pytest.mark.parametrize(
-    "text", ["Two South Asian men repair a pump. A child looks on.", "An East African nurse."]
+    "text",
+    [
+        "Two South Asian men repair a pump. A child looks on.",
+        "An East African nurse.",
+        "A man in a plain T-shirt films a pot. An LED lamp and a TV stand behind him.",
+    ],
 )
 def test_a_large_part_of_the_world_is_no_name(text: str) -> None:
     assert made.allowed(text)
+
+
+@pytest.mark.parametrize(
+    "second, taken", [("A student teaches a child.", True), ("In Lahore.", False)]
+)
+def test_an_order_with_a_name_is_written_once_more(monkeypatch, second: str, taken: bool) -> None:
+    """Nothing was paid for it, and the model hears what was wrong."""
+    shop = Workshop(monkeypatch)
+    shop.order_text = "A Pakistani student teaches a child."
+    answer = shop.answer
+
+    def twice(prompt: str, images: list[str]) -> tuple[int, str]:
+        if prompt.startswith("You order photographs") and '"failed"' in prompt:
+            assert "A Pakistani student" in prompt and "names somebody" in prompt
+            shop.order_text = second
+        return answer(prompt, images)
+
+    monkeypatch.setattr(shop, "answer", twice)
+    assert (_clips(shop.film())[:3] == ["made"] * 3) is taken
+    assert shop.made == ([("scene_0", 2), ("scene_1", 2), ("scene_2", 2)] if taken else [])
+    assert [kind for kind, _ in shop.calls].count("order") == 2
 
 
 def test_the_look_itself_names_nobody() -> None:
