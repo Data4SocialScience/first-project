@@ -141,9 +141,11 @@ downloaded by the program. A profile switches it on: `music: {adapter: music_lib
 and `music` leaves `not_used`. The mood follows the script style: news is `serious`,
 explainer `calm`, marketing `upbeat`, everything else `neutral`.
 
-## Rhythm of the finished file (`vp/media/rhythm.py`, revision `rhythm-v1`)
+## Rhythm of the finished file (`vp/media/rhythm.py`, revision `rhythm-v2`)
 
 The technical check measures what the viewer sees change in the rendered file.
+Text that comes or goes is not a new picture: a jump that stays in one band, as high as a
+caption, does not count, unless the edit has a new picture or window at that moment.
 This replaced the fixed "wide, medium, close" order (owner, 27 Dec 2026).
 
 | Check | Passes when |
