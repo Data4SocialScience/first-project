@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import tomllib
 from importlib import import_module
 from pathlib import Path
@@ -83,7 +84,8 @@ class Workshop(Studio):
         if status == 200 and self.calls[-1][0] == "judge":
             rows = json.loads(text)["items"]
             for number, row in enumerate(rows):
-                clip = int(base64.b64decode(images[number * 3]).decode().split("video-")[1])
+                address = base64.b64decode(images[number * 3]).decode()
+                clip = int(re.search(r"video-(\d+)", address).group(1))
                 row["words_visible"] = "no" if clip in self.hints else "yes"
             text = json.dumps({"items": rows})
         return status, text
