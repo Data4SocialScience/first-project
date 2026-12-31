@@ -102,6 +102,9 @@ missed. Where their own words last longer and many pictures would otherwise leav
 sentences, the new section begins with a plain cut instead. A plan without this limit
 counts only when no other plan passes.
 
+Nothing fades beside the speaking person: a change to or from the person is always a cut, in
+every style, so no other picture lies over the face.
+
 In the first 15 s the planner prefers plans in which no picture stands still for more
 than about 3.5 s, longer in a style with long shots. The first three pictures get the
 fewest words, so this needs no extra clips. It is a preference, not a check: a picture
@@ -156,6 +159,9 @@ The edit check also measures `pictures_with_their_words`, from the finished edit
 from the plan: how much of the time each picture is shown during its own sentence. Below
 75 % the owner gets a warning at the second approval, below 50 % the edit stops. The
 numbers are `OWN_WORDS_WANTED` and `OWN_WORDS_LEAST` in `vp/recipes.py`.
+
+The planner measures its own plan in the same way and stops there below 50 %. That is before the
+lips of a speaking person are bought; voice and pictures are kept for `vp resume`.
 
 When a cut is too even for `pace_changes`, the planner aims for it: it makes the slowest three
 shots slower and the quickest three quicker, at the lowest price that is enough (`_leans`), so

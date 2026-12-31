@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from vp.visuals import people
 from vp.visuals.subject import for_the_check
 
 FRAME_NAMES = ("start", "middle", "end")
@@ -46,6 +47,7 @@ class Line:
     before: str = ""
     after: str = ""
     topic: str = ""
+    people: str = ""  # who is meant, when the script says it; see `people.meant`
 
 
 @dataclass(frozen=True)
@@ -135,7 +137,10 @@ def judge_request(
 
     `topic` asks for one answer more, `subject_visible`. `decide` never uses it.
     """
-    parts: list[Part] = [_JUDGE + (for_the_check(topic) if topic else "")]
+    asked = any(item.line.people for item in items)
+    parts: list[Part] = [
+        _JUDGE + (people.FOR_THE_CHECK if asked else "") + (for_the_check(topic) if topic else "")
+    ]
     for item in items:
         seen = {k: v for k, v in descriptions.get(item.picture.id, {}).items() if k != "id"}
         spoken = {
@@ -147,6 +152,7 @@ def judge_request(
         parts += [
             f"Item id: {json.dumps(item.id)}\n"
             f"Spoken: {json.dumps({k: v for k, v in spoken.items() if v}, ensure_ascii=False)}\n"
+            f"{people.line(item.line.people)}"
             f"Neutral description: {json.dumps(seen, ensure_ascii=False)}",
             *_frames(item.picture),
         ]
@@ -175,7 +181,7 @@ def read_descriptions(reply: str, pictures: Sequence[Picture]) -> dict[str, dict
     return {p.id: entries[p.id] for p in pictures if p.id in entries}
 
 
-def decide(answers: dict[str, Any] | None) -> Judgement:
+def decide(answers: dict[str, Any] | None, people_meant: str = "") -> Judgement:
     if not answers:
         return Judgement(Verdict.UNCHECKED, "no answer for this item", {})
     reason = str(answers.get("reason") or "").strip()
@@ -183,6 +189,10 @@ def decide(answers: dict[str, Any] | None) -> Judgement:
     flags = [answers.get(name) for name in _FLAGS]
     if shows not in ("thing", "idea", "none") or not all(isinstance(f, bool) for f in flags):
         return Judgement(Verdict.UNCHECKED, "the answer is incomplete", answers)
+    if people_meant and not people.answered(answers):
+        return Judgement(Verdict.UNCHECKED, people.NO_ANSWER, answers)
+    if people_meant and people.other_people(answers):
+        return Judgement(Verdict.WRONG, f"{people.REASON}; {reason}", answers)
     if any(flags):
         return Judgement(Verdict.WRONG, reason, answers)
     if shows == "none":
@@ -192,4 +202,4 @@ def decide(answers: dict[str, Any] | None) -> Judgement:
 
 def read_judgements(reply: str, items: Sequence[Item]) -> dict[str, Judgement]:
     entries = _entries(reply, "items")
-    return {item.id: decide(entries.get(item.id)) for item in items}
+    return {item.id: decide(entries.get(item.id), item.line.people) for item in items}

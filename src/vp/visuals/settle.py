@@ -18,12 +18,12 @@ takes its place. The caller stops the run when too many shots are still doubtful
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import IntEnum
 from functools import partial
 from typing import Any
 
-from vp.visuals import direct, subject
+from vp.visuals import direct, people, subject
 from vp.visuals.direct import Ask, Direction, Idea
 from vp.visuals.frames import shows_nothing
 from vp.visuals.judge import Judgement, Line, Verdict
@@ -31,7 +31,7 @@ from vp.visuals.judge import Judgement, Line, Verdict
 AskAhead = Callable[[Sequence[Callable[[Ask], Any]], int], None]  # jobs, questions in each
 
 DOUBTFUL_SHARE = 0.25  # more than this, and the pictures are not good enough for a video
-RUNGS = ("next clip", "new idea", "same words", "photo", "world")
+RUNGS = ("next clip", "new idea", "same words", "no person", "photo", "world")
 _FREE_RUNGS = ("next clip", "same words")  # here a place seen before may look for another one
 
 
@@ -58,11 +58,15 @@ class Settled:
     reason: str
     rung: str  # where the clip came from
     shows_subject: bool = False  # the check saw in it what the video is about
+    other_people: bool = False  # a clip of this shot had, or may have, other people than meant
 
 
 def too_doubtful(settled: Sequence[Settled], shots: int) -> bool:
-    """One doubtful shot is always allowed, so that a short video is not stopped by it."""
-    doubtful = sum(one.rank < Rank.FITS for one in settled)
+    """One doubtful shot is always allowed, so that a short video is not stopped by it.
+
+    A shot that is only open because a clip had other people than its words never stops a film.
+    """
+    doubtful = sum(one.rank < Rank.FITS and not one.other_people for one in settled)
     return doubtful > max(1, int(shots * DOUBTFUL_SHARE))
 
 
@@ -115,8 +119,10 @@ def settle(
                   "reason": one.reason})  # fmt: skip
             old = best.get(shot)
             fresh = old and one.rank >= enough and seen_before(old.clip) > seen_before(one.clip)
+            other = one.other_people or (old is not None and old.other_people)
             if old is None or one.rank > old.rank or fresh:
                 best[shot] = one
+            best[shot] = replace(best[shot], other_people=other)
         if only_wrong and rung == "first":
             open_scenes = {s: x for s, x in open_scenes.items() if best[s].rank is Rank.WRONG}
         open_scenes = {
@@ -177,7 +183,8 @@ def _look(
             # The check is blind for mood; the comparison before it was not convinced.
             rank, reason = Rank.WEAK, "only related to the words, or the wrong light or mood"
         shows = rank is not Rank.WRONG and direct.sees_subject(judged)
-        found[shot] = Settled(clip, rank, reason, rung, shows)
+        other = bool(judged and judged.reason.startswith((people.REASON, people.NO_ANSWER)))
+        found[shot] = Settled(clip, rank, reason, rung, shows, other)
     return found
 
 
@@ -307,6 +314,10 @@ def _ask_again(
         }  # fmt: skip
         found = direct.rethink(list(open_scenes.values()), tried, direction.world, ask)
         ideas |= {shot: idea for shot, idea in found.items() if best[shot].rank < Rank.FITS}
+    elif rung == "no person":
+        for shot, scene in open_scenes.items():
+            if instead := people.without_people(scene):
+                found[shot] = Idea(instead[0], "any person", instead[1])
     elif rung == "same words":
         for shot in open_scenes:
             for other, idea in ideas.items():
@@ -329,4 +340,4 @@ def directed_scene(
     scene: dict[str, Any], idea: Idea, line: Line, world: str
 ) -> dict[str, Any]:  # what the stock step needs to search and compare by idea
     return {**scene, "line": line, "world": world, "see": idea.see, "wrong": idea.wrong,
-            "searches": idea.searches, "local": idea.local}  # fmt: skip
+            "searches": idea.searches, "local": idea.local, "country_searches": ()}  # fmt: skip
