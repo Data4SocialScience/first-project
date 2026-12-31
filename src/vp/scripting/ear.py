@@ -89,16 +89,28 @@ def written_for_readers(
 def heard(
     parts: Mapping[str, str], listener: TextModel, only: set[str] | None = None
 ) -> list[Refusal]:
-    """What a second model would not say aloud. `only`: the parts it may mark this time.
-
-    An unusable reply marks nothing: this is about the sound, and the fact check is another step.
-    A stop for money or a missing key still stops.
-    """
+    """What a second model would not say aloud. `only`: the parts it may mark this time."""
     ask = f"Script:\n{json.dumps(dict(parts), ensure_ascii=False)}"
     if only is not None:
         ask += f"\n\nJudge only these parts, the others are settled: {', '.join(sorted(only))}"
+    return marks_of(listener, "ear", prompts.EAR.format(), ask, parts, only)
+
+
+def marks_of(
+    model: TextModel,
+    step: str,
+    system: str,
+    ask: str,
+    parts: Mapping[str, str],
+    only: set[str] | None = None,
+) -> list[Refusal]:
+    """The parts that a second model marks, one entry for each.
+
+    An unusable reply marks nothing: this is about how the text is told, and the fact check is
+    another step. A stop for money or a missing key still stops.
+    """
     try:
-        data = ask_json(listener, "ear", prompts.EAR.format(), ask)
+        data = ask_json(model, step, system, ask)
     except PipelineFailure as exc:
         if exc.failure_type != FailureType.INTEGRITY_FAILED:
             raise
