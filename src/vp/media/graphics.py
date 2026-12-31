@@ -362,6 +362,12 @@ def _graphic_states(clip: GraphicsClip, tall: bool, fps: float) -> list[tuple[fl
 
 # --- drawing ------------------------------------------------------------------
 
+# A firm dark line around every letter: a soft shadow alone disappears on a white coat or desk.
+_OUTLINE = ",".join(
+    f"{0.075 * math.cos(math.tau * n / 16):.3f}em {0.075 * math.sin(math.tau * n / 16):.3f}em 0 #000"
+    for n in range(16)
+)
+
 _CSS = """
 *{box-sizing:border-box;margin:0}html,body{background:transparent;overflow:hidden}
 .cell{position:absolute;overflow:hidden}
@@ -372,7 +378,7 @@ _CSS = """
 .cap .fit{max-width:86%;padding:0 20px}
 .cap.en .fit{font-size:66px;line-height:1.32}.cap.ur .fit{font-size:70px;line-height:2.05}
 .cap.en.tall .fit{font-size:84px}.cap.ur.tall .fit{font-size:86px}
-.cap .w{padding:0 .16em;border-radius:.2em;text-shadow:0 0 .16em #000c,0 .05em .1em #000}
+.cap .w{padding:0 .16em;border-radius:.2em;text-shadow:OUTLINE,0 .04em .22em #000c}
 .cap.ur .w{line-height:1.8}.pop_word .w,.calm_plate .w{padding:0 .05em}
 .box_word .on{background:RED;text-shadow:none}
 .pop_word .on{color:YELLOW}
@@ -462,7 +468,7 @@ def _draw_sheet(
         f'width:{box.w}px;height:{box.h}px">{cell}</div>'
         for n, cell in enumerate(cells)
     )
-    css = _CSS.replace("RED", RED).replace("YELLOW", YELLOW)
+    css = _CSS.replace("RED", RED).replace("YELLOW", YELLOW).replace("OUTLINE", _OUTLINE)
     page = work / f"{name}.html"
     page.write_text(
         f"<!doctype html><meta charset=utf-8><style>{faces}{css}</style>{body}<script>"

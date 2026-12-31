@@ -8,6 +8,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+import cv2
+import numpy as np
 import pytest
 from tests.test_editing_repairs import MemoryContext, _ref
 
@@ -260,6 +262,38 @@ def test_text_is_in_the_finished_picture_at_its_time(
     assert white(1.2, *caption) > 60
     assert white(2.6, *title) == 0  # the opening left at 2.0 s
     assert white(2.6, *caption) == 0  # the last word ended at 1.95 s
+
+
+def _caption_picture(tmp_path: Path, language: str, look: str, tall: bool, name: str) -> Any:
+    """One caption as the browser draws it: blue, green, red, opacity."""
+    cell = graphics._caption_states(_phrase(language, look), tall)[-1][1]
+    box = _Box(0, 0, 1080, 520) if tall else _Box(0, 0, 1920, 320)
+    sheet = graphics._draw_sheet(find_browser(), [cell], box, 1, FONTS, tmp_path, name)
+    return cv2.imdecode(np.frombuffer(sheet.read_bytes(), np.uint8), cv2.IMREAD_UNCHANGED)
+
+
+@needs_chrome
+@pytest.mark.parametrize("language", ["ur", "en"])
+@pytest.mark.parametrize("tall", [True, False])
+@pytest.mark.parametrize("look", CAPTION_TEMPLATES)
+def test_captions_can_be_read_on_a_pure_white_picture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, language: str, tall: bool, look: str
+) -> None:
+    drawn = _caption_picture(tmp_path, language, look, tall, "drawn")
+    monkeypatch.setattr(graphics, "_CSS", graphics._CSS + ".cap .w{text-shadow:none!important}")
+    bare = _caption_picture(tmp_path, language, look, tall, "bare")
+    letters = (bare[..., 3] > 250) & (bare[..., 1] > 180)  # white and yellow, not the red box
+    assert letters.sum() > 2000
+
+    opacity = drawn[..., 3:] / 255
+    on_white = drawn[..., :3] * opacity + 255 * (1 - opacity)
+    # Just beside the letters it must be dark enough for white text: a contrast of 4.5 to 1.
+    near = cv2.dilate(letters.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+    touching = cv2.dilate(letters.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    beside = (on_white[near & ~touching] / 255) ** 2.2 @ (0.0722, 0.7152, 0.2126)
+    assert (1.05 / (beside + 0.05) >= 4.5).mean() > 0.9
+    # The line around one word must not cover the letters of the next one.
+    assert (on_white[letters].max(axis=1) > 180).mean() > 0.99
 
 
 @pytest.mark.parametrize(
