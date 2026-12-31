@@ -535,7 +535,11 @@ def plan_passes(plan: list[dict[str, Any]], params: dict[str, Any]) -> bool:
 
 
 def planned_share(plan: list[dict[str, Any]], params: dict[str, Any]) -> float:
-    """The share of this plan in which its pictures are shown with their own words."""
+    """The share of this plan in which its pictures are shown with their own words.
+
+    Measured as `with_own_words` does it on the finished edit: a picture whose sentence is not
+    heard in the voice does not count.
+    """
     total = float(params["total_duration_s"])
     starts = [float(s["timeline_start_s"]) for s in plan]
     # Clips side by side stay until the next picture, also when they start a little later.
@@ -550,8 +554,10 @@ def planned_share(plan: list[dict[str, Any]], params: dict[str, Any]) -> float:
         beat_starts(plan, params.get("word_timings", [])),
         total,
     )
-    shown = sum(end - start for start, end in zip(starts, ends, strict=True))
-    return 1 - sum(share * (ends[i] - starts[i]) for i, share in away.items()) / shown
+    measured = sum(ends[i] - starts[i] for i in away)
+    if not measured:
+        return 1.0
+    return 1 - sum(share * (ends[i] - starts[i]) for i, share in away.items()) / measured
 
 
 def _jumps(
