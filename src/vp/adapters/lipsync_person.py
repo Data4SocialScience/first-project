@@ -32,12 +32,12 @@ from vp.adapters.lipsync_presenters import FPS, Appearance, Presenter, plan_vide
 from vp.adapters.manifest import AdapterManifest, LicenceInfo, NetworkPolicy, ProviderIdentity
 from vp.contracts.base import ArtifactRef, Capability
 from vp.contracts.capabilities import AvatarRequest, AvatarResult
-from vp.db.models import RightsRecordRow
+from vp.db.models import LedgerEntry, RightsRecordRow
 from vp.domain.lipsync_rights import CONSENT_BY_WORD
 from vp.failures import FailureType, PipelineFailure
 from vp.ids import new_id
 from vp.ledger import shared
-from vp.ledger.service import LedgerService
+from vp.ledger.service import LedgerService, LedgerState
 from vp.media.ffmpeg import ffprobe, growing_limit_s, run_ffmpeg
 from vp.providers.http import paid_expiry_error, run_approval
 
@@ -374,6 +374,58 @@ def amount_is_named(run_id: str) -> None:
 # --- one paid job, counted in the books of this video -------------------------------
 
 
+def lips_sent(session: Any, run_id: str) -> dict[str, LedgerEntry]:
+    """The presenter jobs this video paid for or may have to pay for, by their identity."""
+    rows = session.scalars(
+        select(LedgerEntry).where(
+            LedgerEntry.job_id == run_id,
+            LedgerEntry.provider_id == PROVIDER,
+            LedgerEntry.stage == "avatar",
+            LedgerEntry.state.in_(
+                (LedgerState.SUBMITTED, LedgerState.RECONCILING, LedgerState.SETTLED)
+            ),
+        )
+    ).all()
+    return {
+        row.idempotency_key.partition(":")[2]: row
+        for row in rows
+        if row.state != LedgerState.SETTLED or row.settled_minor  # closed at zero: never started
+    }
+
+
+def refuse_other_lips(session: Any, run_id: str, wanted: list[dict[str, Any]], state: Path) -> None:
+    """One video pays for its lips once. Other seconds or another voice are the owner's decision.
+
+    `wanted` are the plans of the jobs this video needs now. The same jobs again cost nothing.
+    """
+    new = [p for p in wanted if not (state / p["identity"] / "invoked.json").exists()]
+    here = {p["identity"] for p in wanted}
+    # The ledger says SUBMITTED before the engine sends. Only the engine's mark in the job's folder
+    # tells whether it left this PC; without the folder nobody knows, so it counts as sent.
+    paid = {
+        k: row
+        for k, row in lips_sent(session, run_id).items()
+        if k not in here
+        and (
+            row.state == LedgerState.SETTLED
+            or (state / k / "invoked.json").exists()
+            or not (state / k).exists()
+        )
+    }
+    if not new or not paid:
+        return
+    cents = sum(int(row.settled_minor or row.estimated_minor) for row in paid.values())
+    more = sum(int(p["highest_cost_cents"]) for p in new)
+    raise _stop(
+        f"the lips of this video were already sent and count {cents} cents. The person would now "
+        f"speak in other seconds or with another voice, and new lips would cost up to {more} cents "
+        "more. Nothing new was sent. The video goes on only with the seconds and the voice of the "
+        "paid lips. Buying new ones is the owner's decision; there is no way yet to give that yes "
+        "to this video, so it stays stopped",
+        FailureType.POLICY_BLOCKED,
+    )
+
+
 class RunPresenterJob(PaidPresenterJob):
     """The same job and the same never-send-twice rules as `lipsync_jobs`.
 
@@ -623,6 +675,7 @@ class PresenterPerson:
             model=person.settings["model"],
             hourly_usd=float(person.settings.get("hourly_usd", 2.5)),
         )
+        refuse_other_lips(ledger.session, req.job_id, plans, state)
         # All or nothing: never pay for the first job when the second has no money.
         # Clips of jobs that were sent are fetched even when the spend file has ended.
         if any(not (state / p["identity"] / "invoked.json").exists() for p in plans):
