@@ -109,7 +109,9 @@ def show_the_person(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for i in usable[:1]:
             if not chosen or apart(chosen[-1], i):
                 chosen.append(i)
-    for place in range(1, len(chosen) - 1):
+    # A later appearance that moves can free the shot an earlier one needs, so each gets a try
+    # for every appearance. One that has moved hides nobody and stays.
+    for place in [*range(1, len(chosen) - 1)] * len(chosen):
         members = next(m for m in beats.values() if chosen[place] in m)
         if not hides(chosen[place], members):
             continue

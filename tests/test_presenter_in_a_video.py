@@ -501,6 +501,19 @@ def test_otherwise_the_person_stays_where_it_was(notes: dict[str, Any]) -> None:
     assert _places(notes) == USUAL
 
 
+def test_an_appearance_moves_after_the_next_one_has_made_room() -> None:
+    """The farmer of the free rehearsal of 31 December: only the close shot is free for the person,
+    and that would touch the next appearance until it has left its doctor."""
+    son, doctor = {**FARMER, "sentence_id": "s5"}, {**FARMER, "sentence_id": "s6"}
+    notes = {"1wide": [FARMER], "1medium": [son], "1close": [MACHINE], "2wide": [doctor]}
+    assert _places(notes | {"2medium": [MACHINE], "2close": [ONLINE | {"sentence_id": "s8"}]}) == [
+        "0wide",
+        "1close",
+        "2medium",
+        "3close",
+    ]
+
+
 def test_one_of_two_shots_of_the_same_people_is_enough() -> None:
     notes = {"1wide": [FARMER], "1medium": [FARMER], "1close": [MACHINE]}
     assert _places(notes) == ["0wide", "1medium", "2wide", "3close"], (
