@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import math
+import random
 import sqlite3
 from datetime import UTC, datetime, timedelta
-from itertools import pairwise
+from itertools import pairwise, product
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar
@@ -499,6 +500,121 @@ def test_the_person_does_not_stand_in_front_of_people_or_numbers(named: Any) -> 
 )
 def test_otherwise_the_person_stays_where_it_was(notes: dict[str, Any]) -> None:
     assert _places(notes) == USUAL
+
+
+def test_an_appearance_moves_after_the_next_one_has_made_room() -> None:
+    """The farmer of the free rehearsal of 31 December: only the close shot is free for the person,
+    and that would touch the next appearance until it has left its doctor."""
+    son, doctor = {**FARMER, "sentence_id": "s5"}, {**FARMER, "sentence_id": "s6"}
+    notes = {"1wide": [FARMER], "1medium": [son], "1close": [MACHINE], "2wide": [doctor]}
+    assert _places(notes | {"2medium": [MACHINE], "2close": [ONLINE | {"sentence_id": "s8"}]}) == [
+        "0wide",
+        "1close",
+        "2medium",
+        "3close",
+    ]
+
+
+# The shot plan of the free rehearsal of 31 December 2026: scene, thought, size, sentence, and whom
+# or which number its picture note names. The person stood in front of the farmer's only picture.
+REHEARSAL = [
+    ("scene_1", "beat_1", "wide", "s01", ""),
+    ("scene_2", "beat_1", "medium", "s01", ""),
+    ("scene_3", "beat_1", "close", "s01", ""),
+    ("scene_4", "beat_2", "wide", "s02", "cotton farmer"),
+    ("scene_5", "beat_2", "medium", "s03", "farmer's son"),
+    ("scene_6", "beat_2", "close", "s04", ""),
+    ("scene_7", "beat_3", "wide", "s05", "doctor"),
+    ("scene_8", "beat_3", "medium", "s06", ""),
+    ("scene_9", "beat_3", "close", "s07", "45 of 100"),
+    ("scene_10", "beat_4", "wide", "s08", "village women"),
+    ("scene_11", "beat_4", "medium", "s10", ""),
+    ("scene_12", "beat_4", "close", "s11", ""),
+    ("scene_13", "beat_5", "wide", "s12", ""),
+    ("scene_14", "beat_5", "medium", "s13", ""),
+    ("scene_15", "beat_5", "close", "s13", ""),
+    ("scene_16", "beat_6", "wide", "s14", ""),
+    ("scene_17", "beat_6", "medium", "s14", ""),
+    ("scene_18", "beat_6", "close", "s14", ""),
+]
+
+
+def test_the_farmer_of_the_rehearsal_is_visible() -> None:
+    scenes = [
+        {
+            "scene_id": scene,
+            "beat_id": beat,
+            "shot_size": size,
+            "visual_source": "stock",
+            "picture_notes": [
+                {"sentence_id": sentence}
+                | ({"numbers": [{"value": 45, "of": 100}]} if "100" in named else {"who": named})
+            ],
+        }
+        for scene, beat, size, sentence, named in REHEARSAL
+    ]
+    shown = [s["scene_id"] for s in show_the_person(scenes) if s["visual_source"] == "avatar"]
+    assert "scene_4" not in shown
+    assert shown == ["scene_1", "scene_6", "scene_8", "scene_11", "scene_13", "scene_18"]
+
+
+def _hidden(scenes: list[dict[str, Any]], at: tuple[int, ...]) -> int:
+    """How many appearances, without the first and the last, take a sentence's only picture."""
+    count = 0
+    for i in at[1:-1]:
+        others = {
+            note["sentence_id"]
+            for k, s in enumerate(scenes)
+            if k != i and s["beat_id"] == scenes[i]["beat_id"] and s["shot_size"] != "medium"
+            for note in s["picture_notes"]
+        }
+        named = {n["sentence_id"] for n in scenes[i]["picture_notes"] if n.get("who")}
+        count += bool(named - others)
+    return count
+
+
+def test_nobody_is_hidden_when_there_was_another_place() -> None:
+    """Many plans of every kind, each against all places the person could take instead."""
+    dice, moved = random.Random(31), 0
+    for number in range(4000):
+        scenes: list[dict[str, Any]] = []
+        for beat in range(dice.randint(1, 5)):
+            who = [dice.choice(("farmer", "farmer", "")) for _ in range(4)]  # of each sentence
+            for shot in range(dice.randint(1, 4)):
+                said = dice.randint(0, shot)
+                scene = _scene(beat, dice.choice(("wide", "medium", "close")))
+                scene |= {"visual_source": "stock", "scene_id": f"{number}-{beat}-{shot}"}
+                scene["card_kind"] = "number" if dice.random() < 0.1 else ""
+                scene["picture_notes"] = [{"sentence_id": f"{beat}-{said}", "who": who[said]}]
+                scenes.append(scene)
+        plain = [{**s, "picture_notes": []} for s in scenes]
+        usual, at = (
+            tuple(i for i, s in enumerate(show_the_person(p)) if s["visual_source"] == "avatar")
+            for p in (plain, scenes)
+        )
+        places = [
+            [
+                i
+                for i, s in enumerate(scenes)
+                if s["beat_id"] == scenes[u]["beat_id"] and not s["card_kind"]
+            ]
+            if 0 < n < len(usual) - 1
+            else [u]
+            for n, u in enumerate(usual)
+        ]
+        possible = [
+            row
+            for row in product(*places)
+            if all(
+                any(scenes[k]["shot_size"] != "medium" for k in range(a + 1, b))
+                for a, b in pairwise(row)
+            )
+        ]
+        assert at in possible, (scenes, usual, at)
+        assert _hidden(scenes, at) == min(_hidden(scenes, row) for row in possible), (scenes, at)
+        assert at == usual or _hidden(scenes, at) < _hidden(scenes, usual), "moved for nothing"
+        moved += at != usual
+    assert moved > 200, "the plans did not try the rule"
 
 
 def test_one_of_two_shots_of_the_same_people_is_enough() -> None:
