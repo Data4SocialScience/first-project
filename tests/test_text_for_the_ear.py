@@ -190,7 +190,7 @@ def test_a_marked_sentence_is_said_anew_and_checked_again() -> None:
     assert writer.asked[-1][0] == "read_aloud" and "[s02] one sentence has" in user
     assert result.sentences[1].text == SHORT and result.for_readers == ()
     assert {v.text for v in result.verdicts} >= {SHORT}, "the new words have a verdict of their own"
-    assert checker.steps() == ["pick", "check", "ear", "check"]
+    assert checker.steps() == ["pick", "thread", "check", "ear", "check", "thread"]
 
 
 def test_what_is_still_marked_after_one_try_is_reported_to_the_client() -> None:
@@ -212,7 +212,8 @@ def test_a_listener_mark_goes_only_when_the_listener_takes_it_back() -> None:
             ear=[mark, second],
         )
         assert [m.item_id for m in result.for_readers] == left
-        assert "Judge only these parts, the others are settled: s03" in checker.asked[-1][2]
+        last = [user for step, _, user in checker.asked if step == "ear"][-1]
+        assert "Judge only these parts, the others are settled: s03" in last
     # Nobody changed the sentence, so the mark stands and nobody is asked again.
     result, _, checker = _run(GOOD, brief=TEACHER, ear=mark)
     assert [m.item_id for m in result.for_readers] == ["s03"]
@@ -262,7 +263,7 @@ def test_the_number_of_paid_calls_in_urdu_has_a_fixed_upper_limit(
         if system.startswith("Read this script aloud"):
             new = [("s01", "Harvard loves this pot."), ("s02", "Its wall has tiny holes.")]
             data = {"items": [{"id": name, "text": text} for name, text in new]}
-        if system.startswith("You listen"):
+        if system.startswith(("You listen", "You watch a video once")):
             data = {"items": [{"id": "s02", "reason": "stiff"}]}
         for item in data["items"] if system.startswith("You are a strict") else []:
             if "Harvard" in user.split(f"[{item['id']}] ", 1)[1].splitlines()[0]:
@@ -274,8 +275,10 @@ def test_the_number_of_paid_calls_in_urdu_has_a_fixed_upper_limit(
     script, _ = _write(ctx, brief)
     assert script["warnings"]
     assert sum(step.startswith("You listen") for step in steps) == 2
-    # Two for the listener and one for the mixture of new and old sentences more than before.
-    assert len(sent) == 17
+    # Two for the listener and one for the mixture of new and old sentences more than before. Since
+    # 1 January 2027 three for the thread: a look, the script once more, and a look at the end.
+    assert sum(step.startswith("You watch a video on") for step in steps) == 2
+    assert len(sent) == 20
 
 
 # --- The stop before the voice -----------------------------------------------------------------

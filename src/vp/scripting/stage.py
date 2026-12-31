@@ -24,7 +24,7 @@ from vp.scripting.check import (
     show_points,
 )
 from vp.scripting.ear import heard, together, written_for_readers
-from vp.scripting.examples import ModelText, copied, model_text
+from vp.scripting.examples import SPOKEN_NAMES, ModelText, copied, model_text
 from vp.scripting.length import cut_to_length, settle_presenter, spoken_seconds
 from vp.scripting.models import (
     FactCard,
@@ -39,6 +39,7 @@ from vp.scripting.models import (
     Verdict,
 )
 from vp.scripting.promise import WORDS, in_order, promised_by, told, with_number
+from vp.scripting.thread import jumps
 from vp.source_gate import sourced_material_failure
 from vp.writing_marks import without_marks
 
@@ -70,6 +71,7 @@ def understand(brief: ScriptBrief, planner: TextModel) -> Plan:
         raise PipelineFailure(
             FailureType.INTEGRITY_FAILED, "The plan holds no research question", {}
         )
+    subject = " ".join(str(data.get("subject") or "").split())
     promised, things = promised_by(brief.request, data.get("promised"), data.get("things"))
     return Plan(
         audience=brief.audience or str(data.get("audience") or ""),
@@ -77,7 +79,7 @@ def understand(brief: ScriptBrief, planner: TextModel) -> Plan:
         tone=str(data.get("tone") or ""),
         questions=questions,
         assumptions=names(data.get("assumptions")),
-        subject=" ".join(str(data.get("subject") or "").split()),
+        subject=SPOKEN_NAMES.get(subject, subject),
         promised=promised,
         things=things,
     )
@@ -325,14 +327,13 @@ def write_script(
     )
     if plan.promised:
         how += "\n" + prompts.PROMISED.format(count=plan.promised, things=plan.things)
-    written = ask_json(
-        writer,
-        "write",
-        _with_model(how, model),
+    system = _with_model(how, model)
+    task = (
         f"Request: {brief.request}\n{_aim(brief, plan)}\n"
         f"Opening: {opening.model_dump_json()}\n"
-        f"Call to action: {brief.call_to_action or 'none'}\n{material}",
+        f"Call to action: {brief.call_to_action or 'none'}\n{material}"
     )
+    written = ask_json(writer, "write", system, task)
     left_out = ""
     if len(opening.screen_text.split()) > MAX_SCREEN_WORDS[brief.language]:
         left_out = opening.screen_text
@@ -340,6 +341,7 @@ def write_script(
     sentences = _sentences(written)
     if plan.promised:
         sentences = _missing_things(in_order(sentences), plan, language, material, writer)
+    sentences, followed = _one_thread(sentences, plan, system, task, writer, checker)
     draft = _Draft(opening, sentences, plan, brief.language)
     repairing = prompts.REPAIR.format(language=language)
     if plan.promised:
@@ -393,6 +395,9 @@ def write_script(
         )
 
     for_readers = _read_aloud(draft, cards, language, brief, plan, writer, checker, model)
+    lines = {s.sentence_id: s.text for s in draft.sentences}
+    # The fact check and the polish change and take out sentences, so the end is looked at as well.
+    lost = [] if lines == followed else jumps(lines, checker, counted=plan.things)
     unkept = _unkept_promise(draft, brief, plan)
     sentences = settle_presenter(
         draft.sentences,
@@ -411,6 +416,7 @@ def write_script(
     messages += [
         f"Still sounds written, not spoken: {mark.text} ({mark.reason})" for mark in for_readers
     ]
+    messages += [f"A viewer may get lost: {mark.text} ({mark.reason})" for mark in lost]
     messages += [f"A person has to look at this before the voice: {m.reason}" for m in unkept]
     return FinishedScript(
         title=draft.extra["title"],
@@ -422,7 +428,7 @@ def write_script(
         messages=tuple(messages),
         removed=tuple(removed),
         verdicts=draft.verdicts,
-        for_readers=tuple([*unkept, *for_readers]),
+        for_readers=tuple([*unkept, *together(for_readers, lost)]),
     )
 
 
@@ -448,6 +454,34 @@ def _missing_things(
     end = max(n for n, s in enumerate(sentences, start=1) if s.point)
     every = in_order([*sentences[:end], *more, *sentences[end:]])
     return [s.model_copy(update={"sentence_id": f"s{n:02d}"}) for n, s in enumerate(every, start=1)]
+
+
+def _one_thread(
+    sentences: list[Sentence],
+    plan: Plan,
+    system: str,
+    task: str,
+    writer: TextModel,
+    checker: TextModel,
+) -> tuple[list[Sentence], dict[str, str]]:
+    """Written once more where a viewer loses the thread. Before the fact check, which reads it all.
+
+    Also returns the text in which nobody lost it, or nothing: then the end has to be looked at.
+    """
+    lines = {s.sentence_id: s.text for s in sentences}
+    lost = jumps(lines, checker, counted=plan.things)
+    if not lost:
+        return sentences, lines
+    marked = "\n".join(f"[{m.item_id}] {m.reason}" for m in lost)
+    script = json.dumps(lines, ensure_ascii=False)
+    again = f"{task}\n\n{prompts.WRITE_AGAIN}\nScript:\n{script}\nMarked:\n{marked}"
+    try:
+        new = in_order(_sentences(ask_json(writer, "write_again", system, again)))
+    except PipelineFailure as exc:
+        if exc.failure_type != FailureType.INTEGRITY_FAILED:
+            raise
+        return sentences, {}  # the first text still stands, and a person sees where it breaks
+    return (sentences if told(new) < min(told(sentences), plan.promised) else new), {}
 
 
 def _unkept_promise(draft: _Draft, brief: ScriptBrief, plan: Plan) -> list[Refusal]:

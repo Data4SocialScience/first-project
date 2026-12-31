@@ -33,7 +33,9 @@ _TEACHER = (
 # The owner, 31 December 2026: "We have to like friendly conversation as well."
 _FRIEND = (
     "the way somebody tells a friend what they have just found out: one voice, talking to the one "
-    "person who listens. Ask what this friend would ask now, and answer at once. React in a word or "
+    "person who listens. Tell it in one go, as one story and not as questions and answers: after the "
+    "opening at most one more question, only one that the sentence before raises in the friend, and "
+    "the next sentence answers it. Never use a question to change the subject. React in a word or "
     "two where a person would. Many sentences have only four to eight words, but they are whole: a "
     "question that is cut off sounds unfinished, so اور میری جاب کا کیا ہوگا؟ and not اور میری جاب؟ "
     "Tell it, do not "
@@ -127,7 +129,8 @@ OPENINGS = (
     "Write three clearly different openings for this video. Each has a title that promises "
     "something the cards keep, the first spoken line, the first picture, and at most six words of "
     "bold screen text (or none). Give each a story shape that suits the topic: question, myth, "
-    "how-to, story, or problem and solution. Promise nothing the cards do not hold.\n"
+    "how-to, story, or problem and solution. Promise nothing the cards do not hold. Each opening "
+    "raises one question, and the cards must hold its answer and the reasons for it.\n"
     "{language}\n" + DATA_RULE + "\n"
     'Shape: {{"openings": [{{"title": "", "spoken_line": "", "first_picture": "", '
     '"screen_text": "", "shape": ""}}]}}'
@@ -135,7 +138,9 @@ OPENINGS = (
 
 PICK = (
     "Choose the opening that most makes this audience want to keep watching and that the cards "
-    "fully support.\n" + DATA_RULE + '\nShape: {{"choice": 1, "why": ""}}'
+    "fully support. An opening whose question the cards touch but do not answer is never the best.\n"
+    + DATA_RULE
+    + '\nShape: {{"choice": 1, "why": ""}}'
 )
 
 WRITE = (
@@ -143,18 +148,27 @@ WRITE = (
     "about {chars} characters in total; shorter is right when the cards hold less. Never pad "
     "and never tell the same thing twice. Name the subject again wherever a listener could lose it, "
     "but not in every sentence.\n"
-    "You need not use every card. Choose the few that make one line from the first sentence to "
-    "the last, tell those properly, and leave the others out.\n"
+    "Keep one thread from the first sentence to the last. Settle first which one question the "
+    "opening raises in the viewer, and which answer the cards give; write both down as 'question' "
+    "and 'answer'. Give that answer right after the opening, no stronger than the cards. From then "
+    "on every sentence is a reason for it, an example of it, or what it means for the viewer. A "
+    "card that is none of these stays out, however interesting it is: you need not use every card, "
+    "and shorter is right. When the request names more than one thing, name them near the beginning "
+    "and take them in that order. Finish one matter before the next and never come back to it. "
+    "Where the matter changes, say in the sentence itself what the new one has to do with the one "
+    "before.\n"
     "The cards are notes, not wording: tell them the way a person would say them aloud. "
     "Every fact comes from a card, and the sentence lists the cards it uses. You may link, ask and "
     "invite without a card, but not claim. Keep the strength of the source: 'may' stays 'may'. What "
     "somebody earned, won or reached is their case and no promise to the viewer.\n"
     "Never stop after a fact. Close with one or two short sentences to the viewer that round it "
     "off: what they can try or ask themselves now. They claim nothing new.\n"
-    "Give each sentence an importance from 1 (can go) to 5 (the video fails without it), a short "
+    "Give each sentence an importance from 1 (can go) to 5 (the video fails without it, or the "
+    "next sentence cannot be understood without it), a short "
     "tone word, and the words to stress.\n"
     "{style}\n{language}\n{presenter}\n" + DATA_RULE + "\n"
-    'Shape: {{"sentences": [{{"text": "", "cards": [""], "importance": 3, "tone": "", '
+    'Shape: {{"question": "", "answer": "", '
+    '"sentences": [{{"text": "", "cards": [""], "importance": 3, "tone": "", '
     '"stress": [""], "on_camera": false}}]}}'
 )
 
@@ -192,10 +206,40 @@ COUNTED = (
     "of them, and counting them off, is no_fact. What is said about each of them needs a card."
 )
 
+THREAD = (
+    "You watch a video once, on a phone. You see the script that a voice will read. Judge only "
+    "whether it keeps one thread. Say first which question the opening raises in you, and which "
+    "answer the script gives. Then go through the sentences in their order and mark only:\n"
+    "- the opening, when its question is not answered, or only long after;\n"
+    "- a sentence where you would ask 'why do you tell me this now?', because it has nothing to do "
+    "with that question and nothing says what it has to do with it;\n"
+    "- a sentence that goes back to a matter which the script had already left.\n"
+    "A reason, an example, a limit, a consequence and the last word to the viewer belong to the "
+    "thread. So do several things that the opening itself names, taken one after the other. Do not "
+    "judge whether something is true or well said. An empty list is a normal answer.\n"
+    "For each marked sentence say in one short sentence what does not hang together.\n"
+    + DATA_RULE
+    + '\nShape: {{"question": "", "answer": "", "items": [{{"id": "", "reason": ""}}]}}'
+)
+
+THREAD_OF_A_LIST = (
+    "This script promises a number of separate things and tells them one after the other. Going on "
+    "to the next one is no break. Mark a sentence there only when it belongs to none of them, or "
+    "goes back to an earlier one."
+)
+
+WRITE_AGAIN = (
+    "You have written the script below, and a viewer lost the thread where it is marked. Write the "
+    "whole script once more, so that the question of the opening is answered and every sentence "
+    "follows from the one before. Change the order, say what one thing has to do with the other, "
+    "or leave a matter out. When the cards do not answer the question of the opening line, begin "
+    "with one that they do answer. Keep the sentences that were good."
+)
+
 MODEL_TEXT = (
     "This is how our videos sound. First the notes, then what was made of them. Take only the "
-    "sound from it: how short and plain it is, how it goes from one person and place to the next, "
-    "how it speaks to the viewer. It is about something else: none of its facts, places, numbers "
+    "sound from it: how short and plain it is and how it speaks to the viewer. Its order is no "
+    "pattern: it goes from place to place, your script follows its own thread. It is about something else: none of its facts, places, numbers "
     "or sentences belongs in your script.\nNotes:\n{notes}\nSpoken:\n{spoken}"
 )
 
@@ -236,7 +280,9 @@ REPAIR = (
     "A checker refused some items of your script. Fix only those. Say exactly what a card says, or "
     "remove the item by giving null as its text. Do not add another fact instead. Where a card "
     "holds many things, one or two are enough: never answer with a list. Make sure the "
-    "sentences before and after still fit.\n{language}\n" + DATA_RULE + "\n"
+    "sentences before and after still fit, and that the question of the opening is still answered.\n{language}\n"
+    + DATA_RULE
+    + "\n"
     'Shape: {{"items": [{{"id": "", "text": "", "cards": [""]}}]}}'
 )
 
@@ -273,7 +319,8 @@ PICTURES = (
 
 READ_ALOUD = (
     "Read this script aloud in your head. Change only what sounds written, stiff or repetitive: "
-    "rhythm, word order, a simpler word. Do not change a fact, a number, a name or how certain "
+    "rhythm, word order, a simpler word. Leave the words that tie a sentence to the one before. Do "
+    "not change a fact, a number, a name or how certain "
     "something is. Return only the sentences you changed.\n"
     "A listener has marked some of them. Say each of those anew, as you would tell it to somebody "
     "who sits in front of you: two or three short sentences instead of a long one, or fewer things "

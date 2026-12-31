@@ -27,8 +27,12 @@ class ModelText:
     spoken: tuple[str, ...]
 
 
-# What the owner said nobody says, and what people say instead (30 and 31 December 2026).
+# Names that the owner said nobody uses, and the name people say (1 January 2027).
+SPOKEN_NAMES: dict[str, str] = {"مصنوعی ذہانت": "اے آئی"}
+
+# What the owner said nobody says, and what people say instead (from 30 December 2026 on).
 SAY_INSTEAD: dict[str, str] = {
+    **SPOKEN_NAMES,
     "ریاضی": "میتھ",
     "برقی رو": "بجلی یا کرنٹ",
     "دھاتی رابطے": "تار یا سرکٹ",
@@ -52,15 +56,15 @@ MODEL_TEXTS: dict[str, tuple[ModelText, ...]] = {
             ),
             spoken=(
                 "کیا کوئی کمپیوٹر آپ کا ایکسرے پڑھ سکتا ہے؟",
-                "جی ہاں۔ کراچی میں مصنوعی ذہانت سینے کے ایکسرے دیکھ کر بتاتی ہے کہ کس مریض میں "
+                "جی ہاں۔ کراچی میں اے آئی سینے کے ایکسرے دیکھ کر بتاتا ہے کہ کس مریض میں "
                 "ٹی بی کا شک ہے۔",
                 "بھارت میں ایک کسان کے آم کے پودے بیمار ہو گئے۔ اس نے فون سے تصویر بھیجی، اور چند "
                 "سیکنڈ میں ایک ایپ نے علاج بتا دیا۔",
-                "نائجیریا میں طلبہ نے چھ ہفتے مصنوعی ذہانت سے انگریزی سیکھی، اور امتحان میں اپنے "
+                "نائجیریا میں طلبہ نے چھ ہفتے اے آئی سے انگریزی سیکھی، اور امتحان میں اپنے "
                 "ساتھیوں سے آگے نکل گئے۔",
                 "اور جس کے پاس فون ہی نہیں، وہ پیچھے رہ سکتا ہے۔ پاکستان میں سو میں سے ترانوے "
                 "مردوں کے پاس موبائل ہے، مگر عورتوں میں صرف اڑسٹھ کے پاس۔",
-                "تو مصنوعی ذہانت کام کی چیز ہے۔ اب دیکھیے کہ آپ کے گھر میں یہ کس کس تک پہنچتی ہے۔",
+                "تو اے آئی کام کی چیز ہے۔ اب دیکھیے کہ آپ کے گھر میں یہ کس کس تک پہنچتی ہے۔",
             ),
         ),
         # For topics that are too close to the first text. Written the same way by an AI model;
@@ -138,8 +142,9 @@ FRIEND_TEXTS: dict[str, tuple[ModelText, ...]] = {
 
 # How people write it, and how our videos say it. The owner read all ten aloud on 30 December 2026
 # without knowing which was which, chose the second sentence each time and found the same meaning;
-# the last one is in the owner's own words. They show single sentences only, so the guard below
-# leaves them out: a video about passwords may say that sentence.
+# one of them is in the owner's own words. So is the last pair, from 1 January 2027: people join
+# with کہ, and they say چھین لے گا. They show single sentences only, so the guard below leaves them
+# out: a video about passwords may say that sentence.
 SPOKEN_PAIRS: dict[str, tuple[tuple[str, str], ...]] = {
     "ur": (
         (
@@ -181,6 +186,10 @@ SPOKEN_PAIRS: dict[str, tuple[tuple[str, str], ...]] = {
         (
             "لہٰذا ضرورت اس امر کی ہے کہ بجلی کے استعمال میں احتیاط برتی جائے۔",
             "بات سیدھی سی ہے: بجلی کا استعمال سوچ سمجھ کر کریں۔",
+        ),
+        (
+            "آپ سوچ رہے ہیں، مصنوعی ذہانت نوکریاں لے گی؟",
+            "آپ سوچ رہے ہیں کہ اے آئی نوکریاں چھین لے گا؟",
         ),
     ),
 }
