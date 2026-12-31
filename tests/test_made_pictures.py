@@ -54,8 +54,9 @@ class Workshop(Studio):
         self.made: list[tuple[str, int]] = []
         monkeypatch.setattr(made_pictures, "_picture", self.picture)
 
-    def picture(self, ctx, order, attempt, *, model, aspect_ratio):
+    def picture(self, ctx, order, attempt, *, model, aspect_ratio, voice_chars):
         assert (model, aspect_ratio) == (MODEL, "16:9")
+        assert voice_chars == sum(map(len, SAID[: self.shots]))  # the voice still has to be paid
         if self.refused:
             return None
         self.made.append((order.shot, attempt))
