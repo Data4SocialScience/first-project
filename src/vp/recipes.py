@@ -79,6 +79,9 @@ _NO_LIMITS_FROM = _TRIES - 3  # the emergency exit: no limit around a soft fade 
 _NO_WINDOWS_FROM = 34
 _LOOSE_FROM, _VERY_LOOSE_FROM = 14, 26
 _MOST_TRIES = len(_AWAY_PRICE) * _TRIES
+# A split screen the director wishes may cost this much, in the same steps. Without a price a plan
+# that forgot the wish won by less than one percent (rehearsal of test video 3).
+_LOST_WISH = 2
 _FEW_STRAYS = 3  # in steps of 2.5 percent of the film
 _HARDLY_STRAYS = 1  # good enough to stop at once, when all else is good, too
 # When sentences of even length give an even pace, the planner makes the slowest stretch slower and
@@ -212,6 +215,15 @@ def possible_treatments(
     return found
 
 
+def _wishes_windows(scene: Mapping[str, Any]) -> bool:
+    return str(scene.get("wanted_treatment") or "").startswith("windows_")
+
+
+def _most_groups(total_s: float) -> int:
+    """Split screens in a film: at most one in 20 seconds, and three in all."""
+    return min(3, int(total_s // 20))
+
+
 def _group(
     scenes: list[dict[str, Any]], rng: random.Random, total_s: float, max_shot_s: float
 ) -> list[Unit]:
@@ -219,7 +231,7 @@ def _group(
 
     spare = len(scenes) - math.ceil(total_s / (0.7 * max_shot_s))
     groups: dict[int, int] = {}
-    wanted = min(3, int(total_s // 20))
+    wanted = _most_groups(total_s)
     sizes = [2, 3, 2, 4, 5]
     rng.shuffle(sizes)
     directed = any("wanted_treatment" in s for s in scenes)
@@ -729,7 +741,10 @@ def plan_edit(
     )
     scales = tuple(min(scale, closest) for scale in JUMP_SCALES)
     directed = any("wanted_treatment" in s for s in scenes)
+    wished = len({s.get("beat_id") for s in scenes if _wishes_windows(s)})
+    wished = min(wished, _most_groups(total))
     best: tuple[tuple[float, int, float, float], list[dict[str, Any]]] | None = None
+    best_strays = 0
 
     def judge(
         cut: list[Unit],
@@ -741,10 +756,11 @@ def plan_edit(
         strong: bool,
     ) -> float:
         """Keep the plan made from this cut if it is the best so far; 0 when it would pass."""
-        nonlocal best
+        nonlocal best, best_strays
         least = math.inf
         # In steps of 2.5 percent: below that a better rhythm is worth more.
         strays = round(40 * _strays(cut, scenes, sentences))
+        away_or_lost = strays + _LOST_WISH * max(0, wished - sum(u.count > 1 for u in cut))
         jumps = (
             _jumps(cut, scenes, sorted(quality), rng, limit) if allow_recipes and may_jump else {}
         )
@@ -767,8 +783,9 @@ def plan_edit(
                 fails = LAST_RESORT
             # First the pictures with their own words, then the pace, then a quick opening.
             loose = too_still(rhythm, still) + _restless(rhythm, lo)
-            if best is None or (fails, strays, miss, loose) < best[0]:
-                best = ((fails, strays, miss, loose), plan)
+            if best is None or (fails, away_or_lost, miss, loose) < best[0]:
+                best = ((fails, away_or_lost, miss, loose), plan)
+                best_strays = strays
             least = min(least, fails)
         return least
 
@@ -780,7 +797,7 @@ def plan_edit(
         # little longer while it shows many pictures away from their sentences.
         enough = best is not None and best[0][0] < TOO_CLOSE and number >= _TRIES
         few = 0 if number < plain_cuts_until else _FEW_STRAYS
-        if enough and best and ((best[0][0] == 0.0 and best[0][1] <= few) or number >= 3 * _TRIES):
+        if enough and best and ((best[0][0] == 0.0 and best_strays <= few) or number >= 3 * _TRIES):
             break
         attempt = number % _TRIES
         rng = random.Random(f"{seed}:{number}")
@@ -834,7 +851,7 @@ def plan_edit(
             (attempt < _LEAN_TRIES or number >= _TRIES or attempt >= _NO_WINDOWS_FROM)
             and attempt < _NO_LIMITS_FROM
             and len(cut) >= MIN_SHOTS_FOR_PACE
-            and (best is None or best[0][0] or best[0][1] > _FEW_STRAYS)
+            and (best is None or best[0][0] or best_strays > _FEW_STRAYS)
         ):
             for lean in _leans(cut):
                 for price in _LEANS:
@@ -847,10 +864,10 @@ def plan_edit(
         if (
             best is not None
             and best[0][0] == best[0][2] == 0.0
-            and best[0][1] <= _HARDLY_STRAYS
+            and best_strays <= _HARDLY_STRAYS
             and (best[0][3] < 0.02 or attempt >= _VERY_LOOSE_FROM - 1 or attempt == _LOOSE_FROM - 1)
         ):
-            if best[0][1] == 0 or number >= plain_cuts_until - 1:
+            if best_strays == 0 or number >= plain_cuts_until - 1:
                 break
             go_on_at = _TRIES
     if best is None:

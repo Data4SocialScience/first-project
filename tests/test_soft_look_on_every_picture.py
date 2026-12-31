@@ -36,7 +36,7 @@ from vp.framing import (
 from vp.media.ffmpeg import run_ffmpeg
 from vp.media.people import faces_shown
 from vp.media.renderer import build_render_plan, execute_plan
-from vp.recipes import plan_passes, possible_treatments
+from vp.recipes import plan_passes, planned_share, possible_treatments
 
 PHOTO_S = 4.0
 
@@ -253,6 +253,22 @@ def test_only_what_can_happen_is_offered_and_a_wrong_choice_is_told() -> None:
     assert "1. " in asked[0] and "[can be: full]" in asked[0].splitlines()[1]
     assert "phrase 2: there was no room for jump_closer" in record["notes"]
     assert plan_passes(plan, calm)
+
+
+def test_a_wished_split_screen_does_not_lose_by_a_hair() -> None:
+    scenes, params = _job()
+    count = len({s["beat_id"] for s in scenes})
+    came = asked = 0
+    for number in range(count):
+        if "windows_2" in possible_treatments(scenes, range(3 * number, 3 * number + 3), params):
+            asked += 1
+            answer = _answer(count, **{f"p{number + 1}": {"treatment": "windows_2"}})
+            plan, _ = direct(scenes, params, lambda *_, a=answer: a)
+            ids = {scenes[i]["scene_id"] for i in range(3 * number, 3 * number + 3)}
+            came += any(s["recipe"] == "windows_2" and s["scene_id"] in ids for s in plan)
+            assert plan_passes(plan, params)
+            assert planned_share(plan, params) >= 0.9  # and never at the price of the timing
+    assert asked >= 3 and came >= asked - 1
 
 
 def test_where_three_windows_have_no_room_two_are_shown() -> None:

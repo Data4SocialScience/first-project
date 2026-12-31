@@ -107,6 +107,13 @@ def _fit_filters(mode: str, w: int, h: int, middle: float = 0.5) -> list[str]:
     raise RenderPlanError(f"unknown fit mode {mode!r}")
 
 
+# What players expect of an HD film. Without it the film, and each part of a long one, took the
+# colours of its first picture: other numbers for a PNG, a JPEG and a stock clip.
+FILM_COLOURS = (
+    "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,"
+    "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"
+)
+
 # Measured on real stock clips: 41 open at once took over 5 GB and twice the clips took
 # about three times as long. Parts of 6 were quicker than parts of 12.
 MOST_CLIPS_AT_ONCE = 20
@@ -565,7 +572,10 @@ def build_render_plan(
             )
             vpre = f"vt{n}"
 
-        out0 = "[out0]" if whole else f",setpts=PTS-round({begin_s:.9f}/TB)[out0]"
+        # Always the same colours, whatever file the first picture came from.
+        out0 = f",{FILM_COLOURS}" + (
+            "[out0]" if whole else f",setpts=PTS-round({begin_s:.9f}/TB)[out0]"
+        )
         # --- captions -------------------------------------------------------------
         drawn = [c for c in timeline.caption_clips if c.animation in CAPTION_TEMPLATES]
         if drawn and len(drawn) != len(timeline.caption_clips):
