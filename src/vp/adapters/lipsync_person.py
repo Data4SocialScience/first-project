@@ -109,19 +109,22 @@ def show_the_person(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for i in usable[:1]:
             if not chosen or apart(chosen[-1], i):
                 chosen.append(i)
-    for place in range(1, len(chosen) - 1):
-        members = next(m for m in beats.values() if chosen[place] in m)
-        if not hides(chosen[place], members):
-            continue
-        for i in sorted(members, key=lambda k: (not stays(k), k)):
-            if (
-                free(i)
-                and not hides(i, members)
-                and apart(chosen[place - 1], i)
-                and apart(i, chosen[place + 1])
-            ):
-                chosen[place] = i
-                break
+    # All places are chosen together, because an appearance that moves can make room for the one
+    # before it: first the fewest hidden sentences, then the fewest moves, then no medium shots.
+    rows = {i: ((0, 0, 0), [i]) for i in chosen[:1]}
+    for place, usual in enumerate(chosen[1:], 1):
+        members = next(m for m in beats.values() if usual in m)
+        middle = place < len(chosen) - 1
+        longer: dict[int, tuple[tuple[int, int, int], list[int]]] = {}
+        for i in members if middle else [usual]:
+            before = [row for last, row in rows.items() if apart(last, i)]
+            if before and free(i):
+                (hidden, moved, medium), row = min(before)
+                hidden += middle and hides(i, members)
+                longer[i] = (hidden, moved + (i != usual), medium + (not stays(i))), [*row, i]
+        rows = longer
+    if rows:
+        chosen = min(rows.values())[1]
     return [
         {**scene, "visual_source": "avatar"} if i in chosen else scene
         for i, scene in enumerate(scenes)
