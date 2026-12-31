@@ -78,7 +78,7 @@ def _taken(store: ArtifactStore, tenant_id: str, job_id: str) -> tuple[str, str]
         )
         .order_by(ArtifactRow.created_at)
     )
-    found = {str(row.params_json.get("holds")): row.artifact_id for row in rows}
+    found = {str(row.params_json.get("holds")): row.artifact_id for row in rows.all()}
     return (found["research"], found["script"]) if {"research", "script"} <= set(found) else None
 
 
