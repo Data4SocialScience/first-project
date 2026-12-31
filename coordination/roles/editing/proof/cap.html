@@ -1,0 +1,15 @@
+<!doctype html><meta charset=utf-8><style>
+@font-face{font-family:N;src:url(fonts/NotoNastaliqUrdu-VF.ttf);font-weight:400 700}
+@font-face{font-family:S;src:url(fonts/NotoSans-Regular.ttf)}
+html,body{margin:0;background:transparent;width:1080px;height:1920px;overflow:hidden}
+.hook{position:absolute;top:300px;width:960px;left:60px;direction:rtl;font:700 190px/1.75 N;color:#fff;text-align:center;text-shadow:0 8px 0 #0008}
+.hook b{color:#FFD21F}
+.w{display:inline-block;animation:in .35s cubic-bezier(.2,1.6,.4,1) both}
+@keyframes in{from{opacity:0;transform:translateY(80px) scale(.7)}}
+.cap{position:absolute;bottom:420px;left:60px;width:960px;direction:rtl;text-align:center;font:700 84px/2.1 N;color:#fff;-webkit-text-stroke:0}
+.cap span{padding:0 14px;border-radius:18px;text-shadow:0 0 14px #000,0 4px 6px #000}
+.cap span.on{background:#E5322D;text-shadow:none}
+</style><div class=hook><span class=w style="animation-delay:.0s">ہوم ورک</span> <span class=w style="animation-delay:.18s"><b>لڑائی</b></span> <span class=w style="animation-delay:.36s">کیوں؟</span></div>
+<div class=cap id=c></div>
+<script>const W="بچوں کو ہوم ورک کی عادت ڈالیں".split(" ");const c=document.getElementById("c");c.innerHTML=W.map(w=>`<span>${w}</span>`).join(" ");
+window.seek=t=>{document.getAnimations().forEach(a=>{a.pause();a.currentTime=t*1000});const i=Math.min(W.length-1,Math.floor(t/.4));[...c.children].forEach((e,k)=>e.className=k==i?"on":"")}</script>

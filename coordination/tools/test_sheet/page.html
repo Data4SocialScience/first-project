@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Test sheet</title>
+<style>
+:root{--bg:#f3f5f7;--card:#fff;--ink:#17202b;--soft:#566170;--line:#cfd6de;--go:#1b5fa8;--on:#fff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:1080px;margin:0 auto;padding:16px 16px 48px}h1{font-size:28px;line-height:1.25;margin:20px 0 12px}h2{font-size:22px;line-height:1.3;margin:0 0 12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:20px}.top{display:flex;justify-content:space-between;gap:12px;color:var(--soft);font-size:16px;margin:8px 0}
+.bar{height:6px;background:var(--line);border-radius:3px;margin-bottom:14px}.bar div{height:100%;background:var(--go);border-radius:3px}
+.media{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px}figure{margin:0}figcaption{font-weight:600;margin-bottom:4px}
+video,img{display:block;width:100%;max-height:56vh;object-fit:contain;background:#10151b;border-radius:6px}audio{width:100%}
+.ur{font:24px/2.1 "Noto Nastaliq Urdu","Jameel Noori Nastaleeq","Urdu Typesetting",serif;margin:12px 0 0}.words{font-size:20px;margin:12px 0 0}.en{color:var(--soft);margin:2px 0 0}
+fieldset{border:0;padding:0;margin:22px 0 0;min-width:0}legend,.lab{font-weight:600;padding:0;margin:0 0 8px;display:block}.row{display:flex;gap:8px;flex-wrap:wrap}
+button{font:inherit;font-weight:600;min-height:46px;padding:8px 16px;border-radius:8px;border:2px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button[aria-pressed=true],.main{background:var(--go);border-color:var(--go);color:var(--on)}button:focus-visible,textarea:focus-visible,input:focus-visible{outline:3px solid #f0a020;outline-offset:2px}
+.score button{min-width:46px;padding:8px}.hint{color:var(--soft);font-size:16px;margin:6px 0 0}textarea,input{width:100%;font:inherit;padding:10px;border:1px solid var(--line);border-radius:8px;color:var(--ink);background:#fff}
+.nav{justify-content:space-between;margin-top:26px}#result{height:220px;font:15px/1.5 Consolas,monospace;margin:14px 0}
+</style>
+</head>
+<body><main id="app"></main>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+const S = JSON.parse(document.getElementById('data').textContent), KEY = '__KEY__', app = document.getElementById('app');
+const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pages = [...S.items, ...(S.overall?.length ? [{id:'overall', title:'Your opinion on the whole', ask:S.overall}] : [])];
+let st = {name:'', a:{}};
+try { st = JSON.parse(localStorage.getItem(KEY)) || st } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)) } catch (e) {} };
+const k = (p, q) => p.id + '.' + q.id, must = p => p.ask.filter(q => q.type != 'text');
+const open = p => must(p).filter(q => st.a[k(p, q)] === undefined).length;
+const left = () => pages.filter(open).length;
+document.title = S.title;
+
+function start() {
+  app.innerHTML = `<h1>${esc(S.title)}</h1><div class="card"><p style="margin-top:0">${esc(S.intro)}</p>
+    <p>${pages.length} ${pages.length == 1 ? 'page' : 'pages'}, about ${esc(S.minutes)} minutes. Your answers are saved in this browser, so you can stop and come back. Nothing is sent by itself.</p>
+    <label class="lab" for="name">Your name</label><input id="name" maxlength="80" autocomplete="name" value="${esc(st.name)}">
+    <div class="row nav"><button class="main" id="go">${Object.keys(st.a).length ? 'Continue' : 'Start'}</button></div></div>`;
+  document.getElementById('name').oninput = e => { st.name = e.target.value; save() };
+  document.getElementById('go').onclick = () => { const i = pages.findIndex(open); show(i < 0 ? pages.length : i) };
+}
+function question(p, q) {
+  const id = k(p, q), v = st.a[id];
+  if (q.type == 'text') return `<fieldset><label class="lab" for="${esc(id)}">${esc(q.q)}</label><textarea id="${esc(id)}" data-t="${esc(id)}" rows="3" dir="auto">${esc(v)}</textarea><p class="hint">You can leave this empty.</p></fieldset>`;
+  const opts = q.type == 'score' ? [...Array(10)].map((_, i) => String(i + 1)) : q.options;
+  return `<fieldset><legend>${esc(q.q)}</legend><div class="row ${q.type}">${opts.map(o => `<button type="button" data-q="${esc(id)}" data-v="${esc(o)}" aria-pressed="${v === o}">${esc(o)}</button>`).join('')}</div>${q.type == 'score' ? '<p class="hint">1 is very bad, 10 is excellent.</p>' : ''}</fieldset>`;
+}
+const media = m => `<figure>${m.label ? `<figcaption>${esc(m.label)}</figcaption>` : ''}${m.kind == 'video' ? `<video controls playsinline preload="metadata" src="${m.src}"></video>` : m.kind == 'audio' ? `<audio controls src="${m.src}"></audio>` : `<img src="${m.src}" alt="${esc(m.label || 'Picture')}">`}</figure>`;
+function show(i) {
+  scrollTo(0, 0);
+  if (i < 0) return start();
+  if (i >= pages.length) return finish();
+  const p = pages[i], ur = /[\u0600-\u06ff]/.test(p.words || '');
+  app.innerHTML = `<div class="top"><span>${esc(S.title)}</span><span>${i + 1} of ${pages.length}</span></div><div class="bar"><div style="width:${100 * (pages.length - left()) / pages.length}%"></div></div>
+    <div class="card"><h2>${esc(p.title)}</h2>${p.media?.length ? `<div class="media">${p.media.map(media).join('')}</div>` : ''}
+    ${p.words ? `<p class="${ur ? 'ur' : 'words'}" ${ur ? 'dir="rtl" lang="ur"' : ''}>${esc(p.words)}</p>` : ''}${p.words_en ? `<p class="en">${esc(p.words_en)}</p>` : ''}
+    ${p.ask.map(q => question(p, q)).join('')}
+    <div class="row nav"><button id="back">Back</button><button class="main" id="next">${i + 1 < pages.length ? 'Next' : 'Finish'}</button></div></div>`;
+  app.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { st.a[b.dataset.q] = b.dataset.v; save();
+    app.querySelectorAll('[data-q]').forEach(o => { if (o.dataset.q == b.dataset.q) o.setAttribute('aria-pressed', o == b) });
+    app.querySelector('.bar div').style.width = 100 * (pages.length - left()) / pages.length + '%' });
+  app.querySelectorAll('[data-t]').forEach(t => t.oninput = () => { t.value.trim() ? st.a[t.dataset.t] = t.value : delete st.a[t.dataset.t]; save() });
+  const films = [...app.querySelectorAll('video,audio')]; films.forEach(f => f.onplay = () => films.forEach(o => o != f && o.pause()));
+  document.getElementById('back').onclick = () => show(i - 1); document.getElementById('next').onclick = () => show(i + 1);
+}
+function report() {
+  const day = new Date(), z = n => String(n).padStart(2, '0');
+  return [`TEST SHEET: ${S.title}`, `For: ${S.from}   Sheet: ${KEY}`, `Answered by: ${st.name.trim() || 'no name'}, ${day.getFullYear()}-${z(day.getMonth() + 1)}-${z(day.getDate())}`,
+    ...pages.flatMap(p => ['', `[${p.id}] ${p.title}`, ...p.ask.map(q => `- ${q.q} ${(st.a[k(p, q)] ?? (q.type == 'text' ? '(empty)' : '(NOT ANSWERED)')).replace(/\s+/g, ' ')}`)])].join('\n');
+}
+function finish() {
+  const n = left(), text = report();
+  app.innerHTML = `<h1>${n ? `${n} ${n == 1 ? 'page is' : 'pages are'} not finished` : 'Thank you, all answers are in'}</h1><div class="card"><p style="margin-top:0"><b>Last step:</b> press “Copy my answers” and paste them into the Claude chat. Or save them as a file and send the file.</p>
+    <div class="row"><button class="main" id="copy">Copy my answers</button><button id="file">Save as a file</button></div><p class="hint" id="ok" role="status"></p>
+    <textarea id="result" readonly dir="auto" aria-label="Your answers">${esc(text)}</textarea><div class="row nav"><button id="back">${n ? 'Go to the open page' : 'Look at my answers again'}</button></div></div>`;
+  const say = t => document.getElementById('ok').textContent = t;
+  document.getElementById('copy').onclick = async () => { const r = document.getElementById('result'); r.focus(); r.select(); let ok = false;
+    try { ok = document.execCommand('copy') } catch (e) {} if (!ok) try { await navigator.clipboard.writeText(text); ok = true } catch (e) {}
+    say(ok ? 'Copied. Now paste it into the chat.' : 'The text is marked. Press Ctrl+C, then paste it into the chat.') };
+  document.getElementById('file').onclick = () => { const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob(['\ufeff' + text], {type:'text/plain;charset=utf-8'})); l.download = 'my-answers.txt'; l.click(); say('Saved as my-answers.txt in your Downloads folder.') };
+  document.getElementById('back').onclick = () => show(n ? pages.findIndex(open) : 0);
+}
+start();
+</script></body></html>

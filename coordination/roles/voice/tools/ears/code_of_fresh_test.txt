@@ -1,0 +1,2 @@
+ffe90fc04aa1799b5eeb58209bfc684b3245d704 *src/vp/voice/listen.py
+e4fa50daae086c46372d4f8d04bc23202de19092 *src/vp/voice/listen_worker.py

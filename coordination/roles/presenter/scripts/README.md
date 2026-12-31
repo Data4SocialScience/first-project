@@ -1,0 +1,12 @@
+# Small free checks (this PC only)
+Run with `E:\content-engine\work\avatar-engine\.venv\Scripts\python.exe`, from the engine folder. Not while a video is being made.
+- `repeated_pictures.py VIDEO START SECONDS`: counts repeated pictures and jumps. A clean clip has 0 repeats. "big phase5" with one high number means a jump five times a second (30 turned into 25).
+- `face_numbers.py FOLDER NAME ...`: face size, sharpness, light, head turn, and a picture of the mouths. First make the pictures: `ffmpeg -t 20 -i VIDEO -vf fps=1 FOLDER/fr2/NAME_%02d.png`.
+- `prepare_amjid.py`: copy of the script in `private\lips-test`, which cuts the clip and makes both plans. It works from its own folder, so run the original there.
+- `movement_old_new.py NAME VIDEO SECONDS`: the clip as before (plain `fps=25`) and with the repair; prints repeats and jumps in a beat for both. Writes `NAME-old.mp4` and `NAME-new.mp4` in the current folder: run it from a temporary one, 10 s at most.
+- `movement_quality.py VIDEO FIRST_PICTURE NAME`: makes pictures that really exist and compares (double distance, so harder than real use). `movement_hands.py VIDEO SECOND`: the same as a picture `hands.jpg` for the eye; columns: before, made at real distance, the real one, made at double distance.
+- `movement_calm.py VIDEO [SECONDS]`: would the rule for standing pictures stop a calm person, also in weak quality? `movement_time.sh`: time for the longest recording. Both need branch `fix/smooth-movement` (or a newer main) in the engine copy.
+- `prepare_three.py`, `word_file.py`, `pieces.json`: copies of the scripts for the lips test of 30 December; run the originals in `private\lips-test`.
+- `lips_test_ready.py`: free and read-only, run in the engine folder with `PYTHONPATH=src`: both plans valid, word file complete, login, private storage, price, no such job yet.
+- `look.py`, `colour.py`, `make_pairs.py`, `run_one.sh`, `wait_and_fetch.sh`: copies from the lips test of 30 December (`private\lips-test`): look at a result, compare colours, make A and B, start or watch one job. `make_pairs.py` here mixes better than the one that ran: no model gets the same letter in every pair. It needs at least two pairs.
+- `rehearsal_person.py`, `rehearsal_person.sh`: free rehearsal of a whole video with the really prepared person; the call through the PC line stands in the `.sh`; `new` as second word rehearses the new way of writing. Films go to `runs\rehearsal-person-<commit>-<name>`, the log to `reports\`.

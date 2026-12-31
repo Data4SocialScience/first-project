@@ -1,0 +1,245 @@
+{
+ "world": "Present-day working people in ordinary workplaces, schools, clinics and communities; natural daylight and a calm documentary feel.",
+ "anywhere": [
+  "office worker",
+  "classroom",
+  "community meeting"
+ ],
+ "subject": {
+  "things": [
+   {
+    "name": "a robot moves, looks around or meets people",
+    "search": "robot"
+   },
+   {
+    "name": "a robotic arm works by itself",
+    "search": "robotic arm"
+   },
+   {
+    "name": "lines of program code run over a screen",
+    "search": "programming code"
+   },
+   {
+    "name": "rows of computers with blinking lights in a data centre",
+    "search": "server room"
+   },
+   {
+    "name": "a phone on which somebody chats with an AI assistant",
+    "search": "smartphone app"
+   },
+   {
+    "name": "students or engineers build and test a robot",
+    "search": "robotics"
+   },
+   {
+    "name": "glowing computer chip or circuit",
+    "search": "artificial intelligence"
+   },
+   {
+    "name": "a developer in front of screens full of code",
+    "search": "software developer"
+   }
+  ],
+  "symbols": [
+   "ai brain",
+   "digital network"
+  ]
+ },
+ "shots": [
+  {
+   "id": "scene_1",
+   "see": "A robot looks at the viewer or meets a person.",
+   "wrong": "A futuristic robot in a dark laboratory.",
+   "thing": 1,
+   "local": "south asia office workers",
+   "searches": [
+    "finance office"
+   ]
+  },
+  {
+   "id": "scene_2",
+   "see": "A clinician checks an AI-assisted scan on a computer in a clinic.",
+   "wrong": "A doctor examining a patient without any technology.",
+   "thing": 0,
+   "local": "south asia doctors",
+   "searches": [
+    "doctor computer",
+    "medical scan"
+   ]
+  },
+  {
+   "id": "scene_3",
+   "see": "Students build and test a small robot.",
+   "wrong": "A student staring at a phone during a lesson.",
+   "thing": 6,
+   "local": "south asia teachers",
+   "searches": [
+    "classroom computer",
+    "teacher laptop"
+   ]
+  },
+  {
+   "id": "scene_4",
+   "see": "A finance team uses AI software to process customer records in an office.",
+   "wrong": "People handling cash at a busy market.",
+   "thing": 0,
+   "local": "south asia finance workers",
+   "searches": [
+    "data analysis",
+    "finance office"
+   ]
+  },
+  {
+   "id": "scene_5",
+   "see": "A robotic arm works precisely in a laboratory or clinic.",
+   "wrong": "A crowded emergency room with distressed patients.",
+   "thing": 2,
+   "local": "south asia clinic workers",
+   "searches": [
+    "healthcare worker",
+    "clinic computer"
+   ]
+  },
+  {
+   "id": "scene_6",
+   "see": "A student practices a lesson with AI learning software on a tablet.",
+   "wrong": "A child playing games on a phone.",
+   "thing": 0,
+   "local": "south asia students",
+   "searches": [
+    "student tablet",
+    "online learning"
+   ]
+  },
+  {
+   "id": "scene_7",
+   "see": "Professionals use computers in a bright city office.",
+   "wrong": "A neglected, empty office in gloomy light.",
+   "thing": 0,
+   "local": "south asia office workers",
+   "searches": [
+    "office workers",
+    "city office",
+    "business meeting"
+   ]
+  },
+  {
+   "id": "scene_8",
+   "see": "A young professional chats with an AI assistant on a phone.",
+   "wrong": "A person struggling with a broken computer.",
+   "thing": 5,
+   "local": "south asia office workers",
+   "searches": [
+    "office laptop"
+   ]
+  },
+  {
+   "id": "scene_9",
+   "see": "A developer works in front of screens full of code.",
+   "wrong": "A person confused by a device in a dark room.",
+   "thing": 8,
+   "local": "south asia technology workers",
+   "searches": [
+    "computer screen"
+   ]
+  },
+  {
+   "id": "scene_10",
+   "see": "Women workers gather around a shared computer in a community workspace.",
+   "wrong": "A wealthy executive using several devices in a modern office.",
+   "thing": 0,
+   "local": "south asia women workers",
+   "searches": [
+    "women workers",
+    "community computer",
+    "computer training"
+   ]
+  },
+  {
+   "id": "scene_11",
+   "see": "A rural worker uses a phone outside a local workplace.",
+   "wrong": "A polished city office with many computers.",
+   "thing": 0,
+   "local": "south asia rural workers",
+   "searches": [
+    "rural worker",
+    "phone user",
+    "village workplace"
+   ]
+  },
+  {
+   "id": "scene_12",
+   "see": "A woman learns basic computer skills at a shared desktop.",
+   "wrong": "A distressed person looking at a damaged device.",
+   "thing": 0,
+   "local": "south asia women learners",
+   "searches": [
+    "computer training",
+    "woman computer",
+    "digital literacy"
+   ]
+  },
+  {
+   "id": "scene_13",
+   "see": "Lines of program code run over a screen.",
+   "wrong": "A single executive making a decision in a dark boardroom.",
+   "thing": 3,
+   "local": "south asia office workers",
+   "searches": [
+    "data analysis"
+   ]
+  },
+  {
+   "id": "scene_14",
+   "see": "Long rows of servers with blinking lights.",
+   "wrong": "A celebratory hiring scene with no visible technology.",
+   "thing": 4,
+   "local": "south asia hiring managers",
+   "searches": [
+    "computer screen"
+   ]
+  },
+  {
+   "id": "scene_15",
+   "see": "A worker studies an AI data dashboard while colleagues discuss its results.",
+   "wrong": "Abstract glowing code with no people or workplace.",
+   "thing": 0,
+   "local": "south asia office workers",
+   "searches": [
+    "data dashboard",
+    "office team"
+   ]
+  },
+  {
+   "id": "scene_16",
+   "see": "People meet a robot in a public place.",
+   "wrong": "A luxury technology showroom with no community members.",
+   "thing": 1,
+   "local": "south asia community workers",
+   "searches": [
+    "community meeting"
+   ]
+  },
+  {
+   "id": "scene_17",
+   "see": "A small business owner uses an AI tool on a laptop at a worktable.",
+   "wrong": "A large corporation's empty glass headquarters.",
+   "thing": 0,
+   "local": "south asia small business",
+   "searches": [
+    "small business",
+    "laptop worker"
+   ]
+  },
+  {
+   "id": "scene_18",
+   "see": "A glowing computer chip.",
+   "wrong": "A patient alone in a hospital bed.",
+   "thing": 7,
+   "local": "south asia doctor patient",
+   "searches": [
+    "doctor patient"
+   ]
+  }
+ ]
+}

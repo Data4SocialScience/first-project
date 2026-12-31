@@ -1,0 +1,88 @@
+REAL CLIPS 16
+SPEND RECORD C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-825\spend0\spend.db
+Spend today (UTC day 2026-12-31, all sessions): $0.00 of $4.00, $4.00 left; warning at $3.00.
+Topic: the impact of AI on society
+Language: ur
+Format: long_form
+Length: 60s
+Vertical extra: yes, a 9:16 cut as well
+Script style: explainer
+Visual style: task15_news
+Profile: openai_elevenlabs_pixabay
+Text model: openrouter (openai/gpt-6-luna)
+Cap: $2.10 (210 cents)
+Presenter: footage
+Options: off, footage, or photo
+From your sentence: none
+Network: allow_listed
+Approver: Test Person
+Start this run? yes/no
+Test video: no questions. It runs on the $2.10 left of the amount Test Person approved for test videos. It is marked as a test and can never be published.
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-825\test_video10\runs\whole-video\job
+Creating the job
+VP run  exit 0 1 s
+VP resume auto exit 0 447 s
+C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-825\test_video10\runs\whole-video\job\outputs\job_2813fbec08b6_master.mp4
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-825\test_video10\runs\whole-video\job (job job_2813fbec08b6)
+TURN whole video with the person | exit 0 | booked 126 cents, 126 of 210 allowed | {'understand': 1, 'search': 1, 'page': 3, 'cards': 1, 'openings': 2, 'pick': 1, 'write': 1, 'check': 3, 'repair': 1, 'read_aloud': 1, 'pictures': 1, 'review': 1, 'shots': 1, 'pic_direction': 1, 'stock_search': 42, 'stock_file': 138, 'server_429': 1, 'pic_compare_together': 15, 'refused_429': 1, 'refused_400': 1, 'pic_compare': 4, 'pic_describe': 11, 'pic_judge': 11, 'pic_film': 1, 'pic_new_ideas': 1, 'look_for_subject': 7, 'voice': 2, 'director': 1, 'metadata': 1}
+NEW SCRIPT 61.3 s, 13 sentences, 10 cards | مصنوعی ذہانت آپ کے کتنے قریب ہے؟ | یہ مشین کس کی ہے؟ | []
+SHOTS 18 of which with notes 18 | shots about {'man': 1, 'woman': 2, 'poor': 1}
+APPROVAL approval1 approved automatic (test run) automatic_test approval1 approved automatically (test video, never publishable)
+APPROVAL approval2 approved automatic (test run) automatic_test approval2 approved automatically (test video, never publishable)
+PUBLISH Not published: both approvals must be the owner's. approval1: approved by automatic (test run) [AUTOMATIC TEST: nobody approved this; it can never be published]; approval2: approved by automatic (test run) [AUTOMATIC TEST: nobody approved this; it can never be published]
+PICTURES 44 questions, 9 cents booked, exact 8.36
+STEPS [('brief', 'succeeded', 0.0), ('script_plan', 'succeeded', 0.0), ('research', 'succeeded', 0.0), ('script_stage', 'succeeded', 1.0), ('evidence', 'succeeded', 0.0), ('script_review', 'succeeded', 0.0), ('shot_planning', 'succeeded', 0.0), ('stock', 'succeeded', 107.0), ('voice', 'succeeded', 1.0), ('captions', 'succeeded', 0.0), ('edit_planning', 'succeeded', 0.0), ('avatar', 'succeeded', 50.0), ('timeline_building', 'succeeded', 1.0), ('last_look', 'succeeded', 14.0), ('timeline_building', 'succeeded', 1.0), ('render_proxy', 'succeeded', 25.0), ('technical_qc_proxy', 'succeeded', 3.0), ('edit_qc', 'succeeded', 0.0), ('policy_qc', 'succeeded', 0.0), ('render_master', 'succeeded', 93.0), ('technical_qc_master', 'succeeded', 13.0), ('reframing', 'succeeded', 14.0), ('render_vertical', 'succeeded', 108.0), ('technical_qc_vertical', 'succeeded', 13.0), ('metadata', 'succeeded', 0.0), ('publish_dry_run', 'succeeded', 0.0)]
+FRAMING 16:9 clips 18 with a chosen part 0 notes The text 'یہ مشین کس کی ہے؟' is left out: every place would cover a face.
+TEXTS
+   16:9
+   64.534
+   s, notes:
+   
+   {'kind': 'graphics', 'clip_id': 'text_scene_1_0', 'track_id': 'G1', 'graphic_kind': 'hook_pop', 'spec': {'template': 'hook_pop', 'language': 'ur', 'text': 'یہ مشین کس کی ہے؟', 'accent': [], 'value': '', 'items': [], 'item_times_s': [], 'place': [0.51, 0.5358, 0.46, 0.1542], 'size': 0.6}, 'timeline_start_s': 0.0, 'timeline_end_s': 2.6}
+TEXTS
+   16:9
+   64.534
+   s, notes:
+   The text 'یہ مشین کس کی ہے؟' is left out: every place would cover a face.
+TEXTS
+   9:16
+   64.534
+   s, notes:
+   The text 'یہ مشین کس کی ہے؟' is left out: every place would cover a face.
+No face found in 2 of 18 clips. Their middle is shown.
+FILMS IN THE LIBRARY 26 clip numbers, 16 real films, the others changed from them
+SCRIPT names place and example False
+whole-video: finished, 65 s long, the impact of AI on society
+  booked 126 cents; charged 13.9 cents, and 97 booked cents whose real charge is unknown (843 voice credits)
+  7 minutes of work, 552 MB stored, 1 steps done again, 0 cents booked in steps that failed
+  Step                  Booked  Charged  Seconds  Times  Failed
+  Research and facts         4     3.00        0      3       0
+  Script                     1     0.20        0      1       0
+  Shot list                  1     0.20        0      1       0
+  Clips                      7     6.30      107      1       0
+  Voice                     26  unknown        1      1       0
+  Edit plan                  1     0.20       17      5       0
+  Last look                  2     1.44       14      1       0
+  Preview film               0     0.00       25      1       0
+  Wide film                  0     0.00       93      1       0
+  Upright film               0     0.00      108      1       0
+  Checks                     0     0.00       29      5       0
+  Title and text             1     0.20        0      1       0
+  Other                     83  unknown       51      4       0
+CAPTIONS 37 of which run on after a sentence: []
+PERSON 16:9 6 places, 20.3 s of 64.534 [(0.0, 2.03), (6.47, 8.95), (24.21, 28.42), (38.12, 42.55), (48.49, 53.46), (62.33, 64.53)]
+LIPS JOBS 1
+VIDEOS [('job_2813fbec08b6_master.mp4', 31000979), ('job_2813fbec08b6_proxy.mp4', 3732287), ('job_2813fbec08b6_vertical.mp4', 38202011)]
+KEPT E:/content-engine/runs/rehearsal-person-5c3a8ce-zeeshan-new-way
+KEPT PLAN E:\content-engine\runs\rehearsal-person-5c3a8ce-zeeshan-new-way\plan ['edit_plan', 'shots', 'timeline_tall', 'timeline_wide', 'words'] missing: ['script']
+OWN SENTENCE 16:9: 91% of the time; 16 of 18 pictures at least half; 0 not measured
+   scene_3: starts at 4.1 s, its sentence at 0.0 s (4.1 s too late); 0.0 of 2.3 s on it
+   scene_16: starts at 57.7 s, its sentence at 59.4 s (1.7 s too early); 0.5 of 2.1 s on it
+OWN SENTENCE 9:16: 91% of the time; 16 of 18 pictures at least half; 0 not measured
+   scene_3: starts at 4.1 s, its sentence at 0.0 s (4.1 s too late); 0.0 of 2.3 s on it
+   scene_16: starts at 57.7 s, its sentence at 59.4 s (1.7 s too early); 0.5 of 2.1 s on it
+.
+
+CODE 5c3a8cef7a4638b4b4dcd43b6ab7a749d8dc9974
+WRITING new
+EXIT 0

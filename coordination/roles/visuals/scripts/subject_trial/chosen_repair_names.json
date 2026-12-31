@@ -1,0 +1,164 @@
+[
+ {
+  "shot": "scene_1",
+  "clip": "88223",
+  "grade": "good",
+  "kind": "video",
+  "score": 7.0,
+  "tags": "robotics, automation, industrial, technology, machinery, factory, manufacturing, automated, assembly line, engineering, hardware, robot arm, production, innovation, technology integration, industrial process, mechanical, workplace, efficiency, robotic arm",
+  "thumb": "https://cdn.pixabay.com/video/2021/09/11/88223-606079076_tiny.jpg"
+ },
+ {
+  "shot": "scene_2",
+  "clip": "49809",
+  "grade": "good",
+  "kind": "video",
+  "score": 8.0,
+  "tags": "doctor, radiologist, brain, MRI, brain scan, medical imaging, diagnosis, healthcare, hospital, clinic, monitor, computer, keyboard, radiology, neurology, anatomy, consultation, analysis, white coat, stethoscope",
+  "thumb": "https://cdn.pixabay.com/video/2020/09/13/49809-458438857_tiny.jpg"
+ },
+ {
+  "shot": "scene_3",
+  "clip": "108604",
+  "grade": "good",
+  "kind": "video",
+  "score": 7.0,
+  "tags": "robot, robotics, electronics, technology, ultrasonic-sensor, distance-sensor, microcontroller, circuit-board, servo-motor, wire, prototype, automation, engineering, maker, DIY, movement, scanning, close-up, blue, hobby-robotics",
+  "thumb": "https://cdn.pixabay.com/video/2022/02/22/108604-681143945_tiny.jpg"
+ },
+ {
+  "shot": "scene_4",
+  "clip": "308076",
+  "grade": "good",
+  "kind": "video",
+  "score": 7.0,
+  "tags": "business meeting, financial dashboard, data analysis, chart, graph, presentation, presenter, businesswoman, businessman, office, boardroom, suit, tablet, teamwork, discussion, corporate, finance, investment, analytics, market data",
+  "thumb": "https://cdn.pixabay.com/video/2025/10/05/308076_tiny.jpg"
+ },
+ {
+  "shot": "scene_5",
+  "clip": "144016",
+  "grade": "good",
+  "kind": "video",
+  "score": 7.0,
+  "tags": "blood draw, blood test, phlebotomy, venipuncture, patient, nurse, healthcare, clinic, hospital, medical, arm, tourniquet, glove, cotton swab, vein, blood sample, medical procedure, patient care, diagnosis, laboratory",
+  "thumb": "https://cdn.pixabay.com/video/2022/12/23/144016-784164333_tiny.jpg"
+ },
+ {
+  "shot": "scene_6",
+  "clip": "172170",
+  "grade": "good",
+  "kind": "video",
+  "score": 7.0,
+  "tags": "ai, artificial intelligence, digital, technology, futuristic, data, man, binary, network, innovation, concept, electronics, cyberspace, virtual, interface, connections, modern, tech, programming, information",
+  "thumb": "https://cdn.pixabay.com/video/2023/07/19/172170-846731303_tiny.jpg"
+ },
+ {
+  "shot": "scene_7",
+  "clip": "27092",
+  "grade": "good",
+  "kind": "video",
+  "score": 7.0,
+  "tags": "office, woman, computer, work, business, laptop, professional, female, company, project, workspace, colleagues, document, typing, desk, window, daytime, technology, indoor, meeting",
+  "thumb": "https://cdn.pixabay.com/video/2019/09/20/27092-361827484_tiny.jpg"
+ },
+ {
+  "shot": "scene_8",
+  "clip": "168485",
+  "grade": "good",
+  "kind": "video",
+  "score": 8.0,
+  "tags": "smartphone, artificial intelligence, chatbot, mobile technology, touchscreen, typing, messaging, digital assistant, conversation, hand, user, mobile app, internet, search, outdoor, garden, green, close-up, browsing, communication, mobile phone use",
+  "thumb": "https://cdn.pixabay.com/video/2023/06/23/168485-839220701_tiny.jpg"
+ },
+ {
+  "shot": "scene_9",
+  "clip": "371021",
+  "grade": "good",
+  "kind": "video",
+  "score": 7.0,
+  "tags": "coding, developer, laptop, computer, programming, software, technology, keyboard, hands, screen, workspace, digital, internet, online, typing, code, tech, office, debugging, IT",
+  "thumb": "https://cdn.pixabay.com/video/2026/08/17/371021_tiny.jpg"
+ },
+ {
+  "shot": "scene_10",
+  "clip": "35070",
+  "grade": "weak",
+  "kind": "video",
+  "score": 6.0,
+  "tags": "web webinar, application job, business ethnicity, businesswoman chat, college tutor, technology virtual, prepare professional, using video, language laptop, internet interpreter, test training, student studying, notebook office, teach teacher, headphones headset, work worker, technology teenager, people person, conversation course, call camera, information internet",
+  "thumb": "https://cdn.pixabay.com/video/2020/04/05/35070-407595451_tiny.jpg"
+ },
+ {
+  "shot": "scene_11",
+  "clip": "115465",
+  "grade": "good",
+  "kind": "video",
+  "score": 7.0,
+  "tags": "smartphone, mobile-phone, touchscreen, hand, finger, touching, tapping, browsing, communication, connection, technology, device, close-up, interaction, sharing, table, wood, indoor, user, wireless, phone-use",
+  "thumb": "https://cdn.pixabay.com/video/2022/04/29/115465-704747941_tiny.jpg"
+ },
+ {
+  "shot": "scene_12",
+  "clip": "1058",
+  "grade": "weak",
+  "kind": "video",
+  "score": 6.0,
+  "tags": "woman, laptop, typing, keyboard, hand, computer, screen, desk, office, work, business, technology, internet, communication, digital, writing, close-up, black-and-white, monochrome, indoors, female, technology device",
+  "thumb": "https://cdn.pixabay.com/video/2015/10/16/1058-142621439_tiny.jpg"
+ },
+ {
+  "shot": "scene_13",
+  "clip": "4733",
+  "grade": "good",
+  "kind": "video",
+  "score": 7.0,
+  "tags": "source code, development, programming, typing, screen, software, developer, coding, digital, application, computer, data, technology, web, internet, program, engineering, computing, platform, binary",
+  "thumb": "https://cdn.pixabay.com/video/2016/08/22/4733-179738669_tiny.jpg"
+ },
+ {
+  "shot": "scene_14",
+  "clip": "377880",
+  "grade": "good",
+  "kind": "video",
+  "score": 7.0,
+  "tags": "servers, computers, IT, business, server-room, technology, data-center, networking, hardware, LED-lights, rack, blinking-lights, digital, system, infrastructure, modern, storage, information, cables, electronics",
+  "thumb": "https://cdn.pixabay.com/video/2026/09/21/377880_tiny.jpg"
+ },
+ {
+  "shot": "scene_15",
+  "clip": "148596",
+  "grade": "good",
+  "kind": "video",
+  "score": 7.0,
+  "tags": "investment, money, wealth, laptop, graph, profit, growth, finance, business, analysis, documents, office, statistics, data, technology, charts, typing, hands, work, desktop",
+  "thumb": "https://cdn.pixabay.com/video/2023/01/30/148596-794221551_tiny.jpg"
+ },
+ {
+  "shot": "scene_16",
+  "clip": "105760",
+  "grade": "good",
+  "kind": "video",
+  "score": 7.0,
+  "tags": "robot, robotics, educational-robot, wheeled-robot, toy, electronics, circuit-board, microcontroller, programming, STEM, engineering, technology, two-wheel, electric-motor, prototype, learning, product-shot, white-background, close-up, miniature",
+  "thumb": "https://cdn.pixabay.com/video/2022/01/27/105760-672185993_tiny.jpg"
+ },
+ {
+  "shot": "scene_17",
+  "clip": "273922",
+  "grade": "good",
+  "kind": "video",
+  "score": 7.0,
+  "tags": "teamwork, team, meeting, presentation, presenter, office, business, collaboration, discussion, workplace, laptop, tablet, document, paper, technology, communication, conference, training, coffee, camera",
+  "thumb": "https://cdn.pixabay.com/video/2025/04/23/273922_tiny.jpg"
+ },
+ {
+  "shot": "scene_18",
+  "clip": "49808",
+  "grade": "good",
+  "kind": "video",
+  "score": 7.0,
+  "tags": "female doctor, hospital, doctor, nurse, clinic, medical, healthcare, health, woman, patient, consultation, stethoscope, children's health, pediatrician, medical checkup, doctor's office, medical examination, health professional, clinical setting, patient care",
+  "thumb": "https://cdn.pixabay.com/video/2020/09/13/49808-458438856_tiny.jpg"
+ }
+]

@@ -1,0 +1,28 @@
+SPEND RECORD C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-601\spend0\spend.db
+TURN 1: the picture check is refused (402) exit 1 23 s {'refused_402': 2, 'stock_search': 6, 'stock_file': 8} hosts ['cdn.pixabay.com', 'openrouter.ai', 'pixabay.com']
+2026-12-30 00:50:49 [warning  ] stock.direction_failed         correlation_id=job_bb62dca1bbe0 error='the picture model answered HTTP 402'
+2026-12-30 00:50:49 [info     ] stock.direction                correlation_id=job_bb62dca1bbe0 ideas=0 shots=18 world=
+Spend today (UTC day 2026-12-29, all sessions): $0.00 of $4.00, $4.00 left; warning at $3.00.
+A newer amount for test videos is approved by Test Person. This video has used $0.42 and may now use up to $1.62 in all.
+Brief: cached (brief_normalizer) — 1 file — spent $0.42 of $1.62 cap
+Research: cached (ollama_cloud_research) — 4 sources; 1 supported; 3 risks — spent $0.42 of $1.62 cap
+Script: cached (ollama_cloud_script) — 6 script sections — spent $0.42 of $1.62 cap
+Evidence review: cached (ollama_cloud_evidence_review) — 7 supported, 1 unsupported; 1 risks; repair round 0 — spent $0.42 of $1.62 cap
+claim: آخرکار، مالیاتی، صحت اور تعلیمی خدمات میں بہتر کارکردگی تبھی کافی نہیں جب رسائی کی رکاوٹیں بھی برقرار رہیں۔
+Research: cached (ollama_cloud_research) — 3 sources; 1 supported; 5 risks — spent $0.42 of $1.62 cap
+Evidence review: cached (ollama_cloud_evidence_review) — 7 supported, 1 unsupported; 1 risks; repair round 0 — spent $0.42 of $1.62 cap
+Script: cached (ollama_cloud_script) — 6 script sections — spent $0.42 of $1.62 cap
+Evidence review: cached (ollama_cloud_evidence_review) — 8 supported; repair round 1 — spent $0.42 of $1.62 cap
+Script review: cached (ollama_cloud_script_review) — 1 file — spent $0.42 of $1.62 cap
+Shot plan: cached (ollama_cloud_shot_planner) — 18 shots — spent $0.42 of $1.62 cap
+Stock footage: started (pixabay_stock)
+Stock footage: failed after 7.0s (pixabay_stock) — spent $0.44 of $1.62 cap
+error: Strict visual review unavailable; cannot verify subject/context
+Stopped: Strict visual review unavailable; cannot verify subject/context
+  Type: INTEGRITY_FAILED
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-601\test_continue0\job\vp-log.jsonl
+
+SystemExit(1)
+PAID AGAIN {} | spend file cents 42
+
+STOPPED BY PLATFORM at 01:23 on purpose, not a failure: TURN 2 had passed clip choice (18 of 18 shots 'good'), voice, edit plan and last look with 11 cents for new picture questions (exact 10.8). Rendering was already proven by rehearsal_continue_109_110.log.

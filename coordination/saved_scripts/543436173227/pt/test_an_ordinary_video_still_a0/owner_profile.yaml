@@ -1,0 +1,9 @@
+approver: Test Person
+audience_region: Pakistan
+format: long_form
+language: ur
+presenter: 'off'
+script_style: news
+stack_profile: ollama_cloud_elevenlabs_pixabay
+style: task15_news
+target_duration_s: 60
