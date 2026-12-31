@@ -48,7 +48,10 @@ _DIRECT = (
     "process tells more than an object standing still. If the film counts several ways, things or "
     "steps, a viewer must tell them apart without sound: show what is made, sold, taught or done "
     "in each one, not a person at a device every time. If the words are abstract, show a person "
-    "in that very situation: the real people, work and places that the words touch.\n"
+    "in that very situation: the real people, work and places that the words touch. If the words "
+    "tell of one real person, by name or as a reported case, every person in a stock clip is a "
+    "stranger: show the work, what is made or sold, or the place, with hands, a back or people "
+    "from afar, never a face that a viewer would take for that person.\n"
     '- "wrong": what a keyword search would bring that does not fit: a related but different '
     "thing or action, the opposite light, weather, season or mood, anything unpleasant.\n"
     '- "searches": three DIFFERENT pictures that would each fit, best first. Each is one or two '

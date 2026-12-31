@@ -55,10 +55,14 @@ _ORDER = (
     "The people belong to the words. If the words leave it open, they are ordinary people from the "
     "viewers' part of the world, named only as a large region, for example South Asian. Clothes, "
     "homes and work are everyday ones, neither poor nor rich unless the words say so.\n"
+    '"before" and "after" are what is said around the words. They only tell who and what is meant: '
+    'the photograph shows "words" and nothing else.\n'
     "Never name or describe a person who exists, an event that happened, a company, or a town, "
     "country or building by name.\n"
     '"real": true if the words tell of a real person, a case or event that is reported as having '
-    "happened, or one particular town, building or landmark. Such a shot gets no made picture. A "
+    "happened, or one particular town, building or landmark. Also true if only the words around "
+    "them tell it: 'she now earns more' after a sentence about a woman with a name is about that "
+    "woman. Such a shot gets no made picture. A "
     "country that is only named as the home of people in general is no reason.\n"
     'Return JSON: {"shots":[{"id":"...","real":true/false,"order":"..."}]}. One entry for every '
     "shot id."
@@ -139,6 +143,8 @@ def orders(
         shot = str(scene["scene_id"])
         row = {"id": shot, "shot_size": scene.get("shot_size")} | _spoken(dict(scene))
         said[shot] = str(row.get("words") or "")
+        around = scene.get("own_words") or {}
+        row |= {name: around[name] for name in ("before", "after") if around.get(name)}
         if meant := people.for_the_editor(scene):
             row["meant"] = meant
         if failed and shot in failed:
