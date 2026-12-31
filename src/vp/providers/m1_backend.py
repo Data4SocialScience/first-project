@@ -324,6 +324,44 @@ def skipped_queries(payload: Any, queries: list[str], found: bool) -> list[str]:
     return queries[done:]
 
 
+def _searched(payload: Any) -> list[tuple[str, list[str]]]:
+    """Each search that was made, with the pages it found, where the provider says so."""
+    output = payload.get("output") if isinstance(payload, dict) else None
+    made = []
+    for item in output or []:
+        if not isinstance(item, dict) or item.get("type") not in (
+            "openrouter:web_search",
+            "web_search_call",
+        ):
+            continue
+        action = item.get("action")
+        action = action if isinstance(action, dict) else {}
+        urls = [str(s.get("url") or "") for s in action.get("sources") or [] if isinstance(s, dict)]
+        made.append((" ".join(str(action.get("query") or "").split()).casefold(), urls))
+    return made
+
+
+def left_out(payload: Any, queries: list[str], found: bool) -> list[str]:
+    """Like `skipped_queries`, but by the words, because a model does not keep to the order."""
+    made = _searched(payload)
+    words = {query for query, _ in made if query}
+    if len(made) >= len(queries) or not words:
+        return skipped_queries(payload, queries, found)
+    missing = [q for q in queries if " ".join(q.split()).casefold() not in words]
+    # A model may type a search a little differently: never more than the number that is missing.
+    return missing[: len(queries) - len(made)]
+
+
+def from_every_search(payload: Any, hits: list[dict[str, str]]) -> list[dict[str, str]]:
+    """The best page of each search first, then the second of each. Otherwise the reading is over
+    before it comes to the last searches; in test video 3 those had the best pages."""
+    ranks: dict[str, int] = {}
+    for _, urls in _searched(payload):
+        for rank, url in enumerate(urls):
+            ranks[url] = min(rank, ranks.get(url, rank))
+    return sorted(hits, key=lambda hit: ranks.get(hit["url"], len(hits)))
+
+
 def gemini_text(payload: dict[str, Any]) -> str:
     parts: list[str] = []
     for candidate in payload.get("candidates") or []:

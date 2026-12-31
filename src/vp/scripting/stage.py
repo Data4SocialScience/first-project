@@ -39,6 +39,14 @@ from vp.scripting.models import (
     Verdict,
 )
 from vp.scripting.promise import WORDS, in_order, promised_by, told, with_number
+from vp.scripting.research import (
+    FIRST_SEARCHES,
+    Notes,
+    all_cards,
+    rests_on_one_page,
+    short_searches,
+    unused_strengths,
+)
 from vp.scripting.thread import jumps
 from vp.source_gate import sourced_material_failure
 from vp.writing_marks import without_marks
@@ -62,7 +70,7 @@ def understand(brief: ScriptBrief, planner: TextModel) -> Plan:
     data = ask_json(
         planner,
         "understand",
-        prompts.UNDERSTAND.format(count=count),
+        prompts.UNDERSTAND.format(count=count, searches=FIRST_SEARCHES),
         f"Request: {brief.request}\nType: {brief.style}\nLanguage: {brief.language}\n"
         f"Seconds: {brief.target_seconds:g}\nAudience given: {brief.audience or 'not given'}\n"
         f"Client facts: {json.dumps(brief.client_facts, ensure_ascii=False)}",
@@ -79,6 +87,7 @@ def understand(brief: ScriptBrief, planner: TextModel) -> Plan:
         promise=str(data.get("promise") or ""),
         tone=str(data.get("tone") or ""),
         questions=questions,
+        searches=short_searches(data.get("searches"), FIRST_SEARCHES),
         assumptions=names(data.get("assumptions")),
         subject=SPOKEN_NAMES.get(subject, subject),
         promised=promised,
@@ -91,9 +100,16 @@ def _pages_with_cards(cards: Sequence[FactCard]) -> int:
 
 
 def collect_cards(
-    brief: ScriptBrief, plan: Plan, pages: Sequence[Page], reader: TextModel
+    brief: ScriptBrief,
+    plan: Plan,
+    pages: Sequence[Page],
+    reader: TextModel,
+    notes: Notes | None = None,
 ) -> list[FactCard]:
-    """Client cards from the client only, world cards from pages with a quote that is there."""
+    """Client cards from the client only, world cards from pages with a quote that is there.
+
+    `notes`: the first round of the better research. Then every page is read, not only the first.
+    """
     own = client_cards(brief.client_facts)
     if brief.style == "marketing" and not own:
         raise PipelineFailure(
@@ -123,6 +139,15 @@ def collect_cards(
         )
     if not pages:
         return own
+    if notes is not None:
+        world = all_cards(brief, plan, pages, notes, reader)
+        if brief.style != "marketing" and _pages_with_cards(world) < 2:
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                "The sources hold too few facts that we can prove. Try a broader topic.",
+                {"cards": len(world), "pages": len(pages)},
+            )
+        return own + world
     questions, page_limit, char_limit = research_size(brief.target_seconds)
     count, wanted = questions * 4, ""
     if plan.promised:
@@ -323,6 +348,7 @@ def write_script(
     reader: TextModel,
     writer: TextModel,
     checker: TextModel,
+    notes: Notes | None = None,
 ) -> FinishedScript:
     """Write, check and repair. A sentence that no quote supports never leaves this function."""
     if writer.company.strip().lower() == checker.company.strip().lower():
@@ -331,7 +357,7 @@ def write_script(
             "The writer and the checker must come from different companies",
             {"company": writer.company},
         )
-    cards = collect_cards(brief, plan, pages, reader)
+    cards = collect_cards(brief, plan, pages, reader, notes)
     opening = _opening(brief, plan, cards, writer, checker)
     language = prompts.how_to_speak(brief.language, brief.speaking_style)
     model = model_text(brief.language, brief.request, cards, brief.speaking_style)
@@ -358,7 +384,7 @@ def write_script(
     sentences = _sentences(written)
     if plan.promised:
         sentences = _missing_things(in_order(sentences), plan, language, material, writer)
-    sentences, followed = _one_thread(sentences, plan, system, task, writer, checker)
+    sentences, followed = _one_thread(sentences, plan, cards, system, task, writer, checker)
     draft = _Draft(opening, sentences, plan, brief.language)
     repairing = prompts.REPAIR.format(language=language)
     if plan.promised:
@@ -434,6 +460,14 @@ def write_script(
     # The fact check and the polish change and take out sentences, so the end is looked at as well.
     lost = [] if lines == followed else jumps(lines, checker, counted=plan.things)
     unkept = _unkept_promise(draft, brief, plan)
+    if brief.style != "marketing" and rests_on_one_page(draft.sentences, cards, pages):
+        unkept.append(
+            Refusal(
+                item_id="title",
+                text=draft.extra["title"] or brief.request,
+                reason="every fact in the script comes from one publisher; look whether that is enough",
+            )
+        )
     sentences = settle_presenter(
         draft.sentences,
         presenter=brief.presenter,
@@ -497,29 +531,39 @@ def _missing_things(
 def _one_thread(
     sentences: list[Sentence],
     plan: Plan,
+    cards: Sequence[FactCard],
     system: str,
     task: str,
     writer: TextModel,
     checker: TextModel,
 ) -> tuple[list[Sentence], dict[str, str]]:
-    """Written once more where a viewer loses the thread. Before the fact check, which reads it all.
+    """Written once more where a viewer loses the thread, or where the best notes were left out.
+    Before the fact check, which reads it all.
 
     Also returns the text in which nobody lost it, or nothing: then the end has to be looked at.
     """
     lines = {s.sentence_id: s.text for s in sentences}
     lost = jumps(lines, checker, counted=plan.things)
-    if not lost:
+    weak = unused_strengths(sentences, cards)
+    if not lost and not weak:
         return sentences, lines
-    marked = "\n".join(f"[{m.item_id}] {m.reason}" for m in lost)
+    marked = "\n".join([*(f"[{m.item_id}] {m.reason}" for m in lost), *(f"- {w}" for w in weak)])
     script = json.dumps(lines, ensure_ascii=False)
-    again = f"{task}\n\n{prompts.WRITE_AGAIN}\nScript:\n{script}\nMarked:\n{marked}"
+    why = "\n".join(
+        text for text, on in ((prompts.WRITE_AGAIN, lost), (prompts.STRONGER, weak)) if on
+    )
+    again = f"{task}\n\n{why}\nScript:\n{script}\nMarked:\n{marked}"
     try:
         new = in_order(_sentences(ask_json(writer, "write_again", system, again)))
     except PipelineFailure as exc:
         if exc.failure_type != FailureType.INTEGRITY_FAILED:
             raise
-        return sentences, {}  # the first text still stands, and a person sees where it breaks
-    return (sentences if told(new) < min(told(sentences), plan.promised) else new), {}
+        # The first text still stands, and a person sees where it breaks.
+        return sentences, {} if lost else lines
+    worse = told(new) < min(told(sentences), plan.promised)
+    if not lost and (worse or len(unused_strengths(new, cards)) >= len(weak)):
+        return sentences, lines  # nothing gained, and nobody lost the thread in the first text
+    return (sentences if worse else new), {}
 
 
 def _unkept_promise(draft: _Draft, brief: ScriptBrief, plan: Plan) -> list[Refusal]:

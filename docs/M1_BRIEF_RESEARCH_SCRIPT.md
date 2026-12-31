@@ -107,8 +107,13 @@ A stopped job goes on only in the way it began with, unless it already waits at 
 It needs `VP_M1_PROVIDER=openai` or `gemini` and the keys of **both**: one company writes, the other checks.
 `VP_M1_MODEL` must be unset, because it names one model for every company.
 
-1. `script_stage_plan`: audience, promise and 3 to 8 research questions from the client's full request. The normal
-   research stage searches for exactly these questions.
+1. `script_stage_plan`: audience, promise, 3 to 8 research questions from the client's full request, and up to 6
+   searches as a person types them (at most 10 words; a paragraph is dropped). The normal research stage makes these
+   searches and reads up to 12 pages: the best page of each search first, at most 3 of one publisher.
+   `script_stage_gaps` then reads every page, says what kind it is (official, study, news, own account, blog, trade,
+   or about something else) and what the script still lacks (a real person, a figure, what goes wrong), and names up to
+   6 more searches. A second research round makes them and reads up to 8 new pages. Nothing missing: no second round.
+   Marketing, and a plan saved before 1 January 2027, search for the questions as before.
 2. `script_stage`: fact cards with exact quotes (a card whose quote is not on the page is dropped), three openings,
    the whole script as speech, a check of title, opening text and every sentence by the other company, at most two
    repair rounds, and a read-aloud edit; what fails the check in it goes back. In Urdu, code (`scripting/ear.py`) and
@@ -119,6 +124,15 @@ It needs `VP_M1_PROVIDER=openai` or `gemini` and the keys of **both**: one compa
    (`for_readers`) wait at approval 1 for a person, also in a test video. `vp approve` and `vp resume` go on from there.
 
 At most 22 model calls in Urdu, 19 in English, up to three of them for the thread (a second model reads the whole script, the writer writes it once more where a viewer gets lost, and the end is read again; what still jumps waits for a person at approval 1), one of them only when too few notes could be used and one only when a promised number of things is not complete (the last one notes who and what each sentence shows, for the picture search) and one search, plus one repeat for each reply that is not JSON.
+
+With the better research (every news and explainer job since 1 January 2027) it is at most 26 calls in Urdu, 23 in
+English, and at most 12 searches: up to three calls read the first pages, one looks for gaps, up to two read the new
+pages; they take the place of the one or two calls that made the notes before.
+
+The script must use what was found. Code compares the finished text with the notes: fewer than three pages used, or a
+real person or a limit in the strong notes and none in the text, and the writer writes it once more, together with what
+the reader of the thread marked (never a second extra call). When every fact in the script still comes from one publisher, a person
+decides at approval 1.
 
 Too long: the least important sentences go. Too little material: the video gets shorter. Approval 1 compares the
 script with the length that was asked, so a person sees this before the voice is paid. The voice may then be up to 15% shorter than the script promises, and never more than 15% longer than

@@ -56,6 +56,11 @@ def show_points(cards: Sequence[FactCard]) -> str:
     """
     return "\n".join(
         f"[{c.card_id}] ({c.kind}, {c.date or 'no date'}) {c.fact}"
+        + (
+            f" | {c.role} about {c.about or 'the subject'}, page: {c.page_kind}"
+            if c.page_kind
+            else ""
+        )
         + (f" | the page says: {', '.join(c.said)}" if c.said else "")
         for c in cards
     )
