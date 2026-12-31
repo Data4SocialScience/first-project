@@ -739,6 +739,7 @@ def _ext_for(media_type: str) -> str:
         "video/mp4": ".mp4",
         "image/png": ".png",
         "image/jpeg": ".jpg",
+        "image/webp": ".webp",
         "audio/wav": ".wav",
         "audio/mpeg": ".mp3",
         "audio/mp3": ".mp3",

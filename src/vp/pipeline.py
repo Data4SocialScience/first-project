@@ -164,6 +164,7 @@ _STOCK_CLIP_FIELDS = (
     "requested_shot_size",
     "grade",
     "grounded_from",
+    "keep",
 )
 
 
@@ -1922,6 +1923,12 @@ class OfflinePipeline:
             "scenes": ranked_scenes if ranked_reuse else (),
             "language": language,
         }
+        made_by = self.resolved_bindings.get("image_generation", {})
+        picture_model = made_by.get("adapter") == "openrouter_pictures" and not is_not_used(
+            "image_generation"
+        )
+        if picture_model:
+            stock_params["params"]["made_pictures"] = {"model": made_by.get("model") or ""}
         owner_dir = str(brief.get("owner_stock_dir") or "").strip()
         owner_approved = str(brief.get("owner_stock_rights_confirmed_by") or "").strip()
         if owner_dir and owner_approved:
@@ -2166,7 +2173,9 @@ class OfflinePipeline:
                 "Shot plan requested AI video generation, but video_generation is disabled (not_used) in this production profile.",
             )
 
-        if not is_not_used("image_generation"):
+        if picture_model:
+            pass  # they are made shot by shot in the picture step
+        elif not is_not_used("image_generation"):
             prompt_art = self.store.put(
                 tenant_id=tenant_id,
                 job_id=job.id,
@@ -2510,6 +2519,8 @@ class OfflinePipeline:
             )
         )
 
+        if any(c.provider == "made" for c in stock_cands):
+            synthetic_components.append("made_pictures")
         return {
             "timeline_ref": timeline_ref,
             "tl_hash": tl_hash,

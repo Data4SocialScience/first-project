@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 from vp.visual_story import proper_noun_tokens
-from vp.visuals import judge, people, subject
+from vp.visuals import judge, parts, people, subject
 from vp.visuals.judge import Item, Judgement, Line, Part, Picture
 from vp.visuals.subject import Subject, known
 
@@ -62,6 +62,11 @@ _DIRECT = (
     '"wrong":"...","searches":["...","...","..."]}]}. One entry for every shot id.'
 )
 
+_WHOLE = (
+    '\nSome shots carry "whole": the complete words that they share with their neighbours. Show '
+    'what "words" say; what the rest of "whole" says is shown by the neighbours.'
+)
+
 _RETHINK = (
     "\nThe world of the video is already decided. These shots are still open. For each you see the "
     "idea that was tried and why its clip was not good enough. Give ideas that are really "
@@ -99,24 +104,22 @@ class Direction:
 
 
 def lines_of(scenes: Sequence[dict[str, Any]]) -> dict[str, Line]:
-    """The words of every shot with their neighbours. Shots of one beat share their words."""
-    words: list[str] = []
-    place: dict[str, int] = {}
-    for scene in scenes:
-        spoken = str(scene.get("sentence") or "").strip()
-        if not words or words[-1] != spoken:
-            words.append(spoken)
-        place[str(scene["scene_id"])] = len(words) - 1
-    meant = {str(scene["scene_id"]): people.meant(scene) for scene in scenes}
+    """The words of every shot, and what is said before and after them. See `vp.visuals.parts`."""
+    if not all("own_words" in scene for scene in scenes):
+        scenes = parts.give_own_words(scenes)
     return {
-        shot: Line(
-            words[n],
-            words[n - 1] if n else "",
-            words[n + 1] if n + 1 < len(words) else "",
-            people=meant[shot],
+        str(scene["scene_id"]): Line(
+            **scene["own_words"], people=people.meant(scene), does=people.does(scene)
         )
-        for shot, n in place.items()
+        for scene in scenes
     }
+
+
+def _spoken(scene: dict[str, Any]) -> dict[str, Any]:
+    """What the editor gets: the words of this shot, and the sentence when they are only a part."""
+    sentence = scene.get("sentence")
+    own = (scene.get("own_words") or {}).get("words") or sentence
+    return {"words": own} | ({"whole": sentence} if own != sentence else {})
 
 
 def _about(scene: dict[str, Any], *, again: bool = False) -> str:
@@ -175,13 +178,13 @@ def direct(scenes: Sequence[dict[str, Any]], ask: Ask) -> Direction:
     for start in range(0, len(scenes), SHOTS_PER_CALL):
         part = scenes[start : start + SHOTS_PER_CALL]
         rows = [
-            {"id": s["scene_id"], "shot_size": s.get("shot_size"), "words": s.get("sentence")}
-            | _meant(s)
+            {"id": s["scene_id"], "shot_size": s.get("shot_size")} | _spoken(s) | _meant(s)
             for s in part
         ]
         prompt = (
             _DIRECT
             + _about(scenes[0])
+            + (_WHOLE if any("whole" in row for row in rows) else "")
             + (people.EDITOR_NOTE if any(map(_meant, part)) else "")
             + (f"\nThe world is already decided: {world}" if world else "")
         )
@@ -269,9 +272,10 @@ def rethink(
     rows = []
     for scene in scenes:
         old, why = tried[str(scene["scene_id"])]
-        rows.append({"id": scene["scene_id"], "words": scene.get("sentence"), "tried": old,
-                     "why_not": why} | _meant(scene))  # fmt: skip
-    note = people.EDITOR_NOTE if any(map(_meant, scenes)) else ""
+        rows.append({"id": scene["scene_id"]} | _spoken(scene)
+                    | {"tried": old, "why_not": why} | _meant(scene))  # fmt: skip
+    note = _WHOLE if any("whole" in row for row in rows) else ""
+    note += people.EDITOR_NOTE if any(map(_meant, scenes)) else ""
     prompt = f"{_DIRECT}{_about(scenes[0], again=True)}{note}{_RETHINK}\nWorld: {world}\nShots:\n"
     prompt += "\n".join(json.dumps(row, ensure_ascii=False) for row in rows)
     return _ideas(_payload(ask(prompt, (), "rethink")), scenes)
@@ -345,7 +349,7 @@ def _shot(scene: dict[str, Any]) -> str:
     }
     return (
         f"Spoken: {json.dumps({k: v for k, v in spoken.items() if v}, ensure_ascii=False)}\n"
-        f"{people.line(line.people)}"
+        f"{people.line(line.people)}{people.sense(line.does)}"
         f"A good picture would be: {scene['see']} Another picture that fits the words as well is "
         "just as good.\n"
         f"Would be wrong: {scene['wrong'] or 'not given'}\n"
@@ -452,8 +456,8 @@ def check(
         pictures = [item.picture for item in items]
         text, frames = _flat(judge.describe_request(pictures))
         seen = judge.read_descriptions(ask(text, frames, "describe"), pictures)
-        text, frames = _flat(judge.judge_request(items, seen, topic))
-        found |= judge.read_judgements(ask(text, frames, "judge"), items)
+        text, frames = _flat(judge.judge_request(items, seen, topic, visible=True))
+        found |= judge.read_judgements(ask(text, frames, "judge"), items, visible=True)
     return found
 
 

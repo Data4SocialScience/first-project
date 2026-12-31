@@ -136,8 +136,14 @@ def validate_profile(
                 and chosen.manifest.provider is not None
                 and chosen.manifest.provider.provider_id == "huggingface_jobs"
             )
+            # Pictures made for a film are artificial too, but no fixture; they must be disclosed.
+            disclosed_pictures = (
+                chosen.adapter_id == "openrouter_pictures"
+                and capability == Capability.IMAGE_GENERATION
+                and doc.synthetic_disclosure
+            )
             is_fixture = (
-                (chosen.manifest.synthetic_output and not disclosed_avatar)
+                (chosen.manifest.synthetic_output and not (disclosed_avatar or disclosed_pictures))
                 or chosen.manifest.bench_only
                 or chosen.adapter_id.startswith(("fake_", "placeholder_"))
             )

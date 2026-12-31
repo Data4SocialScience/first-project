@@ -1,0 +1,429 @@
+"""Pictures made for the exact words: the opening always, the rest where nothing found shows them.
+
+Every answer of a model is made by hand and nothing is sent. The tests say nothing about how good
+a made picture is.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+import tomllib
+from importlib import import_module
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from test_last_look import studio  # noqa: F401  the whole program with stand-ins
+from test_picture_direction import Studio, _hit, _idea, _scene
+from test_picture_questions import JOB, desk  # noqa: F401  the fixture with a real spend record
+from vp.adapters.builtins.render_adapters import _stock_licence_allowed
+from vp.contracts.capabilities import StockSearchRequest, StockSearchResult
+from vp.failures import PipelineFailure
+from vp.gate_view import stock_source_provider
+from vp.ledger.made_pictures import MOST_ORDERS, PRICES_USD
+from vp.profiles.stack_profile import load_stack_profile
+from vp.providers import PROVIDER_ADAPTERS, made_pictures, pixabay
+from vp.visuals import made, picture_questions
+from vp.visuals.direct import Direction
+from vp.visuals.judge import Line
+from vp.visuals.settle import Rank, Settled, with_made_pictures
+from vp.visuals.shown import NOT_FROM_A_LIBRARY
+
+ROOT = Path(__file__).resolve().parents[1]
+MODEL = "black-forest-labs/flux-3-image-klein"
+SAID = ["She pours the tea.", "He cuts the bread.", "They open the shop.", "A child reads aloud.",
+        "The rain stops."]  # fmt: skip
+
+
+class Workshop(Studio):
+    """A library with one clip for each shot, and a picture model. Made ones are 310 and up, and 320
+    and up at the second try."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, shots: int = 5) -> None:
+        hits = {f"thing {'abcde'[n]}": [_hit(100 + n, f"thing, {'abcde'[n]}")]
+                for n in range(shots)}  # fmt: skip
+        super().__init__(monkeypatch, hits)
+        self.shots = shots
+        ideas = [_idea(n, f"thing {'abcde'[n]}") for n in range(shots)]
+        self.ideas = {"world": "w", "shots": ideas}
+        self.real: set[str] = set()
+        self.order_text = "A woman pours tea at a kitchen table."
+        self.broken: set[int] = set()
+        self.misused: set[int] = set()
+        self.hints: set[int] = set()  # belong to the words without showing what they say
+        self.refused = False
+        self.made: list[tuple[str, int]] = []
+        monkeypatch.setattr(made_pictures, "_picture", self.picture)
+
+    def picture(self, ctx, order, attempt, *, model, aspect_ratio, voice_chars):
+        assert (model, aspect_ratio) == (MODEL, "16:9")
+        assert voice_chars == sum(map(len, SAID[: self.shots]))  # the voice still has to be paid
+        if self.refused:
+            return None
+        self.made.append((order.shot, attempt))
+        return f"video-{300 + int(order.shot[-1]) + 10 * attempt}".encode(), "image/jpeg"
+
+    def answer(self, prompt: str, images: list[str]) -> tuple[int, str]:
+        if prompt.startswith("You order photographs"):
+            self.calls.append(("order", prompt))
+            rows = [json.loads(x)["id"] for x in prompt.splitlines() if x.startswith('{"id"')]
+            return 200, json.dumps({"shots": [
+                {"id": r, "real": r in self.real, "order": self.order_text} for r in rows]})  # fmt: skip
+        if prompt.startswith("These photographs were made"):
+            self.calls.append(("faults", prompt))
+            ids = json.loads(prompt.rsplit("Ids in picture order: ", 1)[1])
+            seen = [int(base64.b64decode(i).decode().split("video-")[1]) for i in images]
+            return 200, json.dumps({"pictures": [
+                {"id": i, "broken": n in self.broken, "wrong_use": n in self.misused,
+                 "real_one": False, "what": "six fingers"}
+                for i, n in zip(ids, seen, strict=True)]})  # fmt: skip
+        status, text = super().answer(prompt, images)
+        if status == 200 and self.calls[-1][0] == "judge":
+            rows = json.loads(text)["items"]
+            for number, row in enumerate(rows):
+                address = base64.b64decode(images[number * 3]).decode()
+                clip = int(re.search(r"video-(\d+)", address).group(1))
+                row["words_visible"] = "no" if clip in self.hints else "yes"
+            text = json.dumps({"items": rows})
+        return status, text
+
+    def film(self, *, model: str = MODEL) -> StockSearchResult:
+        scenes = [_scene(n, SAID[n], "x") for n in range(self.shots)]
+        params = {"made_pictures": {"model": model}} if model else {}
+        return StockSearchResult.model_validate(
+            pixabay.PixabayStock(self.ctx).execute(
+                StockSearchRequest(
+                    tenant_id="tenant_default", job_id="picture_direction", queries=("x",),
+                    aspect_ratio="16:9", scenes=scenes, params=params,
+                )
+            )
+        )  # fmt: skip
+
+
+def _clips(result: StockSearchResult) -> list[str]:
+    return [str(c.provider_clip_id)[:4] for c in result.candidates]
+
+
+# --- which shots get one ---
+
+
+def test_the_first_three_pictures_are_made(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    result = shop.film()
+    assert _clips(result) == ["made", "made", "made", "103", "104"]
+    assert shop.made == [("scene_0", 1), ("scene_1", 1), ("scene_2", 1)]
+    first = result.candidates[0]
+    assert (first.provider, first.media_kind, first.grade) == ("made", "photo", "good")
+    metric = next(m for m in result.metrics if m.code == "made_pictures")
+    assert metric.detail == {"shots": ["scene_0", "scene_1", "scene_2"]}
+
+
+def test_without_a_picture_model_nothing_changes(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    assert _clips(shop.film(model="")) == ["100", "101", "102", "103", "104"]
+    assert not {"order", "faults"} & {name for name, _ in shop.calls}
+
+
+def test_elsewhere_only_where_no_found_picture_shows_it(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.weak = {104}
+    assert _clips(shop.film()) == ["made", "made", "made", "103", "made"]
+
+
+def test_a_film_is_not_stopped_when_made_pictures_fill_it(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.weak = {101, 102, 103, 104}
+    assert _clips(shop.film()) == ["made"] * 5
+
+
+# --- the same check, a second try, then the best found picture ---
+
+
+def test_a_picture_that_fails_the_check_is_made_once_more(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.wrong = {311}
+    assert _clips(shop.film())[1] == "made"
+    assert shop.made == [("scene_0", 1), ("scene_1", 1), ("scene_2", 1), ("scene_1", 2)]
+    second = [prompt for name, prompt in shop.calls if name == "order"][1]
+    assert '"failed"' in second and '"id": "scene_1"' in second and "scene_2" not in second
+
+
+def test_after_two_failures_the_found_picture_stays(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.wrong, shop.broken = {310, 320}, {312, 322}
+    assert _clips(shop.film())[:3] == ["100", "made", "102"]
+    assert sorted(shop.made) == sorted(
+        [(f"scene_{n}", 1) for n in (0, 1, 2)] + [("scene_0", 2), ("scene_2", 2)]
+    )
+
+
+def test_a_thing_held_the_wrong_way_is_a_fault(monkeypatch) -> None:
+    """The owner saw a phone with its back at the ear (31 December 2026)."""
+    shop = Workshop(monkeypatch)
+    shop.misused = {311}
+    assert _clips(shop.film())[1] == "made"
+    assert ("scene_1", 2) in shop.made
+    row = {"id": "a", "broken": False, "real_one": False}
+    assert made.faults({"a": b"x"}, lambda *a: json.dumps({"pictures": [row]}))["a"]
+    assert not made.faults(
+        {"a": b"x"}, lambda *a: json.dumps({"pictures": [row | {"wrong_use": False}]})
+    )["a"]
+
+
+def test_the_order_knows_how_the_subject_of_the_film_is_shown(monkeypatch) -> None:
+    asked = []
+
+    def ask(prompt: str, *more: object) -> str:
+        asked.append(prompt)
+        return "{}"
+
+    made.orders([_scene(1, SAID[1], "x")], "w", ask, None, "a hive with bees at work")
+    assert '"shown_as": "a hive with bees at work"' in asked[0]
+
+
+def test_general_words_get_their_made_picture_in_the_opening(monkeypatch) -> None:
+    """Where the words name no action, no picture can show more than belonging to them."""
+    shop = Workshop(monkeypatch)
+    shop.hints = {100, 310}
+    assert _clips(shop.film())[0] == "made"
+    assert ("scene_0", 2) not in shop.made
+
+
+def test_a_made_picture_never_replaces_one_that_shows_the_words_better(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.hints = {310, 320, 104, 314, 324}
+    assert _clips(shop.film()) == ["100", "made", "made", "103", "104"]
+    assert {("scene_0", 2), ("scene_4", 2)} <= set(shop.made)
+
+
+def test_elsewhere_a_made_picture_replaces_one_without_connection(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.weak, shop.hints = {104}, {314}
+    assert _clips(shop.film())[4] == "made"
+    assert ("scene_4", 2) not in shop.made
+
+
+def test_a_good_enough_made_picture_is_not_ordered_again_after_the_voice() -> None:
+    def ask(*args: object) -> str:
+        raise AssertionError("nothing is asked and nothing is paid")
+
+    there = Settled(SimpleNamespace(provider="made"), Rank.HINT, "", "made")
+    scene = _scene(1, SAID[1], "x")
+    found = with_made_pictures(
+        [scene], {"scene_1": there}, ["scene_1"], lines={"scene_1": Line(words=SAID[1])},
+        direction=Direction("w", {}), ask=ask, frames=lambda clip: (), make=ask,
+        note=print, opening=False,
+    )  # fmt: skip
+    assert found == {}
+
+
+def test_no_answer_about_the_faults_is_no_yes() -> None:
+    assert made.faults({"a": b"1"}, lambda *_: "") == {"a": "no answer about its faults"}
+    reply = json.dumps(
+        {"pictures": [{"id": "a", "broken": False, "wrong_use": False, "real_one": True}]}
+    )
+    assert made.faults({"a": b"1"}, lambda *_: reply)["a"]
+
+
+def test_a_refusing_picture_model_changes_no_film(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.refused = True
+    assert _clips(shop.film()) == ["100", "101", "102", "103", "104"]
+
+
+# --- never a real person, a real event or a named place ---
+
+
+def test_words_about_something_real_get_no_made_picture(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.real = {"scene_1"}
+    assert _clips(shop.film())[:3] == ["made", "101", "made"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["A man walks through Karachi.", "The singer Madonna on a stage.", "A crowd of 500 people.",
+     "ایک کسان", "", "A flag of the Red Cross.", "A woman, Fatima, cooks."],
+)  # fmt: skip
+def test_an_order_with_a_name_or_a_number_is_not_sent(monkeypatch, text: str) -> None:
+    assert not made.allowed(text)
+    shop = Workshop(monkeypatch)
+    shop.order_text = text
+    assert _clips(shop.film())[0] == "100"
+    assert shop.made == []
+
+
+@pytest.mark.parametrize(
+    "text", ["Two South Asian men repair a pump. A child looks on.", "An East African nurse."]
+)
+def test_a_large_part_of_the_world_is_no_name(text: str) -> None:
+    assert made.allowed(text)
+
+
+def test_the_look_itself_names_nobody() -> None:
+    assert made.allowed(made._LOOK.replace("35 mm", "normal"))
+
+
+# --- money: booked, limited, never twice ---
+
+
+def _png(width: int = 1820, height: int = 1024) -> str:
+    import cv2
+    import numpy as np
+
+    picture = np.full((height, width, 3), 90, np.uint8)
+    return base64.b64encode(cv2.imencode(".png", picture)[1].tobytes()).decode()
+
+
+def _image_reply(cost: float = 0.014, **size: int) -> httpx.Response:
+    return httpx.Response(200, json={"data": [{"b64_json": _png(**size)}], "usage": {"cost": cost}})
+
+
+def _order(place: str = "kitchen", shot: str = "scene_1") -> made.Order:
+    return made.Order(shot, f"A woman pours tea in a {place}.")
+
+
+def _paint(desk, order: made.Order, attempt: int = 1):  # noqa: F811
+    return made_pictures._picture(desk.ctx, order, attempt, model=MODEL, aspect_ratio="16:9")
+
+
+def test_one_order_is_one_booked_call_to_one_maker(desk) -> None:  # noqa: F811
+    desk.replies.append(_image_reply())
+    # The file stays as it came, with the marks of its maker.
+    assert _paint(desk, _order()) == (base64.b64decode(_png()), "image/png")
+    (request,) = desk.sent
+    assert str(request.url) == "https://openrouter.ai/api/v1/images"
+    body = json.loads(request.content)
+    assert (body["model"], body["n"], body["aspect_ratio"]) == (MODEL, 1, "16:9")
+    assert body["provider"] == {"only": ["black-forest-labs"], "allow_fallbacks": False,
+                                "data_collection": "deny"}  # fmt: skip
+    (entry,) = desk.entries()
+    assert (entry.state, entry.estimated_minor) == ("SETTLED", 2)
+    assert entry.settled_minor <= 2
+    assert "exact cost" in entry.evidence
+
+
+def test_a_video_that_goes_on_does_not_pay_for_its_pictures_again(desk) -> None:  # noqa: F811
+    desk.replies.append(_image_reply())
+    assert _paint(desk, _order()) == _paint(desk, _order())
+    assert len(desk.sent) == 1
+
+
+def test_a_video_gets_a_fixed_number_of_made_pictures(desk) -> None:  # noqa: F811
+    desk.replies += [_image_reply(0.007) for _ in range(MOST_ORDERS + 2)]
+    got = [_paint(desk, _order(f"room with {'x' * n} light")) for n in range(MOST_ORDERS + 2)]
+    assert [g is not None for g in got] == [True] * MOST_ORDERS + [False] * 2
+    assert len(desk.sent) == MOST_ORDERS
+    assert _paint(desk, _order("room with  light")) is not None  # an old one is still there
+    client = pixabay.ProviderHTTPClient(allowed_hosts=("openrouter.ai",), run_id=JOB)
+    assert picture_questions.booked_minor(client, JOB) == 0  # the check keeps its own money
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [httpx.Response(404, json={"error": {"message": "no maker"}}), httpx.ReadTimeout("late"),
+     httpx.Response(200, json={"data": [], "usage": {"cost": 0.01}}),
+     httpx.Response(200, json={"data": [{"b64_json": "no picture"}]})],
+)  # fmt: skip
+def test_a_refused_lost_or_empty_answer_is_no_picture(desk, reply) -> None:  # noqa: F811
+    desk.replies.append(reply)
+    assert _paint(desk, _order()) is None
+
+
+def test_a_picture_that_is_too_small_is_not_used(desk) -> None:  # noqa: F811
+    desk.replies.append(_image_reply(width=640, height=360))
+    assert _paint(desk, _order()) is None
+
+
+def test_no_picture_is_ordered_with_the_money_the_film_still_needs(desk, tmp_path) -> None:  # noqa: F811
+    approval = tmp_path / "approvals" / f"{JOB}.json"
+    approval.write_text(json.dumps(json.loads(approval.read_text()) | {"max_budget_minor": 30}))
+    assert _paint(desk, _order()) is None
+    assert desk.sent == []
+
+
+def test_every_picture_model_has_a_price() -> None:
+    assert set(made_pictures.MAKERS) == set(PRICES_USD)
+
+
+def test_a_model_without_a_known_price_is_refused() -> None:
+    with pytest.raises(PipelineFailure, match="known price"):
+        made_pictures.make(SimpleNamespace(), [_order()], 1, model="some/model", scenes={},
+                           aspect_ratio="16:9", adapter_id="a", adapter_version="1")  # fmt: skip
+
+
+# --- the rest of the program knows what they are ---
+
+
+def test_a_made_picture_is_named_as_one() -> None:
+    assert "made" in NOT_FROM_A_LIBRARY
+    assert _stock_licence_allowed("made", made_pictures.LICENCE)
+    assert not _stock_licence_allowed("made", "")
+    assert stock_source_provider({"provider": "made"}) == "made"
+    assert PROVIDER_ADAPTERS[made_pictures.ADAPTER].manifest().synthetic_output
+
+
+def test_the_profile_of_real_videos_makes_pictures() -> None:
+    """The owner chose the model on 31 December 2026. The name of the part must be installed too."""
+    profile = load_stack_profile(ROOT / "config/profiles/openai_elevenlabs_pixabay.yaml")
+    chosen = profile.bindings["image_generation"]
+    assert "image_generation" not in profile.not_used
+    assert (chosen.adapter, chosen.model) == (made_pictures.ADAPTER, MODEL)
+    assert "video_generation" in profile.not_used  # no made moving pictures
+    parts = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    module, name = parts["entry-points"]["vp.adapters"][made_pictures.ADAPTER].split(":")
+    assert getattr(import_module(module), name) is PROVIDER_ADAPTERS[made_pictures.ADAPTER]
+
+
+@pytest.mark.parametrize(
+    "name", ["ollama_cloud_elevenlabs_pixabay", "ollama_cloud_elevenlabs_pixabay_lipsync"]
+)
+def test_the_profiles_without_openrouter_make_none(name: str) -> None:
+    profile = load_stack_profile(ROOT / f"config/profiles/{name}.yaml")
+    assert "image_generation" in profile.not_used
+
+
+def test_a_whole_film_with_made_pictures(studio, monkeypatch) -> None:  # noqa: F811
+    """The picture model is named in the profile; the film, wide and upright, says what it holds."""
+    pipe, library, preview, approve = studio
+    pipe.registry.register(
+        PROVIDER_ADAPTERS[made_pictures.ADAPTER].manifest(),
+        PROVIDER_ADAPTERS[made_pictures.ADAPTER],
+    )
+    library.bindings["image_generation"] = library.bindings["image_generation"].model_copy(
+        update={"adapter": made_pictures.ADAPTER, "model": MODEL}
+    )
+    found = library.clip
+
+    def clip(self, scene: str, name: str, number: int) -> dict:
+        if scene != "s0wide":
+            return found(self, scene, name, number)
+        monkeypatch.setattr(
+            made_pictures, "_picture",
+            lambda *a, **k: (base64.b64decode(_png(2048, 1152)), "image/png"),
+        )  # fmt: skip
+        scene_plan = {str(s["scene_id"]): dict(s) for s in self.asked[-1].scenes}
+        one = made_pictures.make(
+            self.ctx, [_order(shot=scene)], 1, model=MODEL, scenes=scene_plan,
+            aspect_ratio="16:9", adapter_id=self.adapter_id, adapter_version=self.version,
+        )[scene]  # fmt: skip
+        return one.model_dump(mode="json")
+
+    library.clip = clip
+    report = preview()
+    assert report.status == "waiting_approval", report.errors
+    assert library.asked[0].params["made_pictures"] == {"model": MODEL}
+    first = json.loads(pipe.store.get_bytes(report.artifacts["timeline"]))["video_clips"][0]
+    assert first["visual_intent"]["provider_clip_id"].startswith("made-")
+    assert report.qc["policy"]["publishing_blocked"] is False
+    (told,) = [c for c in report.qc["policy"]["checks"] if c["check"] == "disclosure_decision"]
+    assert "containsSyntheticMedia=true" in told["message"] and "made_pictures" in told["message"]
+
+    report = approve(report.job_id, "approval2")
+    assert report.status == "completed", report.errors
+    record = json.loads(pipe.store.get_bytes(report.artifacts["publish_record"]))
+    assert "made_pictures" in json.dumps(report.qc) + json.dumps(record)

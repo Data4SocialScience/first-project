@@ -50,12 +50,12 @@ from vp.providers.http import MAX_RESPONSE_BYTES, ProviderHTTPClient
 from vp.providers.secrets import resolve_secret
 from vp.visual_story import _stock_tokens
 from vp.visuals import direct as picture_direct
+from vp.visuals import parts as picture_parts
 from vp.visuals import people as picture_people
 from vp.visuals import picture_questions
 from vp.visuals import subject as picture_subject
 from vp.visuals.ahead import Ahead, BusyError, questions_at_once
 from vp.visuals.frames import nearly_black, screen_crop, shot_frames, shows_nothing
-from vp.visuals.judge import Line
 from vp.visuals.settle import (
     Rank,
     Settled,
@@ -64,6 +64,7 @@ from vp.visuals.settle import (
     settle,
     show_subject,
     too_doubtful,
+    with_made_pictures,
 )
 
 _logger = get_logger("vp.providers.pixabay")
@@ -468,6 +469,11 @@ def parse_stock_picture_scores(content: str, ids: list[str]) -> dict[str, float]
 def picture_direction_on() -> bool:
     """On unless VP_PICTURE_DIRECTION=off, which gives the older search by planned subject."""
     return os.environ.get("VP_PICTURE_DIRECTION", "on").strip().lower() != "off"
+
+
+def _keep(found: Settled, request: Any) -> tuple[float, float] | None:
+    """What an upright cut must hold. In a film that is upright already the picture is cut."""
+    return found.keep if str(request.aspect_ratio or "") == "16:9" else None
 
 
 def _shown_frames(
@@ -1411,13 +1417,15 @@ class PixabayStock:
         last_look = (request.params or {}).get("last_look")
         if last_look:
             ctx.extra["last_look"] = True
-            meant = {str(scene["scene_id"]): picture_people.meant(scene) for scene in scenes}
-            spoken_lines = {
-                shot: Line(row["words"], row["before"], row["after"], people=meant.get(shot, ""))
-                for shot, row in last_look["shots"].items()
-            }
+            scenes = [
+                picture_parts.with_notes_for(scene, row["words"])
+                | {"own_words": {name: row[name] for name in ("words", "before", "after")}}
+                for scene in scenes
+                for row in (last_look["shots"][str(scene["scene_id"])],)
+            ]
         else:
-            spoken_lines = picture_direct.lines_of(scenes)
+            scenes = picture_parts.give_own_words(scenes) if directed else scenes
+        spoken_lines = picture_direct.lines_of(scenes)
 
         paid_questions = os.environ.get("VP_M1_PROVIDER", "").strip().lower() == "openrouter"
         ahead = Ahead(questions_at_once() if directed else 1)
@@ -2741,6 +2749,7 @@ class PixabayStock:
                             _picture_direction_metric(direction),
                             _picture_checks_metric(ctx.extra.get("stock_picture_checks", [])),
                             *ctx.extra.get("stock_subject", ()),
+                            *ctx.extra.get("made_pictures", ()),
                         ]
                     }
                     if directed
@@ -2824,6 +2833,7 @@ class PixabayStock:
 
         shots = len(order)
         settled = settle(scenes, picked, frames=frames, note=note, seen_before=seen_before, **parts)
+        self._make_pictures(request, ctx, scenes, settled, order, frames, note, parts)
         for shot in other_people & settled.keys():
             settled[shot] = replace(settled[shot], other_people=True)
         if not too_doubtful(list(settled.values()), shots):
@@ -2838,7 +2848,7 @@ class PixabayStock:
             grade = {Rank.FITS: "good", Rank.WRONG: "card", Rank.CARD: "card"}.get(
                 found.rank, "weak"
             )
-            picked[shot] = clip.model_copy(update={"grade": grade})
+            picked[shot] = clip.model_copy(update={"grade": grade, "keep": _keep(found, request)})
         if too_doubtful(list(settled.values()), shots):
             doubtful = {s: f.reason for s, f in settled.items() if f.rank < Rank.FITS}
             refusals = ctx.extra.get("picture_refusals") or []
@@ -2852,6 +2862,53 @@ class PixabayStock:
             )
         self._report_subject(ctx, scenes, order, settled)
         self._report_people(ctx, scenes, settled)
+
+    def _make_pictures(
+        self,
+        request: Any,
+        ctx: AdapterRunContext,
+        scenes: list[dict[str, Any]],
+        settled: dict[str, Settled],
+        order: list[str],
+        frames: Any,
+        note: Any,
+        parts: dict[str, Any],
+        *,
+        opening: bool = True,
+    ) -> None:
+        """Made pictures where the profile has a picture model. Nothing here stops the run
+        but a limit or a refusal that would stop the next paid call as well."""
+        model = str(((request.params or {}).get("made_pictures") or {}).get("model") or "")
+        if not model:
+            return
+        from vp.providers import made_pictures
+
+        by_id = {str(scene["scene_id"]): scene for scene in scenes}
+        # What the voice still has to read: its money is kept back. After the voice it is paid.
+        said = {str(scene.get("sentence") or "") for scene in scenes} if opening else set()
+
+        def make(orders: Any, attempt: int) -> dict[str, StockCandidate]:
+            return made_pictures.make(
+                ctx,
+                orders,
+                attempt,
+                model=model,
+                scenes=by_id,
+                aspect_ratio=str(request.aspect_ratio or ""),
+                adapter_id=self.adapter_id,
+                adapter_version=self.version,
+                voice_chars=sum(map(len, said)),
+            )
+
+        names = ("lines", "direction", "ask", "ask_ahead")
+        found = with_made_pictures(
+            scenes, settled, order, frames=frames, note=note, make=make, opening=opening,
+            **{name: parts[name] for name in names},
+        )  # fmt: skip
+        settled.update(found)
+        ctx.extra["made_pictures"] = [
+            MetricValue(code="made_pictures", value=len(found), detail={"shots": sorted(found)})
+        ]
 
     @staticmethod
     def _show_subject(*args: Any, **parts: Any) -> None:
@@ -2950,15 +3007,41 @@ class PixabayStock:
             _logger.info("stock.last_look", **row)
             rows.append(row)
 
-        settled = settle(scenes, picked, frames=frames, note=note, only_wrong=True, **parts)
+        by_id = {str(scene["scene_id"]): scene for scene in scenes}
+
+        def fits_in(clip: StockCandidate, shot: str) -> StockCandidate | None:
+            """The clip in another shot of its sentence. A film must be long enough for it."""
+            short = float(clip.duration_s or 0) < shots[shot]["length_s"]
+            if clip.clip is None or (short and clip.media_kind != "photo"):
+                return None
+            # Its grade was given for other words; the check looks at it anew.
+            # The edit finds a clip by the planned query of its shot, so it takes over those words.
+            scene = by_id[shot]
+            return clip.model_copy(
+                update={
+                    "scene_id": shot,
+                    "grade": "good",
+                    "query": str(scene.get("visual_query") or clip.query),
+                    "subject": str(scene.get("main_subject") or ""),
+                    "context": str(scene.get("context") or ""),
+                    "sentence": str(scene.get("sentence") or ""),
+                    "requested_shot_size": str(scene.get("shot_size") or ""),
+                }
+            )
+
+        settled = settle(
+            scenes, picked, frames=frames, note=note, only_wrong=True, fits_in=fits_in, **parts
+        )
         order = [str(scene["scene_id"]) for scene in scenes]
+        self._make_pictures(
+            request, ctx, scenes, settled, order, frames, note, parts, opening=False
+        )
         if parts["direction"].ideas.keys() - settled.keys():
             self._show_subject(
                 order, settled, scenes, frames=frames, note=note, promise=promise, **parts
             )
         self._report_subject(ctx, scenes, order, settled)
         self._report_people(ctx, scenes, settled)
-        by_id = {str(scene["scene_id"]): scene for scene in scenes}
         better: list[StockCandidate] = []
         for shot, found in settled.items():
             clip = found.clip
@@ -2968,7 +3051,12 @@ class PixabayStock:
                 continue
             grade = "good" if found.rank is Rank.FITS else "weak"
             better.append(
-                clip.model_copy(update={"grade": "card" if clip.media_kind == "card" else grade})
+                clip.model_copy(
+                    update={
+                        "grade": "card" if clip.media_kind == "card" else grade,
+                        "keep": _keep(found, request),
+                    }
+                )
             )
         return _result(
             request,
@@ -2978,7 +3066,11 @@ class PixabayStock:
             artifacts=[clip["clip"] for clip in better],
             extra={
                 "candidates": better,
-                "metrics": [_picture_checks_metric(rows), *ctx.extra.get("stock_subject", ())],
+                "metrics": [
+                    _picture_checks_metric(rows),
+                    *ctx.extra.get("stock_subject", ()),
+                    *ctx.extra.get("made_pictures", ()),
+                ],
             },
         )
 
