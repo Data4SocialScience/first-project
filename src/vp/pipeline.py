@@ -1610,8 +1610,11 @@ class OfflinePipeline:
             approval1_bundle["title"] = script_data["title"]
             approval1_bundle["opening_text"] = script_data["opening_text"]
             approval1_bundle["promised_duration_s"] = brief["promised_duration_s"]
-            approval1_bundle["speaking_style"] = script_data["speaking_style"]
-            approval1_bundle["for_readers"] = script_data["for_readers"]
+            # Scripts saved before 31 December 2026 have neither. Filled in, the bundle would no
+            # longer be the one a person approved, so it stays as it was.
+            for key in ("speaking_style", "for_readers"):
+                if key in script_data:
+                    approval1_bundle[key] = script_data[key]
         for w in pipeline_relaxed_warnings:
             if w not in report.warnings:
                 report.warnings.append(w)

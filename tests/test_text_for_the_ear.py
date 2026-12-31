@@ -11,12 +11,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.test_continue_in_the_same_way import _resume
+from tests.test_continue_in_the_same_way import _look, _resume
 from tests.test_script_stage_connected import _http, _reply, _write
 from tests.test_script_stage_connected import _run as _pipeline
 from tests.test_scripting_stage import BRIEF, GOOD, Recorded, _run
 
-from vp.approvals import DEVELOPER_TEST, decide, latest
+from vp.approvals import DEVELOPER_TEST, create_approval, decide, latest
 from vp.brief import validate_brief
 from vp.db.session import make_engine, session_scope
 from vp.failures import FailureType, PipelineFailure
@@ -34,6 +34,7 @@ from vp.scripting.examples import (
     model_text,
 )
 from vp.scripting.models import FactCard, Page
+from vp.scripting.output import script_payload
 from vp.scripting.spoken import spoken_counts
 
 # ruff: noqa: RUF001
@@ -368,3 +369,42 @@ def test_the_old_way_refuses_the_friend_before_anything_is_paid(
     monkeypatch.delenv("VP_SCRIPT_STAGE", raising=False)
     with pytest.raises(PipelineFailure, match="needs the new way of writing"):
         _pipeline(tmp_path, monkeypatch, speaking_style="friend")
+
+
+def test_a_job_with_an_older_script_goes_on_and_shows_the_same_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its saved script knows neither key, and the approval is tied to exactly what it showed."""
+    new_keys = {"speaking_style", "for_readers"}
+
+    def before_the_ear(*args: Any) -> dict[str, Any]:
+        return {k: v for k, v in script_payload(*args).items() if k not in new_keys}
+
+    monkeypatch.setenv("VP_SCRIPT_STAGE", "new")
+    _stop_at_the_voice(monkeypatch)
+    monkeypatch.setattr("vp.scripting.adapters.script_payload", before_the_ear)
+    monkeypatch.setattr("vp.pipeline.create_approval", keep := _Kept(create_approval))
+    asked: list[str] = []
+
+    def count(system: str, user: str) -> dict[str, Any]:
+        asked.append(system)
+        return _reply(system, user)
+
+    with pytest.raises(_VoiceNext):
+        _pipeline(tmp_path, monkeypatch, reply=count, approve=True, seconds=60, language="ur")
+    paid = len(asked)
+    assert paid > 5
+    # Without the automatic yes it waits for a person; it used to end with a KeyError.
+    assert _resume(tmp_path, _look(tmp_path)[0]).status == "waiting_approval"
+    assert len(asked) == paid
+    first, again = keep.bundles
+    assert first == again and not new_keys & set(first)
+
+
+class _Kept:
+    def __init__(self, real: Any) -> None:
+        self.real, self.bundles = real, []  # type: ignore[var-annotated]
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        self.bundles.append(json.loads(json.dumps(kwargs["bundle"], default=str)))
+        return self.real(*args, **kwargs)
