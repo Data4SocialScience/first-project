@@ -23,6 +23,7 @@ from vp.scripting.check import (
     show_cards,
     show_points,
 )
+from vp.scripting.ear import heard, together, written_for_readers
 from vp.scripting.examples import ModelText, copied, model_text
 from vp.scripting.length import cut_to_length, settle_presenter, spoken_seconds
 from vp.scripting.models import (
@@ -74,6 +75,7 @@ def understand(brief: ScriptBrief, planner: TextModel) -> Plan:
         tone=str(data.get("tone") or ""),
         questions=questions,
         assumptions=names(data.get("assumptions")),
+        subject=" ".join(str(data.get("subject") or "").split()),
     )
 
 
@@ -131,6 +133,14 @@ def collect_cards(
     return own + world
 
 
+def _aim(brief: ScriptBrief, plan: Plan) -> str:
+    aim = f"Audience: {plan.audience}\nPromise: {plan.promise}"
+    if plan.subject:
+        aim += f"\nName of the subject: {plan.subject}"
+    # The planner's tone ("balanced and informative" for video 2) would speak against the friend.
+    return aim if brief.speaking_style == "friend" else f"{aim}\nTone: {plan.tone}"
+
+
 def _opening(
     brief: ScriptBrief,
     plan: Plan,
@@ -138,8 +148,8 @@ def _opening(
     writer: TextModel,
     checker: TextModel,
 ) -> Opening:
-    aim = f"Audience: {plan.audience}\nPromise: {plan.promise}\nTone: {plan.tone}\nCards:\n"
-    language = prompts.LANGUAGE[brief.language]
+    aim = f"{_aim(brief, plan)}\nCards:\n"
+    language = prompts.how_to_speak(brief.language, brief.speaking_style)
     found = ask_json(
         writer, "openings", prompts.OPENINGS.format(language=language), aim + show_points(cards)
     )
@@ -249,8 +259,8 @@ def write_script(
         )
     cards = collect_cards(brief, plan, pages, reader)
     opening = _opening(brief, plan, cards, writer, checker)
-    language = prompts.LANGUAGE[brief.language]
-    model = model_text(brief.language, brief.request, cards)
+    language = prompts.how_to_speak(brief.language, brief.speaking_style)
+    model = model_text(brief.language, brief.request, cards, brief.speaking_style)
     material = f"Cards:\n{show_points(cards)}"
     written = ask_json(
         writer,
@@ -264,8 +274,8 @@ def write_script(
             ),
             model,
         ),
-        f"Request: {brief.request}\nAudience: {plan.audience}\nPromise: {plan.promise}\n"
-        f"Tone: {plan.tone}\nOpening: {opening.model_dump_json()}\n"
+        f"Request: {brief.request}\n{_aim(brief, plan)}\n"
+        f"Opening: {opening.model_dump_json()}\n"
         f"Call to action: {brief.call_to_action or 'none'}\n{material}",
     )
     left_out = ""
@@ -320,7 +330,7 @@ def write_script(
             {"refused": [r.model_dump() for r in failing or removed]},
         )
 
-    _read_aloud(draft, cards, language, brief, writer, checker, model)
+    for_readers = _read_aloud(draft, cards, language, brief, plan, writer, checker, model)
     sentences = settle_presenter(
         draft.sentences,
         presenter=brief.presenter,
@@ -335,6 +345,9 @@ def write_script(
             f"There is good material for about {seconds:.0f} seconds, "
             f"not {brief.target_seconds:.0f}. The video is shorter instead of padded."
         )
+    messages += [
+        f"Still sounds written, not spoken: {mark.text} ({mark.reason})" for mark in for_readers
+    ]
     return FinishedScript(
         title=draft.extra["title"],
         screen_text=draft.extra["screen"],
@@ -345,6 +358,7 @@ def write_script(
         messages=tuple(messages),
         removed=tuple(removed),
         verdicts=draft.verdicts,
+        for_readers=tuple(for_readers),
     )
 
 
@@ -353,17 +367,44 @@ def _read_aloud(
     cards: Sequence[FactCard],
     language: str,
     brief: ScriptBrief,
+    plan: Plan,
     writer: TextModel,
     checker: TextModel,
     model: ModelText | None,
-) -> None:
-    """Polish the sound. The whole script is checked again; if anything fails, the polish goes."""
+) -> list[Refusal]:
+    """Polish the sound once, first of all where a listener marked it. Returns what stays marked.
+
+    The whole script is checked again. A new sentence that fails goes back to the one before; if
+    the mixture fails, too, the polish goes.
+    """
     before = {s.sentence_id: s for s in draft.sentences}
+
+    def counted() -> list[Refusal]:
+        return written_for_readers(
+            {s.sentence_id: s.text for s in draft.sentences},
+            language=brief.language,
+            style=brief.speaking_style,
+            subject=plan.subject,
+        )
+
+    def listened(only: set[str] | None = None) -> list[Refusal]:
+        # English has no limits that the owner has judged, so nothing is marked there.
+        if brief.language != "ur" or only == set():
+            return []
+        return heard({s.sentence_id: s.text for s in draft.sentences}, checker, only)
+
+    by_ear = listened()
+    marked = together(counted(), by_ear)
     data = ask_json(
         writer,
         "read_aloud",
         _with_model(prompts.READ_ALOUD.format(language=language), model),
-        json.dumps({s.sentence_id: s.text for s in draft.sentences}, ensure_ascii=False),
+        json.dumps({s.sentence_id: s.text for s in draft.sentences}, ensure_ascii=False)
+        + (
+            "\n\nMarked:\n" + "\n".join(f"[{m.item_id}] {m.reason}" for m in marked)
+            if marked
+            else ""
+        ),
     )
     changed = set()
     for row in rows(data, "items"):
@@ -371,16 +412,33 @@ def _read_aloud(
         if item_id in before and text.strip() and text.strip() != before[item_id].text:
             draft.replace(item_id, text)
             changed.add(item_id)
-    if not changed:
-        return
-    failing, verdicts = check_all(
-        draft.items(), cards, checker, call_to_action=brief.call_to_action
-    )
-    if failing or copied(draft.items(), model):
+
+    def check() -> set[str]:
+        """The items that fail. The verdicts stay with the draft only when nothing does."""
+        failing, verdicts = check_all(
+            draft.items(), cards, checker, call_to_action=brief.call_to_action
+        )
+        bad = {r.item_id for r in [*failing, *copied(draft.items(), model)]}
+        if not bad:
+            draft.verdicts = verdicts
+        return bad
+
+    bad = check() if changed else set()
+    if marked and bad and bad < changed:
+        # One wrong sentence must not cost the others that now sound like speech.
+        draft.sentences = [
+            before[s.sentence_id] if s.sentence_id in bad else s for s in draft.sentences
+        ]
+        changed -= bad
+        bad = check()
+    if bad:
         # The version before this edit was checked as a whole, so that is what we keep.
         draft.sentences = list(before.values())
-    else:
-        draft.verdicts = verdicts
+        changed = set()
+    # The listener hears only what was marked and is new; what nobody changed is still marked.
+    heard_before = {m.item_id for m in by_ear}
+    same = [m for m in by_ear if m.item_id not in changed]
+    return together(counted(), same, listened(heard_before & changed))
 
 
 def check_supplied_text(text: str, cards: Sequence[FactCard], checker: TextModel) -> list[Refusal]:

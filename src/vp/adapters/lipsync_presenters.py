@@ -5,7 +5,7 @@ second, and are the same from there on:
   video: the client's own video -> checked base clip
   photo: one photo + a recorded head movement -> one paid job -> checked base clip
 
-The person looks at the base clip once. After their yes, each new video takes
+A person looks at the base clip once. After their yes, each new video takes
 its stretches from it and all appearances of a video go into one paid job.
 Nothing here uploads or spends; `lipsync_jobs` does, with its own rules.
 """
@@ -132,10 +132,16 @@ class Presenter:
         _save(self.path, record)
         return record
 
-    def approve(self, *, by: str, seen_sha256: str) -> dict[str, Any]:
-        """Write down the one look. Only a person may call this, with the clip they saw."""
+    def approve(self, *, by: str, seen_sha256: str, private_test: bool = False) -> dict[str, Any]:
+        """Write down the one look, with the clip that was seen.
+
+        Only a person's look opens every video. A look for a private test may be the
+        coordinator's (owner's decision, 31 December 2026); it opens nothing but tests.
+        """
         if not by.strip() or approver_name_problem(by):
             raise _stop("the look needs the name of the person who looked")
+        if "private test" in by.lower() and not private_test:
+            raise _stop("a look for a private test needs --private-test")
         data = self.read()
         if data["problems"]:
             raise _stop("this clip has problems: " + " ".join(data["problems"]))
@@ -147,15 +153,21 @@ class Presenter:
             "by": by.strip(),
             "at": datetime.now(UTC).isoformat(timespec="seconds"),
             "base_sha256": seen_sha256,
+            **({"private_test": True} if private_test else {}),
         }
         _save(self.path, data)
         return data
 
-    def ready(self) -> dict[str, Any]:
+    def ready(self, *, private_test: bool = False) -> dict[str, Any]:
         """The approved base clip, unchanged since the look."""
         data = self.read()
-        base = data["base"]
-        if (data["approved"] or {}).get("base_sha256") != base["base_sha256"] or data["problems"]:
+        base, look = data["base"], data["approved"] or {}
+        if look.get("private_test") and not private_test:
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                f"presenter {self.id} was looked at for private tests only",
+            )
+        if look.get("base_sha256") != base["base_sha256"] or data["problems"]:
             raise PipelineFailure(
                 FailureType.POLICY_BLOCKED, f"nobody has looked at presenter {self.id} yet"
             )
@@ -250,9 +262,10 @@ def plan_video(
     *,
     model: str,
     hourly_usd: float,
+    private_test: bool = False,
 ) -> list[dict[str, Any]]:
     """Free: cut every appearance and write one plan per paid job, with its highest cost."""
-    base = presenter.ready()
+    base = presenter.ready(private_test=private_test)
     voice_hash = sha256_hex(Path(voice).read_bytes())
     plans = []
     for order in orders(base, video_id, voice, voice_s, appearances):
@@ -316,7 +329,8 @@ def plan_photo(
     """Free: check a photo and a recorded head movement; plan the one job that joins them.
 
     The finished clip then goes through `Presenter.set_up(..., route="photo")`.
-    Both people, in the photo and in the movement, need recorded permission.
+    Both people, in the photo and in the movement, need a record: for a private test what
+    the owner gave, for everything else their signed permission.
     """
     folder = Path(folder).resolve()
     picture = engine.need("check-photo", photo, folder / "photo", "--canvas", canvas)
@@ -367,7 +381,10 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--photo", required=True)
         command.add_argument("--movement", required=True, help="the recorded head movement")
     look = commands.add_parser("approve", help="a person has watched the clip and says yes")
-    look.add_argument("--by", required=True, help="name of the person who watched it")
+    look.add_argument("--by", default="", help="name of the person who watched it")
+    look.add_argument(
+        "--private-test", action="store_true", help="the look opens only videos marked as a test"
+    )
     look.add_argument("--seen", required=True, help="fingerprint of the clip that was watched")
     for command in (video, photo, moved, look):
         command.add_argument("name", help="short name, such as aisha")
@@ -377,7 +394,9 @@ def main(argv: list[str] | None = None) -> int:
         settings = json.loads(Path(a.settings).read_text(encoding="utf-8"))
         presenter = Presenter(settings["library"], a.name)
         if a.command == "approve":
-            print(json.dumps(presenter.approve(by=a.by, seen_sha256=a.seen)["approved"], indent=2))
+            by = a.by or ("coordinator, for a private test" if a.private_test else "")
+            seen = presenter.approve(by=by, seen_sha256=a.seen, private_test=a.private_test)
+            print(json.dumps(seen["approved"], indent=2))
             return 0
         engine = Engine(settings["engine"], settings["python"])
         engine.check()

@@ -46,6 +46,7 @@ AMOUNT = "presenter_max_minor"  # in the owner's spend file: cents the presenter
 PURPOSE = "own-videos"
 TEST_PURPOSE = "test-video"  # a video marked as a test, never publishable
 OWNER_WORD = "presenter-owner-word-1"  # the engine's record of the owner's word
+TEST_MATERIAL = "presenter-test-material-1"  # given by the owner; the person was not asked
 MODELS = {"tbdub": "TaoLiveAIGC/TBDub", "latentsync": "ByteDance/LatentSync-1.6"}
 STANDARD_MODEL = "tbdub"  # the owner's choice after the blind test of 30 Dec 2026
 ENDED = {"COMPLETED", "FAILED", "ERROR", "CANCELED", "CANCELLED", "EXPIRED", "DELETED"}
@@ -200,7 +201,7 @@ class Person:
                 f"the brief says presenter {route!r}, but {self.presenter.id} was made "
                 f"from a {record['route']}"
             )
-        self.presenter.ready()
+        self.presenter.ready(private_test=self.test)
         found, by_word = self._permissions(record, voice_id)
         for consent in found:
             if not by_word and consent.get("commercial_use") is not True:
@@ -208,11 +209,13 @@ class Person:
                     "a signed permission does not cover commercial use", FailureType.POLICY_BLOCKED
                 )
         licence = self.settings.get("model_licence")
+        # A private test does not wait for a person's name; every other video does.
+        needed = ("licence", "evidence") + (() if self.test else ("checked_by",))
         if not isinstance(licence, dict) or not all(
-            str(licence.get(k) or "").strip() for k in ("licence", "evidence", "checked_by")
+            str(licence.get(k) or "").strip() for k in needed
         ):
             raise _stop(
-                "the presenter settings need model_licence: {licence, evidence, checked_by}",
+                f"the presenter settings need model_licence: {{{', '.join(needed)}}}",
                 FailureType.POLICY_BLOCKED,
             )
         self.engine.check()
@@ -234,13 +237,20 @@ class Person:
             else str(c.get("evidence_path", ""))
             for c in found
         )[:500]
+        asked = all(c.get("schema") != TEST_MATERIAL for c in found)
+        word = "owner's word, private test only, nothing signed"
+        if not asked:
+            word = "test material from the owner, private test only, agreement not asked"
+        checked = str(licence.get("checked_by") or "").strip()
         rows = (
             ("face", "presenter:" + record["source_sha256"],
              CONSENT_BY_WORD if by_word else "granted",
-             "owner's word, private test only, nothing signed" if by_word else "signed permission",
+             word if by_word else "signed permission",
              evidence, min(ends, default=None)),
             ("ai_output", MODELS[self.settings["model"]], "not_applicable", licence["licence"],
-             f"{licence['evidence']} (checked by {licence['checked_by']})", None),
+             f"{licence['evidence']} "
+             + (f"(checked by {checked})" if checked else "(private test, no person has checked it)"),
+             None),
         )  # fmt: skip
         for kind, subject, consent, name, evidence, until in rows:
             known = select(RightsRecordRow).where(
@@ -270,8 +280,9 @@ class Person:
     ) -> tuple[list[dict[str, Any]], bool]:
         """The permissions for this person and voice, and whether they are only the owner's word.
 
-        Signed papers open every video. Without them the owner's word opens a video that is
-        marked as a test and can never be published (owner's decision 19, 28 December 2026).
+        Signed papers open every video. Without them the owner's word, or test material that the
+        owner gave, opens a video that is marked as a test and can never be published (owner's
+        decisions of 28 and 31 December 2026).
         """
         try:
             return self._covering(record, voice_id, by_word=False), False
@@ -295,7 +306,11 @@ class Person:
             if by_word or consent.get("covers_voice") is True:
                 voices |= set(consent.get("voice_ids") or ())
         if not origin <= faces:
-            needed = "owner's word or signed permission" if by_word else "signed permission"
+            needed = (
+                "test material record, owner's word or signed permission"
+                if by_word
+                else "signed permission"
+            )
             raise _stop(
                 f"no {needed} to show {self.presenter.id} in new videos",
                 FailureType.POLICY_BLOCKED,
@@ -333,15 +348,19 @@ class Person:
 
 
 def _usable(consent: dict[str, Any], *, by_word: bool) -> bool:
-    """A record counts only as what it is: a signed paper, or the owner's word for tests."""
+    """A record counts only as what it is: a signed paper, or for tests what the owner gave."""
     if consent.get("covers_new_videos") is not True:
         return False
-    if consent.get("schema") != OWNER_WORD:
+    says = (consent.get("status"), consent.get("person_agreed"))
+    if consent.get("schema") == OWNER_WORD:
+        true = says == ("OWNER_SAID_YES", True)
+    elif consent.get("schema") == TEST_MATERIAL:
+        true = says == ("GIVEN_BY_OWNER", "NOT_ASKED") and consent.get("shows_a_child") is False
+    else:
         return not by_word and consent.get("status") == "CONFIRMED"
     return (
         by_word
-        and consent.get("status") == "OWNER_SAID_YES"
-        and consent.get("person_agreed") is True
+        and true
         and consent.get("signed_paper") is False
         and TEST_PURPOSE in (consent.get("purposes") or ())
     )
@@ -677,6 +696,7 @@ class PresenterPerson:
             state / "plans",
             model=person.settings["model"],
             hourly_usd=float(person.settings.get("hourly_usd", 2.5)),
+            private_test=test_run,
         )
         refuse_other_lips(ledger.session, req.job_id, plans, state)
         # All or nothing: never pay for the first job when the second has no money.
