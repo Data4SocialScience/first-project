@@ -50,6 +50,7 @@ from vp.providers.http import MAX_RESPONSE_BYTES, ProviderHTTPClient
 from vp.providers.secrets import resolve_secret
 from vp.visual_story import _stock_tokens
 from vp.visuals import direct as picture_direct
+from vp.visuals import people as picture_people
 from vp.visuals import picture_questions
 from vp.visuals import subject as picture_subject
 from vp.visuals.ahead import Ahead, BusyError, questions_at_once
@@ -535,7 +536,7 @@ def _scene_review_flag(value: Any, *, default: bool, name: str) -> bool:
 
 
 def _parse_scene_reviews(
-    content: str, ids: list[str], *, directed: bool = False
+    content: str, ids: list[str], *, directed: bool = False, people_meant: str = ""
 ) -> tuple[list[tuple[str, dict[str, Any]]], bool]:
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", content.strip(), flags=re.IGNORECASE)
     payload = json.loads(cleaned)
@@ -577,6 +578,7 @@ def _parse_scene_reviews(
         shot_size = str(item.get("shot_size") or "").strip().lower()
         if shot_size not in {"wide", "medium", "close"}:
             raise ValueError("Invalid scene vision review shot size")
+        others = bool(people_meant) and picture_people.other_people(item)
         return {
             "score": score,
             "obviously_else": _scene_review_flag(
@@ -588,7 +590,9 @@ def _parse_scene_reviews(
             "shot_size": shot_size,
             "against_words": _scene_review_flag(
                 item.get("against_words"), default=False, name="contradiction verdict"
-            ),
+            )
+            or others,
+            **({"other_people": True} if others else {}),
             "mood_ok": _scene_review_flag(
                 item.get("mood_ok"), default=not directed, name="mood verdict"
             ),
@@ -1407,8 +1411,9 @@ class PixabayStock:
         last_look = (request.params or {}).get("last_look")
         if last_look:
             ctx.extra["last_look"] = True
+            meant = {str(scene["scene_id"]): picture_people.meant(scene) for scene in scenes}
             spoken_lines = {
-                shot: Line(row["words"], row["before"], row["after"])
+                shot: Line(row["words"], row["before"], row["after"], people=meant.get(shot, ""))
                 for shot, row in last_look["shots"].items()
             }
         else:
@@ -1601,6 +1606,12 @@ class PixabayStock:
             ]
             if not last_look:
                 scenes = self._with_subject_searches(scenes, direction)
+            scenes = [
+                scene | {"country_searches": named}
+                if scene.get("see") and (named := picture_people.country_searches(scene))
+                else scene
+                for scene in scenes
+            ]
 
         # Answers from the comparison of several shots together: question -> clip -> its review.
         compared: dict[str, dict[tuple[str, str], tuple[dict[str, Any], str, dict[str, Any]]]] = {}
@@ -1762,7 +1773,10 @@ class PixabayStock:
                 )
                 try:
                     ranked, legacy = _parse_scene_reviews(
-                        content, ids, directed=bool(scene.get("see"))
+                        content,
+                        ids,
+                        directed=bool(scene.get("see")),
+                        people_meant=people_of(scene),
                     )
                     return ranked, legacy, by_id
                 except (ValueError, KeyError, TypeError) as exc:
@@ -1773,9 +1787,44 @@ class PixabayStock:
                     _logger.warning("stock.review_unreadable", scene_id=scene.get("scene_id"))
             return [], False, {}
 
+        def people_of(scene: dict[str, Any]) -> str:
+            return str(getattr(scene.get("line"), "people", ""))
+
+        def only_its_people(review: dict[str, Any]) -> bool:
+            """Good but for them. Other people often count as `against_words` for a model too."""
+            return bool(
+                review.get("other_people")
+                and review["score"] >= _GOOD_VISUAL_SCORE
+                and review["setting_ok"]
+                and review["mood_ok"]
+                and not review["obviously_else"]
+            )
+
         regions: collections.Counter[str] = collections.Counter()  # searches and clips so far
         taken: dict[str, list[dict[str, Any]]] = {}  # shot -> its clips, as the library has them
+        other_people: set[str] = set()  # shots with a clip that failed only by its people
         seen_before: set[str] = set()  # chosen clips that show the place of another shot again
+
+        def in_the_country(
+            scene: dict[str, Any],
+            kind: str,
+            used: set[tuple[str, str]],
+            excluded: set[str],
+            scene_seen: set[tuple[str, str]],
+        ) -> list[list[dict[str, Any]]]:
+            """Only clips with every word in the tags; the rest of an answer are strangers."""
+            found = []
+            for query in scene.get("country_searches", ()):
+                fresh = []
+                for hit in idea_hits(search(query, kind, 1), query, scene, aspect):
+                    clip = (kind, str(hit.get("id")))
+                    if clip in used or clip in scene_seen or clip[1] in excluded:
+                        continue
+                    if has_every_word(hit, query):
+                        scene_seen.add(clip)
+                        fresh.append(hit)
+                found.append(fresh)
+            return found
 
         def load_stage(
             scene: dict[str, Any],
@@ -1820,6 +1869,8 @@ class PixabayStock:
                         if has_every_word(hit, idea):
                             clear.add(key_id[1])
                     by_idea.append(fresh)
+                if page == 1:  # first of all the country that the words name
+                    by_idea = [*in_the_country(scene, kind, used, excluded, scene_seen), *by_idea]
                 region = (regions["found"] or regions["asked"] < _REGION_TRIES) and page == 1
                 if scene.get("local") and region:
                     # Clips from the viewers' own region compete with the others. Only with
@@ -2102,6 +2153,11 @@ class PixabayStock:
                         continue
                     for_coverr = clips and number == 0 and bool(coverr_key)
                     wanted.add((idea, kind, for_coverr, clips and bool(scene.get("symbol"))))
+                wanted |= {
+                    (query, kind, False, False)
+                    for query in scene.get("country_searches", ())
+                    if ideas
+                }
                 if ideas and scene.get("local") and (regions["found"] or tries > 0):
                     wanted.add((scene["local"], kind, False, False))
                     tries -= 1
@@ -2152,7 +2208,10 @@ class PixabayStock:
                 rows = answers.get(str(scene["scene_id"]))
                 try:
                     reviews, _ = _parse_scene_reviews(
-                        json.dumps({"reviews": rows}), list(pictures), directed=True
+                        json.dumps({"reviews": rows}),
+                        list(pictures),
+                        directed=True,
+                        people_meant=people_of(scene),
                     )
                 except (ValueError, KeyError, TypeError):
                     _logger.warning("stock.review_unreadable", scene_id=scene.get("scene_id"))
@@ -2161,6 +2220,8 @@ class PixabayStock:
                     # Its earlier answers would keep it from asking for these clips later.
                     reviews = compare_alone(scene, pictures)
                 known = compared[question_of(scene)]
+                if any(only_its_people(review) for _, review in reviews):
+                    other_people.add(str(scene["scene_id"]))
                 known.update({(hits[c][1], c): (*hits[c], review) for c, review in reviews})
 
         def compare_alone(
@@ -2169,7 +2230,9 @@ class PixabayStock:
             ids = list(pictures)
             reply = ask_softly(_scene_vision_prompt(scene, ids), list(pictures.values()), "alone")
             try:
-                return _parse_scene_reviews(reply, ids, directed=True)[0]
+                return _parse_scene_reviews(
+                    reply, ids, directed=True, people_meant=people_of(scene)
+                )[0]
             except (ValueError, KeyError, TypeError):
                 return []
 
@@ -2341,6 +2404,8 @@ class PixabayStock:
                     reviewed_keys.add(f"{kind}:{hit.get('id')}")
                 review_calls += 1
                 ranked, legacy, by_id = review_batch(batch, scene)
+                if any(only_its_people(review) for _, review in ranked):
+                    other_people.add(str(scene["scene_id"]))
                 last_legacy = legacy
                 if not ranked:
                     continue
@@ -2634,6 +2699,7 @@ class PixabayStock:
                 picked,
                 [str(scene["scene_id"]) for scene in scenes],
                 seen_before=lambda clip: str(clip.provider_clip_id) in seen_before,
+                other_people=other_people,
                 lines=spoken_lines,
                 direction=direction,
                 ask=ask_softly,
@@ -2740,6 +2806,7 @@ class PixabayStock:
         order: list[str],
         promise: Any,
         seen_before: Callable[[Any], bool],
+        other_people: set[str],
         **parts: Any,
     ) -> None:
         """Look at every chosen clip and settle the doubtful ones without a person."""
@@ -2757,6 +2824,8 @@ class PixabayStock:
 
         shots = len(order)
         settled = settle(scenes, picked, frames=frames, note=note, seen_before=seen_before, **parts)
+        for shot in other_people & settled.keys():
+            settled[shot] = replace(settled[shot], other_people=True)
         if not too_doubtful(list(settled.values()), shots):
             self._show_subject(
                 order, settled, scenes, frames=frames, note=note, promise=promise, **parts
@@ -2782,6 +2851,7 @@ class PixabayStock:
                 {"doubtful_scenes": doubtful},
             )
         self._report_subject(ctx, scenes, order, settled)
+        self._report_people(ctx, scenes, settled)
 
     @staticmethod
     def _show_subject(*args: Any, **parts: Any) -> None:
@@ -2822,6 +2892,26 @@ class PixabayStock:
         ]
         log = _logger.warning if gaps else _logger.info
         log("stock.subject_shown", shown=len(shown), **row)
+
+    @staticmethod
+    def _report_people(
+        ctx: AdapterRunContext, scenes: list[dict[str, Any]], settled: dict[str, Settled]
+    ) -> None:
+        """Where the words name people, whether every picture kept to that. Stops nothing."""
+        named = [
+            shot
+            for scene in scenes
+            if (shot := str(scene["scene_id"])) in settled and picture_people.meant(scene)
+        ]
+        if not named:
+            return
+        cards = [shot for shot in named if settled[shot].rank in (Rank.WRONG, Rank.CARD)]
+        away = [shot for shot in named if settled[shot].other_people]
+        row = {"of": len(named), "turned_away": away, "only_a_card": cards}
+        ctx.extra.setdefault("stock_subject", []).append(
+            MetricValue(code="people_fit", value=len(named) - len(cards), detail=row)
+        )
+        _logger.info("stock.people_fit", **row)
 
     def _last_look(
         self,
@@ -2867,6 +2957,7 @@ class PixabayStock:
                 order, settled, scenes, frames=frames, note=note, promise=promise, **parts
             )
         self._report_subject(ctx, scenes, order, settled)
+        self._report_people(ctx, scenes, settled)
         by_id = {str(scene["scene_id"]): scene for scene in scenes}
         better: list[StockCandidate] = []
         for shot, found in settled.items():

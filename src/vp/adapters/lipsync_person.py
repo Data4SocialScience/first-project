@@ -62,12 +62,25 @@ def _stop(message: str, kind: FailureType = FailureType.USER_INPUT) -> PipelineF
 # --- which scenes show the person -------------------------------------------------
 
 
+def _named(scene: dict[str, Any]) -> set[str]:
+    """The sentences of this shot whose picture note names people or a number."""
+    return {
+        str(note.get("sentence_id") or note.get("text"))
+        for note in scene.get("picture_notes") or ()
+        if note.get("who") or note.get("people") or note.get("numbers")
+    }
+
+
 def show_the_person(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The person opens each thought and says the last words; footage fills the rest.
 
     Two scenes with the person never touch, because the cut between them would not
     be visible. Medium shots are left out: the edit may drop those. Every scene
     keeps its search words.
+
+    Where the opening shot of a thought is the only picture of a sentence about people
+    or a number, the viewer must see them: the person takes another shot of that thought,
+    also a medium one. The first and the last appearance never move, and none is lost.
     """
     beats: dict[Any, list[int]] = {}
     for index, scene in enumerate(scenes):
@@ -77,20 +90,38 @@ def show_the_person(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     def stays(index: int) -> bool:
         return scenes[index].get("shot_size") != "medium"
 
+    def free(index: int) -> bool:
+        scene = scenes[index]
+        return not scene.get("card_kind") and scene.get("visual_source", "stock") == "stock"
+
+    def apart(first: int, second: int) -> bool:
+        return any(stays(k) for k in range(first + 1, second))
+
+    def hides(index: int, members: list[int]) -> bool:
+        seen = [_named(scenes[k]) for k in members if k != index and stays(k)]
+        return bool(_named(scenes[index]).difference(*seen))
+
     chosen: list[int] = []
     for number, members in enumerate(beats.values()):
-        free = [
-            i
-            for i in members
-            if stays(i)
-            and not scenes[i].get("card_kind")
-            and scenes[i].get("visual_source", "stock") == "stock"
-        ]
+        usable = [i for i in members if stays(i) and free(i)]
         if number and number == len(beats) - 1:
-            free.reverse()
-        for i in free[:1]:
-            if not chosen or any(stays(k) for k in range(chosen[-1] + 1, i)):
+            usable.reverse()
+        for i in usable[:1]:
+            if not chosen or apart(chosen[-1], i):
                 chosen.append(i)
+    for place in range(1, len(chosen) - 1):
+        members = next(m for m in beats.values() if chosen[place] in m)
+        if not hides(chosen[place], members):
+            continue
+        for i in sorted(members, key=lambda k: (not stays(k), k)):
+            if (
+                free(i)
+                and not hides(i, members)
+                and apart(chosen[place - 1], i)
+                and apart(i, chosen[place + 1])
+            ):
+                chosen[place] = i
+                break
     return [
         {**scene, "visual_source": "avatar"} if i in chosen else scene
         for i, scene in enumerate(scenes)
