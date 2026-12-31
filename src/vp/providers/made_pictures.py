@@ -19,10 +19,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy import select
+
 from vp.adapters.builtins.text_adapters import LIC_MIT
 from vp.adapters.manifest import AdapterManifest, NetworkPolicy
 from vp.contracts.base import Capability
 from vp.contracts.capabilities import StockCandidate
+from vp.db.models import LedgerEntry
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
 from vp.ledger import booking
@@ -30,7 +33,7 @@ from vp.ledger.made_pictures import KEY, orders_left, reserve_minor
 from vp.observability import get_logger
 from vp.providers import openrouter
 from vp.providers.config import get_provider_config
-from vp.providers.http import ProviderHTTPClient, load_stored_call
+from vp.providers.http import ProviderHTTPClient
 from vp.providers.secrets import resolve_secret
 from vp.visuals.made import Order
 
@@ -180,7 +183,8 @@ def make(
 def _key(ctx: Any, order: Order, attempt: int, model: str, aspect_ratio: str) -> str:
     """The name of an order in the record. How it is worded is no part of it."""
     after_the_voice = bool(ctx.extra.get("last_look"))
-    named = [model, aspect_ratio, order.shot, order.words, attempt, after_the_voice]
+    video = ctx.extra.get("run_id") or ctx.job_id
+    named = [video, model, aspect_ratio, order.shot, order.words, attempt, after_the_voice]
     return f"{KEY}:{sha256_hex(repr(named).encode())[:40]}"
 
 
@@ -195,10 +199,16 @@ def _client(ctx: Any) -> ProviderHTTPClient:
 
 @booking.one_at_a_time
 def _is_paid(ctx: Any, key: str) -> bool:
-    client = _client(ctx)
-    ledger = client._get_ledger()
-    saved = ledger and load_stored_call(ledger, client.tenant_id, f"{key}:{openrouter.PROVIDER}")
-    return bool(saved and saved.status == 200)
+    """Only the money record of this video knows it."""
+    ledger = _client(ctx)._get_ledger()
+    if ledger is None:
+        return False
+    paid = select(LedgerEntry.id).where(
+        LedgerEntry.job_id == (ctx.extra.get("run_id") or ctx.job_id),
+        LedgerEntry.idempotency_key.like(f"{key}%"),
+        LedgerEntry.state == "SETTLED",
+    )
+    return ledger.session.scalars(paid).first() is not None
 
 
 def _picture(

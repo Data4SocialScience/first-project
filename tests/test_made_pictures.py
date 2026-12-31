@@ -350,6 +350,8 @@ def test_a_video_that_goes_on_does_not_pay_for_its_pictures_again(desk) -> None:
 
 def _make(desk, orders: list[made.Order], attempt: int = 1) -> set[str]:  # noqa: F811
     scenes = {order.shot: {"scene_id": order.shot} for order in orders}
+    write = desk.ctx.write_artifact  # the stand-in does not know the mark for made things
+    desk.ctx.write_artifact = lambda data, synthetic=False, **more: write(data, **more)
     return set(made_pictures.make(
         desk.ctx, orders, attempt, model=MODEL, scenes=scenes, aspect_ratio="16:9",
         adapter_id="pixabay_stock", adapter_version="1.0.0",
