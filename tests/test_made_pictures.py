@@ -420,6 +420,8 @@ def test_a_whole_film_with_made_pictures(studio, monkeypatch) -> None:  # noqa: 
     first = json.loads(pipe.store.get_bytes(report.artifacts["timeline"]))["video_clips"][0]
     assert first["visual_intent"]["provider_clip_id"].startswith("made-")
     assert report.qc["policy"]["publishing_blocked"] is False
+    (told,) = [c for c in report.qc["policy"]["checks"] if c["check"] == "disclosure_decision"]
+    assert "containsSyntheticMedia=true" in told["message"] and "made_pictures" in told["message"]
 
     report = approve(report.job_id, "approval2")
     assert report.status == "completed", report.errors
