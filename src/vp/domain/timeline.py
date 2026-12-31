@@ -58,6 +58,9 @@ class WindowSlot(BaseModel):
 
     group: str
     index: int = Field(ge=0, le=4)
+    # Of the first clip: the part it shows once the others have joined. Before, it is alone and
+    # fills the screen. None: the same part.
+    rect: tuple[float, float, float, float] | None = None
     count: int = Field(ge=2, le=5)
 
     @model_validator(mode="after")

@@ -395,15 +395,24 @@ def build_render_plan(
         chain.append(f"setpts={clock}" + (f"+{clip.timeline_start_s:.6f}/TB" if shift else ""))
         chain.append(f"fps={fps:g}")
         chain.append("setsar=1")
-        if clip.crop_fit.rect is not None and fit in ("cover", "reframe", "blur_fill"):
-            rx, ry, rw, rh = clip.crop_fit.rect
-            chain.append(f"crop=iw*{rw:.4f}:ih*{rh:.4f}:iw*{rx:.4f}:ih*{ry:.4f}")
+
+        def part(rect: tuple[float, float, float, float] | None) -> list[str]:
+            if rect is None or fit not in ("cover", "reframe", "blur_fill"):
+                return []
+            rx, ry, rw, rh = rect
+            return [f"crop=iw*{rw:.4f}:ih*{rh:.4f}:iw*{rx:.4f}:ih*{ry:.4f}"]
+
+        first_window = clip.window is not None and clip.window.index == 0
+        if not first_window:
+            chain += part(clip.crop_fit.rect)
         source = len(chain)  # everything before this is the untouched picture
         pos = "0:0"
         if clip.window is not None:
             if clip.panel != "full" or placement != "full_frame":
                 raise RenderPlanError("A window cannot also be a panel or an insert")
             x, y, ww, wh = window_rects(clip.window.count, W, H)[clip.window.index]
+            if first_window:
+                chain += part(clip.window.rect or clip.crop_fit.rect)
             chain += _transformed_fit(clip.clip_id, clip.transforms, fit, ww, wh, fps)
             # The windows slide up into place one just after another, and slow down.
             begins = clip.timeline_start_s + 0.15 * max(0, clip.window.index - 1)
@@ -440,11 +449,12 @@ def build_render_plan(
                     "format=yuv420p",
                 ]
         out = f"v{clip_idx}"
-        if clip.window is not None and clip.window.index == 0:
+        if first_window:
             # Alone it fills the picture. Once the others join it takes its own place,
             # and behind all of them stands the same clip, blurred and darker.
             video_filters.append(f"{','.join(chain[:source])},split=3[{out}s][{out}b][{out}f]")
-            alone = _transformed_fit(clip.clip_id, clip.transforms, fit, W, H, fps)
+            alone = part(clip.crop_fit.rect)
+            alone += _transformed_fit(clip.clip_id, clip.transforms, fit, W, H, fps)
             video_filters.append(f"[{out}f]{','.join(alone)}[{out}full]")
             video_filters.append(
                 f"[{out}b]scale={max(2, W // 16) * 2}:{max(2, H // 16) * 2}"

@@ -324,22 +324,66 @@ def _jump_closer(
     return tuple(keys) if len(keys) > 1 else ()
 
 
-# A still photo is never dead: closer, back, or along it. Edges stay outside the screen.
-_PHOTO_MOVES = (  # (size, place across) at the beginning and at the end
-    ((1.0, 0.0), (1.12, 0.0)),
-    ((1.12, -0.05), (1.12, 0.05)),
-    ((1.12, 0.0), (1.0, 0.0)),
-    ((1.12, 0.05), (1.12, -0.05)),
-)
+# A still photo is never dead: closer, along it, back, or along it the other way. The first ones
+# moved by 12 percent, and the owner did not see it (test video 2). A long shot moves further, so
+# the speed stays the same: seen at once, and never hectic. Edges stay outside the screen.
+_PHOTO_SPEED, _PHOTO_FASTEST = 0.065, 0.09  # of the picture in a second
+_PHOTO_LEAST, _PHOTO_MOST = 0.18, 0.3  # of the picture in a shot
 
 
 def _photo_movement(number: int, dur: float) -> tuple[Transform, ...]:
-    """One slow, even movement over the whole shot; the next photo gets another one."""
-    (size, across), (last_size, last_across) = _PHOTO_MOVES[number % len(_PHOTO_MOVES)]
+    """One slow, even movement over the whole shot; the next photo gets another one.
+
+    `vp.framing` turns it to the person or the main thing."""
+    least = min(_PHOTO_LEAST, _PHOTO_FASTEST * dur)
+    way = round(min(_PHOTO_MOST, max(least, _PHOTO_SPEED * dur)), 3)
+    rim = round(way / 2, 4)
+    (size, across), (last_size, last_across) = (
+        ((1.0, 0.0), (1 + way, 0.0)),
+        ((1 + way, -rim), (1 + way, rim)),
+        ((1 + way, 0.0), (1.0, 0.0)),
+        ((1 + way, rim), (1 + way, -rim)),
+    )[number % 4]
     return (
         Transform(t_s=0.0, scale=size, x=across),
         Transform(t_s=max(dur, 0.1), scale=last_size, x=last_across),
     )
+
+
+def _apart_when_too_short(
+    scenes: list[dict[str, Any]], stock_clips: list[dict[str, Any]], media_meta: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """The first clip of a split screen stays until its end. One that is too short for that would
+    leave an empty window, so its group follows one after the other, at the same moments."""
+    real = {
+        c.get("scene_id"): float(media_meta.get(c["artifact_id"], {}).get("duration_s") or math.inf)
+        for c in stock_clips
+        if not str(c.get("media_type", "")).startswith("image/")
+    }
+    short = {
+        s["window"]["group"]
+        for s in scenes
+        if s.get("window")
+        and s["window"]["index"] == 0
+        and real.get(s["scene_id"], math.inf) < MIN_FILL_SPEED * float(s["target_duration_s"])
+    }
+    if not short:
+        return scenes
+    result = [dict(s) for s in scenes]
+    for group in short:
+        first, *others = [s for s in result if (s.get("window") or {}).get("group") == group]
+        alone = float(others[0]["timeline_start_s"]) - float(first["timeline_start_s"])
+        rest = float(first["target_duration_s"]) - alone
+        for n, scene in enumerate([first, *others]):
+            scene["recipe"] = "full"
+            scene["target_duration_s"] = round(rest / len(others) if n else alone, 3)
+            if n > 1:
+                turn = float(others[0]["timeline_start_s"]) + (n - 1) * rest / len(others)
+                scene["timeline_start_s"] = round(turn, 3)
+    for scene in result:
+        if (scene.get("window") or {}).get("group") in short:
+            del scene["window"]
+    return result
 
 
 def _graphics_clips(
@@ -493,6 +537,7 @@ class EditPlanCompiler:
         used_provider_ids: set[str] = set()
         story_previous = None
 
+        scenes = _apart_when_too_short(scenes, stock_clips, media_meta)
         for idx, scene in enumerate(scenes):
             primary = scene["source_policy"]["primary"]
             if primary == "stock" and stock_clips:

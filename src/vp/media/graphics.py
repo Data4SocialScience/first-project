@@ -149,11 +149,18 @@ def _face(language: str) -> str:
 def _words(text: str, accent: Sequence[str], style: Callable[[int], str] | None = None) -> str:
     """Whole words only: Urdu letters join, so a word is never cut apart."""
     marked = {_bare(word) for phrase in accent for word in phrase.split()}
-    return " ".join(
-        f'<span class="w{" a" if _bare(word) in marked else ""}"'
-        f' style="{style(i) if style else ""}">{html.escape(word)}</span>'
-        for i, word in enumerate(text.split())
-    )
+    drawn: list[str] = []
+    for i, word in enumerate(text.split()):
+        span = (
+            f'<span class="w{" a" if _bare(word) in marked else ""}"'
+            f' style="{style(i) if style else ""}">{html.escape(word)}</span>'
+        )
+        if drawn and _bare(word) == "آئی" and drawn[-1].endswith(">اے</span>"):
+            # "AI" is one name: it never ends one line and begins the next.
+            drawn[-1] = f"<nobr>{drawn[-1]} {span}</nobr>"
+        else:
+            drawn.append(span)
+    return " ".join(drawn)
 
 
 def _bare(word: str) -> str:
