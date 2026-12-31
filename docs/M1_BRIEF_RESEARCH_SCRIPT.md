@@ -118,7 +118,7 @@ It needs `VP_M1_PROVIDER=openai` or `gemini` and the keys of **both**: one compa
 4. The editorial review and approval 1 stay as they are, with one exception: sentences that still sound written
    (`for_readers`) wait at approval 1 for a person, also in a test video. `vp approve` and `vp resume` go on from there.
 
-At most 19 model calls in Urdu, 16 in English, one of them only when too few notes could be used and one only when a promised number of things is not complete (the last one notes who and what each sentence shows, for the picture search) and one search, plus one repeat for each reply that is not JSON.
+At most 22 model calls in Urdu, 19 in English, up to three of them for the thread (a second model reads the whole script, the writer writes it once more where a viewer gets lost, and the end is read again; what still jumps waits for a person at approval 1), one of them only when too few notes could be used and one only when a promised number of things is not complete (the last one notes who and what each sentence shows, for the picture search) and one search, plus one repeat for each reply that is not JSON.
 
 Too long: the least important sentences go. Too little material: the video gets shorter. Approval 1 compares the
 script with the length that was asked, so a person sees this before the voice is paid. The voice may then be up to 15% shorter than the script promises, and never more than 15% longer than

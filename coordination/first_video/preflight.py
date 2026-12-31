@@ -220,13 +220,13 @@ def check_spend_record() -> None:
     state = shared.status(400, 300)
     ok(
         "spend record",
-        f"{place} writable; today {state['total_minor']} cents of {state['cap_minor']}, "
+        f"{place} writable; {state.get('period', 'today')} {state['total_minor']} cents of {state['cap_minor']}, "
         f"{state['left_minor']} left, kill switch {'ON' if state['kill_switch'] else 'off'}",
     )
     if state["kill_switch"]:
         bad("kill switch", f"on: {state['kill_reason']}. Nothing paid will be sent.")
     if state["left_minor"] < 100:
-        bad("day's room", f"only {state['left_minor']} cents left of the shared daily limit")
+        bad("day's room", f"only {state['left_minor']} cents left of the shared limit")
 
 
 def check_test_amount(needed_minor: int, person: bool = False) -> None:

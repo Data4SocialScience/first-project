@@ -90,7 +90,8 @@ class Recorded:
 
     def __init__(self, company: str, **replies: Reply) -> None:
         self.company = company
-        self.replies = replies
+        # A viewer who loses the thread nowhere, unless a test says otherwise.
+        self.replies = {"thread": {"items": []}, **replies}
         self.asked: list[tuple[str, str, str]] = []
 
     def ask(self, step: str, system: str, user: str) -> str:
@@ -181,7 +182,7 @@ def test_a_good_script_needs_one_check_and_no_repair() -> None:
     assert _texts(result) == [s["text"] for s in GOOD]
     assert [s.sentence_id for s in result.sentences] == ["s01", "s02", "s03", "s04", "s05"]
     assert writer.steps() == ["cards", "openings", "write", "read_aloud"]
-    assert checker.steps() == ["pick", "check"]
+    assert checker.steps() == ["pick", "thread", "check"]
     assert result.title == OPENINGS[0]["title"]
     assert result.removed == ()
 

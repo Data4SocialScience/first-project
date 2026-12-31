@@ -14,8 +14,8 @@ Owner's words: `feedback\2026-12-31_speaking-photo.md`. Everything here was free
 
 **Lips against sound** (measured on the film): best match at zero shift, fits the owner's "very great".
 
-## Not built yet
-The cut-out was drawn by hand for this one photo. For any photo the program has to find coat and head by itself (a small free recognition model on our PC; its licence is to be checked). That also removes the box on the wall.
+## Built (1 January 2027)
+The program now finds the clothes by itself, without a new model (MediaPipe's person finder, already in use, and OpenCV). Engine PR 11, pipeline PR 163. Of the lips job only the lower face is kept, so the box on the wall is gone too. Film: `private\photo-test\WATCH\photo-man-repaired-by-program.mp4`. Long hair or a hand beside the face: refused, the old clip stays.
 
 ## Other animation models (read at the source on 31 December, nothing tried)
 | Model | For us | Against |
@@ -28,6 +28,6 @@ LivePortrait's makers: the stitching only holds the shoulder in place ([paper](h
 Price of a Wan-Animate-2 test: a guess of $1 to $3 for 20 s, once per person, not per video. A real figure needs a free preparation first.
 
 ## Proposal, in this order
-1. Build the still shoulders into the program (free).
+1. Build the still shoulders into the program (free). Done, waits for the merge.
 2. The same test with the smiling photo: two jobs, at most $1.34, really about $0.50. Needs the owner's sentence.
 3. Only if that still looks stiff: prepare Wan-Animate-2 and compare both films on a test sheet. The lips step stays the same.

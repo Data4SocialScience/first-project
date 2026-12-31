@@ -40,9 +40,10 @@ _MORE = {
 }
 PAGES = {page: " ".join([*(q for p, _, q in FACTS.values() if p == page), _MORE[page]]) for page in (HOSPITAL, VILLAGE, WORK)}
 
-TITLE = "مصنوعی ذہانت آپ کے کتنے قریب ہے؟"
+TITLE = "اے آئی آپ کے کتنے قریب ہے؟"
 SCREEN = "یہ مشین کس کی ہے؟"
-OPENING = "کیا مصنوعی ذہانت آپ کے گھر تک پہنچ چکی ہے؟"
+OPENING = "کیا اے آئی آپ کے گھر تک پہنچ چکا ہے؟"
+JUMP = "چاند زمین سے بہت دور ہے، اور رات کو بہت اچھا لگتا ہے۔"  # belongs to nothing in this script
 TOO_MUCH = "یہ مشینیں ایک دن سب لوگوں کی نوکریاں ختم کر دیں گی۔"
 REPAIRED = "کچھ پرانی نوکریاں کم ہو رہی ہیں، لیکن نئے ہنر سیکھنے والوں کی مانگ بڑھ رہی ہے۔"
 STIFF = "پروگرام نے پودوں کی بیماری کی نشان دہی کی، اور اس سال فصل کو بچا لیا گیا۔"
@@ -95,6 +96,7 @@ EXPECTED = {
     MACHINES: {"who": "", "people": "", "things": ["robot arm", "conveyor belt"]},
 }
 # The questions of one script, in their order. "openings" twice: the first answer is not JSON.
+THREAD = False  # the first text holds JUMP; the second reader marks it, and the writer writes once more without it
 CALLS = ["understand", "cards", "openings", "openings", "pick", "write", "check", "repair", "check", "read_aloud", "check", "pictures"]
 try:
     from vp.scripting import prompts as _prompts
@@ -103,6 +105,9 @@ try:
     _topic = os.environ.get("VP_REHEARSE_TOPIC_FILE")
     FIVE = bool(_topic) and hasattr(_prompts, "MISSING") and "پانچ" in open(_topic, encoding="utf-8-sig").read()
     if FIVE: CALLS.insert(CALLS.index("write") + 1, "missing")
+    if hasattr(_prompts, "THREAD"):  # a second model reads the whole script, before the facts and at the end
+        CALLS.insert(CALLS.index("check"), "thread"); CALLS.insert(CALLS.index("check"), "write_again"); THREAD = True
+        CALLS.insert(CALLS.index("pictures"), "thread")
 except ImportError: FIVE = False  # run by itself, without the program
 THINGS = {FARMER: 1, LEAVES: 1, STIFF: 1, DOCTOR: 2, FIRST: 2, ONLINE: 3, WOMEN: 3, MACHINES: 4, TOO_MUCH: 5}
 asked = []  # (question, model) as they came
@@ -147,7 +152,12 @@ def _answer(system, user):
         return "pick", {"choice": 2, "why": "it asks the viewer"}
     if system.startswith("Write the whole script as speech"):
         assert ("promised exactly 5 طریقے" in system) == FIVE, "the writer was not told what the topic promises"
-        return "write", {"sentences": [_said(t, cards(f), n) for t, f, n in DRAFT if not (FIVE and t == TOO_MUCH)]}
+        if "a viewer lost the thread where it is marked" in user:
+            assert "what the moon has to do" in user.split("\nMarked:\n", 1)[1], "the writer was not told what jumps"
+            return "write_again", {"sentences": [_said(t, cards(f), n) for t, f, n in DRAFT]}
+        rows = [_said(t, cards(f), n) for t, f, n in DRAFT if not (FIVE and t == TOO_MUCH)]
+        if THREAD: rows.insert(6, _said(JUMP, [], 5))
+        return "write", {"sentences": rows}
     if system.startswith("Your script promises 5"):
         assert "tells only 4." in system, system[:200]
         return "missing", {"sentences": [_said(t, cards(f), n) for t, f, n in DRAFT if t == TOO_MUCH]}
@@ -168,6 +178,9 @@ def _answer(system, user):
         # With VP_REHEARSE_WAIT=1 it marks a sentence that the writer then leaves as it is: a person must decide.
         marked = [i for i, t in json.loads(user.split("Script:\n", 1)[1].split("\n\n", 1)[0]).items() if t == MISTAKES] if WAIT else []
         return "ear", {"items": [{"id": i, "reason": "sounds like an article"} for i in marked]}
+    if system.startswith("You watch a video once, on a phone"):
+        lines = json.loads(user.split("Script:\n", 1)[1])
+        return "thread", {"question": "Is it near me?", "answer": "Yes, in small things.", "items": [{"id": i, "reason": "nothing says what the moon has to do with it"} for i, t in lines.items() if t == JUMP]}
     if system.startswith("Read this script aloud in your head"):
         script = json.loads(user.split("\n\nMarked:\n", 1)[0])  # behind it may stand what a listener marked
         return "read_aloud", {"items": [{"id": i, "text": SPOKEN} for i, t in script.items() if t == STIFF]}
@@ -186,7 +199,7 @@ def shots(user, subjects):
             sub, other = subjects[n % len(subjects)]
             scenes.append({"scene_id": f"scene_{len(scenes)+1}", "script_segment_ids": [part], "visual_source": "stock", "visual_query": sub, "main_subject": sub,
                            "visual_queries": [sub, f"{sub} {('indoor', 'people', 'detail')[j]}"], "alternates": [other, "office desk"], "sentence": said[min(j, len(said) - 1)],
-                           "context": "everyday use", "shot_size": size, "exclude_terms": [], "beat_id": f"beat_{n+1}", "section_id": f"sec_{n+1}", "reason": "representational", "continuity_group": "main"})
+                           "context": "everyday use", "shot_size": size, "exclude_terms": [], "beat_id": f"beat_{n+1}", "section_id": "main", "reason": "representational", "continuity_group": "main"})
     return {"scenes": scenes}
 
 

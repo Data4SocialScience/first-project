@@ -1,5 +1,5 @@
 {
- "updated": "31 Dec, 23:14",
+ "updated": "01 Jan, 02:40",
  "next": {
   "platform": 21,
   "owner": 18,
@@ -233,7 +233,7 @@
        "agent": "script",
        "text": "Several speaking styles the client can choose (teacher, friendly conversation, more)",
        "status": "working",
-       "note": "Reading sheet is with the owner. Script part ready for \"five ways\" (video 3): pull request open, 590 tests passed."
+       "note": "Script of video 3 read. Repair ready as PR 166: a refused sentence is never kept without a word."
       }
      ]
     },
@@ -512,7 +512,7 @@
        "agent": "platform",
        "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown)",
        "status": "working",
-       "note": "Final version dd8bfc2 is frozen; the whole free rehearsal with the owner's topic runs. After it: start sentence for the owner."
+       "note": "The owner wants test video 3 anew with the repaired script and better research; the first run stays stopped at 17 cents. Next: Script's part into main, new rehearsal, then the owner's new start sentence"
       }
      ]
     },
@@ -866,76 +866,6 @@
   }
  ],
  "history": [
-  {
-   "at": "28 Dec, 08:33",
-   "by": "visuals",
-   "text": "Wrong clips are thrown out and replaced, doubtful ones are marked for you: being checked"
-  },
-  {
-   "at": "28 Dec, 08:33",
-   "by": "visuals",
-   "text": "See the pictures of the first video on one page before the voice is paid: not started"
-  },
-  {
-   "at": "28 Dec, 08:33",
-   "by": "visuals",
-   "text": "Connect it, with a last look at the preview: not started"
-  },
-  {
-   "at": "28 Dec, 08:33",
-   "by": "visuals",
-   "text": "Search several libraries and the client's own clips: not started"
-  },
-  {
-   "at": "28 Dec, 08:36",
-   "by": "editing",
-   "text": "AI director: connected, switched off: being checked"
-  },
-  {
-   "at": "28 Dec, 08:37",
-   "by": "voice",
-   "text": "The program listens to every recording and finds mistakes: working on it"
-  },
-  {
-   "at": "28 Dec, 09:02",
-   "by": "platform",
-   "text": "One sentence starts a test video that runs through without stops, marked as a test: being checked"
-  },
-  {
-   "at": "28 Dec, 09:02",
-   "by": "platform",
-   "text": "Test video 1: normal video with found clips: not started"
-  },
-  {
-   "at": "28 Dec, 09:04",
-   "by": "presenter",
-   "text": "Connect the speaking person to the program: being checked"
-  },
-  {
-   "at": "28 Dec, 09:07",
-   "by": "coordinator",
-   "text": "One speaking speed everywhere: completed"
-  },
-  {
-   "at": "28 Dec, 09:07",
-   "by": "coordinator",
-   "text": "Give back money that was counted but never spent: completed"
-  },
-  {
-   "at": "28 Dec, 09:07",
-   "by": "coordinator",
-   "text": "AI director: choices and safety rules: completed"
-  },
-  {
-   "at": "28 Dec, 09:07",
-   "by": "coordinator",
-   "text": "AI director: instructions and the call itself: completed"
-  },
-  {
-   "at": "28 Dec, 09:08",
-   "by": "coordinator",
-   "text": "Scripts run through OpenRouter: completed"
-  },
   {
    "at": "28 Dec, 09:08",
    "by": "coordinator",
@@ -2363,6 +2293,76 @@
   },
   {
    "at": "31 Dec, 23:14",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
+  },
+  {
+   "at": "31 Dec, 23:38",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
+  },
+  {
+   "at": "31 Dec, 23:42",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
+  },
+  {
+   "at": "31 Dec, 23:58",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
+  },
+  {
+   "at": "01 Jan, 00:19",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
+  },
+  {
+   "at": "01 Jan, 00:26",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
+  },
+  {
+   "at": "01 Jan, 00:54",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
+  },
+  {
+   "at": "01 Jan, 01:02",
+   "by": "script",
+   "text": "Several speaking styles the client can choose (teacher, friendly conversation, more): working on it"
+  },
+  {
+   "at": "01 Jan, 01:03",
+   "by": "script",
+   "text": "Several speaking styles the client can choose (teacher, friendly conversation, more): working on it"
+  },
+  {
+   "at": "01 Jan, 01:04",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
+  },
+  {
+   "at": "01 Jan, 01:23",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): waiting for you"
+  },
+  {
+   "at": "01 Jan, 02:07",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
+  },
+  {
+   "at": "01 Jan, 02:11",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): waiting for you"
+  },
+  {
+   "at": "01 Jan, 02:19",
+   "by": "script",
+   "text": "Several speaking styles the client can choose (teacher, friendly conversation, more): working on it"
+  },
+  {
+   "at": "01 Jan, 02:40",
    "by": "platform",
    "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
   }

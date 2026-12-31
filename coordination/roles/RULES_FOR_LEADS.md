@@ -1,5 +1,10 @@
 # Rules for every lead
 
+**RULE: the final video must hold the audience's attention (owner, 1 Jan 2027).** In the owner's words: "does,, all agents keep one thing in mind.. the script, the visuals, the voice over, the editing, the research,, the footage seaarch should be.. in a way .. that final video should grasp audience attention"
+This is the one goal all parts share. Each lead decides what it means for their own part, and judges their work by it before calling it finished. It never overrides the facts: nothing untrue or promised to win attention.
+
+**Money (owner, 1 Jan 2027): $4.00 per sprint, no longer per day.** One sprint is one round for one test video, all leads together; only the owner's word begins a new one. What is used stands in `ROUND.md`. Before any paid test ask the coordinator what is left of the sprint, because the program still counts by day. The owner's own sentence with an amount in your chat stays necessary.
+
 Your prompt says what result is needed. This file holds the rules that are the same for everyone. If the two differ, follow your prompt.
 
 **The product:** a client types one or two sentences and gets a finished YouTube video, in Urdu or English, 16:9 or 9:16. Targets: owner score of 8/10 or more, at most $1.00 per finished minute. It will be sold to clients, so everything in it must be legal for commercial use.

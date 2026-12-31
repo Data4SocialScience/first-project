@@ -77,6 +77,7 @@ def people_problems(told: str) -> list[str]:
 
 
 orders_written: list[str] = []
+order_questions: list[str] = []  # which shots each question for orders named
 second_orders: list[str] = []  # shots whose first picture was refused
 faults_found: list[str] = []
 visible_asked: list[tuple[str, str]] = []  # id of the item, answer
@@ -99,6 +100,7 @@ def made_problems(pictures_delivered: int) -> list[str]:
     places = [i for i, _ in visible_asked if OTHER_PLACE in i]
     print("MADE", pictures_delivered, "pictures for", len(orders_written), "orders,", len(second_orders), "of them second tries,", len(faults_found), "looks for faults;",
           len(visible_asked), "looks at the words,", sum(a == "no" for _, a in visible_asked), "without them;", len(places), "looks at another place", places[:4])
+    print("ORDER QUESTIONS", *order_questions, sep="\n   ")
     return [text for text, came in (("no picture was ordered", orders_written), ("no picture was made", pictures_delivered),
                                     ("nobody looked for faults", faults_found)) if not came]
 
@@ -109,6 +111,8 @@ ROOMS = ("kitchen", "workshop", "garden", "library", "small shop", "courtyard", 
 
 
 def _orders(prompt: str) -> dict:
+    ids = re.findall(r'^\{"id": "(\w+)"', prompt.split("\nShots:\n", 1)[1], re.M)
+    order_questions.append(("again " if '"failed"' in prompt.split("\nShots:\n", 1)[1] else "") + " ".join(i.removeprefix("scene_") for i in ids))
     shots = []
     for row in (json.loads(x) for x in prompt.split("\nShots:\n", 1)[1].splitlines() if x.startswith("{")):
         thing, room = SUBJECTS[len(orders_written) % len(SUBJECTS)], ROOMS[len(orders_written) % len(ROOMS)]
@@ -132,12 +136,12 @@ def _faults(prompt: str) -> dict:
 
 
 def made_picture(order: str) -> bytes:
-    """A PNG of its own for every order, large enough for a film."""
+    """A JPEG of its own for every order, large enough for a film; JPEG as the profile's model sends it."""
     import cv2
     import numpy as np
     seed = int(hashlib.sha256(order.encode()).hexdigest()[:8], 16)
     small = np.random.default_rng(seed).integers(0, 255, (9, 16, 3), np.uint8)
-    return cv2.imencode(".png", cv2.resize(small, (2048, 1152), interpolation=cv2.INTER_CUBIC))[1].tobytes()
+    return cv2.imencode(".jpg", cv2.resize(small, (2048, 1152), interpolation=cv2.INTER_CUBIC), [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes()
 
 
 def question(prompt: str) -> str:

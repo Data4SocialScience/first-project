@@ -1,0 +1,9 @@
+{
+ "engine": "E:/content-engine/work/avatar-engine",
+ "python": "E:/content-engine/work/avatar-engine/.venv/Scripts/python.exe",
+ "account": "razadeve",
+ "bucket": "latentsync16-canary-storage",
+ "state": "E:/content-engine/work/avatar-engine/private/photo-test-3/state",
+ "library": "E:/content-engine/work/avatar-engine/private/photo-test-3/people",
+ "hourly_usd": 2.75
+}

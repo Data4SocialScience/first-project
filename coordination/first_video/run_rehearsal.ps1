@@ -22,6 +22,7 @@ param(
     [string]$Test = "rehearsal_video1.py",   # rehearsal_presenter.py: a short film with a speaking person
     [string]$ProfileFile = "",               # video3_profile.yaml: the settings of test video 3
     [string]$TopicFile = "",                 # video3_topic.txt: the owner's words, UTF-8
+    [switch]$Straight,                       # one run to the end, as we expect the paid video; without it two stops
     [switch]$OnlyPictures,
     [switch]$NewScript,
     [switch]$OnlyScript,
@@ -34,6 +35,7 @@ if ((Split-Path $WorkCopy -Leaf) -eq "platform") { "Not in work\platform."; exit
 # It is lowered only after the wait (below): on 31 Dec the lowered one could not even take its ticket.
 $env:PYTHONUTF8 = "1"
 $env:VP_KEEP_IN = $KeepIn
+$env:VP_REHEARSE_STRAIGHT = $(if ($Straight) { "1" } else { "" })
 $env:VP_REHEARSE_WAIT = $(if ($Waiting) { "1" } else { "" })
 if ($Waiting -and -not $OnlyScript) { "-Waiting needs -OnlyScript."; exit 1 }
 $env:VP_REHEARSE_PROFILE = $(if ($ProfileFile -and -not [IO.Path]::IsPathRooted($ProfileFile)) { Join-Path $PSScriptRoot $ProfileFile } else { $ProfileFile })

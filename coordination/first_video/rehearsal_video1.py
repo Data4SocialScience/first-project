@@ -63,6 +63,9 @@ def media(tmp):
     for f in real:
         probe = ffprobe(f)
         if probe.duration_s >= 12 and (probe.width, probe.height) == (1280, 720): good.append(f.read_bytes())
+    # Test video 1 kept one film twice. Side by side the two are one picture, and the check for a picture
+    # that stands too long rightly stopped the film (31 Dec and 1 Jan).
+    good = list(dict.fromkeys(good))
     print("REAL CLIPS", len(good)); out = good if len(good) >= 6 else out
     pic = tmp / "p.jpg"
     run_ffmpeg(["-f","lavfi","-i","testsrc2=size=640x360","-frames:v","1",str(pic)])
@@ -76,7 +79,7 @@ def own_film(clips, n, tmp, made={}, lock=threading.Lock()):
     with lock:
         if n not in made:
             turn, a, b = n // len(clips), tmp / f"base{n}.mp4", tmp / f"own{n}.mp4"; a.write_bytes(clips[n % len(clips)])
-            look = ("hflip," if turn % 2 else "") + f"crop=iw/1.4:ih/1.4:{'0' if turn % 4 < 2 else 'iw-ow'}:{'0' if turn % 3 else 'ih-oh'},scale=1280:720,hue=h={turn * 20 % 60 - 30}"
+            look = ("hflip," if turn % 2 else "") + f"crop=iw/1.4:ih/1.4:{'0' if turn % 4 < 2 else 'iw-ow'}:{'0' if turn % 3 else 'ih-oh'},scale=1280:720,hue=h={turn * 97 % 360}:s={(1.0, 0.35, 1.5)[turn % 3]},eq=brightness={(0, 0.12, -0.12)[turn % 3]}"
             run_ffmpeg(["-i", str(a), "-vf", look, "-an", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(b)])
             made[n] = b.read_bytes(); a.unlink(); b.unlink()
         return made[n]
@@ -135,7 +138,7 @@ def answer(system, user, model=""):
         split = []
         def wish(i):  # since 162 the question says what is possible: the most pictures at once, two times at most
             menu = (re.search(r"\[can be: ([^\]]*)\]", said[i]) or ["", ""])[1].split(", ")
-            print("CAN BE", i, menu)
+            can_be.append((i, menu))
             best = next((w for w in ("windows_3", "windows_2") if w in menu and len(split) < 2), "jump_closer" if "jump_closer" in menu else "full")
             if best.startswith("windows"): split.append(i)
             return best if menu != [""] else "full"
@@ -143,6 +146,8 @@ def answer(system, user, model=""):
     return None, None
 
 
+can_be = []  # what the director was offered for each phrase
+STRAIGHT = os.environ.get("VP_REHEARSE_STRAIGHT") == "1"  # one run to the end, nothing stops it on purpose
 SMALL = 12  # cents
 _topic = os.environ.get("VP_REHEARSE_TOPIC_FILE")  # the owner's own words; the made-up answers stay about AI
 TOPIC = Path(_topic).read_text(encoding="utf-8-sig").strip() if _topic else "the impact of AI on society"
@@ -204,6 +209,47 @@ def waits_for_a_person(once, vp, job, seen, turn):
     assert r.returncode != 0 and seen["kinds"].get("refused_402"), "it did not go on to the pictures"
     assert len(new_way.asked) == len(first), "the script was asked again"
     turn("C on to the first picture", r.returncode, was, 0)
+
+
+def made_in_film(session):
+    from sqlalchemy import text
+    shown = []
+    for (raw,) in session.execute(text("SELECT content_json FROM timeline_versions ORDER BY version")).fetchall():
+        plan = json.loads(raw)
+        shown = [v["clip_id"].removeprefix("clip_scene_") for v in plan["video_clips"] if (v.get("visual_intent") or {}).get("provider") == "made"]
+        print("MADE PICTURES IN THE FILM", plan["aspect_ratio"], shown)
+    print("CAN BE", *can_be, sep="\n   ")
+    return shown
+
+
+def stopped_twice(vp, job, job_id, seen, credit, turn, was, texts_1, people_bad, makes_pictures, delivered):
+    # As run_first_video.ps1 -ContinueRun does it.
+    spend = json.loads((job / "run_approvals" / f"{job_id}.json").read_text(encoding="utf-8"))
+    env = {"VP_NETWORK_POLICY": "allow_listed", "VP_M1_PROVIDER": spend["text_provider"], "VP_M1_MODEL": spend["text_model"], "VP_RUN_APPROVALS_DIR": str(job / "run_approvals")}
+    argv = ["resume", job_id, "--db-url", "sqlite:///" + str(job / "jobs.db"), "--work-dir", str(job), "--auto-approve"]
+    credit.update(until_subject_look=False, gone=False)
+
+    # 2. The credit is back, but the owner allowed too little for the voice.
+    time.sleep(2); shared.approve_test_budget(amount_minor=SMALL, by="Test Person")
+    r = vp(argv, env); print(r.stdout[-700:])
+    assert not {k for k in texts_1 if seen["kinds"].get(k)}, "a finished text was asked again"
+    assert not seen["kinds"].get("voice") and seen["kinds"].get("look_for_subject")
+    was = turn("2 the amount is too small for the voice", r.returncode, was, SMALL)
+    assert r.returncode != 0
+
+    if NEW_WAY and importlib.util.find_spec("vp.visuals.people"):
+        people_bad += people_problems(r.stdout + r.stderr)  # a resumed job tells it in its normal output, not in vp-log.jsonl
+    if makes_pictures: people_bad += made_problems(delivered())
+    if os.environ.get("VP_ONLY_PICTURES"): return was, people_bad
+
+    # 3. The owner allows more: to the finished files.
+    time.sleep(2); shared.approve_test_budget(amount_minor=100, by="Test Person")
+    r = vp(argv, env); print(r.stdout[-700:])
+    assert not {k for k in texts_1 if seen["kinds"].get(k)}, "a finished text was asked again"
+    was = turn("3 to the end", r.returncode, was, 100)
+    if makes_pictures: made_problems(delivered())
+    assert r.returncode == 0 and was <= 300
+    return was, people_bad
 
 
 def test_video1(tmp_path, monkeypatch, request):
@@ -297,7 +343,9 @@ def test_video1(tmp_path, monkeypatch, request):
         t = time.monotonic(); r = CliRunner().invoke(app, argv, env=dict(env))
         print("VP", argv[0], "auto" if "--auto-approve" in argv else "", "exit", r.exit_code, round(time.monotonic()-t), "s", flush=True)
         if r.exit_code: print(r.stderr[-3000:]); print(repr(r.exception), repr(getattr(r.exception, "__context__", None))[:1500])
+        told.append(r.stdout + r.stderr)
         return sd.CommandResult(r.exit_code, r.stdout, r.stderr + (str(r.exception) if r.exception else ""))
+    told = []
     monkeypatch.setattr(sd, "subprocess_runner", vp)
     spec = importlib.util.spec_from_file_location("vp_once", ROOT / "scripts" / "vp_once.py"); once = importlib.util.module_from_spec(spec); spec.loader.exec_module(once)
     monkeypatch.setattr(once, "interactive_terminal", lambda *a: True)
@@ -318,50 +366,32 @@ def test_video1(tmp_path, monkeypatch, request):
     if os.environ.get("VP_ONLY_SCRIPT"): return only_script(once, vp, job, seen, turn, credit)
 
     people_bad = []  # judged at the end, so that one run shows everything
+    makes_pictures = importlib.util.find_spec("vp.visuals.made") is not None
+    def delivered(): return seen.get("made", 0) - (seen.get("made", 0) >= 3)
+    if STRAIGHT: credit["until_subject_look"] = False
     # 1. From the sentence to the look at the whole film. There the credit at OpenRouter ends.
     code = once.main([TOPIC, "--profile", str(PROFILE), "--work-dir", str(job)])
     job_id = next((job / "run_approvals").glob("job_*.json")).stem
     assert yaml.safe_load((job / "brief.yaml").read_text(encoding="utf-8"))["topic"] == TOPIC; print("TOPIC", TOPIC)
     texts_1 = {k: seen["kinds"].get(k, 0) for k in TEXTS}
-    was = turn("1 credit gone at the look for the subject", code, 0, FIRST_AMOUNT)
-    assert code != 0 and all(texts_1.values()) and credit["gone"]
+    was = turn("1 to the end, without a stop" if STRAIGHT else "1 credit gone at the look for the subject", code, 0, FIRST_AMOUNT)
+    if STRAIGHT:
+        if makes_pictures: people_bad += made_problems(delivered())
+        people_bad += people_problems("".join(told)); assert code == 0 and all(texts_1.values())
+    else: assert code != 0 and all(texts_1.values()) and credit["gone"]
 
     if NEW_WAY:
         assert [k for k, _ in new_way.asked] == new_way.CALLS, new_way.asked
         bad = new_way.problems(job / "objects"); assert not bad, bad
 
-    # As run_first_video.ps1 -ContinueRun does it.
-    spend = json.loads((job / "run_approvals" / f"{job_id}.json").read_text(encoding="utf-8"))
-    env = {"VP_NETWORK_POLICY": "allow_listed", "VP_M1_PROVIDER": spend["text_provider"], "VP_M1_MODEL": spend["text_model"], "VP_RUN_APPROVALS_DIR": str(job / "run_approvals")}
-    argv = ["resume", job_id, "--db-url", "sqlite:///" + str(job / "jobs.db"), "--work-dir", str(job), "--auto-approve"]
-    credit.update(until_subject_look=False, gone=False)
-
-    # 2. The credit is back, but the owner allowed too little for the voice.
-    time.sleep(2); shared.approve_test_budget(amount_minor=SMALL, by="Test Person")
-    r = vp(argv, env); print(r.stdout[-700:])
-    assert not {k for k in texts_1 if seen["kinds"].get(k)}, "a finished text was asked again"
-    assert not seen["kinds"].get("voice") and seen["kinds"].get("look_for_subject")
-    was = turn("2 the amount is too small for the voice", r.returncode, was, SMALL)
-    assert r.returncode != 0
-
-    if NEW_WAY and importlib.util.find_spec("vp.visuals.people"):
-        people_bad += people_problems(r.stdout + r.stderr)  # a resumed job tells it in its normal output, not in vp-log.jsonl
-    makes_pictures = importlib.util.find_spec("vp.visuals.made") is not None
-    def delivered(): return seen.get("made", 0) - (seen.get("made", 0) >= 3)
-    if makes_pictures: people_bad += made_problems(delivered())
+    if not STRAIGHT: was, people_bad = stopped_twice(vp, job, job_id, seen, credit, turn, was, texts_1, people_bad, makes_pictures, delivered)
     if os.environ.get("VP_ONLY_PICTURES"):
         assert not people_bad, people_bad
         return
 
-    # 3. The owner allows more: to the finished files.
-    time.sleep(2); shared.approve_test_budget(amount_minor=100, by="Test Person")
-    r = vp(argv, env); print(r.stdout[-700:])
-    assert not {k for k in texts_1 if seen["kinds"].get(k)}, "a finished text was asked again"
-    was = turn("3 to the end", r.returncode, was, 100)
-    if makes_pictures: made_problems(delivered())
-    assert r.returncode == 0 and was <= 300
-
     with session_scope(make_engine("sqlite:///" + str(job / "jobs.db"))) as session:
+        made_shown = made_in_film(session)
+        if makes_pictures and not made_shown: people_bad.append("pictures were made, and none stands in the film")
         for a in session.query(Approval).all(): print("APPROVAL", a.kind, a.decision, a.decided_by, a.approver_role, a.notes)
         with pytest.raises(ApprovalError) as refused: require_owner_approvals_for_publish(session, job_id)
         print("PUBLISH", refused.value)

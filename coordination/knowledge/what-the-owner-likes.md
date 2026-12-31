@@ -1,0 +1,12 @@
+# What the owner likes (word for word in `feedback\`)
+
+- **Attention first.** Script, research, pictures, voice and editing together must hold the audience to the end. (1 Jan 2027)
+- **Spoken, not written.** Text C, the teacher style with the new rules: "so far it is better script". A friendly text without one thread was refused. (`2027-01-01_three-texts.md`)
+- **Words young people use:** math, not Riazi; electric current, not "barqi ro"; اے آئی, never مصنوعی ذہانت. Name the subject again instead of "the policy". (31 Dec, 1 Jan)
+- **Pictures show the subject.** With the sound off one must see what the video is about; people must fit the people in the sentence. (30 Dec)
+- **AI-made still pictures** first for the opening, then where nothing found fits; model FLUX 3 klein, chosen without names (5 pages to 2). No AI-made moving video. (31 Dec)
+- **Look:** no black boxes with red borders, no hard dark box behind subtitles; soft. Still pictures must visibly move. (31 Dec)
+- **Lips:** TBDub, 3 of 3 against the old one ("awesome, very strong"). (30 Dec)
+- **Speaking photo:** lip sync "very great"; an expressionless photo looks robotic, so start from a smiling one with visible teeth. (31 Dec)
+- **Styles are kept, never replaced:** each good style stays as a choice for the client. (31 Dec)
+- **Answers:** short, plain, ending with the next step; one test sheet at a time. (always)

@@ -7,7 +7,7 @@ search and holds no key; it gets saved pages and two models.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from vp.domain.timeline import MAX_SCREEN_WORDS
@@ -24,7 +24,7 @@ from vp.scripting.check import (
     show_points,
 )
 from vp.scripting.ear import heard, together, written_for_readers
-from vp.scripting.examples import ModelText, copied, model_text
+from vp.scripting.examples import SPOKEN_NAMES, ModelText, copied, model_text
 from vp.scripting.length import cut_to_length, settle_presenter, spoken_seconds
 from vp.scripting.models import (
     FactCard,
@@ -39,11 +39,13 @@ from vp.scripting.models import (
     Verdict,
 )
 from vp.scripting.promise import WORDS, in_order, promised_by, told, with_number
+from vp.scripting.thread import jumps
 from vp.source_gate import sourced_material_failure
 from vp.writing_marks import without_marks
 
 REPAIR_ROUNDS = 2
 SHORT_NOTICE = 0.85
+REFUSED_LATE = "the fact check refused this when it read the script again: "
 
 
 def research_size(target_seconds: float) -> tuple[int, int, int]:
@@ -70,6 +72,7 @@ def understand(brief: ScriptBrief, planner: TextModel) -> Plan:
         raise PipelineFailure(
             FailureType.INTEGRITY_FAILED, "The plan holds no research question", {}
         )
+    subject = " ".join(str(data.get("subject") or "").split())
     promised, things = promised_by(brief.request, data.get("promised"), data.get("things"))
     return Plan(
         audience=brief.audience or str(data.get("audience") or ""),
@@ -77,7 +80,7 @@ def understand(brief: ScriptBrief, planner: TextModel) -> Plan:
         tone=str(data.get("tone") or ""),
         questions=questions,
         assumptions=names(data.get("assumptions")),
-        subject=" ".join(str(data.get("subject") or "").split()),
+        subject=SPOKEN_NAMES.get(subject, subject),
         promised=promised,
         things=things,
     )
@@ -262,6 +265,22 @@ class _Draft:
         self.plan, self.language = plan, language
         self.said = plan.promised
         self.verdicts: tuple[Verdict, ...] = ()
+        # What the last fact check that read these very words had against them, or nothing.
+        self.against: dict[tuple[str, str], str] = {}
+
+    def look(self, failing: list[Refusal]) -> list[Refusal]:
+        """Remember what this check said about each text it read."""
+        reasons = {r.item_id: r.reason for r in failing}
+        self.against |= {item: reasons.get(item[0], "") for item in self.items().items()}
+        return failing
+
+    def refused_and_kept(self) -> list[Refusal]:
+        """Nothing that the fact check refused last may go to the voice without a word."""
+        return [
+            Refusal(item_id=key, text=text, reason=f"{REFUSED_LATE}{reason}")
+            for key, text in self.items().items()
+            if (reason := self.against.get((key, text)))
+        ]
 
     def say_the_number(self) -> str:
         """The number that is announced is the number that is told. Returns a word for the checker."""
@@ -325,14 +344,13 @@ def write_script(
     )
     if plan.promised:
         how += "\n" + prompts.PROMISED.format(count=plan.promised, things=plan.things)
-    written = ask_json(
-        writer,
-        "write",
-        _with_model(how, model),
+    system = _with_model(how, model)
+    task = (
         f"Request: {brief.request}\n{_aim(brief, plan)}\n"
         f"Opening: {opening.model_dump_json()}\n"
-        f"Call to action: {brief.call_to_action or 'none'}\n{material}",
+        f"Call to action: {brief.call_to_action or 'none'}\n{material}"
     )
+    written = ask_json(writer, "write", system, task)
     left_out = ""
     if len(opening.screen_text.split()) > MAX_SCREEN_WORDS[brief.language]:
         left_out = opening.screen_text
@@ -340,6 +358,7 @@ def write_script(
     sentences = _sentences(written)
     if plan.promised:
         sentences = _missing_things(in_order(sentences), plan, language, material, writer)
+    sentences, followed = _one_thread(sentences, plan, system, task, writer, checker)
     draft = _Draft(opening, sentences, plan, brief.language)
     repairing = prompts.REPAIR.format(language=language)
     if plan.promised:
@@ -357,13 +376,13 @@ def write_script(
             draft.items(), cards, checker, call_to_action=brief.call_to_action, counted=counted
         )
         known = {refusal.item_id for refusal in found}
-        return found + [r for r in copied(draft.items(), model) if r.item_id not in known]
+        return draft.look(
+            found + [r for r in copied(draft.items(), model) if r.item_id not in known]
+        )
 
     removed: list[Refusal] = []
-    failing = refused()
-    for _ in range(REPAIR_ROUNDS):
-        if not failing:
-            break
+
+    def repair(failing: list[Refusal]) -> None:
         fixes = ask_json(
             writer,
             "repair",
@@ -379,6 +398,12 @@ def write_script(
             if not row.get("text"):
                 removed.append(asked[item_id])
             draft.replace(item_id, str(row.get("text") or ""), names(row.get("cards")))
+
+    failing = refused()
+    rounds = 0
+    while failing and rounds < REPAIR_ROUNDS:
+        rounds += 1
+        repair(failing)
         failing = refused()
     if failing:
         for item in failing:
@@ -392,7 +417,22 @@ def write_script(
             {"refused": [r.model_dump() for r in failing or removed]},
         )
 
-    for_readers = _read_aloud(draft, cards, language, brief, plan, writer, checker, model)
+    for_readers = _read_aloud(
+        draft,
+        cards,
+        language,
+        brief,
+        plan,
+        writer,
+        checker,
+        model,
+        # A round that nobody needed before may be used now, so the number of calls stays bounded.
+        repair=repair if rounds < REPAIR_ROUNDS else None,
+    )
+    doubted = draft.refused_and_kept()
+    lines = {s.sentence_id: s.text for s in draft.sentences}
+    # The fact check and the polish change and take out sentences, so the end is looked at as well.
+    lost = [] if lines == followed else jumps(lines, checker, counted=plan.things)
     unkept = _unkept_promise(draft, brief, plan)
     sentences = settle_presenter(
         draft.sentences,
@@ -411,7 +451,11 @@ def write_script(
     messages += [
         f"Still sounds written, not spoken: {mark.text} ({mark.reason})" for mark in for_readers
     ]
-    messages += [f"A person has to look at this before the voice: {m.reason}" for m in unkept]
+    messages += [f"A viewer may get lost: {mark.text} ({mark.reason})" for mark in lost]
+    messages += [
+        f"A person has to look at this before the voice: {m.reason}" for m in [*unkept, *doubted]
+    ]
+    kept = set(draft.items().values())
     return FinishedScript(
         title=draft.extra["title"],
         screen_text=draft.extra["screen"],
@@ -420,9 +464,9 @@ def write_script(
         cards=tuple(cards),
         seconds=round(seconds, 1),
         messages=tuple(messages),
-        removed=tuple(removed),
+        removed=tuple(r for r in removed if r.text not in kept),
         verdicts=draft.verdicts,
-        for_readers=tuple([*unkept, *for_readers]),
+        for_readers=tuple([*unkept, *together(doubted, for_readers, lost)]),
     )
 
 
@@ -450,6 +494,34 @@ def _missing_things(
     return [s.model_copy(update={"sentence_id": f"s{n:02d}"}) for n, s in enumerate(every, start=1)]
 
 
+def _one_thread(
+    sentences: list[Sentence],
+    plan: Plan,
+    system: str,
+    task: str,
+    writer: TextModel,
+    checker: TextModel,
+) -> tuple[list[Sentence], dict[str, str]]:
+    """Written once more where a viewer loses the thread. Before the fact check, which reads it all.
+
+    Also returns the text in which nobody lost it, or nothing: then the end has to be looked at.
+    """
+    lines = {s.sentence_id: s.text for s in sentences}
+    lost = jumps(lines, checker, counted=plan.things)
+    if not lost:
+        return sentences, lines
+    marked = "\n".join(f"[{m.item_id}] {m.reason}" for m in lost)
+    script = json.dumps(lines, ensure_ascii=False)
+    again = f"{task}\n\n{prompts.WRITE_AGAIN}\nScript:\n{script}\nMarked:\n{marked}"
+    try:
+        new = in_order(_sentences(ask_json(writer, "write_again", system, again)))
+    except PipelineFailure as exc:
+        if exc.failure_type != FailureType.INTEGRITY_FAILED:
+            raise
+        return sentences, {}  # the first text still stands, and a person sees where it breaks
+    return (sentences if told(new) < min(told(sentences), plan.promised) else new), {}
+
+
 def _unkept_promise(draft: _Draft, brief: ScriptBrief, plan: Plan) -> list[Refusal]:
     """The request promised a number and the script tells another. Nobody but a person decides."""
     count = told(draft.sentences)
@@ -472,13 +544,17 @@ def _read_aloud(
     writer: TextModel,
     checker: TextModel,
     model: ModelText | None,
+    *,
+    repair: Callable[[list[Refusal]], None] | None,
 ) -> list[Refusal]:
     """Polish the sound once, first of all where a listener marked it. Returns what stays marked.
 
-    The whole script is checked again. A new sentence that fails goes back to the one before; if
-    the mixture fails, too, the polish goes.
+    The whole script is checked again. A new sentence that fails goes back to the one before. One
+    that nobody touched can fail now as well, because a checker does not see everything the first
+    time: it is repaired. If the mixture fails, too, the polish and that repair go.
     """
     before = {s.sentence_id: s for s in draft.sentences}
+    extra, said = dict(draft.extra), draft.said
 
     def counted() -> list[Refusal]:
         return written_for_readers(
@@ -515,32 +591,46 @@ def _read_aloud(
             draft.replace(item_id, text)
             changed.add(item_id)
 
-    def check() -> set[str]:
-        """The items that fail. The verdicts stay with the draft only when nothing does."""
+    def check() -> list[Refusal]:
+        """What fails. The verdicts stay with the draft only when nothing does."""
         number = draft.say_the_number()
         failing, verdicts = check_all(
             draft.items(), cards, checker, call_to_action=brief.call_to_action, counted=number
         )
-        bad = {r.item_id for r in [*failing, *copied(draft.items(), model)]}
-        if not bad:
+        known = {r.item_id for r in failing}
+        failing += [r for r in copied(draft.items(), model) if r.item_id not in known]
+        if not failing:
             draft.verdicts = verdicts
-        return bad
+        return draft.look(failing)
 
-    bad = check() if changed else set()
-    if marked and bad and bad < changed:
+    failing = check() if changed else []
+    bad = {r.item_id for r in failing}
+    untouched = [r for r in failing if r.item_id not in changed]
+    if failing and ((marked and changed - bad) if not untouched else repair):
         # One wrong sentence must not cost the others that now sound like speech.
         draft.sentences = [
             before[s.sentence_id] if s.sentence_id in bad else s for s in draft.sentences
         ]
         changed -= bad
-        bad = check()
-    if bad:
-        # The version before this edit was checked as a whole, so that is what we keep.
+        if untouched and repair:
+            try:
+                repair(untouched)
+            except PipelineFailure as exc:  # an unusable reply: the check below decides
+                if exc.failure_type != FailureType.INTEGRITY_FAILED:
+                    raise
+            new = {s.sentence_id for s in draft.sentences if s.text != before[s.sentence_id].text}
+            changed |= new & {r.item_id for r in untouched}
+        failing = check() if draft.sentences else untouched
+    if failing:
+        # The version before this edit was checked as a whole, so that is what we keep. What the
+        # last check has against a sentence of it is shown to a person.
         draft.sentences = list(before.values())
+        draft.extra, draft.said = extra, said
         changed = set()
     # The listener hears only what was marked and is new; what nobody changed is still marked.
     heard_before = {m.item_id for m in by_ear}
-    same = [m for m in by_ear if m.item_id not in changed]
+    left = {s.sentence_id for s in draft.sentences} - changed
+    same = [m for m in by_ear if m.item_id in left]
     return together(counted(), same, listened(heard_before & changed))
 
 

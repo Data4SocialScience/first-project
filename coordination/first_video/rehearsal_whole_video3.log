@@ -22,3 +22,303 @@ Test video: no questions. It runs on the $2.00 left of the amount Test Person ap
 Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-908\test_video10\runs\whole-video\job
 Creating the job
 VP run  exit 0 6 s
+VP resume auto exit 1 241 s
+The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+Spend by stage:
+script_plan: 1 calls, 1 cents
+research: 4 calls, 4 cents
+script_stage: 13 calls, 13 cents
+script_review: 1 calls, 1 cents
+shot_planning: 1 calls, 1 cents
+stock: 250 calls, 32 cents
+Job total: 52 cents
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-908\test_video10\runs\whole-video\job (job job_f207fda439ba)
+Spend today (UTC day 2026-12-31, all sessions): $0.00 of $4.00, $4.00 left; warning at $3.00.
+Brief: started (brief_normalizer)
+Brief: finished in 0.0s (brief_normalizer) — 1 file — spent $0.00 of $2.00 cap
+script plan: started (script_stage_plan)
+script plan: finished in 0.2s (script_stage_plan) — 1 file — spent $0.01 of $2.00 cap
+Research: started (ollama_cloud_research)
+query: Where does artificial intelligence help in villages?
+query: What does it do in hospitals?
+query: Who is left out?
+Research: finished in 0.5s (ollama_cloud_research) — 3 sources; 1 supported — spent $0.05 of $2.00 cap
+script stage: started (script_stage)
+script stage: finished in 2.4s (script_stage) — 6 script sections — spent $0.18 of $2.00 cap
+Evidence review: started (script_stage_evidence)
+Evidence review: finished in 0.0s (script_stage_evidence) — 5 opinion, 10 supported; repair round 0 — spent $0.18 of $2.00 cap
+Script review: started (ollama_cloud_script_review)
+Script review: finished in 0.2s (ollama_cloud_script_review) — 1 file — spent $0.19 of $2.00 cap
+Shot plan: started (ollama_cloud_shot_planner)
+Shot plan: finished in 0.4s (ollama_cloud_shot_planner) — 18 shots — spent $0.20 of $2.00 cap
+Stock footage: started (pixabay_stock)
+Stock footage: still running, 60s
+Stock footage: still running, 120s
+Stock footage: still running, 180s
+Stock footage: failed after 236.7s (pixabay_stock) — spent $0.52 of $2.00 cap
+error: The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+Stopped: The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+  Type: BUDGET_BLOCKED
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-908\test_video10\runs\whole-video\job\vp-log.jsonl
+
+SystemExit(1) Exit()
+TOPIC آنلائن پیسے کمانے کے پانچ طریقے
+TURN 1 credit gone at the look for the subject | exit 1 | booked 47 cents, 47 of 200 allowed | {'understand': 1, 'search': 1, 'page': 3, 'cards': 1, 'openings': 2, 'pick': 1, 'write': 1, 'missing': 1, 'check': 3, 'repair': 1, 'ear': 1, 'read_aloud': 1, 'pictures': 1, 'review': 1, 'shots': 1, 'pic_direction': 1, 'stock_search': 45, 'stock_file': 142, 'server_429': 1, 'pic_compare_together': 14, 'refused_429': 1, 'refused_400': 1, 'pic_compare': 2, 'pic_describe': 12, 'pic_judge': 12, 'pic_film': 1, 'pic_new_ideas': 1, 'pic_order': 2, 'made_order': 13, 'made_refused': 1, 'pic_faults': 2, 'refused_402': 1}
+NEW SCRIPT 61.3 s, 13 sentences, 10 cards | مصنوعی ذہانت آپ کے کتنے قریب ہے؟ | یہ مشین کس کی ہے؟ | []
+SHOTS 18 of which with notes 18 | shots about {'man': 1, 'woman': 2, 'poor': 1}
+VP resume auto exit 1 203 s
+Spend today (UTC day 2026-12-31, all sessions): $0.47 of $4.00, $3.53 left; warning at $3.00.
+A newer amount for test videos is approved by Test Person. This video has used $0.47 and may now use up to $0.59 in all.
+Brief: cached (brief_normalizer) — 1 file — spent $0.52 of $0.59 cap
+script plan: cached (script_stage_plan) — 1 file — spent $0.52 of $0.59 cap
+Research: cached (ollama_cloud_research) — 3 sources; 1 supported — spent $0.52 of $0.59 cap
+script stage: cached (script_stage) — 6 script sections — spent $0.52 of $0.59 cap
+Evidence review: cached (script_stage_evidence) — 5 opinion, 10 supported; repair round 0 — spent $0.52 of $0.59 cap
+Script review: cached (ollama_cloud_script_review) — 1 file — spent $0.52 of $0.59 cap
+Shot plan: cached (ollama_cloud_shot_planner) — 18 shots — spent $0.52 of $0.59 cap
+Stock footage: started (pixabay_stock)
+Stock footage: still running, 60s
+Stock footage: still running, 120s
+Stock footage: still running, 180s
+Stock footage: finished in 201.8s (pixabay_stock) — 18 files — spent $0.57 of $0.59 cap
+Narration: started (elevenlabs_voice)
+Narration: failed after 0.1s (elevenlabs_voice) — spent $0.57 of $0.59 cap
+error: run budget exceeded: committed 52 + 14 > 59 minor (§4.2)
+Stopped: run budget exceeded: committed 52 + 14 > 59 minor (§4.2)
+  Type: BUDGET_BLOCKED
+  job_id: job_f207fda439ba
+  committed: 52
+  max_budget_minor: 59
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-908\test_video10\runs\whole-video\job\vp-log.jsonl
+
+SystemExit(1) Exit()
+2026-12-31 23:32:43 [info     ] stock.checked                  correlation_id=job_f207fda439ba reason=seen rung=subject scene_id=scene_4 taken=True verdict=fits
+2026-12-31 23:32:43 [info     ] stock.checked                  correlation_id=job_f207fda439ba reason=seen rung=subject scene_id=scene_16 taken=True verdict=fits
+2026-12-31 23:32:43 [info     ] stock.subject_shown            correlation_id=job_f207fda439ba gaps=[] of=18 shots=['scene_1', 'scene_4', 'scene_5', 'scene_8', 'scene_11', 'scene_13', 'scene_16', 'scene_17'] shown=8 symbols=[]
+2026-12-31 23:32:43 [info     ] stock.people_fit               correlation_id=job_f207fda439ba of=4 only_a_card=[] turned_away=['scene_4', 'scene_7']
+
+TURN 2 the amount is too small for the voice | exit 1 | booked 52 cents, 5 of 12 allowed | {'stock_file': 124, 'pic_compare_together': 9, 'pic_describe': 7, 'pic_judge': 7, 'pic_film': 1, 'pic_new_ideas': 1, 'pic_compare': 1, 'pic_order': 1, 'look_for_subject': 5}
+PEOPLE 173 answers: {'yes': 94, 'no': 50, 'nobody': 28, 'none': 1}
+PEOPLE FIT
+   of=4 only_a_card=[] turned_away=['scene_4', 'scene_7']
+MADE 12 pictures for 29 orders, 8 of them second tries, 7 looks for faults; 98 looks at the words, 74 without them; 0 looks at another place []
+VP resume auto exit 1 75 s
+Spend today (UTC day 2026-12-31, all sessions): $0.52 of $4.00, $3.48 left; warning at $3.00.
+A newer amount for test videos is approved by Test Person. This video has used $0.52 and may now use up to $1.52 in all.
+Brief: cached (brief_normalizer) — 1 file — spent $0.57 of $1.52 cap
+script plan: cached (script_stage_plan) — 1 file — spent $0.57 of $1.52 cap
+Research: cached (ollama_cloud_research) — 3 sources; 1 supported — spent $0.57 of $1.52 cap
+script stage: cached (script_stage) — 6 script sections — spent $0.57 of $1.52 cap
+Evidence review: cached (script_stage_evidence) — 5 opinion, 10 supported; repair round 0 — spent $0.57 of $1.52 cap
+Script review: cached (ollama_cloud_script_review) — 1 file — spent $0.57 of $1.52 cap
+Shot plan: cached (ollama_cloud_shot_planner) — 18 shots — spent $0.57 of $1.52 cap
+Stock footage: cached (pixabay_stock) — 18 files — spent $0.57 of $1.52 cap
+Narration: started (elevenlabs_voice)
+Narration: finished in 2.4s (elevenlabs_voice) — 2 files — spent $0.83 of $1.52 cap
+Captions: started (srt_captions)
+Captions: finished in 0.0s (srt_captions) — 1 file — spent $0.83 of $1.52 cap
+Edit plan: started (edit_planner)
+Edit plan: finished in 1.0s (edit_planner) — 1 file — spent $0.84 of $1.52 cap
+Timeline: started (edit_plan_compiler)
+Timeline: finished in 1.7s (edit_plan_compiler) — 1 file — spent $0.84 of $1.52 cap
+last look: started (pixabay_stock)
+last look: finished in 17.5s (pixabay_stock) — 8 files — spent $0.86 of $1.52 cap
+Timeline: started (edit_plan_compiler)
+Timeline: finished in 1.9s (edit_plan_compiler) — 1 file — spent $0.86 of $1.52 cap
+Preview render: started (ffmpeg_renderer)
+Preview render: finished in 41.5s (ffmpeg_renderer) — 1 file — spent $0.86 of $1.52 cap
+Preview check: started (ffmpeg_technical_qc)
+Preview check: finished in 7.6s (ffmpeg_technical_qc) — spent $0.86 of $1.52 cap
+Edit check: started (edit_qc_checker)
+Edit check: finished in 0.0s (edit_qc_checker) — spent $0.86 of $1.52 cap
+Policy check: started (policy_checker)
+Policy check: finished in 0.0s (policy_checker) — spent $0.86 of $1.52 cap
+Stopped: Quality gate blocked: proxy_technical: fail (edit: [], proxy: [{'check': 'longest_unchanged', 'passed': False, 'message': 'longest picture without a change 8.20s (at most 8s)'}])
+  Type: INTEGRITY_FAILED
+  qc: {'voice': {'listened': False, 'why': 'the listener is not installed'}, 'proxy_technical': {'overall': 'fail', 'checks': [{'check': 'container_playable', 'passed': True, 'message': ''}, {'check': 'widt
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-908\test_video10\runs\whole-video\job\vp-log.jsonl
+
+SystemExit(1) Exit()
+ 23:33:09 [info     ] stock.last_look                correlation_id=job_f207fda439ba from=scene_16 reason=seen rung='other place' scene_id=scene_18 verdict=fits
+2026-12-31 23:33:09 [info     ] made.no_more                   correlation_id=job_f207fda439ba shot=scene_5
+2026-12-31 23:33:09 [warning  ] stock.subject_shown            correlation_id=job_f207fda439ba gaps=[['scene_1', 'scene_2'], ['scene_13', 'scene_14', 'scene_15'], ['scene_16', 'scene_17', 'scene_18']] of=18 shots=['scene_5', 'scene_6', 'scene_7', 'scene_8', 'scene_11', 'scene_12'] shown=6 symbols=[]
+2026-12-31 23:33:09 [info     ] stock.people_fit               correlation_id=job_f207fda439ba of=4 only_a_card=[] turned_away=[]
+
+TURN 3 to the end | exit 1 | booked 81 cents, 29 of 100 allowed | {'voice': 2, 'director': 1, 'pic_describe': 5, 'pic_judge': 5, 'pic_order': 1}
+MADE 12 pictures for 32 orders, 8 of them second tries, 7 looks for faults; 130 looks at the words, 81 without them; 14 looks at another place ['scene_2 with the picture of scene_1', 'scene_3 with the picture of scene_1', 'scene_1 with the picture of scene_2', 'scene_3 with the picture of scene_2']
+FKEPT PLAN E:\content-engine\runs\rehearsals\video3-dd8bfc2\plan ['edit_plan', 'shots', 'timeline_wide', 'words'] missing: ['script', 'timeline_tall']
+OWN SENTENCE 16:9: 91% of the time; 16 of 18 pictures at least half; 0 not measured
+   scene_3: starts at 4.1 s, its sentence at 0.0 s (4.1 s too late); 0.0 of 2.0 s on it
+   scene_16: starts at 57.7 s, its sentence at 59.4 s (1.7 s too early); 0.5 of 2.1 s on it
+OWN SENTENCE timeline_tall.json cannot be measured: a part is missing
+
+================================== FAILURES ===================================
+_________________________________ test_video1 _________________________________
+
+tmp_path = WindowsPath('C:/Users/codex/AppData/Local/Temp/pytest-of-codex/pytest-908/test_video10')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000023EAE7DA7E0>
+request = <FixtureRequest for <Function test_video1>>
+
+    def test_video1(tmp_path, monkeypatch, request):
+        clips, picture = media(tmp_path)
+        job = tmp_path / "runs" / "whole-video" / "job"
+        request.addfinalizer(lambda: keep_plan_of(job))
+        seen = {"calls": 0, "no_file": [], "unmarked": [], "kinds": {}}
+        credit = {"until_subject_look": True, "gone": False}; pictures_asked = []
+        paid, twice, files_seen = {}, [], {}
+    
+        def pay(req, kind):  # the same paid question must never get a second answer
+            key = hashlib.sha256(str(req.url).encode() + req.content).hexdigest()
+            if key in paid: twice.append((paid[key], kind))
+            paid[key] = kind
+    
+        def reply(req):
+            url, host = str(req.url), req.url.host
+            files = list((job / "run_approvals").glob("job_*.json")); seen["calls"] += 1
+            if len(files) != 1: seen["no_file"].append(url)
+            elif not shared.is_test_run(files[0].stem): seen["unmarked"].append(url)
+            def count(k): seen["kinds"][k] = seen["kinds"].get(k, 0) + 1
+            if url in PAGES:
+                count("page"); return httpx.Response(200, headers={"content-type": "text/html"}, text=f'<html><head><meta property="article:published_time" content="2026-11-0{list(PAGES).index(url)+1}T08:00:00Z"></head><body><article><p>{" ".join([PAGES[url]] * 3)}</p></article></body></html>')
+            if url.endswith("/responses"):
+                count("search"); pay(req, "search")
+                cited = [{"type": "url_citation", "url": u, "title": "AI report", "start_index": 0, "end_index": 4} for u in PAGES]
+                return httpx.Response(200, json={"model": LUNA, "error": None, "output": [{"type": "message", "content": [{"type": "output_text", "text": "AI in society", "annotations": cited}]}], "usage": {"input_tokens": 5000, "output_tokens": 300, "cost": 0.03}})
+            if host == "openrouter.ai":
+                sent = json.loads(req.content)
+                if url.endswith("/images"):  # a picture made by an AI model; the third order is refused
+                    count("made_order"); seen["made"] = seen.get("made", 0) + 1
+                    if seen["made"] == 3: count("made_refused"); return httpx.Response(400, json={"error": {"code": 400, "message": "refused"}})
+                    pay(req, "made_picture")
+                    return httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(made_picture(sent["prompt"])).decode()}], "usage": {"cost": 0.014}})
+                m = sent["messages"]
+                parts = [p for x in m if isinstance(x["content"], list) for p in x["content"]]
+                shown = [p for p in parts if p.get("type") == "image_url"]
+                if shown or parts:  # a question about pictures
+                    if os.environ.get("VP_ONLY_SCRIPT"): count("refused_402"); return httpx.Response(402, json={"error": {"code": 402, "message": "Insufficient credits"}})
+                    words = "\n".join([x["content"] for x in m if isinstance(x["content"], str)] + [p["text"] for p in parts if p.get("type") == "text"])
+                    if for_subject(words) and credit["until_subject_look"]: credit["gone"] = True
+                    if credit["gone"]: count("refused_402"); return httpx.Response(402, json={"error": {"code": 402, "message": "Insufficient credits"}})
+                    pictures_asked.append(1)
+                    if len(pictures_asked) == 3: count("refused_429"); return httpx.Response(429, json={"error": {"code": 429, "message": "busy"}})
+                    if len(pictures_asked) == 6: count("refused_400"); return httpx.Response(400, json={"error": {"code": 400, "message": "no"}})
+                    pay(req, asked_about(words))
+                    if for_subject(words): count("look_for_subject")
+                    d = see(words); count("pic_" + asked_about(words) if d is not None else "unknown_picture")
+                    if d is None: log.append(("PICTURE", len(shown), words[:3500])); d = {}
+                    return httpx.Response(200, json={"model": sent["model"], "choices": [{"finish_reason": "stop", "message": {"role": "assistant", "content": json.dumps(d)}}], "usage": {"prompt_tokens": 4000, "completion_tokens": 400, "cost": PICTURE_COST}})
+                kind, d = answer(m[0]["content"], m[1]["content"], sent["model"])
+                if kind == "read_aloud" and os.environ.get("VP_ONLY_SCRIPT") and "stopped_in_script" not in credit and not new_way.WAIT:
+                    credit["stopped_in_script"] = True; count("refused_402"); return httpx.Response(402, json={"error": {"code": 402, "message": "Insufficient credits"}})
+                count(kind or "unknown_text"); pay(req, kind)
+                if kind is None:
+                    log.append(("TEXT", m[0]["content"][:1500], m[1]["content"][:2500]))
+                    d = {}
+                return httpx.Response(200, json={"model": sent["model"], "choices": [{"message": {"role": "assistant", "content": d if isinstance(d, str) else json.dumps(d, ensure_ascii=False)}}], "usage": {"prompt_tokens": 2000, "completion_tokens": 500, "cost": 0.002}})
+            if host == "ollama.com":
+                m = json.loads(req.content)["messages"][0]; d = see(m["content"])
+                count("pic_" + asked_about(m["content"]) if d is not None else "unknown_picture")
+                if d is None: log.append(("PICTURE", len(m.get("images", [])), m["content"][:3500])); d = {}
+                return httpx.Response(200, json={"message": {"role": "assistant", "content": json.dumps(d)}})
+            if host == "api.elevenlabs.io":
+                count("voice"); pay(req, "voice"); t = json.loads(req.content)["text"]; step = 1/13.3
+                return httpx.Response(200, headers={"request-id": "r"}, json={"audio_base64": base64.b64encode(speech(t)).decode(), "alignment": {"characters": list(t), "character_start_times_seconds": [round(i*step,3) for i in range(len(t))], "character_end_times_seconds": [round((i+1)*step,3) for i in range(len(t))]}})
+            if host == "pixabay.com":
+                count("stock_search"); q = req.url.params.get("q", "").strip('"'); base = int(hashlib.sha256(q.encode()).hexdigest()[:7], 16) * 100
+                if "/videos" not in req.url.path: return httpx.Response(200, json={"total": 0, "hits": []})
+                hits = [{"id": base+j, "duration": 12, "user": f"u{base+j}", "user_id": j+1, "tags": q.replace(" ", ", ")+", people", "pageURL": f"https://pixabay.com/videos/{q.replace(' ','-')}-{base+j}/", "views": 9000-j, "downloads": 900, "likes": 90,
+                         "videos": {k: {"url": f"https://cdn.pixabay.com/video/{base+j}_{k}.mp4", "width": w, "height": h, "size": 900000, "thumbnail": f"https://cdn.pixabay.com/video/{base+j}_{k}.jpg"} for k, w, h in (("large",1920,1080),("medium",1280,720),("small",960,540),("tiny",640,360))}} for j in range(12)]
+                return httpx.Response(200, json={"total": 12, "totalHits": 12, "hits": hits})
+            if host == "cdn.pixabay.com":
+                count("stock_file")
+                if seen["kinds"]["stock_file"] == 20 and not credit.get("server_busy"): credit["server_busy"] = True; count("server_429"); return httpx.Response(429)
+                if url.endswith(".jpg"): return httpx.Response(200, headers={"content-type": "image/jpeg"}, content=picture)
+                k = re.search(r"/(\d+)_", url).group(1); n = files_seen.setdefault(k, len(files_seen)); return httpx.Response(200, headers={"content-type": "video/mp4"}, content=own_film(clips, n, tmp_path))
+            log.append(("URL", req.method, url[:300])); count("unknown_url"); return httpx.Response(404)
+    
+        from vp.providers.http import ProviderHTTPClient
+        init = ProviderHTTPClient.__init__
+        monkeypatch.setattr(ProviderHTTPClient, "__init__", lambda self, *a, **k: init(self, *a, **{**k, "transport": httpx.MockTransport(reply)}))
+        for k in ("OPENROUTER_API_KEY","OLLAMA_API_KEY","ELEVENLABS_API_KEY","PIXABAY_API_KEY"): monkeypatch.setenv(k, "stand-in-key-0000")
+        for k in ("VP_DATABASE_URL","VP_RUN_APPROVALS_DIR"): monkeypatch.delenv(k, raising=False)
+        monkeypatch.setenv("VP_NETWORK_POLICY", "deny")
+        monkeypatch.setenv("VP_PICTURE_DIRECTION", "on")  # tests/conftest.py switches it off; a real run has it on
+        print("SPEND RECORD", shared.path()); assert "ProgramData" not in str(shared.path())
+        shared.init(by="Test Person"); shared.approve_test_budget(amount_minor=FIRST_AMOUNT, by="Test Person")
+    
+        def vp(argv, env):
+            t = time.monotonic(); r = CliRunner().invoke(app, argv, env=dict(env))
+            print("VP", argv[0], "auto" if "--auto-approve" in argv else "", "exit", r.exit_code, round(time.monotonic()-t), "s", flush=True)
+            if r.exit_code: print(r.stderr[-3000:]); print(repr(r.exception), repr(getattr(r.exception, "__context__", None))[:1500])
+            return sd.CommandResult(r.exit_code, r.stdout, r.stderr + (str(r.exception) if r.exception else ""))
+        monkeypatch.setattr(sd, "subprocess_runner", vp)
+        spec = importlib.util.spec_from_file_location("vp_once", ROOT / "scripts" / "vp_once.py"); once = importlib.util.module_from_spec(spec); spec.loader.exec_module(once)
+        monkeypatch.setattr(once, "interactive_terminal", lambda *a: True)
+        def no_question(self, prompt): raise AssertionError("it asked: " + prompt)
+        monkeypatch.setattr(sd.StdinAnswers, "ask", no_question)
+        def booked():
+            return shared.booked_by_job().get(next((job / "run_approvals").glob("job_*.json")).stem, 0)
+    
+        def turn(name, code, before, allowed):
+            now = booked()
+            print("TURN", name, "| exit", code, "| booked", now, "cents,", now - before, "of", allowed, "allowed |", dict(seen["kinds"]), flush=True)
+            for row in list({r[-1][:60]: r for r in log}.values())[:6]: print("UNKNOWN", *row, sep="\n   ")
+            assert now - before <= allowed and not log and not twice, twice
+            seen["kinds"].clear(); return now
+    
+        TEXTS = ("search", *dict.fromkeys(new_way.CALLS), "review", "shots") if NEW_WAY else ("search", "outline", "script", "evidence", "review", "shots")
+        if os.environ.get("VP_ONLY_SCRIPT") and new_way.WAIT: return waits_for_a_person(once, vp, job, seen, turn)
+        if os.environ.get("VP_ONLY_SCRIPT"): return only_script(once, vp, job, seen, turn, credit)
+    
+        people_bad = []  # judged at the end, so that one run shows everything
+        # 1. From the sentence to the look at the whole film. There the credit at OpenRouter ends.
+        code = once.main([TOPIC, "--profile", str(PROFILE), "--work-dir", str(job)])
+        job_id = next((job / "run_approvals").glob("job_*.json")).stem
+        assert yaml.safe_load((job / "brief.yaml").read_text(encoding="utf-8"))["topic"] == TOPIC; print("TOPIC", TOPIC)
+        texts_1 = {k: seen["kinds"].get(k, 0) for k in TEXTS}
+        was = turn("1 credit gone at the look for the subject", code, 0, FIRST_AMOUNT)
+        assert code != 0 and all(texts_1.values()) and credit["gone"]
+    
+        if NEW_WAY:
+            assert [k for k, _ in new_way.asked] == new_way.CALLS, new_way.asked
+            bad = new_way.problems(job / "objects"); assert not bad, bad
+    
+        # As run_first_video.ps1 -ContinueRun does it.
+        spend = json.loads((job / "run_approvals" / f"{job_id}.json").read_text(encoding="utf-8"))
+        env = {"VP_NETWORK_POLICY": "allow_listed", "VP_M1_PROVIDER": spend["text_provider"], "VP_M1_MODEL": spend["text_model"], "VP_RUN_APPROVALS_DIR": str(job / "run_approvals")}
+        argv = ["resume", job_id, "--db-url", "sqlite:///" + str(job / "jobs.db"), "--work-dir", str(job), "--auto-approve"]
+        credit.update(until_subject_look=False, gone=False)
+    
+        # 2. The credit is back, but the owner allowed too little for the voice.
+        time.sleep(2); shared.approve_test_budget(amount_minor=SMALL, by="Test Person")
+        r = vp(argv, env); print(r.stdout[-700:])
+        assert not {k for k in texts_1 if seen["kinds"].get(k)}, "a finished text was asked again"
+        assert not seen["kinds"].get("voice") and seen["kinds"].get("look_for_subject")
+        was = turn("2 the amount is too small for the voice", r.returncode, was, SMALL)
+        assert r.returncode != 0
+    
+        if NEW_WAY and importlib.util.find_spec("vp.visuals.people"):
+            people_bad += people_problems(r.stdout + r.stderr)  # a resumed job tells it in its normal output, not in vp-log.jsonl
+        makes_pictures = importlib.util.find_spec("vp.visuals.made") is not None
+        def delivered(): return seen.get("made", 0) - (seen.get("made", 0) >= 3)
+        if makes_pictures: people_bad += made_problems(delivered())
+        if os.environ.get("VP_ONLY_PICTURES"):
+            assert not people_bad, people_bad
+            return
+    
+        # 3. The owner allows more: to the finished files.
+        time.sleep(2); shared.approve_test_budget(amount_minor=100, by="Test Person")
+        r = vp(argv, env); print(r.stdout[-700:])
+        assert not {k for k in texts_1 if seen["kinds"].get(k)}, "a finished text was asked again"
+        was = turn("3 to the end", r.returncode, was, 100)
+        if makes_pictures: made_problems(delivered())
+>       assert r.returncode == 0 and was <= 300
+E       assert (1 == 0)
+E        +  where 1 = CommandResult(returncode=1, stdout="2026-12-31 23:32:49 [info     ] m1.provider                    correlation_id=job_...sers\\codex\\AppData\\Local\\Temp\\pytest-of-codex\\pytest-908\\test_video10\\runs\\whole-video\\job\\vp-log.jsonl\n1").returncode
+
+tests\test_zz_video1_31652.py:362: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_zz_video1_31652.py::test_video1 - assert (1 == 0)
+1 failed in 570.15s (0:09:30)
+CODE dd8bfc209dde1034d1e877944188fad20e5240d2
+WRITING new
