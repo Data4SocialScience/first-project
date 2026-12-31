@@ -124,6 +124,12 @@ _VISIBLE = (
     '"nothing" if these words name no action and no thing that a camera could film. It changes '
     "none of the other answers.\n"
 )
+# The answer also stands in the form that is asked for. With the text alone the model left it out
+# for 8 of 51 pictures in the paid check of 31 December 2026, each time for a whole request.
+_FORM = '"brand":true/false,"reason"'
+_JUDGE_VISIBLE = (
+    _JUDGE.replace(_FORM, '"brand":true/false,"words_visible":"yes|no|nothing","reason"') + _VISIBLE
+)
 ONLY_A_HINT = "what the words say is not to be seen"
 
 _FLAGS = ("different_thing", "against_words", "text_card", "brand")
@@ -159,8 +165,7 @@ def judge_request(
     """
     asked = any(item.line.people for item in items)
     parts: list[Part] = [
-        _JUDGE
-        + (_VISIBLE if visible else "")
+        (_JUDGE_VISIBLE if visible else _JUDGE)
         + (people.FOR_THE_CHECK if asked else "")
         + (for_the_check(topic) if topic else "")
     ]
