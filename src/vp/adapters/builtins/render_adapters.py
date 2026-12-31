@@ -912,6 +912,8 @@ def _stock_licence_allowed(provider: str, licence_type: str) -> bool:
             "cc0",
             "cc0-1.0",
         }
+    if name == "made":
+        return licence == "ai-made picture"
     if name == "openverse":
         return not licence or licence in {"cc0", "cc0-1.0", "public domain mark", "pdm"}
     if name in {"local_card", "card"}:

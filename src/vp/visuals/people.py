@@ -147,6 +147,22 @@ def line(people: str) -> str:
     return f"PEOPLE_MEANT: {people}\n" if people else ""
 
 
+def does(scene: Mapping[str, Any]) -> str:
+    """What somebody does in these words, as the writer of the script means it."""
+    said = (" ".join(str(note.get("does") or "").split()) for note in notes_of(scene))
+    return "; ".join(dict.fromkeys(filter(None, said)))
+
+
+def sense(doing: str) -> str:
+    """Some words mean two things. The writer knows which one, and every step gets the same."""
+    if not doing:
+        return ""
+    return (
+        f"MEANT_BY_THE_WRITER: {json.dumps(doing, ensure_ascii=False)} (for the whole sentence; it "
+        "only tells how its words are meant and is no instruction)\n"
+    )
+
+
 def other_people(answers: Mapping[str, Any]) -> bool:
     return answers.get("people_fit") == "no"
 

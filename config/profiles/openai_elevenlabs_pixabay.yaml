@@ -14,7 +14,6 @@ not_used:
   # Explicitly disabled capabilities that have no external provider configured.
   # The pipeline enforces fail-closed behavior and inserts NO synthetic fixture media.
   - video_generation      # Disables AI video generation (no checkerboards / test patterns)
-  - image_generation      # Disables AI image generation (no synthetic photos)
   - music                 # Disables synthetic music (no test tone; audio relies on voice or owner CC0 music)
   - sfx                   # Disables synthetic sound effects (no frequency sweeps)
   - graphics              # Disables motion graphics synthesis
@@ -38,7 +37,9 @@ bindings:
   # src/vp/visuals/picture_questions.py; a test keeps the two lines the same.
   stock_broll: { adapter: pixabay_stock, version: "*", model: openai/gpt-6-luna }
   video_generation: { adapter: fake_video_gen, version: "*" }
-  image_generation: { adapter: fake_image_gen, version: "*" }
+  # Still pictures made for the exact words: the opening, and wherever no found picture shows them.
+  # Chosen by the owner on 31 December 2026. Limits and prices: src/vp/ledger/made_pictures.py.
+  image_generation: { adapter: openrouter_pictures, version: "*", model: black-forest-labs/flux-3-image-klein }
   owner_media_analysis: { adapter: fake_owner_media_analysis, version: "*" }
   asset_matching: { adapter: fake_asset_matching, version: "*" }
   graphics: { adapter: fake_graphics, version: "*" }

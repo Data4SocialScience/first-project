@@ -423,6 +423,8 @@ class StockCandidate(BaseModel):
     requested_shot_size: str = ""
     grade: str | None = None
     grounded_from: str = ""
+    # The shares of the width between which an upright cut must keep everything.
+    keep: tuple[float, float] | None = None
 
     def __getitem__(self, item: str) -> Any:
         val = getattr(self, item)
