@@ -283,19 +283,21 @@ def _look_again(studio: Farm, heard: dict[str, tuple[str, int, float, float]]):
             "clip": StockCandidate(
                 clip=art, provider="pixabay", licence_type="x", attribution_required=False,
                 retrieval_date="2026-12-31", duration_s=whole, scene_id=shot,
-                provider_clip_id=str(clip), grade="good",
+                provider_clip_id=str(clip), grade="good", query=f"planned for {shot}",
             ).model_dump(mode="json"),
         }  # fmt: skip
     ideas = direct.Direction("w", {shot: direct.Idea("see", "", ("soil test",)) for shot in heard})
     result = pixabay.PixabayStock(studio.ctx).execute(
         StockSearchRequest(
             tenant_id="tenant_default", job_id="picture_direction", queries=("x",),
-            aspect_ratio="16:9", scenes=[_scene(int(s[-1]), BOTH, "x") for s in heard],
+            aspect_ratio="16:9", scenes=[_scene(int(s[-1]), BOTH, f"planned for {s}") for s in heard],
             representation_rules={"excluded_pixabay_ids": [str(row[1]) for row in heard.values()]},
             params={"last_look": {"direction": direct.as_data(ideas), "shots": shots}},
         )
     )  # fmt: skip
     found = StockSearchResult.model_validate(result)
+    # The edit finds a clip by its shot and the planned query of that shot.
+    assert all(c.query == f"planned for {c.scene_id}" for c in found.candidates)
     (checks, *_) = found.metrics
     rungs = {row["rung"] for row in checks.detail["rows"]}
     return {c.scene_id: c.provider_clip_id for c in found.candidates}, rungs
