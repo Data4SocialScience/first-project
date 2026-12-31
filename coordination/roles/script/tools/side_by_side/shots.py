@@ -1,0 +1,21 @@
+# shot, sentence index, wanted picture, searches in order. Written before the first search.
+SHOTS=[
+(1,0,"A doctor looks at an X-ray on a computer.",["x-ray computer","chest x-ray","radiology"]),
+(2,1,"A computer goes over a medical scan.",["digital scan","medical scan","artificial intelligence"]),
+(3,1,"A patient sits with a doctor.",["patient hospital","doctor patient","clinic"]),
+(4,2,"Mango trees or young mango plants.",["mango tree","mango","plant nursery"]),
+(5,2,"A farmer takes a photo of a plant with a phone.",["farmer smartphone","phone plant","smartphone photo"]),
+(6,2,"An app answers on a phone.",["chatbot","smartphone app","phone typing"]),
+(7,3,"African students at computers.",["african students","students computer","computer classroom"]),
+(8,3,"Somebody writes to an AI chat.",["chatgpt","ai chat","chatbot laptop"]),
+(9,3,"Students write an exam.",["exam","student writing","classroom test"]),
+(10,4,"A robot looks around.",["robot","humanoid robot","robot head"]),
+(11,4,"A pile of job applications.",["job application","resume","paper stack"]),
+(12,4,"Program code runs over a screen.",["programming code","source code","software"]),
+(13,4,"A woman waits at a job interview.",["woman interview","job interview","woman waiting"]),
+(14,5,"A woman in a village.",["pakistan village","village woman","rural woman"]),
+(15,5,"A man uses his phone.",["pakistan man","man smartphone","man phone"]),
+(16,5,"Women share one phone.",["women phone","woman smartphone","sharing phone"]),
+(17,6,"A robot works beside people.",["robotic arm","robot hand","robot"]),
+(18,6,"A family at home with a phone.",["family smartphone","family phone","family home"]),
+]

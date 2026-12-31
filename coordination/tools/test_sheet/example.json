@@ -1,0 +1,8 @@
+{"title": "Example of a test sheet", "intro": "This only shows how a sheet works. The answers are not used for anything.", "minutes": 2, "from": "Coordinator",
+ "items": [
+  {"id": "P1", "title": "Which picture fits these words better?", "words": "مالیاتی، صحت اور تعلیم کے شعبوں میں مصنوعی ذہانت کام کی کارکردگی بہتر کر رہی ہے۔", "words_en": "AI makes work in finance, health and education more efficient.",
+   "media": [{"label": "A", "file": "example/a.jpg"}, {"label": "B", "file": "example/b.jpg"}],
+   "ask": [{"id": "better", "q": "Which one is better?", "type": "choice", "options": ["A", "B", "The same", "Neither is good"]}, {"id": "why", "q": "Why?", "type": "text"}]},
+  {"id": "F1", "title": "Watch this short film with sound", "media": [{"label": "", "file": "example/film.mp4"}],
+   "ask": [{"id": "fit", "q": "Do the pictures fit the words?", "type": "choice", "options": ["Yes", "Partly", "No"]}, {"id": "score", "q": "How good is it as a whole?", "type": "score"}, {"id": "change", "q": "What would you change?", "type": "text"}]}],
+ "overall": [{"id": "publish", "q": "Would you publish this?", "type": "choice", "options": ["Yes", "Yes, after changes", "No"]}, {"id": "note", "q": "Anything else?", "type": "text"}]}

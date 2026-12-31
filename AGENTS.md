@@ -8,6 +8,9 @@ owner scores or grant Approval 1 or 2.
 
 ## Ground rules
 
+- `coordination/` is the saved copy of the notes of the coordinator and the leads (rules, the
+  owner's decisions, handovers). It is written only by `coordination/tools/save_notes.sh`, never
+  by hand in a working copy. To take over the work, start with `coordination/START_HERE.md`.
 - Default and CI profile is `offline_fake`: zero external network, zero paid
   calls. Network policy is controlled by `VP_NETWORK_POLICY`: default is `"deny"`
   (all outbound HTTP calls blocked); `"allow_listed"` permits outbound HTTPS calls

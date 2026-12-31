@@ -1,0 +1,33 @@
+TEST SHEET: How should the text in upright videos look?
+For: Editing   Sheet: sheet-4d40908d3505
+Answered by: raza, 2026-12-31
+
+[P1] White coat
+- Which text is easier to read? A
+- Which one looks better? A
+- Why? because white text on white background can only be read with strong and dark text boundary. although the size/weight of boundary can be reducsed, because it does not look aesthetically. Or may be the dark black colour of text boundary can be converted to more greyish. 
+
+[P2] Bright hand and desk
+- Which text is easier to read? A
+- Which one looks better? A
+- Why? (empty)
+
+[P3] White desk
+- Which text is easier to read? The same
+- Which one looks better? A
+- Why? (empty)
+
+[P4] Busy picture, a field
+- Which text is easier to read? The same
+- Which one looks better? B
+- Why? (empty)
+
+[F1] The same 10 seconds as a film, with sound
+- Which one do you want in your videos? B
+- Text in A 6
+- Text in B 8
+- In which one is the text too heavy? Neither
+- What would you change in the text? (empty)
+
+[overall] Your opinion on the whole
+- Anything else about the text? the text with blackout line is better and readable

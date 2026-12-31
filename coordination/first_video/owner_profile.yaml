@@ -1,0 +1,22 @@
+# The owner profile for the first real video. From config/owner_profile.example.yaml
+# in the pipeline, with this run's values. No secrets live here: the keys stay in
+# E:\content-engine\keys\keys.env and run_first_video.ps1 passes them to the one
+# process, never to a file and never to the screen.
+#
+# BEFORE THE FIRST RUN, the owner changes two lines by hand. Nobody else may:
+#   1. approver: put your own real name here (not a role, not "owner").
+#   2. add the line   approver_role: owner
+#      Without it every approval of this run is marked a DEVELOPER TEST and the
+#      video may not be published. A sentence cannot set it, and no lead may set
+#      it for you.
+language: ur
+audience_region: Pakistan
+format: long_form          # 16:9
+vertical_version: true     # and a 9:16 cut as well, for Shorts and Reels
+target_duration_s: 60
+stack_profile: ollama_cloud_elevenlabs_pixabay
+script_style: news
+style: task15_news         # calm_plate captions; drawn in Chrome or Edge
+presenter: "off"           # quoted: unquoted off is a YAML boolean and is refused
+approver: "PUT YOUR OWN NAME HERE"
+# approver_role: owner

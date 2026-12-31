@@ -1,0 +1,9 @@
+{
+  "provider": "openrouter",
+  "max_budget_minor": 100,
+  "currency": "USD",
+  "purpose": "Script test: real scripts on the owner's topic and the planted errors, main 6fc3b40",
+  "approved_by": "Raza",
+  "approved_how": "Owner in the coordinator's chat, 28 Dec 2026: agreed to the recommendation 'OpenRouter for scripts ... The script test (at most $1.00, already in your budget) would also run there'. Written down by the coordinator, who announced the start once more before it.",
+  "expires_at": "2026-12-28T10:06:57+00:00"
+}

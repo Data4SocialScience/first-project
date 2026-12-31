@@ -1,0 +1,87 @@
+06:29:32 waiting for a place on the PC
+07:25:09 started
+TURN 07:25:09
+took 71.8
+پانی زندگی کی بنیاد ہے، مگر ہم اس کی قدر تب کرتے ہیں جب نلکا سوکھ جاتا ہے۔ دریائے سندھ ہزاروں سال سے اس دھرتی کو سیراب کر رہا ہے۔ آج پاکستان کی آبادی چوبیس کروڑ سے زیادہ ہے۔ کیا آنے والی نسلیں بھی اس دریا کو اسی طرح بہتا دیکھیں گی؟ اس کا جواب ہمارے آج کے فیصلوں میں چھپا ہے۔
+پانی زندگی کی بنیاد ہے مگر ہم اس کی قدر تب کرتے ہیں جب نلکہ سوک جاتا ہے دریائے سندھ ہزاروں سال سے اس دھرتی کو سیراب کر رہا ہے آج پاکستان کی آبادی چوبیس کروڑ سے زیادہ ہے کیا آنے والی نسلیں بھی اس دریائے کو اسی طرح بہتا دیکھیں گی؟ اس کا جواب ہمارے آج کے فیصلوں میں چھپا ہے
+Verdict(share=0.976, faults=[], doubts=[{'written': '', 'heard': 'دریائے', 'start_s': 15.08, 'end_s': 15.48}])
+second time took 50.8
+ 
+good 11 clips 299 s
+saved 0 left 11
+9d0a.0 good [] 25s took 102s share 0.952 FAULTS [] DOUBTS [('ساتھ سعودی', ''), ('حوثی', 'ہوسی'), ('آبنائے ہرمز', 'آبنہ حرمز')]
+9d0a.1 good [] 25s took 92s share 0.939 FAULTS [] DOUBTS [('پوائنٹ', 'دو اعشاریہ آٹھ ایک'), ('پوائنٹ', 'ایک سو سترہ اعشاریہ چار پانچ'), ('حوثی حملوں', 'حسی عملوں')]
+9d0a.2 good [] 34s took 115s share 0.973 FAULTS [] DOUBTS [('وسطیٰ', 'حسطہ'), ('برقرار', 'بڑھ ترہ')]
+fbfe.0 good [] 34s took 88s share 0.988 FAULTS [] DOUBTS []
+fbfe.1 good [] 24s took 64s share 0.951 FAULTS [] DOUBTS [('مطالعہ', 'متعلیہ')]
+3ab3.0 good [] 22s took 65s share 0.985 FAULTS [] DOUBTS []
+3ab3.1 good [] 26s took 97s share 0.985 FAULTS [] DOUBTS [('حوثیوں', 'ہوسیوں')]
+time is up
+turn 1 ended with 3 at 07:37:35
+07:38:38 waiting for a place on the PC
+09:12:24 started
+TURN 09:12:24
+good 11 clips 299 s
+saved 7 left 4
+3ab3.2 good [] 33s took 125s share 0.973 FAULTS [] DOUBTS [('قیمتوں', 'تیموتوں')]
+ba4e.0 good [] 31s took 108s share 0.982 FAULTS [] DOUBTS [('وسطیٰ', 'بستہ')]
+ba4e.1 good [] 26s took 105s share 0.97 FAULTS [] DOUBTS [('حوثی', 'ہوسی')]
+ba4e.2 good [] 19s took 55s share 0.992 FAULTS [] DOUBTS []
+sum 110 s in 393 s
+bad 27 clips 294 s
+saved 0 left 27
+9d0a.0 repeat3 [چھ ماہ کی] 14s took 53s share 0.981 FAULTS [] DOUBTS []
+9d0a.1 skip2 [ہوئی کشیدگی] 11s took 38s share 0.863 FAULTS ['it skips "ہوئی کشیدگی ہے۔"'] DOUBTS [('ساتھ', ''), ('حوثی', 'ہوسی'), ('آبنائے ہرمز', 'آبناء حرمز')]
+9d0a.2 skip4 [بیرل تک پہنچ گئی،] 12s took 36s share 0.833 FAULTS ['it skips "بیرل تک پہنچ گئی،"'] DOUBTS [('پوائنٹ', 'دو اعشاریہ آٹھ ایک'), ('پوائنٹ', 'ایک سو سترہ اعشاریہ چار پانچ')]
+9d0a.3 repeat3 [بھی بڑھ گئے] 12s took 41s share 0.953 FAULTS [] DOUBTS [('حوثی حملوں', 'ہوسی عملوں')]
+9d0a.4 skip2 [ہے کہ] 12s took 39s share 0.931 FAULTS [] DOUBTS [('ہے', ''), ('وسطیٰ', 'حسطہ'), ('برقرار', 'برترہ')]
+9d0a.5 skip4 [ہے، جس سے عالمی] 11s took 37s share 0.922 FAULTS ['it skips "ہے، جس سے عالمی"'] DOUBTS []
+9d0a.6 repeat3 [کریں گے کہ] 11s took 36s share 0.976 FAULTS [] DOUBTS [('طے', 'تیہ')]
+fbfe.0 repeat3 [صحت اور تعلیم] 15s took 37s share 0.976 FAULTS [] DOUBTS []
+fbfe.1 skip2 [کے مختلف] 12s took 36s share 0.947 FAULTS [] DOUBTS [('کے مختلف', '')]
+time is up
+turn 2 ended with 3 at 09:24:52
+09:27:27 waiting for a place on the PC
+10:17:49 started
+TURN 10:17:49
+good 11 clips 299 s
+saved 11 left 0
+bad 27 clips 294 s
+saved 9 left 18
+fbfe.2 skip4 [شہری اشرافیہ اور ٹیکنالوجی] 13s took 55s share 0.837 FAULTS ['it skips "شہری اشرافیہ اور ٹیکنالوجی"'] DOUBTS []
+fbfe.3 repeat3 [کہ الگورتھم میں] 17s took 44s share 0.96 FAULTS [] DOUBTS [('مطالعہ', 'متعلیہ')]
+3ab3.0 repeat3 [بڑھتی ہوئی کشیدگی] 7s took 29s share 0.959 FAULTS [] DOUBTS []
+3ab3.1 skip2 [پہنچ گئی] 9s took 35s share 0.929 FAULTS [] DOUBTS [('پہنچ گئی', '')]
+3ab3.2 skip4 [امریکہ اور ایران کے] 6s took 29s share 0.787 FAULTS ['it skips "امریکہ اور ایران کے"'] DOUBTS []
+3ab3.3 repeat3 [ہیں کہ امریکہ] 12s took 40s share 0.993 FAULTS [] DOUBTS []
+3ab3.4 skip2 [والے حملوں] 5s took 29s share 0.907 FAULTS [] DOUBTS [('حملوں نے', '')]
+3ab3.5 skip4 [میں شائبہ آئل فیلڈ] 12s took 42s share 0.835 FAULTS ['it skips "میں شائبہ آئل فیلڈ"'] DOUBTS [('عرب میں حوثیوں', 'عرم میں ہوسیوں')]
+3ab3.6 repeat3 [کسی بھی وقت] 14s took 40s share 0.993 FAULTS [] DOUBTS []
+3ab3.7 skip2 [تمام نظریں] 15s took 45s share 0.913 FAULTS [] DOUBTS [('قیمتوں', 'تیموتوں'), ('اب تمام نظریں', 'آپ')]
+ba4e.0 repeat3 [میں بڑھتی ہوئی] 6s took 28s share 0.937 FAULTS [] DOUBTS [('وسطیٰ', 'بستہ')]
+ba4e.1 skip2 [اور ایران] 14s took 44s share 0.917 FAULTS [] DOUBTS [('اور ایران', '')]
+ba4e.2 skip4 [امریکہ ایران پر دوبارہ] 11s took 37s share 0.864 FAULTS ['it skips "امریکہ ایران پر دوبارہ"'] DOUBTS []
+ba4e.3 repeat3 [بلکہ زمین پر] 7s took 29s share 0.971 FAULTS [] DOUBTS []
+ba4e.4 skip2 [کو اپنے] 9s took 36s share 0.908 FAULTS [] DOUBTS [('حوثی', 'ہوسی'), ('کو اپنے', '')]
+ba4e.5 skip4 [ہے کہ خلیج فارس] 11s took 36s share 0.879 FAULTS ['it skips "ہے کہ خلیج فارس"'] DOUBTS []
+ba4e.6 repeat3 [کہ جب تک] 11s took 38s share 1.0 FAULTS [] DOUBTS []
+ba4e.7 skip2 [ہوا ہے،] 8s took 33s share 0.921 FAULTS [] DOUBTS [('بند ہوا ہے،', '')]
+sum 185 s in 670 s
+ALL HEARD
+turn 3 ended with 0 at 10:29:00
+10:30:42 waiting for a place on the PC
+10:38:27 started
+load 16.3
+8 5 3ab3.2_good 33 s took 145 x 4.42 [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+8 5 9d0a.0_good 25 s took 97 x 3.88 [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+8 5 fbfe.3_repeat3 17 s took 44 x 2.62 [0.0, 0.0]
+8 1 3ab3.2_good 33 s took 68 x 2.07 [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+8 1 9d0a.0_good 25 s took 64 x 2.57 [0.0, 0.0, 0.0, 0.0]
+8 1 fbfe.3_repeat3 17 s took 31 x 1.84 [0.0, 0.0]
+load 10.2
+4 1 3ab3.2_good 33 s took 68 x 2.06 [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+4 1 9d0a.0_good 25 s took 75 x 3.01 [0.0, 0.0, 0.0, 0.0]
+4 1 fbfe.3_repeat3 17 s took 31 x 1.87 [0.0, 0.0]
+load 11.4
+12 1 3ab3.2_good 33 s took 68 x 2.06 [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+time is up

@@ -1,0 +1,11 @@
+color=c=0x14141c:s=1920x1080:r=30:d=6[bg];
+[0:v]trim=8.9:11.2,setpts=(PTS-STARTPTS)/0.7,fps=30,scale=940:520:force_original_aspect_ratio=increase,crop=940:520,format=yuv420p[a];
+[1:v]trim=0:5,setpts=PTS-STARTPTS,fps=30,scale=940:520:force_original_aspect_ratio=increase,crop=940:520[b];
+[2:v]trim=20:23,setpts=PTS-STARTPTS,fps=30,scale=620:460:force_original_aspect_ratio=increase,crop=620:460[c];
+[3:v]trim=25:29,setpts=PTS-STARTPTS,fps=30,scale=620:460:force_original_aspect_ratio=increase,crop=620:460[d];
+[0:v]trim=31:35,setpts=PTS-STARTPTS,fps=30,scale=620:460:force_original_aspect_ratio=increase,crop=620:460[e];
+[bg][a]overlay=x='15-980*pow(1-min(max(t/0.35\,0)\,1)\,3)':y=30:eof_action=repeat[1a];
+[1a][b]overlay=x='965+980*pow(1-min(max((t-0.4)/0.35\,0)\,1)\,3)':y=30:eof_action=repeat[2a];
+[2a][c]overlay=x=15:y='590+520*pow(1-min(max((t-0.8)/0.35\,0)\,1)\,3)':eof_action=repeat[3a];
+[3a][d]overlay=x=650:y='590+520*pow(1-min(max((t-1.2)/0.35\,0)\,1)\,3)':eof_action=repeat[4a];
+[4a][e]overlay=x=1285:y='590+520*pow(1-min(max((t-1.6)/0.35\,0)\,1)\,3)':eof_action=repeat[out]

@@ -1,0 +1,15 @@
+{
+  "provider": "openai_elevenlabs_pixabay",
+  "max_budget_minor": 300,
+  "currency": "USD",
+  "purpose": "Video run: Tea prices this week",
+  "approved_by": "Shoaib",
+  "text_provider": "openrouter",
+  "text_model": "openai/gpt-6-luna",
+  "confirmed_with": "test-budget",
+  "tty": true,
+  "created_at": "2026-12-28T06:02:00.041571Z",
+  "expires_at": "2026-12-29T06:01:59Z",
+  "consumed": false,
+  "presenter_max_minor": 120
+}

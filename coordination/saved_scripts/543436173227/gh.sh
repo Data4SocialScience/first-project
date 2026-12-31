@@ -1,0 +1,2 @@
+r="$1"; f="web/$(echo $r|tr / _)"; curl -s -m 25 "https://api.github.com/repos/$r" -o "$f.json"; curl -sL -m 25 "https://raw.githubusercontent.com/$r/HEAD/README.md" -o "$f.md"
+grep -m1 '"full_name"' "$f.json" | tr -d '\n'; grep -m1 '"spdx_id"' "$f.json"| tr -d '\n'; grep -m1 '"pushed_at"' "$f.json"| tr -d '\n'; grep -m1 '"stargazers_count"' "$f.json"| tr -d '\n'; grep -m1 '"archived"' "$f.json"|tr -d '\n'; grep -m1 '"message"' "$f.json"; echo " readme=$(wc -c <"$f.md")"
