@@ -98,6 +98,65 @@ def test_an_early_list_gives_way_only_to_an_opening_text_that_is_there(
     assert record["notes"] == (["phrase 1: no list, too close to another text"] * (1 - shown))
 
 
+def _two_sentences_per_phrase(names: dict[int, tuple[str, ...]]) -> tuple[Any, Any, list[int]]:
+    """Phrases of two sentences, each with pictures of its own; `names` by phrase, into the second.
+
+    The first name is also said alone in the first sentence of its phrase.
+    """
+    _, params = _job()
+    words = params["word_timings"]
+    ends = [i + 1 for i, w in enumerate(words) if w["word"].endswith(".")]
+    first = [0, *ends][:-1]
+    for phrase, said in names.items():
+        words[first[2 * phrase] + 1]["word"] = said[0]
+        for offset, name in enumerate(said, 2):
+            words[first[2 * phrase + 1] + offset]["word"] = name
+    sentences = [" ".join(w["word"] for w in words[a:b]) for a, b in zip(first, ends, strict=True)]
+    scenes = [
+        {
+            "scene_id": f"s{3 * beat + shot}",
+            "beat_id": f"b{beat}",
+            "section_id": f"part{beat // 4}",
+            "shot_size": ("wide", "medium", "close")[shot],
+            "sentence": sentences[2 * beat + (shot > 0)],
+            "visual_source": "stock",
+        }
+        for beat in range(len(sentences) // 2)
+        for shot in range(3)
+    ]
+    return scenes, params, [first[2 * phrase + 1] + 2 for phrase in names]
+
+
+def test_the_model_reads_every_sentence_of_a_phrase_once() -> None:
+    scenes, params, _ = _two_sentences_per_phrase({})
+    asked: list[str] = []
+    direct(scenes, params, lambda _s, question, _n: asked.append(question) or "")  # type: ignore[func-returns-value]
+    sentences = {s["sentence"] for s in scenes}
+    assert len(sentences) == 2 * len({s["beat_id"] for s in scenes})
+    assert all(asked[0].count(sentence) == 1 for sentence in sentences)
+
+
+def test_a_list_from_a_later_sentence_stands_where_its_names_follow_each_other() -> None:
+    scenes, params, [at] = _two_sentences_per_phrase({2: ("Lahore", "Multan")})
+    count = len({s["beat_id"] for s in scenes})
+    answer = _answer(count, p3={"list": ["Lahore", "Multan"]})
+    plan, record = direct(scenes, params, lambda *_: answer)
+    assert record["notes"] == []
+    [(row, text)] = [(r, g) for r in plan for g in r.get("graphics") or []]
+    spoken = [w["start_s"] for w in params["word_timings"][at : at + 2]]
+    assert row["timeline_start_s"] + text["at_s"] == pytest.approx(spoken[0], abs=0.01)
+    assert text["item_times_s"] == [0.0, pytest.approx(spoken[1] - spoken[0], abs=0.01)]
+
+
+def test_a_list_is_taken_back_also_by_the_first_sentence_of_the_next_phrase() -> None:
+    scenes, params, _ = _two_sentences_per_phrase({2: ("Lahore", "Multan")})
+    scenes[9]["sentence"] = "That was a rumour."
+    count = len({s["beat_id"] for s in scenes})
+    answer = _answer(count, p3={"list": ["Lahore", "Multan"]})
+    _, record = direct(scenes, params, lambda *_: answer)
+    assert "phrase 3: no list, the next sentence takes it back" in record["notes"]
+
+
 @pytest.mark.parametrize("path", STYLES, ids=lambda p: p.stem)
 def test_calm_everywhere_still_gives_a_plan_that_passes(path: Path) -> None:
     scenes, params = _job(path)
