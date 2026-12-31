@@ -151,7 +151,9 @@ def test_pictures_stay_near_their_sentences() -> None:
     for seed in range(6):
         words = _narration(60.0, random.Random(seed))
         scenes, plan = _planned(NEWS, words, 60.0)
+        # By name: a short first or last sentence has fewer pictures in the plan.
+        starts = {s["scene_id"]: s["timeline_start_s"] for s in plan}
         away = [
-            abs(plan[i]["timeline_start_s"] - at) for i, at in beat_starts(scenes, words).items()
+            abs(starts[scenes[i]["scene_id"]] - at) for i, at in beat_starts(scenes, words).items()
         ]
         assert sum(away) / len(away) < 3.0
