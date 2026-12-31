@@ -30,7 +30,9 @@ PRICES_USD = {
     "black-forest-labs/flux-3-image-klein": 0.014,  # at 2K
 }
 MOST_ORDERS = 12
-MOST_MINOR = 20  # cents: 12 orders of the dearer model, four of them on their way at once
+# Cents. An order holds whole cents until its exact cost is booked: 12 times 2 for the dearer
+# model, though it really costs less than 18 in all. Less would refuse the last orders by chance.
+MOST_MINOR = 24
 
 _VOICE_TRIES = 2  # the voice may be read a second time after its check
 _KEPT_FOR_THE_LAST_LOOK = 12  # as in `vp.visuals.picture_questions`

@@ -1,4 +1,4 @@
-"""AI-made pictures: a known price, 12 orders and 20 cents for a video, never the film's money."""
+"""AI-made pictures: a known price, 12 orders and 24 cents for a video, never the film's money."""
 
 from __future__ import annotations
 
@@ -59,12 +59,8 @@ def test_a_video_gets_all_its_orders_and_not_one_more(shop, model: str) -> None:
     assert booked <= MOST_MINOR and booked >= MOST_ORDERS * PRICES_USD[model] * 100
 
 
-def test_four_dear_orders_at_once_never_meet_the_limit_in_cents() -> None:
-    each = PRICES_USD[DEAR] * 100 * openrouter.openrouter_minor(1) / 100
-    for paid in range(MOST_ORDERS):
-        on_their_way = min(4, MOST_ORDERS - paid)
-        # Two cents are the most that adding up can put on made pictures too early.
-        assert int(paid * each) + 2 + on_their_way * made_pictures.reserve_minor(DEAR) <= MOST_MINOR
+def test_all_orders_fit_into_the_cents_also_when_all_are_on_their_way_at_once() -> None:
+    assert MOST_ORDERS * made_pictures.reserve_minor(DEAR) == MOST_MINOR
 
 
 def test_a_video_that_goes_on_gets_all_its_paid_pictures_and_sends_nothing(shop) -> None:
@@ -88,13 +84,14 @@ def test_a_refused_order_counts_for_nothing_and_a_lost_one_counts(shop) -> None:
         shop.order(1, reply=httpx.ReadTimeout("late"))
     (lost,) = [e for e in shop.desk.entries() if e.state == "RECONCILING"]
     assert lost.reserved_minor == made_pictures.reserve_minor(DEAR)
-    assert shop.left() == (MOST_MINOR - lost.reserved_minor) // made_pictures.reserve_minor(DEAR)
+    assert shop.left() == MOST_ORDERS - 1
 
 
-def test_orders_without_a_named_cost_stop_at_the_cents(shop) -> None:
+def test_a_dearer_model_stops_at_the_cents_before_the_orders(shop, monkeypatch) -> None:
+    monkeypatch.setitem(PRICES_USD, DEAR, 0.05)
     most = MOST_MINOR // made_pictures.reserve_minor(DEAR)
     for number in range(most):
-        shop.order(number, reply=_reply(usage={}))
+        shop.order(number, reply=_reply(usage={}))  # no named cost: the whole reserve stays
     assert most < MOST_ORDERS and shop.left() == 0
     with pytest.raises(PipelineFailure, match="limit for made pictures"):
         shop.order(99)
@@ -124,7 +121,7 @@ def test_the_money_for_the_rest_of_the_film_is_kept_back(shop, approve) -> None:
     assert shop.left(before_voice_chars=1000, last_look=True) == 8
     approve(kept + voice)
     assert shop.left(before_voice_chars=1000) == 0
-    assert shop.left() == voice // 2 or shop.left() == MOST_MINOR // 2
+    assert shop.left() == min(voice // 2, MOST_ORDERS)
     # Too little money leaves out the made pictures. It sends nothing and stops nothing.
     assert shop.sent == []
 
