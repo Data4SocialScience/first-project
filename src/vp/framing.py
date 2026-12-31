@@ -442,7 +442,7 @@ def _on_ground(clip: Clip, part: Rect, middle: float) -> Clip:
     fit = CropFit(mode="blur_fill", rect=part, middle=round(middle, 4))
     # The whole screen would move, with the ground, so only a little; nothing slides out of it.
     keys = tuple(
-        key.model_copy(update={"x": 0.0, "scale": 1 + n * (BAND_CLOSER - 1)})
+        key.model_copy(update={"x": 0.0, "y": 0.0, "scale": 1 + n * (BAND_CLOSER - 1)})
         for n, key in enumerate(clip.transforms[:2])
     )
     return clip.model_copy(update={"crop_fit": fit, "transforms": keys})
@@ -618,7 +618,7 @@ def _follows(clip: Clip, seen: Seen, timeline: Timeline, own: Rect) -> Clip:
     if clip.crop_fit.mode == "blur_fill":  # `_on_ground` has chosen
         return clip
     if clip.window is not None:  # small, and cut close to its person: only a little closer
-        begin, end = (key.model_copy(update={"x": 0.0}) for key in clip.transforms)
+        begin, end = (key.model_copy(update={"x": 0.0, "y": 0.0}) for key in clip.transforms)
         near = (begin.model_copy(update={"scale": 1.0}), end.model_copy(update={"scale": 1.1}))
         return clip.model_copy(update={"transforms": near})
     still = clip.model_copy(update={"transforms": ()})
@@ -648,7 +648,7 @@ def _follows(clip: Clip, seen: Seen, timeline: Timeline, own: Rect) -> Clip:
         return min(rim, max(-rim, (0.5 - (first + last) / 2) * scale))
 
     begin, end = clip.transforms
-    if begin.x != end.x:
+    if begin.scale == end.scale and begin.x != end.x:  # it slides
         if most >= begin.scale:  # as far to each side as the main part stays inside
             least_x = -0.5 + begin.scale * (0.5 - left)
             most_x = 0.5 - begin.scale * (right - 0.5)
@@ -781,10 +781,13 @@ def with_people_in_view(
     for text in timeline.graphics_clips:
         if text.spec is not None:
             found = place_for(text.spec, _heads_under(text, clips, seen, timeline), tall)
-            if found is None and tall:
+            large = text.spec.template not in ("list", "chapter")
+            if tall and (found is None or (large and found[0][2] < 0.9)):
+                # Nowhere, or squeezed into half of the narrow screen.
                 roomy = _with_room(text, clips, timeline, seen)
-                found = place_for(text.spec, _heads_under(text, roomy, seen, timeline), tall)
-                clips = roomy if found else clips
+                better = place_for(text.spec, _heads_under(text, roomy, seen, timeline), tall)
+                if better and (found is None or better[0][2] > found[0][2]):
+                    found, clips = better, roomy
             if found is None:
                 said = text.spec.text or ", ".join(text.spec.items) or text.spec.value
                 notes.append(f"The text {said!r} is left out: every place would cover a face.")

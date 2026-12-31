@@ -158,6 +158,17 @@ def test_the_opening_text_stays_in_an_upright_film_with_a_face_in_the_middle(
     assert done.graphics_clips[0].spec and done.graphics_clips[0].spec.tone in ("light", "dark")
 
 
+def test_a_large_text_is_not_squeezed_into_half_of_an_upright_screen(tmp_path: Path) -> None:
+    # A boy at the left; beside him there would be room for a narrow column.
+    film = _film(tmp_path / "a.mp4", x=200, y=200, r=120)
+    spec = GraphicSpec(template="hook_slam", language="ur", text="اے آئی: مدد یا تبدیلی؟")
+    timeline = _timeline(1080, 1920, spec=spec, visual_intent={"keep": [0.0, 0.6]})
+    done = with_people_in_view(timeline, lambda _: film, lambda _: ".mp4")
+    placed = done.graphics_clips[0].spec
+    assert placed and placed.place and placed.place[2] > 0.9
+    assert done.video_clips[0].crop_fit.mode == "blur_fill"
+
+
 def test_the_renderer_puts_the_part_on_its_blurred_ground(tmp_path: Path) -> None:
     media, out = tmp_path / "in.mp4", tmp_path / "out.mp4"
     run_ffmpeg(
@@ -197,6 +208,18 @@ def test_the_movement_never_loses_the_person(number: int, x: float) -> None:
     heads = [head for _, head in on_screen(clip, seen, timeline)]
     assert len(heads) == 9  # looked at all along the movement
     assert all(h[2] >= 0.99 * 1.3 * 0.1 for h in heads)  # whole, at any size
+
+
+def test_the_upright_film_aims_the_movement_of_the_wide_one_anew() -> None:
+    seen = Seen(WIDE, (_face(0.5, y=0.3, size=0.06),))
+    # A zoom that the wide film has turned to the right is still a zoom, not a slide.
+    turned = (Transform(t_s=0), Transform(t_s=PHOTO_S, scale=1.25, x=-0.12, y=0.1))
+    timeline = _photo(1080, 1920, transforms=turned)
+    begin, end = _follows(timeline.video_clips[0], seen, timeline, WHOLE).transforms
+    assert (begin.scale, begin.x) == (1.0, 0.0) and end.scale == 1.25 and abs(end.x) < 0.02
+    wide_thing = Seen(WIDE, (), (0.2, 0.75))
+    ground = _in_view(timeline.video_clips[0], wide_thing, timeline, WHOLE)
+    assert ground.crop_fit.mode == "blur_fill" and not any(k.x or k.y for k in ground.transforms)
 
 
 def test_the_main_thing_stays_whole_while_a_picture_moves() -> None:
