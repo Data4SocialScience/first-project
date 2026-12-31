@@ -19,7 +19,12 @@ REAL = [
     "Clinics in the district began to use the program last spring to sort X-ray",
     "pictures. A doctor still looks at every picture, but the urgent ones now come",
     "first. The hospital says that the waiting time for urgent patients is shorter.",
-] * 3
+    "Teachers in two cities tried a similar program for homework in the autumn. Most",
+    "of them saved about an hour a week, and some said that they no longer knew what",
+    "their pupils had understood. The ministry wants to publish its own numbers in",
+    "March. Until then it advises schools to use such programs only with a teacher",
+    "in the room, and to tell the parents what is stored about their children.",
+]
 TEASER = "Do you know how machines change our work? Read on to learn more."
 
 
