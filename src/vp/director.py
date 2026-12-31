@@ -184,8 +184,10 @@ def _add_lists(
         for token in tokens(str(w.get("word", "")))
     ]
     begins = beat_starts(scenes, params.get("word_timings", []))
-    # The first seconds belong to the opening text, which is added after the plan.
-    taken = [0.0] + [
+    # The first seconds belong to the opening text, which is added after the plan. Without one,
+    # a list may come at once.
+    taken = [0.0] if params.get("opening_text", True) else []
+    taken += [
         row["timeline_start_s"] + float(g.get("at_s", 0.0))
         for row in plan
         for g in row.get("graphics") or []

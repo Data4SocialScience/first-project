@@ -120,7 +120,9 @@ class FakeEditPlanner:
 
                 language = (params.get("captions") or {}).get("language", "en")
                 ask = text_ask(ctx, wanted["model"])
-                scenes_in, direction = direct(scenes_in, {**params, "language": language}, ask)
+                script = json.loads(ctx.read_bytes(request.script_ref.artifact_id).decode("utf-8"))
+                known = {"language": language, "opening_text": script.get("opening_text")}
+                scenes_in, direction = direct(scenes_in, {**params, **known}, ask)
             else:
                 scenes_in = story_plan(scenes_in, params)
             # The edit check would stop this film, but only after the person's lips are paid.
@@ -257,7 +259,7 @@ class FakeEditPlanner:
 
 class EditPlanner(FakeEditPlanner):
     adapter_id = "edit_planner"
-    version = "1.7.0"
+    version = "1.8.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
