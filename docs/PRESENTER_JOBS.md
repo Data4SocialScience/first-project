@@ -43,6 +43,8 @@ The brief says who speaks: `presenter: footage` (or `photo`) and
    the pinned one. Before footage and voice: the owner's spend file names the presenter's amount.
 2. After the shot plan, fixed rules mark the scenes with the person: the start of each thought and
    the last words. Never two in a row, never a medium shot or a number card.
+   When that shot is the only picture of a sentence whose note names people or a number, the
+   person takes another shot of the same thought, then also a medium one.
 3. After the edit plan, one job makes the lips for exactly those seconds, plus half a second on both
    sides. The result is one track as long as the video, black where the person is hidden. The check
    on the finished file stops a video in which black would show. Split screen
@@ -52,6 +54,13 @@ The brief says who speaks: `presenter: footage` (or `photo`) and
    mouth is in the upper half; otherwise they stay small on a blurred ground. The set-up command
    says which (`fills_vertical`).
 5. A job that was sent is never sent again; a resumed video only fetches its clips.
+6. A video pays for its lips once. Before they are paid, the pipeline notes the edit plan they are
+   made for (`checkpoints/JOB.lips.json`). Once they are sent, the video keeps that plan, also after
+   a stop, with a newer planner, after another approved video, or when the owner asks for other
+   pictures. Only a certain fault makes a new plan: another voice, other scenes, another length, or
+   pictures away from their words. If that plan needs other seconds of the person, the video stops
+   with what was paid and what new lips would cost. Buying them is the owner's decision; there is no
+   switch for it yet.
 
 `SETTINGS.json` has the fields of `CONFIG.json` below and also `library` (folder of the presenters),
 `hourly_usd` and `model_licence: {licence, evidence, checked_by}`.

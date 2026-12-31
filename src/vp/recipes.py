@@ -535,7 +535,11 @@ def plan_passes(plan: list[dict[str, Any]], params: dict[str, Any]) -> bool:
 
 
 def planned_share(plan: list[dict[str, Any]], params: dict[str, Any]) -> float:
-    """The share of this plan in which its pictures are shown with their own words."""
+    """The share of this plan in which its pictures are shown with their own words.
+
+    Measured as `with_own_words` does it on the finished edit: a picture whose sentence is not
+    heard in the voice does not count.
+    """
     total = float(params["total_duration_s"])
     starts = [float(s["timeline_start_s"]) for s in plan]
     # Clips side by side stay until the next picture, also when they start a little later.
@@ -550,8 +554,10 @@ def planned_share(plan: list[dict[str, Any]], params: dict[str, Any]) -> float:
         beat_starts(plan, params.get("word_timings", [])),
         total,
     )
-    shown = sum(end - start for start, end in zip(starts, ends, strict=True))
-    return 1 - sum(share * (ends[i] - starts[i]) for i, share in away.items()) / shown
+    measured = sum(ends[i] - starts[i] for i in away)
+    if not measured:
+        return 1.0
+    return 1 - sum(share * (ends[i] - starts[i]) for i, share in away.items()) / measured
 
 
 def _jumps(
@@ -779,7 +785,21 @@ def _fades_after(scenes: list[dict[str, Any]], index: int, plain: Collection[int
     """How long the picture fades into the next one. `plain`: pictures that begin with a cut."""
     last = index + 1 >= len(scenes)
     same = last or scenes[index].get("section_id") == scenes[index + 1].get("section_id")
-    return 0.0 if same or index + 1 in plain else SECTION_FADE_S
+    if same or index + 1 in plain or beside_a_face(scenes, index + 1):
+        return 0.0
+    return SECTION_FADE_S
+
+
+def beside_a_face(scenes: Sequence[Mapping[str, Any]], index: int) -> bool:
+    """Whether the speaking person is in this picture or the one before.
+
+    A fade between them would lay another picture over the face, so it is a cut.
+    """
+
+    def source(scene: Mapping[str, Any]) -> Any:
+        return scene.get("visual_source") or (scene.get("source_policy") or {}).get("primary")
+
+    return index > 0 and "avatar" in (source(scenes[index - 1]), source(scenes[index]))
 
 
 def _too_long_beside_a_fade(

@@ -32,12 +32,12 @@ from vp.adapters.lipsync_presenters import FPS, Appearance, Presenter, plan_vide
 from vp.adapters.manifest import AdapterManifest, LicenceInfo, NetworkPolicy, ProviderIdentity
 from vp.contracts.base import ArtifactRef, Capability
 from vp.contracts.capabilities import AvatarRequest, AvatarResult
-from vp.db.models import RightsRecordRow
+from vp.db.models import LedgerEntry, RightsRecordRow
 from vp.domain.lipsync_rights import CONSENT_BY_WORD
 from vp.failures import FailureType, PipelineFailure
 from vp.ids import new_id
 from vp.ledger import shared
-from vp.ledger.service import LedgerService
+from vp.ledger.service import LedgerService, LedgerState
 from vp.media.ffmpeg import ffprobe, growing_limit_s, run_ffmpeg
 from vp.providers.http import paid_expiry_error, run_approval
 
@@ -62,12 +62,25 @@ def _stop(message: str, kind: FailureType = FailureType.USER_INPUT) -> PipelineF
 # --- which scenes show the person -------------------------------------------------
 
 
+def _named(scene: dict[str, Any]) -> set[str]:
+    """The sentences of this shot whose picture note names people or a number."""
+    return {
+        str(note.get("sentence_id") or note.get("text"))
+        for note in scene.get("picture_notes") or ()
+        if note.get("who") or note.get("people") or note.get("numbers")
+    }
+
+
 def show_the_person(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The person opens each thought and says the last words; footage fills the rest.
 
     Two scenes with the person never touch, because the cut between them would not
     be visible. Medium shots are left out: the edit may drop those. Every scene
     keeps its search words.
+
+    Where the opening shot of a thought is the only picture of a sentence about people
+    or a number, the viewer must see them: the person takes another shot of that thought,
+    also a medium one. The first and the last appearance never move, and none is lost.
     """
     beats: dict[Any, list[int]] = {}
     for index, scene in enumerate(scenes):
@@ -77,20 +90,38 @@ def show_the_person(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     def stays(index: int) -> bool:
         return scenes[index].get("shot_size") != "medium"
 
+    def free(index: int) -> bool:
+        scene = scenes[index]
+        return not scene.get("card_kind") and scene.get("visual_source", "stock") == "stock"
+
+    def apart(first: int, second: int) -> bool:
+        return any(stays(k) for k in range(first + 1, second))
+
+    def hides(index: int, members: list[int]) -> bool:
+        seen = [_named(scenes[k]) for k in members if k != index and stays(k)]
+        return bool(_named(scenes[index]).difference(*seen))
+
     chosen: list[int] = []
     for number, members in enumerate(beats.values()):
-        free = [
-            i
-            for i in members
-            if stays(i)
-            and not scenes[i].get("card_kind")
-            and scenes[i].get("visual_source", "stock") == "stock"
-        ]
+        usable = [i for i in members if stays(i) and free(i)]
         if number and number == len(beats) - 1:
-            free.reverse()
-        for i in free[:1]:
-            if not chosen or any(stays(k) for k in range(chosen[-1] + 1, i)):
+            usable.reverse()
+        for i in usable[:1]:
+            if not chosen or apart(chosen[-1], i):
                 chosen.append(i)
+    for place in range(1, len(chosen) - 1):
+        members = next(m for m in beats.values() if chosen[place] in m)
+        if not hides(chosen[place], members):
+            continue
+        for i in sorted(members, key=lambda k: (not stays(k), k)):
+            if (
+                free(i)
+                and not hides(i, members)
+                and apart(chosen[place - 1], i)
+                and apart(i, chosen[place + 1])
+            ):
+                chosen[place] = i
+                break
     return [
         {**scene, "visual_source": "avatar"} if i in chosen else scene
         for i, scene in enumerate(scenes)
@@ -343,6 +374,58 @@ def amount_is_named(run_id: str) -> None:
 # --- one paid job, counted in the books of this video -------------------------------
 
 
+def lips_sent(session: Any, run_id: str) -> dict[str, LedgerEntry]:
+    """The presenter jobs this video paid for or may have to pay for, by their identity."""
+    rows = session.scalars(
+        select(LedgerEntry).where(
+            LedgerEntry.job_id == run_id,
+            LedgerEntry.provider_id == PROVIDER,
+            LedgerEntry.stage == "avatar",
+            LedgerEntry.state.in_(
+                (LedgerState.SUBMITTED, LedgerState.RECONCILING, LedgerState.SETTLED)
+            ),
+        )
+    ).all()
+    return {
+        row.idempotency_key.partition(":")[2]: row
+        for row in rows
+        if row.state != LedgerState.SETTLED or row.settled_minor  # closed at zero: never started
+    }
+
+
+def refuse_other_lips(session: Any, run_id: str, wanted: list[dict[str, Any]], state: Path) -> None:
+    """One video pays for its lips once. Other seconds or another voice are the owner's decision.
+
+    `wanted` are the plans of the jobs this video needs now. The same jobs again cost nothing.
+    """
+    new = [p for p in wanted if not (state / p["identity"] / "invoked.json").exists()]
+    here = {p["identity"] for p in wanted}
+    # The ledger says SUBMITTED before the engine sends. Only the engine's mark in the job's folder
+    # tells whether it left this PC; without the folder nobody knows, so it counts as sent.
+    paid = {
+        k: row
+        for k, row in lips_sent(session, run_id).items()
+        if k not in here
+        and (
+            row.state == LedgerState.SETTLED
+            or (state / k / "invoked.json").exists()
+            or not (state / k).exists()
+        )
+    }
+    if not new or not paid:
+        return
+    cents = sum(int(row.settled_minor or row.estimated_minor) for row in paid.values())
+    more = sum(int(p["highest_cost_cents"]) for p in new)
+    raise _stop(
+        f"the lips of this video were already sent and count {cents} cents. The person would now "
+        f"speak in other seconds or with another voice, and new lips would cost up to {more} cents "
+        "more. Nothing new was sent. The video goes on only with the seconds and the voice of the "
+        "paid lips. Buying new ones is the owner's decision; there is no way yet to give that yes "
+        "to this video, so it stays stopped",
+        FailureType.POLICY_BLOCKED,
+    )
+
+
 class RunPresenterJob(PaidPresenterJob):
     """The same job and the same never-send-twice rules as `lipsync_jobs`.
 
@@ -592,6 +675,7 @@ class PresenterPerson:
             model=person.settings["model"],
             hourly_usd=float(person.settings.get("hourly_usd", 2.5)),
         )
+        refuse_other_lips(ledger.session, req.job_id, plans, state)
         # All or nothing: never pay for the first job when the second has no money.
         # Clips of jobs that were sent are fetched even when the spend file has ended.
         if any(not (state / p["identity"] / "invoked.json").exists() for p in plans):
