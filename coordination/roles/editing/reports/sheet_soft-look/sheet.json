@@ -1,0 +1,236 @@
+{
+ "title": "A softer look for subtitles and text boxes",
+ "intro": "Three looks, on the pictures of your second test video. A is the same look on every page, B and C too. Please judge by feeling. On a phone, or from two steps away, is best.",
+ "minutes": 6,
+ "from": "Editing",
+ "items": [
+  {
+   "id": "W",
+   "title": "Wide video: subtitles and text boxes on four pictures",
+   "media": [
+    {
+     "label": "A",
+     "file": "media/wide_A.jpg"
+    },
+    {
+     "label": "B",
+     "file": "media/wide_B.jpg"
+    },
+    {
+     "label": "C",
+     "file": "media/wide_C.jpg"
+    }
+   ],
+   "ask": [
+    {
+     "id": "like",
+     "q": "Which look do you like most?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "C",
+      "None of them"
+     ]
+    },
+    {
+     "id": "read",
+     "q": "Which one can you read most easily?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "C",
+      "None of them"
+     ]
+    },
+    {
+     "id": "heavy",
+     "q": "Is one of them still too strong or hard?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "C",
+      "No"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "U",
+   "title": "Upright video: the same",
+   "media": [
+    {
+     "label": "A",
+     "file": "media/tall_A.jpg"
+    },
+    {
+     "label": "B",
+     "file": "media/tall_B.jpg"
+    },
+    {
+     "label": "C",
+     "file": "media/tall_C.jpg"
+    }
+   ],
+   "ask": [
+    {
+     "id": "like",
+     "q": "Which look do you like most?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "C",
+      "None of them"
+     ]
+    },
+    {
+     "id": "read",
+     "q": "Which one can you read most easily?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "C",
+      "None of them"
+     ]
+    },
+    {
+     "id": "heavy",
+     "q": "Is one of them still too strong or hard?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "C",
+      "No"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "FW",
+   "title": "Wide, 12 seconds with sound (open them large)",
+   "media": [
+    {
+     "label": "A",
+     "file": "media/film_wide_A.mp4"
+    },
+    {
+     "label": "B",
+     "file": "media/film_wide_B.mp4"
+    },
+    {
+     "label": "C",
+     "file": "media/film_wide_C.mp4"
+    }
+   ],
+   "ask": [
+    {
+     "id": "take",
+     "q": "Which one do you want in your wide videos?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "C",
+      "None of them"
+     ]
+    },
+    {
+     "id": "why",
+     "q": "Why?",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "FU",
+   "title": "Upright, 12 seconds with sound (open them large)",
+   "media": [
+    {
+     "label": "A",
+     "file": "media/film_tall_A.mp4"
+    },
+    {
+     "label": "B",
+     "file": "media/film_tall_B.mp4"
+    },
+    {
+     "label": "C",
+     "file": "media/film_tall_C.mp4"
+    }
+   ],
+   "ask": [
+    {
+     "id": "take",
+     "q": "Which one do you want in your upright videos?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "C",
+      "None of them"
+     ]
+    },
+    {
+     "id": "why",
+     "q": "Why?",
+     "type": "text"
+    }
+   ]
+  },
+  {
+   "id": "O",
+   "title": "The large text at the start",
+   "media": [
+    {
+     "label": "A",
+     "file": "media/opening_A.jpg"
+    },
+    {
+     "label": "B",
+     "file": "media/opening_B.jpg"
+    },
+    {
+     "label": "C",
+     "file": "media/opening_C.jpg"
+    }
+   ],
+   "ask": [
+    {
+     "id": "like",
+     "q": "Which box do you like most?",
+     "type": "choice",
+     "options": [
+      "A",
+      "B",
+      "C",
+      "None of them"
+     ]
+    },
+    {
+     "id": "read",
+     "q": "Can you read it well on this picture?",
+     "type": "choice",
+     "options": [
+      "Yes, all",
+      "Only A",
+      "Only B",
+      "Only C",
+      "No, none"
+     ]
+    }
+   ]
+  }
+ ],
+ "overall": [
+  {
+   "id": "change",
+   "q": "What would you change in the look you chose?",
+   "type": "text"
+  }
+ ]
+}

@@ -106,6 +106,6 @@ All five real videos used Pixabay and Openverse only. Pexels is in the code, but
 ## 8. What I really recommend
 1. **Small yes/no questions about the spoken words** (idea from TIFA and VQAScore), asked on real frames of the part we will use.
 2. **Pixabay and Coverr together, searched by meaning.** Written permission from Pixabay. A Storyblocks quote now.
-3. **AI pictures only for the gaps (the owner decided on 27 December: not now):** Gemini Flash Lite Image against FLUX.2 klein 4B.
+3. **AI pictures only for the gaps (the owner decided on 31 December: yes, from test video 3 on):** Gemini Flash Lite Image against FLUX.2 klein 4B.
 4. **Two candidates and a judge** also for AI pictures (ViMax).
 5. **Client clips:** cut into shots, describe once, search by meaning (VideoAgent).

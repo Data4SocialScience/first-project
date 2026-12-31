@@ -1,0 +1,108 @@
+EXIT 0 423 s       "scene_2"
+          ],
+          [
+            "scene_3",
+            "scene_4",
+            "scene_5"
+          ],
+          [
+            "scene_6",
+            "scene_7",
+            "scene_8"
+          ],
+          [
+            "scene_9",
+            "scene_10",
+            "scene_11"
+          ],
+          [
+            "scene_14",
+            "scene_15",
+            "scene_16"
+          ]
+        ]
+      },
+      {
+        "of": 6,
+        "turned_away": [
+          "scene_2"
+        ],
+        "only_a_card": []
+      }
+    ]
+  },
+  "warnings": [
+    "We assumed: موضوع کو پاکستان کے عام ناظرین کے لیے بنیادی سطح پر پیش کیا جائے گا، کسی مخصوص شعبے تک محدود نہیں ہوگا۔",
+    "We assumed: ویڈیو اردو رسم الخط میں ہوگی اور ۶۰ سیکنڈ کے مختصر وضاحتی فارمیٹ میں چند نمایاں فوائد اور خدشات کا متوازن ذکر کرے گی۔",
+    "TEST approvals: dry run only; this job can never be published"
+  ]
+}
+ 1 file — spent $0.46 of $2.00 cap
+Preview check: started (ffmpeg_technical_qc)
+Preview check: finished in 6.0s (ffmpeg_technical_qc) — spent $0.46 of $2.00 cap
+Edit check: started (edit_qc_checker)
+Edit check: finished in 0.0s (edit_qc_checker) — spent $0.46 of $2.00 cap
+Policy check: started (policy_checker)
+Policy check: finished in 0.0s (policy_checker) — spent $0.46 of $2.00 cap
+Master render: started (ffmpeg_renderer)
+Master render: still running, 60s
+Master render: still running, 120s
+Master render: finished in 152.6s (ffmpeg_renderer) — 1 file — spent $0.46 of $2.00 cap
+Master check: started (ffmpeg_technical_qc)
+Master check: finished in 18.7s (ffmpeg_technical_qc) — spent $0.46 of $2.00 cap
+Vertical frame: started (fake_reframing)
+Vertical frame: finished in 10.1s (fake_reframing) — 1 file — spent $0.46 of $2.00 cap
+Vertical render: started (ffmpeg_renderer)
+Vertical render: still running, 60s
+Vertical render: still running, 120s
+Vertical render: finished in 155.0s (ffmpeg_renderer) — 1 file — spent $0.46 of $2.00 cap
+Vertical check: started (ffmpeg_technical_qc)
+Vertical check: finished in 16.6s (ffmpeg_technical_qc) — spent $0.46 of $2.00 cap
+Titles and description: started (ollama_cloud_metadata)
+Titles and description: finished in 0.2s (ollama_cloud_metadata) — 1 file — spent $0.47 of $2.00 cap
+Publish (dry run, nothing posted): started (dry_run_publisher)
+Publish (dry run, nothing posted): finished in 0.0s (dry_run_publisher) — 1 file — spent $0.47 of $2.00 cap
+ None
+ASKED {"PAID title and text": 1} []
+BOOKED before 46 now 47 more 1
+STEP brief cached None
+STEP script_plan cached None
+STEP research cached None
+STEP script_stage cached None
+STEP evidence cached None
+STEP script_review cached None
+STEP shot_planning cached None
+STEP stock cached None
+STEP voice cached None
+STEP captions succeeded 1.1.0
+STEP edit_planning cached None
+STEP timeline_building succeeded 1.5.0
+STEP last_look cached None
+STEP timeline_building succeeded 1.5.0
+STEP render_proxy succeeded 1.3.0
+STEP technical_qc_proxy succeeded 1.3.0
+STEP edit_qc succeeded 1.3.0
+STEP policy_qc succeeded 1.0.0
+STEP render_master succeeded 1.3.0
+STEP technical_qc_master succeeded 1.3.0
+STEP reframing succeeded 1.2.0
+STEP render_vertical succeeded 1.3.0
+STEP technical_qc_vertical succeeded 1.3.0
+STEP metadata succeeded 0.1.0
+STEP publish_dry_run succeeded 1.0.0
+PAID ollama_meta:eb2638e5d2f0c67a13e4291a:openrouter SETTLED 1 cost from header x-cost-minor=1
+PAID picture-judge:7ff06e27b28d5717d6c1dfd33b34dc5e31d78e92:openrouter SETTLED 0 cost from header x-cost-minor=1; added up, 0 booked; exact cost 37630 millionths of a cent on 2026-12-31
+PAID picture-describe:656e175e9437c2893e009dca049ac60d1c9bdef3:openrouter SETTLED 0 cost from header x-cost-minor=1; added up, 0 booked; exact cost 31616 millionths of a cent on 2026-12-31
+PAID job_74ace8079920:call_a5837e445b92 SETTLED 0 included usage (from pixabay api free tier)
+PAID picture-visual16:c750527e82d5c1f59cb2b0b4826fb1a7d2e281c1:openrouter SETTLED 0 cost from header x-cost-minor=1; added up, 0 booked; exact cost 135547 millionths of a cent on 2026-12-31
+PAID job_74ace8079920:call_d216975490e8 SETTLED 0 included usage (from pixabay api free tier)
+PAID job_74ace8079920:call_6980491c46e9 SETTLED 0 included usage (from pixabay api free tier)
+PAID job_74ace8079920:call_b00947ded3dc SETTLED 0 included usage (from pixabay api free tier)
+STARS in new files {}
+TEXTS 16:9 ['اے آئی: مدد یا تبدیلی؟', ['اے آئی', 'نئے کاروبار شروع کرنے والوں']]
+TEXTS 9:16 [['اے آئی', 'نئے کاروبار شروع کرنے والوں']]
+TEXTS 16:9 ['اے آئی: مدد یا تبدیلی؟', ['اے آئی', 'نئے کاروبار شروع کرنے والوں']]
+.
+1 passed in 434.57s (0:07:14)
+CODE 36c4f71201e5294dc144cdd0391c2b3395dd2ff3
+WRITING new

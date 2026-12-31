@@ -1,12 +1,12 @@
 {
- "updated": "31 Dec, 14:49",
+ "updated": "31 Dec, 17:14",
  "next": {
   "platform": 20,
   "owner": 18,
   "presenter": 14,
   "voice": 10,
   "script": 12,
-  "editing": 25,
+  "editing": 26,
   "visuals": 14,
   "coordinator": 10
  },
@@ -232,8 +232,8 @@
        "id": "S11",
        "agent": "script",
        "text": "Several speaking styles the client can choose (teacher, friendly conversation, more)",
-       "status": "todo",
-       "note": "Owner, 31 Dec: the teacher is not the final decision. After test video 2."
+       "status": "working",
+       "note": "Built, draft PR 154, not merged. Last test group waits for the PC. Next: the owner's word for the sample (three texts, at most $0.70)."
       }
      ]
     },
@@ -591,8 +591,8 @@
        "id": "M19",
        "agent": "platform",
        "text": "Second normal test video, with better pictures and timing",
-       "status": "working",
-       "note": "Stopped at 14:47 at the check of the preview: a false alarm of the pace check, and stars in the opening text. 46 of 200 cents booked, nothing is lost. After two small repairs the same video goes on."
+       "status": "owner",
+       "note": "Test video 2 is finished (31 Dec 16:54): two films of 67 seconds, 47 cents booked. All checks of the program passed. Waits for the owner's score on the test sheet."
       },
       {
        "id": "E14",
@@ -606,7 +606,7 @@
        "agent": "visuals",
        "text": "Pictures show what the video is about",
        "status": "working",
-       "note": "All our picture repairs are in the main version, also the check that the people fit the words. Next: look at every picture of test video 2. The drawing test sheet goes to the owner after the caption sheet."
+       "note": "Owner on test video 2: the picture at 'choosing crops' does not show it. Cause found: pictures do not know their own part of the sentence, and the check accepts hints. Plan waits for the coordinator's yes; nothing built."
       },
       {
        "id": "S9",
@@ -687,7 +687,15 @@
        "id": "E24",
        "agent": "editing",
        "text": "A lighter dark line around the letters, as readable on white as today's",
-       "status": "todo"
+       "status": "owner",
+       "note": "test sheet with three soft looks is ready: roles/editing/reports/sheet_soft-look/SHEET_soft-look.html"
+      },
+      {
+       "id": "E25",
+       "agent": "editing",
+       "text": "The check of the finished film does not take a caption for a new picture",
+       "status": "done",
+       "note": "pull request 153 merged"
       }
      ]
     }
@@ -844,56 +852,6 @@
   }
  ],
  "history": [
-  {
-   "at": "28 Dec, 07:03",
-   "by": "coordinator",
-   "text": "Names and signed permission for the lip test: waiting for you"
-  },
-  {
-   "at": "28 Dec, 07:03",
-   "by": "coordinator",
-   "text": "A person for the photo test, with permission: waiting for you"
-  },
-  {
-   "at": "28 Dec, 07:04",
-   "by": "coordinator",
-   "text": "new task \"Prototype screen: every step, time and dollars on one page\""
-  },
-  {
-   "at": "28 Dec, 07:04",
-   "by": "coordinator",
-   "text": "AI director: choices and safety rules: being checked"
-  },
-  {
-   "at": "28 Dec, 07:04",
-   "by": "coordinator",
-   "text": "Test with planted errors: being checked"
-  },
-  {
-   "at": "28 Dec, 07:04",
-   "by": "coordinator",
-   "text": "Test with planted errors: not started"
-  },
-  {
-   "at": "28 Dec, 07:04",
-   "by": "coordinator",
-   "text": "Scripts run through OpenRouter: being checked"
-  },
-  {
-   "at": "28 Dec, 07:04",
-   "by": "visuals",
-   "text": "Decide the new way after the picture test: completed"
-  },
-  {
-   "at": "28 Dec, 07:04",
-   "by": "visuals",
-   "text": "Place, mood and picture ideas for every sentence: being checked"
-  },
-  {
-   "at": "28 Dec, 07:04",
-   "by": "visuals",
-   "text": "new task \"Wrong clips are thrown out and replaced, doubtful ones are marked for you\""
-  },
   {
    "at": "28 Dec, 07:04",
    "by": "visuals",
@@ -2343,6 +2301,56 @@
    "at": "31 Dec, 14:49",
    "by": "platform",
    "text": "Second normal test video, with better pictures and timing: working on it"
+  },
+  {
+   "at": "31 Dec, 15:53",
+   "by": "platform",
+   "text": "Second normal test video, with better pictures and timing: working on it"
+  },
+  {
+   "at": "31 Dec, 16:18",
+   "by": "script",
+   "text": "Several speaking styles the client can choose (teacher, friendly conversation, more): working on it"
+  },
+  {
+   "at": "31 Dec, 16:26",
+   "by": "visuals",
+   "text": "Pictures show what the video is about: working on it"
+  },
+  {
+   "at": "31 Dec, 16:50",
+   "by": "editing",
+   "text": "new task \"The check of the finished film does not take a caption for a new picture\""
+  },
+  {
+   "at": "31 Dec, 16:51",
+   "by": "editing",
+   "text": "The check of the finished film does not take a caption for a new picture: being checked"
+  },
+  {
+   "at": "31 Dec, 16:56",
+   "by": "editing",
+   "text": "A lighter dark line around the letters, as readable on white as today's: working on it"
+  },
+  {
+   "at": "31 Dec, 17:03",
+   "by": "script",
+   "text": "Several speaking styles the client can choose (teacher, friendly conversation, more): working on it"
+  },
+  {
+   "at": "31 Dec, 17:07",
+   "by": "platform",
+   "text": "Second normal test video, with better pictures and timing: waiting for you"
+  },
+  {
+   "at": "31 Dec, 17:14",
+   "by": "editing",
+   "text": "A lighter dark line around the letters, as readable on white as today's: waiting for you"
+  },
+  {
+   "at": "31 Dec, 17:14",
+   "by": "editing",
+   "text": "The check of the finished film does not take a caption for a new picture: completed"
   }
  ]
 }

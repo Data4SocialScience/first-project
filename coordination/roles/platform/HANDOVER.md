@@ -1,36 +1,21 @@
 # Platform lead: handover
 
-Last updated 31 December 2026, about 14:49 Pakistan time (UTC+5; the PC's clock). You need no
+Last updated 31 December 2026, about 17:10 Pakistan time (UTC+5; the PC's clock). You need no
 chat to go on from here. The version before this rewrite, with the older history, is
 `roles/platform/reports/2026-12-28_handover-before-rewrite.md`.
 
 ## NOW, in short
 
-- **TEST VIDEO 2 STOPPED on 31 Dec 14:47 at the check of the preview. NEVER START IT AGAIN; the same job goes on after the repairs.** Booked 46 cents (OpenRouter really charged 18.2; voice 13 booked), 154 left of the $2.00.
-  1. **Why it stopped: a false alarm of the pace check** (`src\vp\media\rhythm.py`, Editing). Planned 1.88; measured 1.72, needs 1.75. The check saw 20 changes, 17 are real. The three others (51.2, 63.9, 66.4 s) are captions appearing or leaving over still photos: jump sizes 3.05, 3.23, 3.48, the limit for a weak change is 3.0, and a photo has almost no movement around it. Do not lower 1.75. Measure again: `roles\platform\pace_of_a_film.py <job folder>` with the Python of `work\platform`.
-  2. **Visible fault: the opening text shows stars**, `**...**` (the writing model marked it bold; nothing takes that away; Script, `opening_text`). The saved script of this job holds the stars, so the repair must also clean the text where it is put on the picture (`_with_opening_text` in `src\vp\pipeline.py`).
-  The rehearsal could not see either: its made-up clips are no still photos, and its made-up text has no stars. Preview and stills: `runs\test-video-2\preview_small.mp4`, `stills`. The job state is `qc_rejected` without a saved timeline, so `resume` takes it.
-  Decided by the coordinator 31 Dec: it is made with the NEW way of writing (`VP_SCRIPT_STAGE=new`) and with Visuals' check of the people.** Order:
-  The owner typed in this chat (14:26): "Run the test: second test video, at most $2.00." Good until 1 Jan 14:26 Pakistan time. Job folder `runs\test-video-2\20261231-142758`, progress `runs\test-video-2\start_status.txt`, terminal tab "Test video 2".
-  Next: the coordinator decides who repairs. After the merge: new main in `work\platform`, then `run_first_video.ps1 -Video test-video-2 -ContinueRun <job folder>`. The owner's yes ends 1 Jan 14:26. When finished: look at the film, test sheet, one message to the coordinator (place, length, real cost, what I saw).
-  The start script refuses while `first_video\HOLD_test-video-2.txt` exists; delete it only after the "go".
-  **The whole rehearsal PASSED on the frozen main `4e30464` (31 Dec 14:23, 665 s;** 133 to 149 merged; log `first_video\rehearsal_video2.log`, films and `stills` in `runs\rehearsal-video2`): 96 % and 15 of 16 pictures in both cuts, the list shown in both, captions readable on white, two stops and two resumes, nothing paid twice, 58 cents booked, all wrong answers caught, real spend record untouched.
-  **My judgment: the paid video can start.** Free start checks 14:27: only the owner's amount is missing; 202 cents free today (198 booked, 158 of them pretend entries `replay_*`: leave them).
-  Known, no reason to wait: the opening text is left out in both cuts when the first pictures have a face in the middle (existing rule, `place_for` in `src\vp\framing.py`). Not tried by the rehearsal: PDFs as sources and the second search (149). If main moves, or the old way of writing is chosen, rehearse again.
-  (3) Script's paid Urdu comparison is separate, on the owner's word. The rehearsal before it, on `5c3a8ce` (06:13): log `rehearsal_video2_5c3a8ce.log`, films `runs\rehearsal-video2-5c3a8ce`.
-  The rehearsal fails when the planned two-word list is not in the edit plan or in neither cut (`list_problems` in `first_video\keep_plan.py`; in a film with a person it is only said).
-  **Every command from here to the finished film, with the amount I propose (at most $1.50): `roles\platform\START_TEST_VIDEO_2.md`.** Looked at free of charge 31 Dec 05:10: only the new main and the owner's yes are missing.
-  **Ready for step 5 (31 Dec 00:30):** answers in `first_video\new_way_answers.py`, started with `run_rehearsal.ps1 -NewScript` (whole) or `-NewScript -OnlyScript` (script part only, 2 minutes, through
-  `pc_turn.py platform --`). The quick one passed on 133+134+135+136 together (local trial commit `d1eb34d` in `platform-length`, never push it): 12 questions, nothing paid twice after a stop in the middle.
-  They hold a poor man in a village, a woman, three numbers of 100, sentences without anybody, and wrong answers on purpose (made-up quote, false claim, unproven "man"). The first whole one (00:28, without 137) went through
-  script, pictures, voice, plan and preview, then the check "picture stands too long" stopped it (9.77 s): the fault of my made-up library, which gave two neighbours the same film. Repaired (`own_film` in
-  `rehearsal_video1.py`). **The second one PASSED (31 Dec 01:07, 616 s) with 133 to 137 together**
-  (local trial `89dd75e` in `platform-length`, never push it): 93 % and 17 of 18 pictures in both cuts, nothing paid twice, 53 cents booked. Films looked at in stills: people in view, captions and numbers right,
-  section changes calm. Log `first_video\rehearsal_new_way_trial2.log`, films `runs\rehearsal-new-way-trial2`. **This trial is the same code as main `9be35b2`, file by file** (compared 31 Dec 03:14; main has moved on since). The start still needs a new one, on the main that is used then.
-  Seen: white captions on white coats in the upright film are hard to read (pull request 127 repairs that, open since 30 Dec). Afterwards I moved the sentence with the two-word list (it stood too near the opening
-  text, so the list was left out); quick rehearsal of that change PASSED 03:23, log `rehearsal_new_script2.log`; whether the list now shows is seen only in the next whole one. The short rehearsals through the line now run with normal priority: with the low one they got no processor time beside another session (31 Dec 03:07 to 03:21).
-- **The owner's yes** of 30 Dec 10:39 (at most $1.10) ends 31 Dec 10:39: do NOT start on it. The coordinator asks the owner for a new one, typed in this chat, when the rehearsal is good.
-- **Pipeline main is `4e30464`, frozen** (133 to 149 merged, 2,989 passed, 0 failed). `work\platform` and `work\platform-length` are on it, clean, with `pypdf`.
+- **TEST VIDEO 2 IS FINISHED (31 Dec 16:54). DO NOT START OR CONTINUE IT AGAIN.** Main `36c4f71` (with 152 stars and 153 pace check). Job `job_74ace8079920`, state `delivered_dry_run`, folder `runs\test-video-2\20261231-142758`, films in `outputs`: `..._master.mp4` (1920x1080), `..._vertical.mp4` (1080x1920), 66.9 s, and the captions. A test, never publishable. **The owner has not scored it yet.**
+  - **Money: 47 cents booked of the $2.00** (46 until the stop, 1 for title and text). OpenRouter really charged 18.2 cents (used 0.4164 to 0.5988); voice 13 booked, 361 credits. By step, booked/charged: research 3/2.18, script calls 11/0.72 ("Other" in the table), review 1/0.03, shot list 1/0.16, clips 14/13.24, voice 13/unknown, edit plan 1/0.04, last look 2/1.85, title 1/0.02, films and checks 0.
+  - **Checks:** all passed; pace 1.87 (needs 1.75), 17 changes, longest picture 5.73 s, first change 3.27 s of 3.5 allowed. Voice listened to by the program, nothing marked.
+  - **Marked weak by the last look:** shots 6 (phone close-up at "patients talk to a doctor"), 9 (laptop with English notes), 13 (German "DATENSCHUTZ"), 14 (login screen), 15 (privacy page, gavel). AI itself is seen in only 2 of 18 shots. Texts left out over faces: the list of skills in both cuts, the opening text in the upright one.
+  - **Seen by me** (I cannot hear the voice): stars gone; captions readable; the list at 20 s ("AI / those starting new businesses") makes little sense; two cartoons; at "harvesting" the picture is a video-call cartoon; upright, a man at the whiteboard and an almost empty white table are cut badly.
+  - **Test sheet** for the owner: `test_sheet\test_sheet.html` in the job folder, made with `film_sheet.py`; check it, then to the coordinator.
+  - How it went on: `first_video\continue_after_trial.ps1` (needs a passed `continue_a_copy.py` on exactly the same main). For another stopped job use both again.
+  - The picture step's key holds `C:\ProgramData\content-engine\shown-clips.jsonl` and the library keys: while a job is stopped, no other video may finish and no library key may change, or its pictures are chosen and paid again.
+- **The owner's yes** of 31 Dec 14:26 ($2.00) was for test video 2 only, which is finished. Every new paid video needs a new one, typed in this chat.
+- **Pipeline main is `36c4f71`** (133 to 153 merged). `work\platform` and `work\platform-length` are on it, clean, with `pypdf`.
 - **133 is merged:** the speaking person's part can come from a chat yes (section 6).
 - 134 (Urdu model text) and 135 (notes who is meant) work only in the new way of writing. Visuals' check of the people (pull request 139) reads the notes: one more answer per picture, "could these be the people meant?".
   **My made-up answers for it are ready** (`_fit` in `first_video\picture_answers.py`): nobody fits the poor man, the best clip of the woman doctor is refused, one refusal and one missing answer in the later check; the rehearsal fails when a case never happens.

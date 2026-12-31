@@ -3,7 +3,7 @@
 Visuals lead, 27 December 2026. Version 2, in line with the owner's decisions. Sources, links and evidence: `RESEARCH_visuals.md`.
 
 ## Decided by the owner, 27 December
-- **Only B-roll. No AI-made pictures or footage for now.** The system must be able to add them later without a rebuild.
+- **AI-made still pictures are used from test video 3 on (owner, 31 Dec 2026)**: first for pictures 1 to 3, then where no found picture shows what is said; low-cost models only, with a fixed limit per video. AI-made moving video: still not now. (Before: only B-roll.) The system must be able to add them later without a rebuild.
 - **Real photos with gentle movement are allowed, only when no suitable clip exists.**
 - **Test A comes first, at most $2.50** (raised from $1.00 on 28 December; it runs through OpenRouter). The owner checks the 35 labels. Tests B and C are not approved.
 - **Libraries: Pixabay and Coverr now.** The owner makes the free Coverr key. Nothing is bought. The messages to the libraries are the owner's own matter (decision 17).
@@ -56,7 +56,7 @@ A text card is never used as filler. A shot that contradicts its words blocks th
 
 **What the person sees, with no extra checkpoint:** the picture ideas together with the script (approval 1), and one page with every phrase, its picture, source and two checked spares (approval 2).
 
-**AI pictures later.** Every picture goes through the same check, whatever its source. "Make a picture" can be added as one more source between steps 2 and 3 of the list above, without a rebuild. The limits then: never real events, named people, named places or proof of a claim; never in news; always declared; only if the client allows it. Until then the choice is fixed to "real footage only", and clips that Coverr marks as AI-made are left out.
+**AI pictures (decided on 31 Dec 2026: from test video 3 on).** Every picture goes through the same check, whatever its source. "Make a picture" can be added as one more source between steps 2 and 3 of the list above, without a rebuild. The limits then: never real events, named people, named places or proof of a claim; never in news; always declared; only if the client allows it. Until then the choice is fixed to "real footage only", and clips that Coverr marks as AI-made are left out.
 
 **Client clips** are cut into shots, described once and found by meaning. A clip with a chosen time (5 s at 1:34) always goes exactly there. No library key is needed when the client's media covers everything.
 
@@ -123,7 +123,7 @@ The final check stays on in every video, so we see it when quality drops.
 | 2 | New checker, beside the old one. **Built, pull request #51. Test A: no model passes** | new `src/vp/visuals/`; prices move to `ledger/estimate.py` when it is our turn | **Test A** |
 | 3 | World and picture ideas. **Built, pull request #84** (on unless `VP_PICTURE_DIRECTION=off`) | new `visuals/direct.py`; `providers/pixabay.py`, `openverse.py` | No |
 | 4 | Search in several libraries and client clips; key only when needed; save the known person or place. **Coverr is built and switched off, pull request #53** | new `visuals/sources.py`, `providers/coverr.py`; `providers/pixabay.py`, `pexels.py`, `openverse.py`; `config/providers.yaml`; licence list in `render_adapters.py` | No |
-| 5 | Real photos with gentle movement as a fallback. (AI pictures: not now) | new `visuals/sources.py`; `providers/openverse.py` | No |
+| 5 | Real photos with gentle movement as a fallback. (AI-made still pictures: from test video 3 on) | new `visuals/sources.py`; `providers/openverse.py` | No |
 | 6 | Connect: new order, best seconds, final check and repair, with the two questions about text and faces | `pipeline.py`, `edit_adapters.py`, `render_adapters.py` | **Tests B, C** |
 | 7 | Remove the old route once the new one has passed | `visual_story.py`, `stock_probe.py`, `plan_grounding.py`, `providers/pixabay.py` | No |
 

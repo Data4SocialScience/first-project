@@ -7,7 +7,8 @@ Written by the advisor. Only decisions the owner clearly confirmed. The coordina
 1. **Script: replace the script stage, as the Script lead proposes. Do not patch the old one.**
    - Reason: the lead for this area recommends it.
 
-2. **Visuals: no AI-generated visuals for now, only B-roll footage.** The structure must allow AI-generated footage to be added later, if the owner decides so.
+2. **CHANGED by the owner on 31 December 2026 ("Also change my rule of no AI picture for now. Change this rules.").** **AI-made still pictures are used from test video 3 on (owner, 31 Dec 2026)**: first for pictures 1 to 3, then where no found picture shows what is said; low-cost models only, with a fixed limit per video. AI-made moving video: still not now.
+   - The old decision, no longer in force: no AI-generated visuals for now, only B-roll footage. The structure must allow AI-generated footage to be added later, if the owner decides so.
    - Reason: not stated.
    - Effect: this answers question 1 in `PLAN_visuals.md` with "not now", and for now replaces "sometimes AI footage" in `DECISIONS.md` (26 December).
 
@@ -58,7 +59,7 @@ Written by the advisor. Only decisions the owner clearly confirmed. The coordina
    - Reason: Platform already owns spending and builds the limits, and today nobody watches the total.
    - Effect: this answers who owns the total in question D in `HANDOVER.md` section 6. Music is not decided yet; it must fit inside the same total.
 
-16. **Visuals: real photos with gentle movement are allowed, only when no suitable clip exists.** This adds to decision 2 (B-roll only, no AI-generated visuals).
+16. **Visuals: real photos with gentle movement are allowed, only when no suitable clip exists.** This adds to decision 2. (Since 31 December 2026 an AI-made picture may also be used, see decision 2.)
    - Reason: they are not AI-made, and they are often the only pictures of a real place.
 
 17. **The messages to Pixabay, Pexels and Storyblocks: the owner is not ready to send them and will handle this personally.** No agent asks the owner about it again, lists it as an open task for the owner, or sends the messages.
@@ -76,3 +77,8 @@ Written by the advisor. Only decisions the owner clearly confirmed. The coordina
    - Reason: not stated (the advisor had suggested found clips first and the presenter later, because it is the least proven part).
    - Effect: a presenter video of good quality is now a condition for the first sale. So the permission screen and delete button for client faces (L8) and the company account for storing them (L9) belong to the first sellable version. The product keeps its three routes.
    - Not decided by the owner here: whether both presenter routes (recording and photo) must be ready for the first sale, whose voice speaks for a client's face, and any change to the spending limits. This is no yes to a paid run.
+
+21. **(31 December 2026) First one video pipeline that works from end to end; styles come after it as add-ons. The pipeline counts as built after three videos in a row that the owner calls good,** on three different topics, one of them in English, with no changes to the program in between. Until then nobody builds a new style.
+   - Reason: the owner wants a platform for everyone who needs a video, with the steps (script, pictures, editing) adapted to each kind, such as marketing. For that the pipeline itself must work first. The finish line was the advisor's proposal, so that there is not always one more repair.
+   - Effect: several speaking styles, a marketing tone and marketing pictures wait. What already exists for news and marketing stays switched on. After a video that is not good, the repairs follow the rule "one round for every real video", and the count of three starts again.
+   - Not decided by the owner here: whether "good" means the 8 out of 10 in `reference/ACCEPTANCE.md`; whether the video with the speaking presenter waits as well (decision 20 stays); AI-made pictures (decision 2 stays); any change to the spending limits. This is no yes to a paid run.

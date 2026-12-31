@@ -27,7 +27,7 @@ Why: in a test with real editing tasks the best free AI agents passed barely 30%
 | Client | Own clip at the exact second, with its own sound or under the voice |
 
 - **Pace follows the content.** Opening: something new every 1 to 2 s. Normal: 2 to 4 s. An important or emotional sentence may stay longer, with movement. Each style has its own range.
-- **No AI-made footage for now.** B-roll, and real photos with gentle movement when no clip fits.
+- **AI-made still pictures from test video 3 on (owner, 31 Dec 2026); no AI-made moving video for now.** B-roll, and real photos with gentle movement when no clip fits.
 - **Fast does not need three times the footage.** One good 8 s clip gives two or three views by jumping closer.
 - **Bold text opening** only when the script has a line of at most 6 words that deserves it, and not in every video of a client.
 - **Captions:** large, at most two lines, spoken word highlighted, never over a mouth or under YouTube's buttons. A separate caption file is always made too. Urdu is animated by whole words, never by letters.
@@ -102,7 +102,7 @@ The Visuals plan expects $0.70 to $0.90 a minute for script, voice and pictures,
 ## Decided by the owner, 27 December 2026
 1. Steps 1 to 4 are built now. AI director and music wait for the before/after test.
 2. The "wide, medium, close" check may be replaced by measurements on the finished video. "No clip twice" and every other check stay.
-3. No AI-made footage for now.
+3. AI-made still pictures from test video 3 on (owner, 31 Dec 2026); no AI-made moving video for now.
 
 ## Still open for the owner
 1. **Before/after test, pair 1.** Settled: the new version wins all three pairs (7.5, 8, 8 against 6, 6, 6); the owner corrected the choice in pair 1 to the new one. The goal of at least 8/10 is **not fully met**: pair 1 is 7.5. Exact answers: `roles/editing/reports/2026-12-27_blind-test-result.md`. The owner wants the list box redesigned later.
