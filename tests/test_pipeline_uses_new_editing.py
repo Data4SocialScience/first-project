@@ -324,6 +324,23 @@ def test_the_rhythm_read_from_a_timeline_includes_windows_and_jumps() -> None:
     assert [ok for _, ok, _ in rhythm_checks(found)] == [True, True, True]
 
 
+@pytest.mark.parametrize("keep", [None, (0.2, 0.6)])
+def test_the_planner_knows_what_must_stay_in_view(
+    bench: Bench, keep: tuple[float, float] | None
+) -> None:
+    mock_run = bench.setup["mock_run"]
+
+    def checked(ctx: Any, request: Any, result_type: Any = None, **kwargs: Any) -> Any:
+        result = mock_run(ctx, request, result_type, **kwargs)
+        if ctx.stage == "stock":
+            result.candidates[0].scene_id, result.candidates[0].keep = "s1", keep
+        return result
+
+    bench.setup["mock_run"] = checked
+    bench.build(StyleProfile(name="s"))
+    assert bench.requests["edit_planning"].params["keep"] == ({"s1": keep} if keep else {})
+
+
 # --- the AI director and the music -------------------------------------------------------
 
 
