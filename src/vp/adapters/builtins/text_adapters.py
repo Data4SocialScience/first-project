@@ -227,7 +227,15 @@ class FakeBrief:
             brief["time_sensitive"] = raw["time_sensitive"]
         if "audience_region" in raw:
             brief["audience_region"] = raw["audience_region"]
-        for key in ("script_style", "presenter", "offer_facts", "cta", "music_mood", "topic_en"):
+        for key in (
+            "script_style",
+            "speaking_style",
+            "presenter",
+            "offer_facts",
+            "cta",
+            "music_mood",
+            "topic_en",
+        ):
             if key in raw:
                 brief[key] = raw[key]
         if "strict_checks" in raw:

@@ -51,9 +51,14 @@ def show_cards(cards: Sequence[FactCard]) -> str:
 def show_points(cards: Sequence[FactCard]) -> str:
     """What the writer gets: the bare facts. The quotes are for the checker only.
 
-    A writer who sees the sentences of a page follows them, and Urdu then sounds translated.
+    A writer who sees the sentences of a page follows them, and Urdu then sounds translated. Single
+    words of the page do come along: without them "math" came back as a word nobody says.
     """
-    return "\n".join(f"[{c.card_id}] ({c.kind}, {c.date or 'no date'}) {c.fact}" for c in cards)
+    return "\n".join(
+        f"[{c.card_id}] ({c.kind}, {c.date or 'no date'}) {c.fact}"
+        + (f" | the page says: {', '.join(c.said)}" if c.said else "")
+        for c in cards
+    )
 
 
 def refusal(
