@@ -26,7 +26,7 @@ from enum import IntEnum
 from functools import partial
 from typing import Any
 
-from vp.visuals import direct, people, places, subject
+from vp.visuals import direct, made, people, places, subject
 from vp.visuals.direct import Ask, Direction, Idea
 from vp.visuals.frames import shows_nothing
 from vp.visuals.judge import Judgement, Line, Verdict
@@ -189,6 +189,51 @@ def _change_places(
     return found
 
 
+def with_made_pictures(
+    scenes: Sequence[dict[str, Any]],
+    settled: dict[str, Settled],
+    order: Sequence[str],
+    *,
+    lines: dict[str, Line],
+    direction: Direction,
+    ask: Ask,
+    frames: Callable[[Any], tuple[bytes, ...]],
+    make: made.Make,
+    note: Callable[[dict[str, Any]], None],
+    ask_ahead: AskAhead = lambda jobs, each: None,
+    opening: bool = True,
+) -> dict[str, Settled]:
+    """The shots that get a picture made for their words; see `vp.visuals.made`.
+
+    First the opening of the film, then the shots whose picture does not show what is said, the
+    worst ones first. `opening` is off after the voice, when the opening has its pictures.
+    `order` holds all shots of the film.
+    """
+    first = set(order[: made.OPENING]) if opening else set()
+    wanted = [
+        scene
+        for scene in scenes
+        if (shot := str(scene["scene_id"])) in settled
+        and (shot in first or settled[shot].rank < Rank.FITS)
+    ]
+    wanted.sort(key=lambda s: (str(s["scene_id"]) not in first, settled[str(s["scene_id"])].rank))
+    topic = subject.known(scenes[0], "topic") if scenes else ""
+
+    def look(clips: dict[str, Any]) -> dict[str, Settled]:
+        return _look(clips, "made", lines, direction.world, ask, frames, False, topic, ask_ahead)
+
+    def frame(clip: Any) -> bytes:
+        return frames(clip)[0]
+
+    found = made.fill(
+        wanted, lines, direction.world, ask, make, look,
+        lambda one: one.rank is Rank.FITS, frame, note,
+    )  # fmt: skip
+    return {
+        shot: replace(one, other_people=settled[shot].other_people) for shot, one in found.items()
+    }
+
+
 def _look(
     clips: dict[str, Any],
     rung: str,
@@ -267,7 +312,7 @@ def show_subject(
 
     First real pictures of the subject, then at most a few symbols. A clip only comes in when it
     fits its own words as well as the old one did. Else the old one stays, and so does the gap.
-    `promise` says how well the best such clip of a scene did in the comparison, 0 without one.
+    A picture made for its words stays. `promise` says how well the best such clip of a scene did in the comparison, 0 without one.
     """
     by_id = {str(scene["scene_id"]): scene for scene in scenes}
     topic = subject.known(scenes[0], "topic") if scenes else ""
@@ -287,7 +332,7 @@ def show_subject(
                 )
                 for group in groups
                 for shot in group
-                if shot not in tried
+                if shot not in tried and settled[shot].rung != "made"
             }
             if not asked:
                 break

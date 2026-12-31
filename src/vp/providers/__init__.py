@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from vp.providers.elevenlabs import ElevenLabsVoice
+from vp.providers.made_pictures import OpenRouterPictures
 from vp.providers.ollama import (
     OllamaCloudEvidenceReview,
     OllamaCloudMetadata,
@@ -27,6 +28,7 @@ PROVIDER_ADAPTERS: dict[str, type[Any]] = {
     "ollama_cloud_metadata": OllamaCloudMetadata,
     "elevenlabs_voice": ElevenLabsVoice,
     "pixabay_stock": PixabayStock,
+    "openrouter_pictures": OpenRouterPictures,
     "openai_research": OpenAILLMResearch,
     "openai_script": OpenAILLMScript,
     "youtube_private": YouTubePrivatePublisher,
@@ -45,6 +47,7 @@ __all__ = [
     "OllamaCloudShotPlanner",
     "OpenAILLMResearch",
     "OpenAILLMScript",
+    "OpenRouterPictures",
     "PixabayStock",
     "YouTubePrivatePublisher",
 ]

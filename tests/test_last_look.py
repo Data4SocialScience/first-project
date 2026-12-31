@@ -170,6 +170,7 @@ def studio(session: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any
     bindings["edit_planning"] = bindings["edit_planning"].model_copy(
         update={"adapter": "edit_planner"}
     )
+    Library.bindings = bindings  # type: ignore[attr-defined]  # a test may bind more
     pipe = OfflinePipeline(
         session, registry, FilesystemObjectStore(tmp_path / "objects"),
         PipelinePaths(work_dir=tmp_path, font_dir=ROOT / "config" / "fonts"),

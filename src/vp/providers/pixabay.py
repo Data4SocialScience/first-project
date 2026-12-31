@@ -64,6 +64,7 @@ from vp.visuals.settle import (
     settle,
     show_subject,
     too_doubtful,
+    with_made_pictures,
 )
 
 _logger = get_logger("vp.providers.pixabay")
@@ -2743,6 +2744,7 @@ class PixabayStock:
                             _picture_direction_metric(direction),
                             _picture_checks_metric(ctx.extra.get("stock_picture_checks", [])),
                             *ctx.extra.get("stock_subject", ()),
+                            *ctx.extra.get("made_pictures", ()),
                         ]
                     }
                     if directed
@@ -2826,6 +2828,7 @@ class PixabayStock:
 
         shots = len(order)
         settled = settle(scenes, picked, frames=frames, note=note, seen_before=seen_before, **parts)
+        self._make_pictures(request, ctx, scenes, settled, order, frames, note, parts)
         for shot in other_people & settled.keys():
             settled[shot] = replace(settled[shot], other_people=True)
         if not too_doubtful(list(settled.values()), shots):
@@ -2854,6 +2857,50 @@ class PixabayStock:
             )
         self._report_subject(ctx, scenes, order, settled)
         self._report_people(ctx, scenes, settled)
+
+    def _make_pictures(
+        self,
+        request: Any,
+        ctx: AdapterRunContext,
+        scenes: list[dict[str, Any]],
+        settled: dict[str, Settled],
+        order: list[str],
+        frames: Any,
+        note: Any,
+        parts: dict[str, Any],
+        *,
+        opening: bool = True,
+    ) -> None:
+        """Made pictures where the profile has a picture model. Nothing here stops the run
+        but a limit or a refusal that would stop the next paid call as well."""
+        model = str(((request.params or {}).get("made_pictures") or {}).get("model") or "")
+        if not model:
+            return
+        from vp.providers import made_pictures
+
+        by_id = {str(scene["scene_id"]): scene for scene in scenes}
+
+        def make(orders: Any, attempt: int) -> dict[str, StockCandidate]:
+            return made_pictures.make(
+                ctx,
+                orders,
+                attempt,
+                model=model,
+                scenes=by_id,
+                aspect_ratio=str(request.aspect_ratio or ""),
+                adapter_id=self.adapter_id,
+                adapter_version=self.version,
+            )
+
+        names = ("lines", "direction", "ask", "ask_ahead")
+        found = with_made_pictures(
+            scenes, settled, order, frames=frames, note=note, make=make, opening=opening,
+            **{name: parts[name] for name in names},
+        )  # fmt: skip
+        settled.update(found)
+        ctx.extra["made_pictures"] = [
+            MetricValue(code="made_pictures", value=len(found), detail={"shots": sorted(found)})
+        ]
 
     @staticmethod
     def _show_subject(*args: Any, **parts: Any) -> None:
@@ -2964,6 +3011,9 @@ class PixabayStock:
             scenes, picked, frames=frames, note=note, only_wrong=True, fits_in=fits_in, **parts
         )
         order = [str(scene["scene_id"]) for scene in scenes]
+        self._make_pictures(
+            request, ctx, scenes, settled, order, frames, note, parts, opening=False
+        )
         if parts["direction"].ideas.keys() - settled.keys():
             self._show_subject(
                 order, settled, scenes, frames=frames, note=note, promise=promise, **parts
@@ -2990,7 +3040,11 @@ class PixabayStock:
             artifacts=[clip["clip"] for clip in better],
             extra={
                 "candidates": better,
-                "metrics": [_picture_checks_metric(rows), *ctx.extra.get("stock_subject", ())],
+                "metrics": [
+                    _picture_checks_metric(rows),
+                    *ctx.extra.get("stock_subject", ()),
+                    *ctx.extra.get("made_pictures", ()),
+                ],
             },
         )
 
