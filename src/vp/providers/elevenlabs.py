@@ -42,6 +42,7 @@ from vp.providers.http import ProviderHTTPClient
 from vp.providers.secrets import resolve_secret
 from vp.voice import listen, sound
 from vp.voice.parts import Part, ends_sentence, part_limit, split_into_parts
+from vp.writing_marks import without_marks
 
 # The first voice and model. They stay, because voice_call_key finds the oldest paid
 # recordings with them. The voice in use is the one in the stack profile.
@@ -653,14 +654,18 @@ class ElevenLabsVoice:
             ]
         else:
             limit = min(part_limit(chars_per_second), MAX_REQUEST_CHARACTERS)
-            chunks = [
-                (
-                    part.text,
-                    part,
-                    [part_call_key(part.text, voice_id, model_id, take) for take in (1, 2)],
-                )
-                for part in split_into_parts(segments, str(request.language), limit)
-            ]
+
+            def paid_keys(part: Part) -> list[str]:
+                return [part_call_key(part.text, voice_id, model_id, take) for take in (1, 2)]
+
+            parts = split_into_parts(segments, str(request.language), limit)
+            plain = [(name, without_marks(text)) for name, text in segments]
+            # Bold marks are not spoken. Only what was already bought with them is not bought again.
+            if plain != segments and not _recorded_before(
+                client, [key for part in parts for key in paid_keys(part)]
+            ):
+                parts = split_into_parts(plain, str(request.language), limit)
+            chunks = [(part.text, part, paid_keys(part)) for part in parts]
 
         audio_chunks: list[bytes] = []
         replies: list[dict[str, Any]] = []

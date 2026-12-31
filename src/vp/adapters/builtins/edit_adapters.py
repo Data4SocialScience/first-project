@@ -46,6 +46,7 @@ from vp.domain.timeline import (
 from vp.failures import FailureType, PipelineFailure
 from vp.framing import with_people_in_view
 from vp.recipes import OWN_WORDS_LEAST, beside_a_face, planned_share
+from vp.writing_marks import without_marks
 
 
 def pause_aligned_cut_times(
@@ -350,6 +351,11 @@ def _graphics_clips(
         begins = float(scene.get("timeline_start_s", 0.0))
         for n, wanted in enumerate(scene.get("graphics") or []):
             spec = {k: v for k, v in wanted.items() if k not in ("at_s", "hold_s")}
+            for key in ("text", "value"):
+                if key in spec:
+                    spec[key] = without_marks(str(spec[key]))
+            if "items" in spec:
+                spec["items"] = [without_marks(str(item)) for item in spec["items"]]
             clip_id = f"text_{scene['scene_id']}_{n}"
             start = begins + float(wanted.get("at_s", 0.0))
             hold = float(wanted.get("hold_s", GRAPHIC_HOLD_S))
@@ -386,7 +392,7 @@ class EditPlanCompiler:
     """edit plan + assets → canonical timeline v1 (`timeline_building`)."""
 
     adapter_id = "edit_plan_compiler"
-    version = "1.4.0"
+    version = "1.5.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:

@@ -542,7 +542,7 @@ class FakeGraphics:
 
 class SrtCaptions:
     adapter_id = "srt_captions"
-    version = "1.0.0"
+    version = "1.1.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:

@@ -122,7 +122,9 @@ script with the length that was asked, so a person sees this before the voice is
 what was asked. Fewer than two independent sources still stops a news or explainer job. Up to 5 minutes.
 
 The checked opening text goes to the editor as a graphic on the first scene (at most 6 words in English, 5 in Urdu).
-Without Chrome or Edge it is left out, with a warning. Numbers, lists and chapter labels are not sent yet.
+Without Chrome or Edge it is left out, with a warning. Bold and other writing
+marks of a model (`**`, `__`, backticks) are taken away when the answer comes in, and again before anything is
+drawn, captioned or spoken, so a script that was saved with them needs no new script and no new voice. Numbers, lists and chapter labels are not sent yet.
 
 Tests use saved pages and replies written by hand. No real model has run it yet.
 

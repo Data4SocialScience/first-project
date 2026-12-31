@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from vp.domain.timeline import Timeline
+from vp.writing_marks import without_marks
 
 
 def _ass_time(t: float) -> str:
@@ -180,6 +181,22 @@ def _best_groups(words: Sequence[Any]) -> list[list[Any]]:
     return groups[::-1]
 
 
+def _without_marks(words: Sequence[Any]) -> list[Any]:
+    """The words as they are shown. A saved recording may still name them with bold marks."""
+    shown: list[Any] = []
+    for word in words:
+        said = str(_value(word, "word"))
+        plain = without_marks(said)
+        if plain == said:
+            shown.append(word)
+        elif plain:
+            update = {"word": plain}
+            shown.append(
+                {**word, **update} if isinstance(word, dict) else word.model_copy(update=update)
+            )
+    return shown
+
+
 def group_caption_words(words: Sequence[Any], *, limit_s: float | None = None) -> list[list[Any]]:
     """Captions as they are read: at most six words, never across the end of a sentence.
 
@@ -187,7 +204,7 @@ def group_caption_words(words: Sequence[Any], *, limit_s: float | None = None) -
     stay with the word they belong to. Only a sentence that is over before anybody has read
     it ("Why?") shares a caption with the next one, or with the one before at the very end.
     """
-    words = repair_word_times(words, limit_s=limit_s)
+    words = repair_word_times(_without_marks(words), limit_s=limit_s)
     groups: list[list[Any]] = []
     sentence: list[Any] = []
     for word, following in zip(words, [*words[1:], None], strict=True):
