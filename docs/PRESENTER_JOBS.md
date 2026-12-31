@@ -1,6 +1,7 @@
 # Presenter: set up once, new lips per video
 
-Status 28 Dec 2026: built, connected to `vp run` and tested offline. Never run on a GPU.
+Status 30 Dec 2026: built, connected to `vp run` and tested offline. The lips job has run on a rented
+computer (three clips, 41 s of speech); a whole video and the photo job have not.
 The proven route in `LIPSYNC_INTEGRATION.md` keeps working beside it (`avatar: lipsync_avatar`).
 
 ## Flow
@@ -42,6 +43,8 @@ The brief says who speaks: `presenter: footage` (or `photo`) and
    the pinned one. Before footage and voice: the owner's spend file names the presenter's amount.
 2. After the shot plan, fixed rules mark the scenes with the person: the start of each thought and
    the last words. Never two in a row, never a medium shot or a number card.
+   When that shot is the only picture of a sentence whose note names people or a number, the
+   person takes another shot of the same thought, then also a medium one.
 3. After the edit plan, one job makes the lips for exactly those seconds, plus half a second on both
    sides. The result is one track as long as the video, black where the person is hidden. The check
    on the finished file stops a video in which black would show. Split screen
@@ -51,10 +54,20 @@ The brief says who speaks: `presenter: footage` (or `photo`) and
    mouth is in the upper half; otherwise they stay small on a blurred ground. The set-up command
    says which (`fills_vertical`).
 5. A job that was sent is never sent again; a resumed video only fetches its clips.
+6. A video pays for its lips once. Before they are paid, the pipeline notes the edit plan they are
+   made for (`checkpoints/JOB.lips.json`). Once they are sent, the video keeps that plan, also after
+   a stop, with a newer planner, after another approved video, or when the owner asks for other
+   pictures. Only a certain fault makes a new plan: another voice, other scenes, another length, or
+   pictures away from their words. If that plan needs other seconds of the person, the video stops
+   with what was paid and what new lips would cost. Buying them is the owner's decision; there is no
+   switch for it yet.
 
 `SETTINGS.json` has the fields of `CONFIG.json` below and also `library` (folder of the presenters),
-`model` (`tbdub` or `latentsync`), `hourly_usd` and
-`model_licence: {licence, evidence, checked_by}`.
+`hourly_usd` and `model_licence: {licence, evidence, checked_by}`.
+
+The lips model is TBDub: the owner chose it in a blind test on 30 Dec 2026, three clips of three.
+`"model": "latentsync"` takes the other one, only when it is written there; then `model_licence` must
+be about that model. Its files carry no colour label, so some players show the skin too pink.
 
 Permissions lie in `library/NAME/consents/*.json`, in the engine's form with the purpose
 `own-videos`, and also `covers_new_videos: true`, `commercial_use: true` and `voice_ids: [...]`.
@@ -75,6 +88,19 @@ when the spend record is missing or cannot be read.
 The spend file `run_approvals/JOB.json` needs `presenter_max_minor`: the cents of the whole amount
 (`max_budget_minor`) that the presenter may use. Without it no presenter is made. The highest cost
 counts under the video's own ledger entry until someone settles it: `vp ledger settle JOB ENTRY ...`.
+
+For a test video this part comes from the owner's amount: typed in a terminal, or written down from
+their message in the chat. Then both figures must stand in their words, and the part must be at
+least $0.75, the smallest job:
+
+```powershell
+uv run vp spend test-budget --amount 2.10 --presenter 1.00 --chat-words "<the message, word for word>" --chat-time <2026-12-31T10:00:00+05:00> --recorded-by "Platform lead"
+```
+
+The shared spend record counts the part once for all test videos together, in the same locked step
+as the whole amount. A stopped video goes on with a newer amount when that names a part for the
+person too: what it has counted for them stays counted, and the rest of the new part comes on top.
+When its lips are paid already, a newer amount without a part is enough, and no new lips are paid.
 
 ## Before a paid job starts, all of this must be true
 

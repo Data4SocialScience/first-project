@@ -16,7 +16,7 @@ from typing import Any
 
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
-from vp.recipes import beat_starts, plan_passes, tokens
+from vp.recipes import beat_starts, plan_passes, planned_share, tokens
 from vp.visual_story import story_plan
 
 Ask = Callable[[str, str, int], str]  # (system, user, try number) -> the model's words
@@ -27,6 +27,9 @@ TRIES = 2
 SECONDS_BETWEEN_TEXTS = 8.0
 MOST_WORDS = {"en": 6, "ur": 5}
 _AFTER_LAST_ITEM_S = 1.8
+# Pictures belong to their sentences. Below this share of the film a wish that costs more than the
+# second number is left out: first the wished pace, then the wished treatment.
+_OWN_WORDS_GOAL, _WISH_MAY_COST = 0.9, 0.03
 
 # A sentence with one of these says less than a piece of it would: a denial, a doubt
 # or condition, a source, a limit. Word lists are never complete, so numbers and
@@ -88,13 +91,16 @@ def quote_problem(quote: str, text: str, language: str) -> str:
 
 
 def _phrases(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One phrase per beat: its words and what its pictures show."""
+    """One phrase per beat: all its sentences and what its pictures show."""
     found: dict[str, dict[str, Any]] = {}
     for index, scene in enumerate(scenes):
         phrase = found.setdefault(
             str(scene.get("beat_id") or scene["scene_id"]),
-            {"text": str(scene.get("sentence") or ""), "scenes": [], "shows": []},
+            {"text": "", "scenes": [], "shows": []},
         )
+        # Several pictures can share a sentence, and one beat can hold several sentences.
+        if (sentence := str(scene.get("sentence") or "").strip()) not in phrase["text"]:
+            phrase["text"] = f"{phrase['text']} {sentence}".strip()
         phrase["scenes"].append(index)
         phrase["shows"].append(
             f"{scene.get('shot_size', '')} {scene.get('main_subject', '')}".strip()
@@ -133,8 +139,13 @@ def _read(answer: str, phrases: list[dict[str, Any]], language: str) -> tuple[li
                 notes.append(f"phrase {n}: {key} {row.get(key)!r} is not on the menu")
         if items := row.get("list"):
             items = [str(i).strip() for i in items] if isinstance(items, list) else []
+            text = phrases[n - 1]["text"]
+            # The sentence that takes the words back can open the next phrase.
+            more = f"{text} {phrases[n]['text']}" if n < len(phrases) else text
             problems = [
-                p for i in items if (p := quote_problem(i, phrases[n - 1]["text"], language))
+                p
+                for i in items
+                if (p := quote_problem(i, text, language) or quote_problem(i, more, language))
             ]
             if problems or not 2 <= len(items) <= 4:
                 notes.append(f"phrase {n}: no list, {(problems or ['it needs 2 to 4 names'])[0]}")
@@ -166,6 +177,27 @@ def _planned(scenes: list[dict[str, Any]], params: dict[str, Any]) -> list[dict[
     return plan if plan_passes(plan, params) else None
 
 
+def _said(item: str, spoken: list[tuple[str, float]], after: float, until: float) -> list[float]:
+    """When the voice starts to say these words, between two moments."""
+    words = tokens(item)
+    return [
+        spoken[i][1]
+        for i in range(len(spoken) - len(words) + 1)
+        if after <= spoken[i][1] < until and [t for t, _ in spoken[i : i + len(words)]] == words
+    ]
+
+
+def _in_order(first: float, others: list[list[float]]) -> list[float]:
+    """The first name at this moment and each next name as soon as it follows; else nothing."""
+    times = [first]
+    for hits in others:
+        following = [t for t in hits if t >= times[-1]]
+        if not following:
+            return []
+        times.append(following[0])
+    return times
+
+
 def _add_lists(
     plan: list[dict[str, Any]],
     scenes: list[dict[str, Any]],
@@ -173,7 +205,7 @@ def _add_lists(
     choices: list[Any],
     params: dict[str, Any],
 ) -> list[str]:
-    """Show each list while the voice speaks its names."""
+    """Show each list while the voice speaks its names, where they stand closest together."""
     notes: list[str] = []
     spoken = [
         (token, float(w["start_s"]))
@@ -181,28 +213,23 @@ def _add_lists(
         for token in tokens(str(w.get("word", "")))
     ]
     begins = beat_starts(scenes, params.get("word_timings", []))
-    # The first seconds belong to the opening text, which is added after the plan.
-    taken = [0.0] + [
+    # The first seconds belong to the opening text, which is added after the plan. Without one,
+    # a list may come at once.
+    taken = [0.0] if params.get("opening_text", True) else []
+    taken += [
         row["timeline_start_s"] + float(g.get("at_s", 0.0))
         for row in plan
         for g in row.get("graphics") or []
     ]
-    for phrase, choice in zip(phrases, choices, strict=True):
+    for n, (phrase, choice) in enumerate(zip(phrases, choices, strict=True)):
         if not choice["list"]:
             continue
-        times: list[float] = []
         after = begins.get(phrase["scenes"][0], 0.0)
-        for item in choice["list"]:
-            words = tokens(item)
-            hits = [
-                spoken[i][1]
-                for i in range(len(spoken) - len(words) + 1)
-                if spoken[i][1] >= after and [t for t, _ in spoken[i : i + len(words)]] == words
-            ]
-            if not hits:
-                break
-            after = hits[0]
-            times.append(after)
+        later = [begins[i] for p in phrases[n + 1 :] for i in p["scenes"] if i in begins]
+        until = min(later, default=float(params["total_duration_s"]))
+        said = [_said(item, spoken, after, until) for item in choice["list"]]
+        ways = [way for first in said[0] if (way := _in_order(first, said[1:]))]
+        times = min(ways, key=lambda way: way[-1] - way[0], default=[])
         end = times[-1] + _AFTER_LAST_ITEM_S if times else 0.0
         if len(times) < len(choice["list"]) or end > float(params["total_duration_s"]):
             notes.append(f"phrase {choice['n']}: no list, its names were not found in the voice")
@@ -253,6 +280,17 @@ def direct(
         if plan is None:
             reason = "its choices did not pass the rhythm rules"
             break
+        for name, fewer in (
+            ("its pace", _wished(scenes, phrases, choices, pace=False)),
+            ("its pace and treatments", scenes),
+        ):
+            share = planned_share(plan, params)
+            if share >= _OWN_WORDS_GOAL:
+                break
+            other = _planned(fewer, params)
+            if other and planned_share(other, params) > share + _WISH_MAY_COST:
+                plan = other
+                notes.append(f"{name} took pictures away from their words and was left out")
         for phrase, choice in zip(phrases, choices, strict=True):
             ids = {scenes[i]["scene_id"] for i in phrase["scenes"]}
             got = {str(row.get("recipe")) for row in plan if row["scene_id"] in ids}

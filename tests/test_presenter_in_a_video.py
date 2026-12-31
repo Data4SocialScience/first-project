@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
+import math
+import random
 import sqlite3
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise, product
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar
 
 import pytest
+import yaml
 
 from vp.adapters import lipsync_person
 from vp.adapters.builtins import BUILTIN_ADAPTERS
@@ -140,7 +144,6 @@ def set_up(tmp_path: Path, *, route: str = "video", **consent: Any) -> dict[str,
         "bucket": "private",
         "state": str(tmp_path / "state"),
         "library": str(tmp_path / "people"),
-        "model": "tbdub",
         "model_licence": {"licence": "Test-1.0", "evidence": "page", "checked_by": "Test Person"},
     }
     (tmp_path / "settings.json").write_text(json.dumps(settings))
@@ -378,10 +381,27 @@ def test_the_owners_word_opens_only_a_video_marked_as_a_test(
     # In the books it is the owner's word, never a cleared or signed permission.
     person.carry_over_rights(session, "t", VOICE)
     rows = session.query(RightsRecordRow).all()
-    face, model = real_lipsync_components("t", record["source_sha256"], rows, "KlingTeam/X-Dub")
+    face, model = real_lipsync_components("t", record["source_sha256"], rows, "TaoLiveAIGC/TBDub")
     assert (face["consent"], face["commercial_use_cleared"]) == ("owner_word", False)
     assert "nothing signed" in face["licence_type"] and "run the test" in face["evidence_ref"]
     assert model["commercial_use_cleared"] is True
+
+
+def test_the_owners_choice_is_the_lips_model_unless_another_one_is_named(tmp_path: Path) -> None:
+    lipsync = set_up(tmp_path)
+    file = Path(lipsync["settings"])
+    settings = json.loads(file.read_text())
+    for named, used in (
+        ({}, "TaoLiveAIGC/TBDub"),
+        ({"model": "tbdub"}, "TaoLiveAIGC/TBDub"),
+        ({"model": "latentsync"}, "ByteDance/LatentSync-1.6"),
+    ):
+        file.write_text(json.dumps(settings | named))
+        assert lipsync_person.MODELS[Person.of({"lipsync": lipsync}).settings["model"]] == used
+    for wrong in ("", None, "another"):
+        file.write_text(json.dumps(settings | {"model": wrong}))
+        with pytest.raises(PipelineFailure, match="the lips model is one of"):
+            Person.of({"lipsync": lipsync})
 
 
 @pytest.mark.parametrize(
@@ -441,6 +461,203 @@ def test_the_person_opens_each_thought_and_says_the_last_words() -> None:
         "1close",
         "3close",
     ], "a number card stays, and two scenes with the person never touch"
+
+
+def _places(notes: dict[str, Any]) -> list[str]:
+    scenes = [
+        _scene(b, s, visual_source="stock", picture_notes=notes.get(f"{b}{s}", ()))
+        for b in range(4)
+        for s in ("wide", "medium", "close")
+    ]
+    return [s["scene_id"] for s in show_the_person(scenes) if s["visual_source"] == "avatar"]
+
+
+FARMER = {"sentence_id": "s4", "text": "A poor farmer grows cotton.", "people": "man"}
+ONLINE = {"sentence_id": "s5", "text": "45 of 100 are online.", "numbers": [{"value": 45}]}
+MACHINE = {"sentence_id": "s6", "text": "A machine helps.", "things": ["robot arm"]}
+USUAL = ["0wide", "1wide", "2wide", "3close"]
+
+
+@pytest.mark.parametrize("named", [FARMER, ONLINE, {**FARMER, "people": "", "who": "farmer"}])
+def test_the_person_does_not_stand_in_front_of_people_or_numbers(named: Any) -> None:
+    assert _places({"1wide": [named], "1medium": [MACHINE], "1close": [MACHINE]}) == [
+        "0wide",
+        "1medium",
+        "2wide",
+        "3close",
+    ], "the close shot would touch the person's next appearance"
+
+
+@pytest.mark.parametrize(
+    "notes",
+    [
+        {},
+        {"1wide": [MACHINE]},
+        {"1wide": [FARMER], "1close": [FARMER]},  # the close shot still shows the farmer
+        {"1wide": [FARMER], "1medium": [ONLINE], "1close": [ONLINE | {"sentence_id": "s9"}]},
+        {"0wide": [FARMER], "3close": [ONLINE]},  # the first and the last words stay the person's
+    ],
+)
+def test_otherwise_the_person_stays_where_it_was(notes: dict[str, Any]) -> None:
+    assert _places(notes) == USUAL
+
+
+def test_an_appearance_moves_after_the_next_one_has_made_room() -> None:
+    """The farmer of the free rehearsal of 31 December: only the close shot is free for the person,
+    and that would touch the next appearance until it has left its doctor."""
+    son, doctor = {**FARMER, "sentence_id": "s5"}, {**FARMER, "sentence_id": "s6"}
+    notes = {"1wide": [FARMER], "1medium": [son], "1close": [MACHINE], "2wide": [doctor]}
+    assert _places(notes | {"2medium": [MACHINE], "2close": [ONLINE | {"sentence_id": "s8"}]}) == [
+        "0wide",
+        "1close",
+        "2medium",
+        "3close",
+    ]
+
+
+# The shot plan of the free rehearsal of 31 December 2026: scene, thought, size, sentence, and whom
+# or which number its picture note names. The person stood in front of the farmer's only picture.
+REHEARSAL = [
+    ("scene_1", "beat_1", "wide", "s01", ""),
+    ("scene_2", "beat_1", "medium", "s01", ""),
+    ("scene_3", "beat_1", "close", "s01", ""),
+    ("scene_4", "beat_2", "wide", "s02", "cotton farmer"),
+    ("scene_5", "beat_2", "medium", "s03", "farmer's son"),
+    ("scene_6", "beat_2", "close", "s04", ""),
+    ("scene_7", "beat_3", "wide", "s05", "doctor"),
+    ("scene_8", "beat_3", "medium", "s06", ""),
+    ("scene_9", "beat_3", "close", "s07", "45 of 100"),
+    ("scene_10", "beat_4", "wide", "s08", "village women"),
+    ("scene_11", "beat_4", "medium", "s10", ""),
+    ("scene_12", "beat_4", "close", "s11", ""),
+    ("scene_13", "beat_5", "wide", "s12", ""),
+    ("scene_14", "beat_5", "medium", "s13", ""),
+    ("scene_15", "beat_5", "close", "s13", ""),
+    ("scene_16", "beat_6", "wide", "s14", ""),
+    ("scene_17", "beat_6", "medium", "s14", ""),
+    ("scene_18", "beat_6", "close", "s14", ""),
+]
+
+
+def test_the_farmer_of_the_rehearsal_is_visible() -> None:
+    scenes = [
+        {
+            "scene_id": scene,
+            "beat_id": beat,
+            "shot_size": size,
+            "visual_source": "stock",
+            "picture_notes": [
+                {"sentence_id": sentence}
+                | ({"numbers": [{"value": 45, "of": 100}]} if "100" in named else {"who": named})
+            ],
+        }
+        for scene, beat, size, sentence, named in REHEARSAL
+    ]
+    shown = [s["scene_id"] for s in show_the_person(scenes) if s["visual_source"] == "avatar"]
+    assert "scene_4" not in shown
+    assert shown == ["scene_1", "scene_6", "scene_8", "scene_11", "scene_13", "scene_18"]
+
+
+def _hidden(scenes: list[dict[str, Any]], at: tuple[int, ...]) -> int:
+    """How many appearances, without the first and the last, take a sentence's only picture."""
+    count = 0
+    for i in at[1:-1]:
+        others = {
+            note["sentence_id"]
+            for k, s in enumerate(scenes)
+            if k != i and s["beat_id"] == scenes[i]["beat_id"] and s["shot_size"] != "medium"
+            for note in s["picture_notes"]
+        }
+        named = {n["sentence_id"] for n in scenes[i]["picture_notes"] if n.get("who")}
+        count += bool(named - others)
+    return count
+
+
+def test_nobody_is_hidden_when_there_was_another_place() -> None:
+    """Many plans of every kind, each against all places the person could take instead."""
+    dice, moved = random.Random(31), 0
+    for number in range(4000):
+        scenes: list[dict[str, Any]] = []
+        for beat in range(dice.randint(1, 5)):
+            who = [dice.choice(("farmer", "farmer", "")) for _ in range(4)]  # of each sentence
+            for shot in range(dice.randint(1, 4)):
+                said = dice.randint(0, shot)
+                scene = _scene(beat, dice.choice(("wide", "medium", "close")))
+                scene |= {"visual_source": "stock", "scene_id": f"{number}-{beat}-{shot}"}
+                scene["card_kind"] = "number" if dice.random() < 0.1 else ""
+                scene["picture_notes"] = [{"sentence_id": f"{beat}-{said}", "who": who[said]}]
+                scenes.append(scene)
+        plain = [{**s, "picture_notes": []} for s in scenes]
+        usual, at = (
+            tuple(i for i, s in enumerate(show_the_person(p)) if s["visual_source"] == "avatar")
+            for p in (plain, scenes)
+        )
+        places = [
+            [
+                i
+                for i, s in enumerate(scenes)
+                if s["beat_id"] == scenes[u]["beat_id"] and not s["card_kind"]
+            ]
+            if 0 < n < len(usual) - 1
+            else [u]
+            for n, u in enumerate(usual)
+        ]
+        possible = [
+            row
+            for row in product(*places)
+            if all(
+                any(scenes[k]["shot_size"] != "medium" for k in range(a + 1, b))
+                for a, b in pairwise(row)
+            )
+        ]
+        assert at in possible, (scenes, usual, at)
+        assert _hidden(scenes, at) == min(_hidden(scenes, row) for row in possible), (scenes, at)
+        assert at == usual or _hidden(scenes, at) < _hidden(scenes, usual), "moved for nothing"
+        moved += at != usual
+    assert moved > 200, "the plans did not try the rule"
+
+
+def test_one_of_two_shots_of_the_same_people_is_enough() -> None:
+    notes = {"1wide": [FARMER], "1medium": [FARMER], "1close": [MACHINE]}
+    assert _places(notes) == ["0wide", "1medium", "2wide", "3close"], (
+        "the medium shot may be dropped, so the wide one has to show the farmer"
+    )
+    assert _places({"2wide": [FARMER], "2medium": [FARMER], "2close": [MACHINE]}) == [
+        "0wide",
+        "1wide",
+        "2close",
+        "3close",
+    ], "before the last thought there is room for the close shot"
+
+
+def test_whatever_the_notes_say_the_job_stays_within_the_amount_for_the_person() -> None:
+    """A film of a minute: six thoughts of three shots. Every way the notes can fall."""
+    sizes = ("wide", "medium", "close")
+    names = [f"{b}{s}" for b in range(6) for s in sizes]
+    pacing = yaml.safe_load(
+        (ROOT / "config" / "style_profiles" / "task15_news.yaml").read_text(encoding="utf-8")
+    )["pacing"]
+    for mask in range(2**12):  # the four thoughts in the middle; the first and last never move
+        noted = {names[3 + k] for k in range(12) if mask >> k & 1}
+        shown = show_the_person(
+            [
+                _scene(
+                    int(name[0]),
+                    name[1:],
+                    visual_source="stock",
+                    picture_notes=[{"sentence_id": name, "who": "farmer"}] if name in noted else [],
+                )
+                for name in names
+            ]
+        )
+        at = [i for i, s in enumerate(shown) if s["visual_source"] == "avatar"]
+        assert len(at) == 6 and (at[0], at[-1]) == (0, 17), noted
+        assert all(set(range(a + 1, b)) - {1, 4, 7, 10, 13, 16} for a, b in pairwise(at)), noted
+    # So the seconds stay between six shortest and six longest shots.
+    assert 6 * pacing["min_shot_s"] >= 12  # what the smallest amount for a person is meant for
+    paid_s = 6 * (pacing["max_shot_s"] + 1)  # half a second more on both sides of each shot
+    minutes = math.ceil(1.5 * (240 + 11 * paid_s) / 60)  # as the engine works out a TBDub job
+    assert math.ceil((minutes + 4) * 250 / 60) <= 100  # the $1.00 proposed for a film of a minute
 
 
 def test_only_the_seconds_of_the_edit_are_ordered() -> None:

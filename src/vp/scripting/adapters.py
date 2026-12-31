@@ -24,6 +24,7 @@ from vp.hashing import sha256_hex
 from vp.scripting.check import refusal
 from vp.scripting.models import FactCard, Page, Plan, ScriptBrief
 from vp.scripting.output import script_payload
+from vp.scripting.pictures import with_picture_notes
 from vp.scripting.stage import understand, write_script
 from vp.source_gate import quote_is_in_source
 
@@ -54,6 +55,23 @@ def new_stage_is_on() -> bool:
     raise PipelineFailure(
         FailureType.POLICY_BLOCKED, f"{SWITCH} must be 'old' or 'new'", {"value": value}
     )
+
+
+def refuse_another_way(steps: set[str]) -> None:
+    """A stopped job goes on in the way of writing it began with. `steps` are its earlier steps.
+
+    The two ways share no saved result, so the other one would write and pay the script again.
+    """
+    # Only the new way plans its questions before the research.
+    began = "new" if "script_plan" in steps else "old" if steps & {"research", "script"} else ""
+    now = "new" if new_stage_is_on() else "old"
+    if began and began != now:
+        raise PipelineFailure(
+            FailureType.POLICY_BLOCKED,
+            f"This job began in the {began} way of writing, and {SWITCH} now says {now}. It would "
+            f"write and pay its whole script again. Set {SWITCH}={began} and resume it.",
+            {"began": began, "now": now},
+        )
 
 
 class CountedModel:
@@ -274,7 +292,9 @@ class ScriptStage(_Adapter):
             # The client's own facts come from the brief, as cards of their own kind.
             if source.get("url") and source["content"] and source.get("status") == "verified"
         ]
-        script = write_script(brief, plan, pages, **_models(ctx))
+        models = _models(ctx)
+        script = write_script(brief, plan, pages, **models)
+        script = with_picture_notes(script, brief.request, models["reader"])
         payload = script_payload(script, brief)
         return _result(
             request,

@@ -23,7 +23,7 @@ frozen timeline version.
 | Slide / zoom | kinds `slide` / `zoom` | `xfade=transition=slideleft` / `zoomin` |
 | Zoom / jump closer in one shot | `transforms` keyframes on ONE clip (two keys at the same time = hard jump); never the same clip used twice | `perspective` with sub-pixel sampling, up to 1.5x overscan so large footage stays sharp |
 | Speed | `speed` on a video clip; a clip a little too short for its place plays down to 0.75x instead of leaving a gap | `setpts` |
-| Several clips side by side | `window` (group, index, count) on 2 to 5 clips; the first on V1, the others on W1 to W4 | the renderer owns the layout: side by side in 16:9, stacked in 9:16, the first clip fills the picture until the others slide in; behind them stands a blurred, darker copy of it |
+| Several clips side by side | `window` (group, index, count) on 2 to 5 clips; the first on V1, the others on W1 to W4 | the renderer owns the layout: side by side in 16:9, stacked in 9:16, the first clip fills the picture until the others slide in; behind them stands a blurred, darker copy of it. A split screen stays only when the most important face is surely whole in every window, or the windows show nearly the whole clips; otherwise the clips follow each other full screen at the same moments (`vp/framing.py`) |
 | Rotation, opacity curves, freeze frames | schema only | refused with `RenderPlanError`, never skipped |
 | Pan-and-zoom on stills | `StillClip(pan_zoom=True)` | `zoompan` slow push |
 | PiP / full-frame cutaway | pinned insert `treatment.placement` | V2 overlays above V1 by cascade order |
@@ -91,6 +91,20 @@ steps closer on a word) or part of `windows_2` to `windows_5`. The choice comes
 from the narration itself: the same input always gives the same edit. The style
 limits the jump with `pacing.punch_in_max_zoom`; below 1.2 there is none.
 
+A picture belongs to its sentence. Every second it is shown away from that sentence costs
+in the search, more than an uneven length or a slow opening. Among plans that pass the
+finished-file check, the one with the most pictures on their own words wins; pace and a
+quick opening come after that. Only when no such plan changes its pace enough do later
+rounds make it cheaper to move a picture away.
+
+Two pictures beside a soft fade last at most 7.5 s together, because such a fade is easily
+missed. Where their own words last longer and many pictures would otherwise leave their
+sentences, the new section begins with a plain cut instead. A plan without this limit
+counts only when no other plan passes.
+
+Nothing fades beside the speaking person: a change to or from the person is always a cut, in
+every style, so no other picture lies over the face.
+
 In the first 15 s the planner prefers plans in which no picture stands still for more
 than about 3.5 s, longer in a style with long shots. The first three pictures get the
 fewest words, so this needs no extra clips. It is a preference, not a check: a picture
@@ -140,6 +154,23 @@ This replaced the fixed "wide, medium, close" order (owner, 27 Dec 2026).
 | `unlike_recent_videos` | fewer than 80% of the changes in the first 20 s match an earlier video; compared with the client's last three approved videos |
 
 All four December 2026 videos fail the first and third check.
+
+The edit check also measures `pictures_with_their_words`, from the finished edit and not
+from the plan: how much of the time each picture is shown during its own sentence. Below
+75 % the owner gets a warning at the second approval, below 50 % the edit stops. The
+numbers are `OWN_WORDS_WANTED` and `OWN_WORDS_LEAST` in `vp/recipes.py`.
+
+The planner measures its own plan in the same way and stops there below 50 %. That is before the
+lips of a speaking person are bought; voice and pictures are kept for `vp resume`.
+
+When a cut is too even for `pace_changes`, the planner aims for it: it makes the slowest three
+shots slower and the quickest three quicker, at the lowest price that is enough (`_leans`), so
+the change happens inside the sentences where possible. A wish of the AI director for pace or
+treatment is left out when the pictures stay clearly better with their words without it; the
+note in the plan says so. A film that the edit check has stopped keeps its paid voice and
+pictures: `vp resume` plans the edit again after the repair
+(`tests/test_a_stopped_film_goes_on.py`). Only the short model calls that belong to the edit are
+made again, and with a presenter in a wide film the person's seconds, when the new edit moves them.
 
 The planner takes its limits from this check and aims a little inside them, so a
 picture is never planned longer than 7.5 s, whatever the style says. A style must

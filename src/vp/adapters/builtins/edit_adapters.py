@@ -45,6 +45,7 @@ from vp.domain.timeline import (
 )
 from vp.failures import FailureType, PipelineFailure
 from vp.framing import with_people_in_view
+from vp.recipes import OWN_WORDS_LEAST, beside_a_face, planned_share
 
 
 def pause_aligned_cut_times(
@@ -119,9 +120,19 @@ class FakeEditPlanner:
 
                 language = (params.get("captions") or {}).get("language", "en")
                 ask = text_ask(ctx, wanted["model"])
-                scenes_in, direction = direct(scenes_in, {**params, "language": language}, ask)
+                script = json.loads(ctx.read_bytes(request.script_ref.artifact_id).decode("utf-8"))
+                known = {"language": language, "opening_text": script.get("opening_text")}
+                scenes_in, direction = direct(scenes_in, {**params, **known}, ask)
             else:
                 scenes_in = story_plan(scenes_in, params)
+            # The edit check would stop this film, but only after the person's lips are paid.
+            if (share := planned_share(scenes_in, params)) < OWN_WORDS_LEAST:
+                raise PipelineFailure(
+                    FailureType.INTEGRITY_FAILED,
+                    f"In this edit plan the pictures are with their own words only {share:.0%} of "
+                    f"the time (at least {OWN_WORDS_LEAST:.0%} is needed). Nothing was bought for "
+                    "it; the voice and the pictures are kept.",
+                )
         if available_stock is not None and scenes_in and not visual_story:
             required = max(
                 len(scenes_in),
@@ -152,7 +163,8 @@ class FakeEditPlanner:
         total_words = max(1, len(word_timings))
         words_per_scene = max(1, -(-total_words // max(1, len(scenes_in))))
         min_s = float(pacing.get("min_shot_s", 1.0))
-        raw_duration = total_duration + (n_scenes - 1) * overlap_d
+        fading = sum(not beside_a_face(scenes_in, i) for i in range(1, n_scenes))
+        raw_duration = total_duration + fading * overlap_d
         base_dur = round(raw_duration / n_scenes, 3)
 
         scenes = []
@@ -170,7 +182,7 @@ class FakeEditPlanner:
                 next_section = i + 1 < n_scenes and (
                     str(scene["scene_id"]).split("_part_")[0]
                     != str(scenes_in[i + 1]["scene_id"]).split("_part_")[0]
-                )
+                ) and not beside_a_face(scenes_in, i + 1)
                 dur = cut_times[i + 1] - cut_times[i] + (overlap_d if next_section else 0.0)
                 cur_start = cut_times[i]
             elif n_scenes > 3:
@@ -197,7 +209,7 @@ class FakeEditPlanner:
                     "section_start": scene.get("section_start", False) if visual_story else task15_edit and i > 0 and (
                         str(scene["scene_id"]).split("_part_")[0]
                         != str(scenes_in[i - 1]["scene_id"]).split("_part_")[0]
-                    ),
+                    ) and not beside_a_face(scenes_in, i),
                     "source_policy": {
                         "primary": source,
                         "fallbacks": ["stock", "generated_image"],
@@ -208,7 +220,8 @@ class FakeEditPlanner:
                 }
             )
             if not task15_edit:
-                cur_start += dur - overlap_d
+                fades = i + 1 < n_scenes and not beside_a_face(scenes_in, i + 1)
+                cur_start += dur - (overlap_d if fades else 0.0)
 
         plan = {
             "visual_story": visual_story,
@@ -246,7 +259,7 @@ class FakeEditPlanner:
 
 class EditPlanner(FakeEditPlanner):
     adapter_id = "edit_planner"
-    version = "1.3.0"
+    version = "1.9.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -373,7 +386,7 @@ class EditPlanCompiler:
     """edit plan + assets → canonical timeline v1 (`timeline_building`)."""
 
     adapter_id = "edit_plan_compiler"
-    version = "1.3.0"
+    version = "1.4.0"
 
     @classmethod
     def manifest(cls) -> AdapterManifest:
@@ -575,7 +588,7 @@ class EditPlanCompiler:
                 alt = not alt
             elif idx > 0 and plan.get("require_scene_match"):
                 start = prev_end
-            elif idx > 0 and dxf and overlap_d > 0:
+            elif idx > 0 and dxf and overlap_d > 0 and not beside_a_face(scenes, idx):
                 kind = dxf[(idx - 1) % len(dxf)]
                 start = prev_end - overlap_d  # overlap for xfade
                 alt = not alt

@@ -30,6 +30,8 @@ def picture_direction_off(monkeypatch):
     """Tests of the stock search count its model calls. tests/test_picture_direction.py turns
     the picture direction on, as it is in a real run."""
     monkeypatch.setenv("VP_PICTURE_DIRECTION", "off")
+    # The order of the calls is part of many tests. tests/test_pictures_at_once.py sets more.
+    monkeypatch.setenv("VP_PICTURES_AT_ONCE", "1")
 
 
 @pytest.fixture(autouse=True)

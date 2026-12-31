@@ -100,6 +100,9 @@ judgement is not measured yet.
 operator sets `VP_SCRIPT_STAGE=new`. Unset or `old` keeps the stage above. A brief cannot switch it on, and a
 supplied recording always takes its own path.
 
+A stopped job goes on only in the way it began with, unless it already waits at approval 1 or later. With the other setting
+`vp resume` refuses before anything is paid and names the setting it needs.
+
 It needs `VP_M1_PROVIDER=openai` or `gemini` and the keys of **both**: one company writes, the other checks.
 `VP_M1_MODEL` must be unset, because it names one model for every company.
 
@@ -112,7 +115,7 @@ It needs `VP_M1_PROVIDER=openai` or `gemini` and the keys of **both**: one compa
    page. Anything else stops the run.
 4. The editorial review and approval 1 stay as they are.
 
-At most 13 model calls and one search, plus one repeat for each reply that is not JSON.
+At most 14 model calls (the last one notes who and what each sentence shows, for the picture search) and one search, plus one repeat for each reply that is not JSON.
 
 Too long: the least important sentences go. Too little material: the video gets shorter. Approval 1 compares the
 script with the length that was asked, so a person sees this before the voice is paid. The voice may then be up to 15% shorter than the script promises, and never more than 15% longer than

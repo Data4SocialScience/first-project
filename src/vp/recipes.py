@@ -14,8 +14,9 @@ import math
 import random
 import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from operator import add
 from typing import Any
 
 from vp.client_clips import Span, fixed_spans, planned_spans
@@ -45,7 +46,7 @@ SHORTEST_AT_MOST_S = LATEST_OPENING_S - 0.6  # leaves room to find a word to cut
 OPENING_S = 15.0
 OPENING_STILL_S = 3.5
 CALM_STILL = 0.6  # of the style's longest shot
-_STILL_PRICE = 1.5  # per second too long; a picture far from its sentence costs more
+_STILL_PRICE = 3.5  # per second too long; a second away from the sentence costs more
 LONGEST_SHOT_S = MAX_UNCHANGED_S - 0.5
 # A soft fade between two alike pictures (two harbours from the air) is easily missed, by the
 # viewer and by the finished-file check. Both shots together then still change in time.
@@ -58,17 +59,39 @@ WINDOWS_OPEN_AT = 0.42  # share of the slot in which the first clip is alone
 JUMP_SCALES = (1.28, 1.35, 1.42)
 MIN_JUMP = 1.2  # a smaller step looks like a mistake, not like a closer picture
 NEAR_SENTENCE_S = 12.0  # a picture this far from its sentence would be wrong anyway
+# A picture is chosen for a sentence, so it is shown with that sentence. Each second away from it
+# costs more than an uneven length, a cut beside a pause or a slow opening. Only when no such
+# plan has enough change of pace do the later rounds of tries make it cheaper. The second and third
+# round look for plans with more pictures in place, without clips side by side: those bind pictures
+# of different sentences together.
+_AWAY_PRICE = (4.0, 2.0, 8.0, 2.0, 1.5, 1.0, 0.5, 0.25, 0.0)
+SENTENCE_TOLERANCE_S = 0.3  # nobody sees that a picture comes this much early or late
+# The share of a film in which its pictures must be shown with their own words. The film the owner
+# liked had 0.89, the one that felt wrong 0.33. Below the first the owner is told, below the second
+# the edit stops.
+OWN_WORDS_WANTED, OWN_WORDS_LEAST = 0.75, 0.5
 _TRIES = 40
+_NO_LIMITS_FROM = _TRIES - 3  # the emergency exit: no limit around a soft fade or for the opening
+_NO_WINDOWS_FROM = 34
 _LOOSE_FROM, _VERY_LOOSE_FROM = 14, 26
-_MOST_TRIES = 5 * _TRIES
+_MOST_TRIES = len(_AWAY_PRICE) * _TRIES
+_FEW_STRAYS = 3  # in steps of 2.5 percent of the film
+_HARDLY_STRAYS = 1  # good enough to stop at once, when all else is good, too
+# When sentences of even length give an even pace, the planner makes the slowest stretch slower and
+# the fastest one faster, at the lowest of these prices per second that gives enough change.
+_LEANS = (1.0, 2.0, 4.0, 8.0)
+_LEAN_ON = 2  # how many of the slowest, and of the fastest stretches are tried
+_LEAN_TRIES = 3  # of the first round, besides those without clips side by side, which find most
 # In a very short film the first seconds are most of it. When no plan with a quick opening has
 # enough change of pace, the later tries plan without that wish: the check comes first.
-_WISH_TRIES = 2 * _TRIES
+_WISH_TRIES = _TRIES
 WANTED_PACE = {"quick": (0.5, 0.7), "normal": (0.9, 1.1), "calm": (1.6, 2.1)}
 FAILS = 100.0  # added to the score of a plan that would not pass the finished-file check
 # Cuts move to whole pictures in the film. A plan at 1.75 was measured as 1.74 there, and stopped.
 SAFE_PACE_RANGE = 1.02 * MIN_PACE_RANGE
 TOO_CLOSE = FAILS / 2  # added to the score of a plan without that distance
+# Added to the score of a plan made without the limits around a fade: only if nothing else passes.
+LAST_RESORT = TOO_CLOSE / 2
 _SENTENCE_END = ("۔", ".", "?", "!", "؟")  # noqa: RUF001
 
 
@@ -229,7 +252,7 @@ def _short_around_fades(
     return limited
 
 
-def _cut(
+def _search(
     units: list[Unit],
     bounds: list[tuple[float, float]],
     total_s: float,
@@ -239,12 +262,19 @@ def _cut(
     pull: float,
     near_s: float = math.inf,
     opening_s: Sequence[float] = (),
-) -> list[Unit] | None:
-    """Cheapest set of cuts: near the wanted length, in a pause, with the sentence.
+    away_price: float = 0.0,
+    tables: dict[tuple[float, float], tuple[list[int], list[list[float]]]] | None = None,
+) -> Callable[[Sequence[float]], list[Unit] | None]:
+    """A search for the cheapest cuts: near the wanted length, in a pause, with the sentence.
 
     `near_s` keeps every cut that close to its own sentence, so a long film is not
     searched from end to end for each picture. `opening_s` is how long each shot may be
-    when it starts in the first seconds; longer costs extra.
+    when it starts in the first seconds; longer costs extra. `away_price` is what each second
+    away from the sentence costs, however many there are.
+
+    The search takes a `lean`: what each second of a shot costs; below zero, a longer shot is
+    wanted there. All other prices are worked out once and serve every lean. `tables` keeps the
+    lengths of all shots for the next search in the same film.
     """
     scale = total_s / sum(u.weight for u in units)
     moments = sorted({0.0, total_s, *quality, *forced.values()})
@@ -254,77 +284,113 @@ def _cut(
     # For every moment: where the starts of a shot ending there begin, and the shots' lengths
     # (as logarithms). Worked out once, because every shot asks for them again.
     earliest, latest = max(0.0, min(b[0] for b in bounds)), max(b[1] for b in bounds)
-    firsts: list[int] = []
-    logs: list[list[float]] = []
-    for end in moments:
+    tables = {} if tables is None else tables
+    firsts, logs = tables.setdefault((earliest, latest), ([], []))
+    for end in moments if not firsts else ():
         first = bisect_left(moments, end - latest - 1e-6)
         last = bisect_right(moments, end - earliest + 1e-6)
         firsts.append(first)
         logs.append([math.log(max(end - at, 0.05)) for at in moments[first:last]])
 
-    unreached = math.inf
-    costs = [unreached] * len(moments)
-    costs[0] = 0.0
-    # Which start was best for each end, one table per shot; the path is read back at the end.
-    # Copying the whole path at every step made a 20-minute film take minutes to plan.
-    came_from: list[dict[int, int]] = []
     rest_lo = rest_hi = 0.0
     rest: list[tuple[float, float]] = []
     for low, high in reversed(bounds):
         rest.append((rest_lo, rest_hi))
         rest_lo, rest_hi = rest_lo + low, rest_hi + high
     rest.reverse()
+
+    # For every shot: its wanted length, and the places in the film where it may end.
+    wanted: list[tuple[float, list[int]]] = []
     for i, unit in enumerate(units):
         lo, hi = bounds[i]
-        target = math.log(min(hi, max(lo, unit.weight * scale)))
         if i == len(units) - 1:
             ends = [number[total_s]]
         elif units[i + 1].first in forced:
             ends = [number[forced[units[i + 1].first]]]
         else:
             ends = offered
-        sentence = wanted_starts.get(units[i + 1].first) if i + 1 < len(units) else None
         early, late = _around_its_sentence(units, i + 1, wanted_starts, near_s)
-        reached = [unreached] * len(moments)
-        came: dict[int, int] = {}
         early = max(early, total_s - rest[i][1] - 1e-6)  # the rest must still fit
         late = min(late, total_s - rest[i][0] + 1e-6)
         possible = bisect_left(moments, early), bisect_right(moments, late)
-        for n in ends[bisect_left(ends, possible[0]) : bisect_left(ends, possible[1])]:
-            end = moments[n]
-            a = bisect_left(moments, end - hi - 1e-6)
-            b = bisect_right(moments, end - lo + 1e-6)
-            before = costs[a:b]
-            if not before or min(before) == unreached:
-                continue
-            lengths = logs[n][a - firsts[n] : b - firsts[n]]
-            values = [
-                cost + 4.0 * (length - target) ** 2
-                for cost, length in zip(before, lengths, strict=True)
+        wanted.append((
+            math.log(min(hi, max(lo, unit.weight * scale))),
+            ends[bisect_left(ends, possible[0]) : bisect_left(ends, possible[1])],
+        ))  # fmt: skip
+
+    def priced(i: int, n: int, a: int, b: int) -> tuple[list[float], list[float], float]:
+        """Shot `i` ending at moment `n`: the price of each start, each length, and of the end."""
+        end, target = moments[n], wanted[i][0]
+        lengths = [end - at for at in moments[a:b]]
+        prices = [4.0 * (x - target) ** 2 for x in logs[n][a - firsts[n] : b - firsts[n]]]
+        if opening_s and moments[a] < OPENING_S:
+            prices = [
+                price + (_STILL_PRICE * max(0.0, x - opening_s[i]) if at < OPENING_S else 0.0)
+                for price, x, at in zip(prices, lengths, moments[a:b], strict=True)
             ]
-            if opening_s and moments[a] < OPENING_S:
-                values = [
-                    value
-                    + (_STILL_PRICE * max(0.0, end - at - opening_s[i]) if at < OPENING_S else 0.0)
-                    for value, at in zip(values, moments[a:b], strict=True)
-                ]
-            value = min(values)
-            came[n] = a + values.index(value)
-            if sentence is not None:
-                value += pull * min(8.0, 2.0 * abs(end - sentence))
-            reached[n] = value + extras[n]
-        if not came:
-            return None
-        costs = reached
-        came_from.append(came)
-    path = [number[total_s]]
-    for came in reversed(came_from):
-        path.append(came[path[-1]])
-    path.reverse()
-    return [
-        replace(u, start_s=moments[s], end_s=moments[e])
-        for u, (s, e) in zip(units, itertools.pairwise(path), strict=True)
-    ]
+        extra = extras[n]
+        sentence = wanted_starts.get(units[i + 1].first) if i + 1 < len(units) else None
+        if sentence is not None:
+            extra += pull * min(8.0, 2.0 * abs(end - sentence))
+            extra += away_price * max(0.0, abs(end - sentence) - SENTENCE_TOLERANCE_S)
+        return prices, lengths, extra
+
+    # The ends that can be reached at all are the same for every lean. The first search finds them.
+    steps: list[list[tuple[int, int, int, list[float], list[float], float]]] = []
+
+    def cut(lean: Sequence[float]) -> list[Unit] | None:
+        costs = [math.inf] * len(moments)
+        costs[0] = 0.0
+        # Which start was best for each end, one table per shot; the path is read back at the
+        # end. Copying the whole path at every step made a 20-minute film take minutes to plan.
+        came_from: list[dict[int, int]] = []
+        for i, (_, ends) in enumerate(wanted):
+            if i == len(steps):
+                steps.append([])
+                lo, hi = bounds[i]
+                for n in ends:
+                    a = bisect_left(moments, moments[n] - hi - 1e-6)
+                    b = bisect_right(moments, moments[n] - lo + 1e-6)
+                    if a < b and min(costs[a:b]) < math.inf:
+                        steps[i].append((n, a, b, *priced(i, n, a, b)))
+            reached = [math.inf] * len(moments)
+            came: dict[int, int] = {}
+            side = lean[i] if lean else 0.0
+            for n, a, b, prices, lengths, extra in steps[i]:
+                values = list(map(add, costs[a:b], prices))
+                if side:
+                    values = [v + side * x for v, x in zip(values, lengths, strict=True)]
+                value = min(values)
+                came[n] = a + values.index(value)
+                reached[n] = value + extra
+            if not came:
+                return None
+            costs = reached
+            came_from.append(came)
+        path = [number[total_s]]
+        for came in reversed(came_from):
+            path.append(came[path[-1]])
+        path.reverse()
+        return [
+            replace(u, start_s=moments[s], end_s=moments[e])
+            for u, (s, e) in zip(units, itertools.pairwise(path), strict=True)
+        ]
+
+    return cut
+
+
+def _leans(cut: list[Unit]) -> Iterator[list[float]]:
+    """Which shots to make longer and which shorter, for a cut with too little change of pace.
+
+    The pace is judged by stretches of three shots, without the last shot (`Rhythm.pace_range`).
+    """
+    lengths = [u.end_s - u.start_s for u in cut[:-1]]
+    stretches = sorted(range(len(lengths) - 2), key=lambda i: sum(lengths[i : i + 3]))
+    for slow, quick in itertools.product(stretches[::-1][:_LEAN_ON], stretches[:_LEAN_ON]):
+        if slow != quick:
+            yield [
+                float((quick <= i < quick + 3) - (slow <= i < slow + 3)) for i in range(len(cut))
+            ]
 
 
 def _around_its_sentence(
@@ -373,10 +439,74 @@ def _restless(rhythm: Rhythm, min_shot_s: float) -> float:
     return max(0.0, 1.2 * min_shot_s * len(first) / sum(first) - 1)
 
 
-def _strays(cut: list[Unit], sentences: dict[int, float]) -> float:
-    """How far pictures start from their own sentence, 3 s on average being 1."""
-    away = [abs(u.start_s - sentences[u.first]) for u in cut if u.first in sentences]
-    return sum(max(0.0, a - 1.0) for a in away) / (3 * len(away)) if away else 0.0
+def off_sentence(
+    shots: Sequence[tuple[int, float, float]],
+    scenes: Sequence[Mapping[str, Any]],
+    starts: Mapping[int, float],
+    total_s: float,
+) -> dict[int, float]:
+    """For each shot (scene, start, end): the share of it shown while another sentence is spoken.
+
+    `starts` is when each group of pictures should come (`beat_starts`). A group whose words were
+    not found in the voice is left out.
+    """
+    first = [
+        i
+        for i, s in enumerate(scenes)
+        if not i or s.get("sentence") != scenes[i - 1].get("sentence")
+    ]
+    begins = {**starts, 0: 0.0} if 0 in starts else dict(starts)
+    away: dict[int, float] = {}
+    for scene, start, end in shots:
+        group = first[bisect_right(first, scene) - 1]
+        if group not in begins or end <= start:
+            continue
+        until = min((at for i, at in begins.items() if i > group), default=total_s)
+        on = min(end, until + SENTENCE_TOLERANCE_S) - max(
+            start, begins[group] - SENTENCE_TOLERANCE_S
+        )
+        away[scene] = 1 - min(1.0, max(0.0, on) / (end - start))
+    return away
+
+
+def with_own_words(timeline: Mapping[str, Any]) -> tuple[float, list[str], int] | None:
+    """How much of a finished edit shows each picture with the words it was chosen for.
+
+    Read from the timeline alone, not from what the planner says about itself. Returns the share
+    of the time, the shots shown mostly with other words, and how many shots were measured; None
+    when the words or the sentences of the pictures are not in the timeline.
+    """
+    shots = sorted(
+        (
+            clip
+            for clip in timeline.get("video_clips", ())
+            if not clip.get("is_pinned_insert")
+            and (clip.get("visual_intent") or {}).get("sentence")
+        ),
+        key=lambda clip: float(clip["timeline_start_s"]),
+    )
+    words = [word for caption in timeline.get("caption_clips", ()) for word in caption["words"]]
+    scenes = [clip["visual_intent"] for clip in shots]
+    times = []
+    for number, clip in enumerate(shots):
+        start = float(clip["timeline_start_s"])
+        length = (clip["source_out_s"] - clip["source_in_s"]) / (clip.get("speed") or 1.0)
+        times.append((number, start, start + length))
+    away = off_sentence(times, scenes, beat_starts(scenes, words), float(timeline["duration_s"]))
+    shown = {number: end - start for number, start, end in times if number in away}
+    if not shown:
+        return None
+    share = 1 - sum(away[n] * shown[n] for n in shown) / sum(shown.values())
+    return share, [str(scenes[n].get("scene_id")) for n in shown if away[n] > 0.5], len(shown)
+
+
+def _strays(cut: list[Unit], scenes: list[dict[str, Any]], starts: dict[int, float]) -> float:
+    """The share of the film in which a picture is shown with words it was not chosen for."""
+    total = cut[-1].end_s
+    shots = [(i, u.start_s, u.end_s) for u in cut for i in range(u.first, u.first + u.count)]
+    away = off_sentence(shots, scenes, starts, total)
+    shown = sum(end - start for _, start, end in shots)
+    return sum(away.get(i, 0.0) * (end - start) for i, start, end in shots) / shown
 
 
 def too_still(rhythm: Rhythm, still_s: float) -> float:
@@ -402,6 +532,32 @@ def plan_passes(plan: list[dict[str, Any]], params: dict[str, Any]) -> bool:
     total = float(params["total_duration_s"])
     client = planned_spans(plan, params.get("owner_inserts") or (), params.get("insert_meta") or {})
     return _passes(planned_rhythm(plan, total, client), params.get("recent_changes_s") or ())
+
+
+def planned_share(plan: list[dict[str, Any]], params: dict[str, Any]) -> float:
+    """The share of this plan in which its pictures are shown with their own words.
+
+    Measured as `with_own_words` does it on the finished edit: a picture whose sentence is not
+    heard in the voice does not count.
+    """
+    total = float(params["total_duration_s"])
+    starts = [float(s["timeline_start_s"]) for s in plan]
+    # Clips side by side stay until the next picture, also when they start a little later.
+    ends = [
+        next((t for t, s in zip(starts[i + 1 :], plan[i + 1 :], strict=True)
+              if not s.get("window") or s["window"]["index"] == 0), total)
+        for i in range(len(plan))
+    ]  # fmt: skip
+    away = off_sentence(
+        list(zip(range(len(plan)), starts, ends, strict=True)),
+        plan,
+        beat_starts(plan, params.get("word_timings", [])),
+        total,
+    )
+    measured = sum(ends[i] - starts[i] for i in away)
+    if not measured:
+        return 1.0
+    return 1 - sum(share * (ends[i] - starts[i]) for i, share in away.items()) / measured
 
 
 def _jumps(
@@ -493,25 +649,77 @@ def plan_edit(
     recent = params.get("recent_changes_s") or ()
     forced = _card_starts(scenes, words)
     sentences = beat_starts(scenes, words)
+    too_long = _too_long_beside_a_fade(scenes, sentences, total)
     seed = sha256_hex(
         " ".join(
             [str(w.get("word", "")) for w in words] + [str(s["scene_id"]) for s in scenes]
         ).encode()
     )
     scales = tuple(min(scale, closest) for scale in JUMP_SCALES)
-    best: tuple[float, float, list[dict[str, Any]]] | None = None
+    best: tuple[tuple[float, int, float, float], list[dict[str, Any]]] | None = None
+
+    def judge(
+        cut: list[Unit],
+        number: int,
+        rng: random.Random,
+        limit: float,
+        plain: Collection[int],
+        *,
+        strong: bool,
+    ) -> float:
+        """Keep the plan made from this cut if it is the best so far; 0 when it would pass."""
+        nonlocal best
+        least = math.inf
+        # In steps of 2.5 percent: below that a better rhythm is worth more.
+        strays = round(40 * _strays(cut, scenes, sentences))
+        jumps = (
+            _jumps(cut, scenes, sorted(quality), rng, limit) if allow_recipes and may_jump else {}
+        )
+        # A jump closer also splits a calm shot. Late attempts try without them, too.
+        starts = {u.first: u.start_s for u in cut}
+        early = OPENING_S if number < _WISH_TRIES else 0.0
+        fewer = {k: at for k, at in jumps.items() if k == 0 or starts[k] < early}
+        for chosen in (jumps, fewer) if strong and fewer != jumps else (jumps,):
+            plan = _write(scenes, cut, chosen, sorted(quality), scales, random.Random(seed), plain)
+            # A plan that passes the finished-file check always beats one that only nearly does.
+            client = planned_spans(plan, inserts, insert_meta)
+            rhythm = planned_rhythm(plan, total, client)
+            miss = _miss(rhythm, lo, recent)
+            fails = 0.0
+            if miss and not _passes(rhythm, recent):
+                fails = FAILS
+            elif miss and _pace_counts(rhythm) and rhythm.pace_range < SAFE_PACE_RANGE:
+                fails = TOO_CLOSE
+            elif number % _TRIES >= _NO_LIMITS_FROM:
+                fails = LAST_RESORT
+            # First the pictures with their own words, then the pace, then a quick opening.
+            loose = too_still(rhythm, still) + _restless(rhythm, lo)
+            if best is None or (fails, strays, miss, loose) < best[0]:
+                best = ((fails, strays, miss, loose), plan)
+            least = min(least, fails)
+        return least
+
+    tables: dict[tuple[float, float], tuple[list[int], list[list[float]]]] = {}
     for number in range(_MOST_TRIES):
-        # Go on past the usual tries only while the best plan could fail its own check.
-        if number >= _TRIES and best is not None and best[0] < TOO_CLOSE:
+        # Go on past the usual tries only while the best plan could fail its own check, and a
+        # little longer while it shows many pictures away from their sentences.
+        enough = best is not None and best[0][0] < TOO_CLOSE and number >= _TRIES
+        if (
+            enough
+            and best
+            and ((best[0][0] == 0.0 and best[0][1] <= _FEW_STRAYS) or number >= 3 * _TRIES)
+        ):
             break
         attempt = number % _TRIES
         rng = random.Random(f"{seed}:{number}")
         strong = attempt >= _LOOSE_FROM
         limit = still if number < _WISH_TRIES else math.inf
-        grouped = allow_recipes and attempt < _TRIES - 6
+        grouped = allow_recipes and attempt < _NO_WINDOWS_FROM and not _TRIES <= number < 3 * _TRIES
         units = _group(scenes, rng, total, hi) if grouped else [Unit(i) for i in range(len(scenes))]
         units = _weigh(units, scenes, rng, strong=strong)
-        overlap = [_fades_after(scenes, u.first + u.count - 1) for u in units]
+        # Pictures still away from their words: a cut where they are too long for a soft fade.
+        plain = too_long if number >= _TRIES else set()
+        overlap = [_fades_after(scenes, u.first + u.count - 1, plain) for u in units]
         bounds = [
             (
                 max(lo, MIN_WINDOW_S * u.count if u.count > 1 else 0.0) - overlap[i],
@@ -519,10 +727,10 @@ def plan_edit(
             )
             for i, u in enumerate(units)
         ]
-        if attempt < _TRIES - 3:
+        if attempt < _NO_LIMITS_FROM:
             bounds = _short_around_fades(units, bounds, overlap)
         # The opening must change in time. Only when no cut allows it may it run longer.
-        if attempt < _TRIES - 3 and len(units) > 1 and bounds[0][0] <= LATEST_OPENING_S:
+        if attempt < _NO_LIMITS_FROM and len(units) > 1 and bounds[0][0] <= LATEST_OPENING_S:
             bounds[0] = (bounds[0][0], min(bounds[0][1], LATEST_OPENING_S))
         if not sum(b[0] for b in bounds) <= total + 1e-6 <= sum(b[1] for b in bounds) + 2e-6:
             continue
@@ -536,44 +744,82 @@ def plan_edit(
             else limit
             for u in units
         ]  # fmt: skip
-        cut = _cut(units, bounds, total, quality, sentences, forced, pull, NEAR_SENTENCE_S, opening)
-        if cut is None:  # a voice that leaves no legal cut there: look everywhere
-            cut = _cut(units, bounds, total, quality, sentences, forced, pull, opening_s=opening)
+        away = _AWAY_PRICE[number // _TRIES]
+        for near in (NEAR_SENTENCE_S, math.inf):
+            search = _search(
+                units, bounds, total, quality, sentences, forced, pull, near, opening, away, tables
+            )
+            cut = search(())
+            # A voice that leaves no legal cut there: look everywhere, unless a good plan exists.
+            if cut is not None or (best is not None and best[0][0] == 0.0):
+                break
         if cut is None:
             continue
-        jumps = _jumps(cut, scenes, sorted(quality), rng, limit) if allow_recipes and may_jump else {}
-        # A jump closer also splits a calm shot. Late attempts try without them, too.
-        starts = {u.first: u.start_s for u in cut}
-        early = OPENING_S if number < _WISH_TRIES else 0.0
-        fewer = {k: at for k, at in jumps.items() if k == 0 or starts[k] < early}
-        for chosen in (jumps, fewer) if strong and fewer != jumps else (jumps,):
-            plan = _write(scenes, cut, chosen, sorted(quality), scales, random.Random(seed))
-            # A plan that passes the finished-file check always beats one that only nearly does.
-            client = planned_spans(plan, inserts, insert_meta)
-            rhythm = planned_rhythm(plan, total, client)
-            miss = _miss(rhythm, lo, recent)
-            if miss and not _passes(rhythm, recent):
-                miss += FAILS
-            elif miss and _pace_counts(rhythm) and rhythm.pace_range < SAFE_PACE_RANGE:
-                miss += TOO_CLOSE
-            # Among equally good plans: pictures near their sentences, and a quick opening.
-            loose = too_still(rhythm, still) + _restless(rhythm, lo) + _strays(cut, sentences)
-            if best is None or (miss, loose) < best[:2]:
-                best = (miss, loose, plan)
+        judge(cut, number, rng, limit, plain, strong=strong)
+        # Too little change of pace, or bought with pictures away from their sentences: aim for it.
+        if (
+            (attempt < _LEAN_TRIES or number >= _TRIES or attempt >= _NO_WINDOWS_FROM)
+            and attempt < _NO_LIMITS_FROM
+            and len(cut) >= MIN_SHOTS_FOR_PACE
+            and (best is None or best[0][0] or best[0][1] > _FEW_STRAYS)
+        ):
+            for lean in _leans(cut):
+                for price in _LEANS:
+                    leaned = search([price * side for side in lean])
+                    if leaned and judge(leaned, number, rng, limit, plain, strong=strong) == 0.0:
+                        break
         # The later tries loosen pictures from their sentences, so stop before them if possible.
-        if best is not None and best[0] == 0.0 and (
-            best[1] < 0.02 or attempt >= _VERY_LOOSE_FROM - 1 or attempt == _LOOSE_FROM - 1
-        ):  # fmt: skip
+        if (
+            best is not None
+            and best[0][0] == best[0][2] == 0.0
+            and best[0][1] <= _HARDLY_STRAYS
+            and (best[0][3] < 0.02 or attempt >= _VERY_LOOSE_FROM - 1 or attempt == _LOOSE_FROM - 1)
+        ):
             break
     if best is None:
         raise PipelineFailure(FailureType.INTEGRITY_FAILED, "No legal narration cut for this voice")
-    return best[2]
+    return best[1]
 
 
-def _fades_after(scenes: list[dict[str, Any]], index: int) -> float:
+def _fades_after(scenes: list[dict[str, Any]], index: int, plain: Collection[int] = ()) -> float:
+    """How long the picture fades into the next one. `plain`: pictures that begin with a cut."""
     last = index + 1 >= len(scenes)
     same = last or scenes[index].get("section_id") == scenes[index + 1].get("section_id")
-    return 0.0 if same else SECTION_FADE_S
+    if same or index + 1 in plain or beside_a_face(scenes, index + 1):
+        return 0.0
+    return SECTION_FADE_S
+
+
+def beside_a_face(scenes: Sequence[Mapping[str, Any]], index: int) -> bool:
+    """Whether the speaking person is in this picture or the one before.
+
+    A fade between them would lay another picture over the face, so it is a cut.
+    """
+
+    def source(scene: Mapping[str, Any]) -> Any:
+        return scene.get("visual_source") or (scene.get("source_policy") or {}).get("primary")
+
+    return index > 0 and "avatar" in (source(scenes[index - 1]), source(scenes[index]))
+
+
+def _too_long_beside_a_fade(
+    scenes: list[dict[str, Any]], sentences: Mapping[int, float], total_s: float
+) -> set[int]:
+    """Pictures that cannot fade in: with the one before, their own words last too long.
+
+    Such a fade is easily missed, and shorter pictures would leave their sentences. A cut is not.
+    """
+    known = sorted({0: 0.0, **sentences, len(scenes): total_s}.items())
+    own = {
+        first + k: at + k * (until - at) / (after - first)
+        for (first, at), (after, until) in itertools.pairwise(known)
+        for k in range(after - first)
+    } | {len(scenes): total_s}
+    return {
+        n
+        for n in range(1, len(scenes))
+        if _fades_after(scenes, n - 1) and own[n + 1] - own[n - 1] > AROUND_A_FADE_S
+    }
 
 
 def _card_starts(scenes: list[dict[str, Any]], words: list[dict[str, Any]]) -> dict[int, float]:
@@ -605,11 +851,12 @@ def _write(
     times: list[float],
     scales: tuple[float, ...],
     rng: random.Random,
+    plain: Collection[int] = (),
 ) -> list[dict[str, Any]]:
     result: list[dict[str, Any]] = []
     for number, unit in enumerate(units):
         length = unit.end_s - unit.start_s
-        fade = _fades_after(scenes, unit.first + unit.count - 1)
+        fade = _fades_after(scenes, unit.first + unit.count - 1, plain)
         for k in range(unit.count):
             index = unit.first + k
             # The first clip fills the picture; on a word the others join it.
@@ -624,7 +871,7 @@ def _write(
                 "target_duration_s": round(length - opens + fade, 3),
                 "section_start": index > 0
                 and k == 0
-                and scenes[index].get("section_id") != scenes[index - 1].get("section_id"),
+                and _fades_after(scenes, index - 1, plain) > 0,
                 "source_policy": {"primary": "stock"},
                 "recipe": "full",
             }

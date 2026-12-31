@@ -20,10 +20,26 @@ def check_name(check: dict[str, Any]) -> str:
     return ""
 
 
+def _by_ear(voice: dict[str, Any]) -> list[str]:
+    """Places in the voice that the listener points at. Information, never a check."""
+    if not voice.get("listened"):
+        return [f"Voice: no program listened to it ({voice.get('why')}). Please listen yourself."]
+    places = [str(place) for place in voice.get("check_by_ear") or []]
+    if not places:
+        return [
+            "Voice: a program listened to it and names no place. It cannot judge pronunciation."
+        ]
+    more = f", and {voice['more']} more in the word-time file" if voice.get("more") else ""
+    return [f"Voice, please check by ear (the surest first{more}):", *(f"  - {p}" for p in places)]
+
+
 def format_qc(qc: dict[str, Any]) -> list[str]:
     """One count line per group. Only warnings and failures are listed, by name."""
     lines: list[str] = []
     for key, data in qc.items():
+        if key == "voice" and isinstance(data, dict):
+            lines.extend(_by_ear(data))
+            continue
         label = _QC_LABELS.get(str(key).lower(), f"{str(key).capitalize()} QC")
         if not isinstance(data, dict):
             if data:

@@ -112,7 +112,7 @@ from vp.profiles.targets import (
 )
 from vp.providers import coverr
 from vp.providers.pixabay import picture_direction_on
-from vp.recipes import pacing_problem
+from vp.recipes import OWN_WORDS_LEAST, pacing_problem, planned_share
 from vp.script_repair import (
     IMPROVE_ROUNDS,
     improvement_note,
@@ -130,11 +130,13 @@ from vp.scripting.adapters import (
     SCRIPT,
     SCRIPT_STAGE_ADAPTERS,
     new_stage_is_on,
+    refuse_another_way,
 )
 from vp.stages import StageContext, StageRunner, _emit
 from vp.storage import ArtifactStore, ObjectStore
 from vp.visuals import shown
 from vp.visuals.last_look import shots_on_screen
+from vp.voice import listen
 
 _logger = get_logger("vp.pipeline")
 
@@ -471,6 +473,8 @@ class OfflinePipeline:
             job = self.session.get(Job, existing_job_id)
             if job is None:
                 raise ValueError(f"Job {existing_job_id} not found")
+            if "supplied_narration" not in brief:  # a recording always takes its own path
+                refuse_another_way(self._steps_so_far(job.id))
             job.state = "running"
             job.resolved_targets_hash = profile_hashes["targets"]
             job.stack_profile_hash = profile_hashes["stack_profile"]
@@ -1999,6 +2003,10 @@ class OfflinePipeline:
         word_timings: list[dict[str, Any]] = [
             w.model_dump(mode="json") for w in (voice_res.word_timings or ())
         ]
+        # Places to check by ear. They inform the owner; no check reads them.
+        by_ear = listen.for_report(self.store.get_bytes(timings_ref.artifact_id))
+        if by_ear:
+            report.qc["voice"] = by_ear
         if not voice_res.measured_duration_s:
             raise PipelineFailure(
                 FailureType.INTEGRITY_FAILED,
@@ -2263,78 +2271,125 @@ class OfflinePipeline:
         director = {"model": bindings.get("script_writing", {}).get("model")} if directed else None
         look = (fmt == "shorts" and style.shorts_captions) or style.captions
         drawn = look.style in CAPTION_TEMPLATES
-        plan_res = self._run(
-            C("edit_planning"),
-            request=EditPlanningRequest(
-                tenant_id=tenant_id,
-                job_id=job.id,
-                script_ref=script_ref,
+        recent_changes = self._recent_changes(job)
+
+        def plan_edit() -> ArtifactRef:
+            plan_res = self._run(
+                C("edit_planning"),
+                request=EditPlanningRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    script_ref=script_ref,
+                    shots_ref=shots_ref,
+                    style_profile_hash=profile_hashes["style_profile"],
+                    params={
+                        "word_timings": word_timings,
+                        "total_duration_s": total_duration,
+                        **(
+                            {
+                                "available_stock_clips": [
+                                    {
+                                        "artifact_id": r.artifact_id,
+                                        "duration_s": media_meta[r.artifact_id]["duration_s"],
+                                    }
+                                    for r in stock_refs
+                                ]
+                            }
+                            if paced_stock
+                            else {}
+                        ),
+                        "allow_stock_reuse": curated_reuse,
+                        "visual_story": visual_story,
+                        "require_scene_match": ranked_reuse,
+                        "pacing": {
+                            "min_shot_s": style.pacing.min_shot_s,
+                            "max_shot_s": style.pacing.max_shot_s,
+                            "punch_in_max_zoom": style.pacing.punch_in_max_zoom,
+                        },
+                        "recent_changes_s": recent_changes,
+                        "gen_footage_max_s": targets.gen_footage_max_long_s
+                        if fmt == "long_form"
+                        else targets.gen_footage_max_short_s,
+                        "owner_inserts": owner_inserts,
+                        "insert_meta": insert_meta,
+                        **({"director": director} if director else {}),
+                        "captions": {
+                            "mode": "sidecar" if fmt == "long_form" else "burned",
+                            "language": language,
+                        },
+                        "audio": {
+                            "ducking_db": style.music.ducking_db,
+                            "loudness_lufs": targets.loudness_lufs,
+                            "true_peak_dbtp": targets.true_peak_dbtp,
+                        },
+                        "style_profile_name": style.name,
+                    },
+                ),
+                result_type=EditPlanningResult,
+            )
+            return _as_ref(self.store.ref_dict(plan_res.artifacts[0].artifact_id))
+
+        # A film pays for the person's lips once, so it keeps the edit plan they were made for.
+        paid_plan = self._plan_of_the_paid_lips(job) if person else None
+        plan_fault = (
+            self._fault_in_paid_plan(
+                paid_plan,
                 shots_ref=shots_ref,
-                style_profile_hash=profile_hashes["style_profile"],
-                params={
-                    "word_timings": word_timings,
-                    "total_duration_s": total_duration,
-                    **(
-                        {
-                            "available_stock_clips": [
-                                {
-                                    "artifact_id": r.artifact_id,
-                                    "duration_s": media_meta[r.artifact_id]["duration_s"],
-                                }
-                                for r in stock_refs
-                            ]
-                        }
-                        if paced_stock
-                        else {}
-                    ),
-                    "allow_stock_reuse": curated_reuse,
-                    "visual_story": visual_story,
-                    "require_scene_match": ranked_reuse,
-                    "pacing": {
-                        "min_shot_s": style.pacing.min_shot_s,
-                        "max_shot_s": style.pacing.max_shot_s,
-                        "punch_in_max_zoom": style.pacing.punch_in_max_zoom,
-                    },
-                    "recent_changes_s": self._recent_changes(job),
-                    "gen_footage_max_s": targets.gen_footage_max_long_s
-                    if fmt == "long_form"
-                    else targets.gen_footage_max_short_s,
-                    "owner_inserts": owner_inserts,
-                    "insert_meta": insert_meta,
-                    **({"director": director} if director else {}),
-                    "captions": {
-                        "mode": "sidecar" if fmt == "long_form" else "burned",
-                        "language": language,
-                    },
-                    "audio": {
-                        "ducking_db": style.music.ducking_db,
-                        "loudness_lufs": targets.loudness_lufs,
-                        "true_peak_dbtp": targets.true_peak_dbtp,
-                    },
-                    "style_profile_name": style.name,
-                },
-            ),
-            result_type=EditPlanningResult,
+                narration_ref=narration_ref,
+                words=word_timings,
+                total_duration_s=total_duration,
+            )
+            if paid_plan
+            else ""
         )
-        edit_plan_ref = _as_ref(self.store.ref_dict(plan_res.artifacts[0].artifact_id))
+        if paid_plan and not plan_fault:
+            edit_plan_ref = _as_ref(paid_plan["edit_plan_ref"])
+        else:
+            edit_plan_ref = plan_edit()
+        planned_ref = edit_plan_ref
         if opening_text := str(script_dict.get("opening_text") or ""):
             edit_plan_ref = self._with_opening_text(job, report, edit_plan_ref, opening_text)
         report.artifacts["edit_plan"] = edit_plan_ref.artifact_id
         if person:
             # Only now the seconds are known in which the person is on screen.
-            person_ref = self._person_track(
-                C("avatar"),
-                brief=brief,
-                edit_plan_ref=edit_plan_ref,
-                split_portrait=split_portrait,
-                narration_ref=narration_ref,
-                timings_ref=timings_ref,
-                words=word_timings,
-                voice_s=narration_duration,
-                total_s=total_duration,
-                language=language,
-                fmt=fmt,
-            )
+            from vp.adapters.lipsync_person import lips_sent
+
+            def note_plan() -> None:
+                self._note_plan_of_the_lips(
+                    job,
+                    edit_plan_ref=planned_ref,
+                    shots_ref=shots_ref,
+                    narration_ref=narration_ref,
+                    total_duration_s=total_duration,
+                    recent_changes_s=recent_changes,
+                )
+
+            if not lips_sent(self.session, job.id):
+                note_plan()
+            try:
+                person_ref = self._person_track(
+                    C("avatar"),
+                    brief=brief,
+                    edit_plan_ref=edit_plan_ref,
+                    split_portrait=split_portrait,
+                    narration_ref=narration_ref,
+                    timings_ref=timings_ref,
+                    words=word_timings,
+                    voice_s=narration_duration,
+                    total_s=total_duration,
+                    language=language,
+                    fmt=fmt,
+                )
+            except PipelineFailure as exc:
+                if not plan_fault:
+                    raise
+                raise PipelineFailure(
+                    exc.failure_type,
+                    f"The edit plan of the paid lips cannot be used: {plan_fault}. {exc.message}",
+                    exc.detail,
+                ) from exc
+            if plan_fault:  # the new plan has the paid seconds, so it is the plan of these lips
+                note_plan()
             assets["avatar"] = person_ref.model_dump(mode="json")
             report.artifacts["avatar"] = person_ref.artifact_id
             media_meta[person_ref.artifact_id] = {
@@ -3137,9 +3192,15 @@ class OfflinePipeline:
                 for c in report.qc.get("proxy_technical", {}).get("checks", [])
                 if not c.get("passed")
             ]
+            paid = (
+                " The lips of the person are paid, so this film keeps its edit plan. If the plan is "
+                "the cause, another one may need new lips: that is the owner's decision."
+                if self._plan_of_the_paid_lips(job)
+                else ""
+            )
             raise PipelineFailure(
                 FailureType.INTEGRITY_FAILED,
-                f"Quality gate blocked: {', '.join(qc_failures)} (edit: {edit_failed}, proxy: {proxy_failed})",
+                f"Quality gate blocked: {', '.join(qc_failures)} (edit: {edit_failed}, proxy: {proxy_failed}){paid}",
                 {"qc": report.qc},
             )
 
@@ -3243,6 +3304,7 @@ class OfflinePipeline:
                 "proxy": report.qc.get("proxy_technical"),
                 "edit": report.qc.get("edit"),
                 "policy": report.qc.get("policy"),
+                **({"voice": report.qc["voice"]} if "voice" in report.qc else {}),
             },
             "stock_clips": stock_clips_info,
             "visual_story": story_rows,
@@ -3716,6 +3778,66 @@ class OfflinePipeline:
         )
         return _as_ref(self.store.ref_dict(result.artifacts[0].artifact_id))
 
+    def _note_plan_of_the_lips(
+        self,
+        job: Job,
+        *,
+        edit_plan_ref: ArtifactRef,
+        shots_ref: ArtifactRef,
+        narration_ref: ArtifactRef,
+        total_duration_s: float,
+        recent_changes_s: list[list[float]],
+    ) -> None:
+        """Before the lips are paid: write down the edit plan they are made for."""
+        self.store.objects.put(
+            f"checkpoints/{job.id}.lips.json",
+            json.dumps(
+                {
+                    "edit_plan_ref": edit_plan_ref.model_dump(mode="json"),
+                    "shots_sha256": shots_ref.sha256,
+                    "narration_sha256": narration_ref.sha256,
+                    "total_duration_s": total_duration_s,
+                    "recent_changes_s": recent_changes_s,
+                }
+            ).encode("utf-8"),
+            "application/json",
+        )
+
+    def _plan_of_the_paid_lips(self, job: Job) -> dict[str, Any] | None:
+        """What `_note_plan_of_the_lips` wrote, once the lips of this job were sent."""
+        from vp.adapters.lipsync_person import lips_sent
+
+        key = f"checkpoints/{job.id}.lips.json"
+        if not lips_sent(self.session, job.id) or not self.store.objects.exists(key):
+            return None  # without the note the presenter itself refuses to buy other lips
+        return dict(json.loads(self.store.objects.get(key).decode("utf-8")))
+
+    def _fault_in_paid_plan(
+        self,
+        paid: dict[str, Any],
+        *,
+        shots_ref: ArtifactRef,
+        narration_ref: ArtifactRef,
+        words: list[dict[str, Any]],
+        total_duration_s: float,
+    ) -> str:
+        """Why the film would be wrong with the plan its lips were made for; "" when it is not.
+
+        Only what is certain. The checks on the finished edit still judge everything else.
+        """
+        if paid["narration_sha256"] != narration_ref.sha256:
+            return "the voice is another one"
+        if paid["shots_sha256"] != shots_ref.sha256:
+            return "the film shows other scenes"
+        if abs(paid["total_duration_s"] - total_duration_s) > 0.001:
+            return "the film has another length"
+        plan = self.store.get_bytes(paid["edit_plan_ref"]["artifact_id"]).decode("utf-8")
+        scenes = json.loads(plan)["scenes"]
+        heard = {"word_timings": words, "total_duration_s": total_duration_s}
+        if (share := planned_share(scenes, heard)) < OWN_WORDS_LEAST:
+            return f"its pictures are with their own words only {share:.0%} of the time"
+        return ""
+
     def _refuse_if_the_person_cannot_appear(
         self, brief: dict[str, Any], style: StyleProfile, fmt: str, render_shorts: bool
     ) -> None:
@@ -3960,8 +4082,11 @@ class OfflinePipeline:
         """When the picture changes in the client's last approved videos.
 
         The planner and the check on the finished file must see the same videos, so
-        `planned` leaves out what was approved after this job's timeline was built.
+        `planned` leaves out what was approved after this job's timeline was built. A film whose
+        lips are paid keeps its edit plan, so it is only compared with the videos of that time.
         """
+        if paid := self._plan_of_the_paid_lips(job):
+            return [list(changes) for changes in paid["recent_changes_s"]]
         approved = (
             select(Approval.job_id)
             .where(
@@ -4263,6 +4388,15 @@ class OfflinePipeline:
             }
             for r in rows
         ]
+
+    def _steps_so_far(self, job_id: str) -> set[str]:
+        from sqlalchemy import select
+
+        from vp.db.models import StageRun
+
+        return set(
+            self.session.execute(select(StageRun.stage).where(StageRun.job_id == job_id)).scalars()
+        )
 
     def _count_cache_hits(self, job_id: str) -> int:
         from sqlalchemy import select

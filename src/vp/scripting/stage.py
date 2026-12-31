@@ -14,7 +14,16 @@ from vp.domain.timeline import MAX_SCREEN_WORDS
 from vp.failures import FailureType, PipelineFailure
 from vp.scripting import prompts
 from vp.scripting.cards import client_cards, world_cards
-from vp.scripting.check import ask_json, check_all, check_items, names, rows, show_cards
+from vp.scripting.check import (
+    ask_json,
+    check_all,
+    check_items,
+    names,
+    rows,
+    show_cards,
+    show_points,
+)
+from vp.scripting.examples import ModelText, copied, model_text
 from vp.scripting.length import cut_to_length, settle_presenter, spoken_seconds
 from vp.scripting.models import (
     FactCard,
@@ -128,12 +137,11 @@ def _opening(
     writer: TextModel,
     checker: TextModel,
 ) -> Opening:
-    context = (
-        f"Audience: {plan.audience}\nPromise: {plan.promise}\nTone: {plan.tone}\n"
-        f"Cards:\n{show_cards(cards)}"
-    )
+    aim = f"Audience: {plan.audience}\nPromise: {plan.promise}\nTone: {plan.tone}\nCards:\n"
     language = prompts.LANGUAGE[brief.language]
-    found = ask_json(writer, "openings", prompts.OPENINGS.format(language=language), context)
+    found = ask_json(
+        writer, "openings", prompts.OPENINGS.format(language=language), aim + show_points(cards)
+    )
     openings = [
         Opening(**{key: str(row.get(key) or "") for key in Opening.model_fields})
         for row in rows(found, "openings")
@@ -147,7 +155,8 @@ def _opening(
         f"{n}. {o.title} | {o.spoken_line} | {o.first_picture} | {o.screen_text}"
         for n, o in enumerate(openings, start=1)
     )
-    picked = ask_json(checker, "pick", prompts.PICK.format(), f"{context}\n\nOpenings:\n{listing}")
+    shown = f"{aim}{show_cards(cards)}\n\nOpenings:\n{listing}"
+    picked = ask_json(checker, "pick", prompts.PICK.format(), shown)
     choice = picked.get("choice")
     return openings[choice - 1 if isinstance(choice, int) and 0 < choice <= len(openings) else 0]
 
@@ -183,6 +192,15 @@ def _with_text(sentence: Sentence, text: str, cards: tuple[str, ...] | None = No
             "stress": tuple(word for word in sentence.stress if word in text),
         }
     )
+
+
+def _with_model(system: str, model: ModelText | None) -> str:
+    if model is None:
+        return system
+    shown = prompts.MODEL_TEXT.format(
+        notes="\n".join(f"- {note}" for note in model.notes), spoken="\n".join(model.spoken)
+    )
+    return f"{system}\n\n{shown}"
 
 
 class _Draft:
@@ -229,15 +247,19 @@ def write_script(
     cards = collect_cards(brief, plan, pages, reader)
     opening = _opening(brief, plan, cards, writer, checker)
     language = prompts.LANGUAGE[brief.language]
-    material = f"Cards:\n{show_cards(cards)}"
+    model = model_text(brief.language, brief.request, cards)
+    material = f"Cards:\n{show_points(cards)}"
     written = ask_json(
         writer,
         "write",
-        prompts.WRITE.format(
-            chars=round(brief.target_seconds * brief.chars_per_second),
-            style=prompts.STYLE[brief.style],
-            language=language,
-            presenter=prompts.PRESENTER[brief.presenter],
+        _with_model(
+            prompts.WRITE.format(
+                chars=round(brief.target_seconds * brief.chars_per_second),
+                style=prompts.STYLE[brief.style],
+                language=language,
+                presenter=prompts.PRESENTER[brief.presenter],
+            ),
+            model,
         ),
         f"Request: {brief.request}\nAudience: {plan.audience}\nPromise: {plan.promise}\n"
         f"Tone: {plan.tone}\nOpening: {opening.model_dump_json()}\n"
@@ -259,7 +281,8 @@ def write_script(
         found, draft.verdicts = check_all(
             draft.items(), cards, checker, call_to_action=brief.call_to_action
         )
-        return found
+        known = {refusal.item_id for refusal in found}
+        return found + [r for r in copied(draft.items(), model) if r.item_id not in known]
 
     removed: list[Refusal] = []
     failing = refused()
@@ -294,7 +317,7 @@ def write_script(
             {"refused": [r.model_dump() for r in failing or removed]},
         )
 
-    _read_aloud(draft, cards, language, brief, writer, checker)
+    _read_aloud(draft, cards, language, brief, writer, checker, model)
     sentences = settle_presenter(
         draft.sentences,
         presenter=brief.presenter,
@@ -329,13 +352,14 @@ def _read_aloud(
     brief: ScriptBrief,
     writer: TextModel,
     checker: TextModel,
+    model: ModelText | None,
 ) -> None:
     """Polish the sound. The whole script is checked again; if anything fails, the polish goes."""
     before = {s.sentence_id: s for s in draft.sentences}
     data = ask_json(
         writer,
         "read_aloud",
-        prompts.READ_ALOUD.format(language=language),
+        _with_model(prompts.READ_ALOUD.format(language=language), model),
         json.dumps({s.sentence_id: s.text for s in draft.sentences}, ensure_ascii=False),
     )
     changed = set()
@@ -349,7 +373,7 @@ def _read_aloud(
     failing, verdicts = check_all(
         draft.items(), cards, checker, call_to_action=brief.call_to_action
     )
-    if failing:
+    if failing or copied(draft.items(), model):
         # The version before this edit was checked as a whole, so that is what we keep.
         draft.sentences = list(before.values())
     else:
