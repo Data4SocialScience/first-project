@@ -32,8 +32,8 @@ _LOOK = (
     "or thing stands in the middle third of the wide picture, so that an upright cut still shows "
     "all of it. Hands with five fingers. No famous person, no recognisable landmark, no flag, no "
     "logo, no brand, no caption, everything held and used the right way round, no readable text or "
-    "numbers anywhere, also not on packets. A screen that is seen shows only a few plain coloured "
-    "shapes, without a single letter."
+    "numbers anywhere, also not on packets. Any screen is turned away from the camera or "
+    "filled by one single film picture, without menus or signs."
 )
 
 _ORDER = (
@@ -44,7 +44,8 @@ _ORDER = (
     "sentences: who does what, with which things, where. A viewer who hears the words must at once "
     "see the action or the thing they are about, not only the place, a tool or a symbol. For "
     "general words choose one everyday moment that shows what they mean. Where the words compare "
-    "with something from everyday life, show that. Show one clear moment "
+    "their subject with something from everyday life, photograph that everyday moment, with one "
+    "thing in it that belongs to the subject. Show one clear moment "
     "with few people and large main things; no split picture, no arrows, no writing, no numbers, "
     "no screen that must be read. No banknotes, coins or bank cards: show the work that brings "
     "the money, or what it is used for. No holy book, no scripture and no prayer.\n"
@@ -54,14 +55,18 @@ _ORDER = (
     "somebody does because of it, with hands, face and the things around, so that one understands "
     "it without reading: packing what was ordered, filming with a camera on a stand, explaining "
     "something to the person beside them, laying the phone away. Only where the device itself "
-    "belongs to the words is it in the picture, held the right way, its front seen from the side "
-    "with one or two plain shapes on it. At most one in three photographs has a screen in it; "
-    "nobody just sits and looks at one.\n"
+    "belongs to the words is it in the picture, seen from behind or from the side while somebody "
+    "uses it, so that nothing on its screen can be read. Only where a film or photograph is the "
+    "work itself may one large film picture fill the screen; never describe anything else on it. At "
+    "most one in three photographs has a screen in it; nobody just sits and looks at one.\n"
+    "Let the faces differ as the words do: curious, amused, proud, doubtful, relieved; not one "
+    "worried person after another. Where the words are light or joking, so is the photograph.\n"
     "The photographs of one film must not repeat each other. Where the words count several ways, "
     "things or steps, show in each one what is made, sold, taught or done there, with other "
     "people and another place.\n"
     "The people belong to the words. If the words leave it open, they are ordinary people from the "
-    "viewers' part of the world, named only as a large region, for example South Asian. Clothes, "
+    "viewers' part of the world, named only as a large region, for example South Asian, never by "
+    'their country or nationality. Write this region once in "region". Clothes, '
     "homes and work are everyday ones, neither poor nor rich unless the words say so.\n"
     '"before" and "after" are what is said around the words. They only tell who and what is meant: '
     'the photograph shows "words" and nothing else.\n'
@@ -75,8 +80,8 @@ _ORDER = (
     "them tell it: 'she now earns more' after a sentence about a woman with a name is about that "
     "woman. Such a shot gets no made picture. A "
     "country that is only named as the home of people in general is no reason.\n"
-    'Return JSON: {"shots":[{"id":"...","real":true/false,"order":"..."}]}. One entry for every '
-    "shot id."
+    'Return JSON: {"region":"...","shots":[{"id":"...","real":true/false,"order":"..."}]}. One '
+    "entry for every shot id."
 )
 _FIRST = (
     '\nShots with "opening" are the first seconds of the film: there the viewer decides whether to '
@@ -88,7 +93,7 @@ _FIRST = (
 _AGAIN = (
     '\nSome shots carry "failed": an order that was tried and what was wrong with its picture. '
     "Write a clearly simpler one that avoids this. If there was writing, leave the screen or the "
-    "sheet out, or give it one single plain shape."
+    "sheet out or turn it away."
 )
 
 _FAULTS = (
@@ -115,6 +120,7 @@ _PARTS_OF_THE_WORLD = frozenset(
     ["african", "american", "arab", "asian", "central", "east", "eastern", "european", "latin",
      "middle", "north", "northern", "south", "southeast", "southern", "west", "western"]
 )  # fmt: skip
+_REGION = re.compile(rf"\b(?:{'|'.join(w.title() for w in sorted(_PARTS_OF_THE_WORLD))})\b")
 _THINGS_IN_CAPITALS = frozenset(["LCD", "LED", "T", "TV", "USB", "V"])  # a T-shirt, a V-neck
 _NAMES = "the order names somebody, a company, a language, a country or a town, has a number, or is not plain English"
 
@@ -147,6 +153,20 @@ def allowed(text: str) -> bool:
             if word[0].isupper() and not plain:
                 return False
     return True
+
+
+def _without_nationality(text: str, audience: str, region: str) -> str:
+    """The viewers' country, and its people, become their large part of the world.
+
+    The model was told so and still wrote the nationality in eight of eight orders for test
+    video 3. Another country, or a region that is none, stays and is refused by `allowed`.
+    """
+    if not region:
+        return text
+    for country in re.findall(r"[A-Z][a-z]{3,}", audience):
+        # Pakistan, Pakistani; Mexico, Mexican: the last letter may change.
+        text = re.sub(rf"\b{country[:-1]}[a-z]{{0,4}}\b", region, text)
+    return text
 
 
 def orders(
@@ -192,11 +212,16 @@ def orders(
     prompt += f"\nIts look: {json.dumps(world, ensure_ascii=False)}\nShots:\n"
     prompt += "\n".join(json.dumps(row, ensure_ascii=False) for row in rows)
     found: dict[str, Order] = {}
-    for row in _rows(ask(prompt, (), "order"), "shots"):
+    reply = ask(prompt, (), "order")
+    region = _region(reply)
+    for row in _rows(reply, "shots"):
         shot, text = str(row.get("id")), " ".join(str(row.get("order") or "").split())
         text = text.translate(_PRINTED_MARKS)
+        text = _without_nationality(text, str(about.get("audience") or ""), region)
         if shot not in said or row.get("real") is not False or not text:
             continue
+        if region and allowed(text) and not _REGION.search(text):
+            text += f" Any person in it is {region}."
         if allowed(text):
             found[shot] = Order(shot, text, said[shot])
         elif refused is not None:
@@ -216,6 +241,16 @@ def faults(pictures: Mapping[str, bytes], ask: Ask) -> dict[str, str]:
         clean = all(row.get(name) is False for name in ("broken", "wrong_use", "real_one"))
         found[name] = "" if clean else str(row.get("what") or "no answer about its faults")
     return found
+
+
+def _region(reply: str) -> str:
+    """The viewers' part of the world as the model names it, or nothing if it is none."""
+    try:
+        words = str(_payload(reply).get("region") or "").split()
+    except ValueError:
+        return ""
+    known = all(word.lower() in _PARTS_OF_THE_WORLD for word in words)
+    return " ".join(words) if known and len(words) <= 3 else ""
 
 
 def _rows(reply: str, name: str) -> list[dict[str, Any]]:

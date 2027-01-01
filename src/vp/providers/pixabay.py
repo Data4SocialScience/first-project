@@ -1499,6 +1499,8 @@ class PixabayStock:
                 if last_look
                 else self._direction(scenes, ask_pictures)
             )
+            scenes = picture_direct.with_their_notes(scenes, direction)
+            spoken_lines = picture_direct.lines_of(scenes)
 
         used: set[tuple[str, str]] = set()
         used_owner: set[str] = set()

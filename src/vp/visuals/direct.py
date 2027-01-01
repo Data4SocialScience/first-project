@@ -70,7 +70,12 @@ _DIRECT = (
 _WHOLE = (
     '\nSome shots carry "whole": the complete words that they share with their neighbours. Show '
     'what "words" say; what the rest of "whole" says is shown by the neighbours. "meant" is a note '
-    'about the whole sentence: take from it only what "words" themselves say.'
+    'about the whole sentence: take from it only what "words" themselves say.\n'
+    'For every shot with "whole" the first two entries after "id" are: "in_english": its "words", '
+    'and nothing else, translated into plain English. "named": where in "whole" the people or the '
+    'thing of "meant" are first spoken of: "before" these words, "here" in them, only "after" '
+    'them, or "nowhere". Then write "see" for what "in_english" says: if "named" is "after", '
+    '"meant" belongs to a later picture and is not used in this one.'
 )
 
 # The owner, 1 January 2027: the film must hold the attention of its viewers.
@@ -107,6 +112,7 @@ class Idea:
     searches: tuple[str, ...]
     local: str = ""  # one more search, for people and places the viewers know
     shows_subject: bool = False  # the editor means it to show what the video is about
+    meant_here: bool = True  # the writer's note speaks of these words, not only of the sentence
 
 
 @dataclass(frozen=True)
@@ -247,8 +253,27 @@ def _ideas(payload: dict[str, Any], scenes: Sequence[dict[str, Any]]) -> dict[st
             _searches(row.get("searches"), sentences[shot]),
             _local(row.get("local")) if any(known(s, "audience") for s in scenes) else "",
             row.get("shows_subject") is True,
+            row.get("named") != "after",
         )
     return found
+
+
+def with_their_notes(
+    scenes: Sequence[dict[str, Any]], direction: Direction
+) -> list[dict[str, Any]]:
+    """Without the note of a sentence where a picture's own part of it speaks of something else.
+
+    In test video 3 "somebody asks how you did it" was held to the Quran teachers that the same
+    sentence names later: search, order and check all missed their people. Only a note whose
+    people are named after these words goes: somebody named before them is still meant by "he".
+    A picture that has the whole sentence keeps its note, and so does one without an answer.
+    """
+
+    def foreign(scene: dict[str, Any]) -> bool:
+        idea = direction.ideas.get(str(scene["scene_id"]))
+        return idea is not None and not idea.meant_here and "whole" in _spoken(scene)
+
+    return [{**s, "picture_notes": ()} if foreign(s) else s for s in scenes]
 
 
 def as_data(direction: Direction) -> dict[str, Any]:
@@ -264,6 +289,7 @@ def from_data(data: dict[str, Any]) -> Direction:
             tuple(row["searches"]),
             str(row.get("local") or ""),
             row.get("shows_subject") is True,
+            row.get("meant_here") is not False,
         )
         for shot, row in (data.get("ideas") or {}).items()
     }
