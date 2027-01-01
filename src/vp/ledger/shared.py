@@ -17,7 +17,7 @@ so two jobs cannot both pass the cap.
   operating system (see `fixed_record_path`). No environment variable, brief,
   prompt or profile decides it, so it cannot be pointed at an empty folder to
   start the day again, and every Windows account on this computer counts
-  against the same $4.00 and the same kill switch.
+  against the same limit and the same kill switch.
 - A reservation that was refused before anything was sent is given back to the
   day (`release`). One that may already have been charged is not: it stays
   counted and the operator settles it.
@@ -37,6 +37,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import sys
+from collections.abc import Callable
 from contextlib import closing, suppress
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, timezone
@@ -60,7 +61,7 @@ def fixed_record_path() -> Path:
 
     Nothing here is read from the environment. `Path.home()`, which this used to
     be, follows `USERPROFILE` on Windows: that gave every Windows account its own
-    $4.00 and its own kill switch, and let anyone point the record at an empty
+    limit and its own kill switch, and let anyone point the record at an empty
     folder and start the day again.
     """
     return Path(_RECORD_PLACES.get(sys.platform, _RECORD_PLACE_OTHERWISE))
@@ -130,7 +131,9 @@ _TEST_BUDGET_SCHEMA = (
     "presenter_minor INTEGER NOT NULL DEFAULT 0, "
     # The same mark as `counted_before_minor`, for the person's own figure.
     "presenter_before_minor INTEGER NOT NULL DEFAULT 0, "
-    # Which chat message the yes came from; 0 when the owner typed it.
+    # Which chat message the yes came from; 0 when the owner typed it. Below 0 it is the
+    # coordinator's approval of that number: a program from before this rule finds no words
+    # of the owner for it and starts nothing, instead of calling it the owner's.
     "chat_yes_id INTEGER NOT NULL DEFAULT 0)"
 )
 _TEST_BUDGET_COLUMNS = (
@@ -149,6 +152,18 @@ _CHAT_YES_SCHEMA = (
     "recorded_by TEXT NOT NULL, "
     "recorded_at TEXT NOT NULL, "
     "amount_minor INTEGER NOT NULL)"
+)
+# Every approval of the coordinator, in a table of its own, so that it is never taken for
+# words of the owner. Never deleted; `job_id` is filled once, by the one run that uses it.
+_COORDINATOR_YES_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS test_coordinator_yes ("
+    "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+    "said_at TEXT NOT NULL UNIQUE, "
+    "words TEXT NOT NULL, "
+    "recorded_by TEXT NOT NULL, "
+    "recorded_at TEXT NOT NULL, "
+    "amount_minor INTEGER NOT NULL, "
+    "job_id TEXT NOT NULL DEFAULT '')"
 )
 _TEST_RUNS_SCHEMA = (
     "CREATE TABLE IF NOT EXISTS test_runs ("
@@ -195,6 +210,12 @@ TEST_BUDGET_HOURS = 24
 CHAT_YES_WORDS = "run the test"
 CHAT_YES_TOTAL_MINOR = 1000
 CHAT_YES_APPROVER = "the owner, in the chat"
+# The owner's rule of 1 Jan 2027: "the coordinator can approve up to $5 per sprint. No need to
+# ask the owner". The figure is the whole sprint, all leads together, not one approval. Above
+# it, for a new sprint and for a speaking person the owner's own words stay needed.
+COORDINATOR_WORDS = "approved by the coordinator"
+COORDINATOR_SPRINT_MINOR = 500
+COORDINATOR_APPROVER = "the coordinator, under the owner's rule of 1 Jan 2027"
 # The smallest job for a speaking person: about twelve seconds, counted as 75 cents.
 SMALLEST_PERSON_MINOR = 75
 _CLOCK_SLACK = timedelta(minutes=2)
@@ -898,7 +919,7 @@ def _test_room_problem(
         return ""
     row = conn.execute(
         "SELECT amount_minor, expires_at, counted_before_minor, presenter_minor, "
-        "presenter_before_minor FROM test_budget WHERE id = 1"
+        "presenter_before_minor, approved_by FROM test_budget WHERE id = 1"
     ).fetchone()
     if row is None:
         # A marked test video with no amount at all spends nothing. It may still
@@ -907,10 +928,13 @@ def _test_room_problem(
     amount, expires_at, before = int(row[0]), str(row[1]), int(row[2])
     if _now() > expires_at:
         return f"the amount approved for test videos ran out at {expires_at} (UTC)"
+    if other := _used_by_another(conn, job_id):
+        return other
     spent = _test_spent(conn, before)
     if spent + amount_minor > amount:
+        who = "the coordinator" if str(row[5]) == COORDINATOR_APPROVER else "the owner"
         return (
-            f"test videos have {amount - spent} cents left of the {amount} the owner "
+            f"test videos have {amount - spent} cents left of the {amount} {who} "
             f"approved, and this call needs {amount_minor}"
         )
     if provider_id in PRESENTER_PROVIDERS:
@@ -922,7 +946,42 @@ def _test_room_problem(
                 f"the speaking person has {person} cents left of the {int(row[3])} the owner "
                 f"approved for them, and this job needs {amount_minor}"
             )
+    _use_coordinator_yes(conn, job_id)
     return ""
+
+
+def _coordinator_yes(conn: sqlite3.Connection) -> dict[str, Any] | None:
+    """The coordinator's approval that is in force, or None when the amount is the owner's."""
+    if not _has_table(conn, "test_coordinator_yes"):
+        return None
+    row = conn.execute(
+        "SELECT y.id, y.words, y.said_at, y.recorded_by, y.job_id FROM test_coordinator_yes y "
+        "JOIN test_budget b ON b.chat_yes_id = -y.id WHERE b.id = 1"
+    ).fetchone()
+    if row is None:
+        return None
+    return dict(zip(("id", "words", "said_at", "recorded_by", "job_id"), row, strict=True))
+
+
+def _used_by_another(conn: sqlite3.Connection, job_id: str) -> str:
+    """One approval of the coordinator is good for one run. Why it is not for this one, or ''."""
+    yes = _coordinator_yes(conn)
+    if yes is None or yes["job_id"] in ("", job_id):
+        return ""
+    return (
+        f"the coordinator's approval was for one run and {yes['job_id']} uses it; "
+        "this one needs its own"
+    )
+
+
+def _use_coordinator_yes(conn: sqlite3.Connection, job_id: str) -> None:
+    """Tie the approval in force to this run. The first one keeps it for good."""
+    yes = _coordinator_yes(conn)
+    if yes is not None and not yes["job_id"]:
+        conn.execute(
+            "UPDATE test_coordinator_yes SET job_id = ? WHERE id = ? AND job_id = ''",
+            (job_id, yes["id"]),
+        )
 
 
 def _test_spent(
@@ -1045,21 +1104,21 @@ def approve_test_budget(
     }
 
 
-def _chat_time(said_at: str, now: datetime) -> datetime:
-    """When the owner wrote it, checked. A yes is used the day it is given."""
+def _chat_time(said_at: str, now: datetime, who: str = "the owner") -> datetime:
+    """When they wrote it, checked. A yes is used the day it is given."""
     try:
         said = datetime.fromisoformat(said_at.strip())
     except ValueError:
         raise ValueError(
-            "the time of the owner's message is not clear; write it like 2026-12-28T21:40:00+05:00"
+            f"the time of {who}'s message is not clear; write it like 2026-12-28T21:40:00+05:00"
         ) from None
     if said.tzinfo is None:
-        raise ValueError("the time of the owner's message needs its time zone, for example +05:00")
+        raise ValueError(f"the time of {who}'s message needs its time zone, for example +05:00")
     said = said.astimezone(UTC)
     if said > now + _CLOCK_SLACK:
-        raise ValueError("the owner's message cannot be from the future")
+        raise ValueError(f"{who}'s message cannot be from the future")
     if said <= now - timedelta(hours=TEST_BUDGET_HOURS):
-        raise ValueError(f"the owner's message is older than {TEST_BUDGET_HOURS} hours; ask again")
+        raise ValueError(f"{who}'s message is older than {TEST_BUDGET_HOURS} hours; ask again")
     return said
 
 
@@ -1129,24 +1188,132 @@ def record_chat_yes(
         )
     if presenter_minor and (problem := _person_part_problem(presenter_minor, amount_minor, quoted)):
         raise ValueError(problem)
-    now = datetime.now(UTC)
-    said = _chat_time(said_at, now)
+    said = _chat_time(said_at, datetime.now(UTC))
+    return _write_yes(
+        amount_minor=amount_minor,
+        presenter_minor=presenter_minor,
+        words=words,
+        said=said,
+        recorded_by=recorded_by,
+    )
+
+
+def record_coordinator_yes(
+    *,
+    amount_minor: int,
+    words: str,
+    said_at: str,
+    recorded_by: str,
+    video_cap_minor: int,
+    sprint_cap_minor: int,
+) -> dict[str, Any]:
+    """Write down the coordinator's approval of one test run, as exactly that.
+
+    The owner's rule of 1 Jan 2027 lets the coordinator approve paid runs without asking them,
+    up to `COORDINATOR_SPRINT_MINOR` in a sprint, all leads together. So this holds only while
+    a sprint counts, and the amount has to fit what is left of that figure (or of the sprint's
+    limit, when that is lower), one video's limit and the total for all test videos. It is good
+    for one run and for 24 hours, and each message counts once.
+
+    Nothing here is ever called the owner's: the approval has its own table, its own name on
+    the amount and its own words. It cannot set money aside for a speaking person, and it
+    cannot begin a sprint or raise one. As in `record_chat_yes`, this code cannot see the
+    message and takes the word of whoever writes it down.
+    """
+    quoted = " ".join(words.split())
+    if COORDINATOR_WORDS not in quoted.lower():
+        raise ValueError(
+            "the coordinator's message must be given as written, with "
+            f'"{COORDINATOR_WORDS.upper()[:8]}{COORDINATOR_WORDS[8:]}"'
+        )
+    if not recorded_by.strip():
+        raise ValueError("say who wrote the coordinator's approval down")
+    if amount_minor <= 0:
+        raise ValueError("the approved amount must be more than nothing")
+    named = re.findall(r"\bat most \$\s?(\d+(?:\.\d+)?)", quoted, re.IGNORECASE)
+    if len(named) != 1 or round(float(named[0]) * 100) != amount_minor:
+        raise ValueError(
+            f'the coordinator\'s message must say "at most ${amount_minor / 100:.2f}", '
+            "once and as the only amount of that kind"
+        )
+    if amount_minor > video_cap_minor:
+        raise ValueError(
+            f"the coordinator approves at most ${video_cap_minor / 100:.2f} at a time, the limit "
+            "for one video"
+        )
+    said = _chat_time(said_at, datetime.now(UTC), "the coordinator")
+
+    def room_problem(conn: sqlite3.Connection) -> str:
+        limit = _limit_now(conn, sprint_cap_minor)
+        if limit.sprint is None:
+            return (
+                "the coordinator approves runs of a sprint, and none has begun; "
+                "only the owner begins one"
+            )
+        if said.isoformat(timespec="seconds") < limit.sprint["began_at"]:
+            return f"the coordinator wrote this before {limit.name} began; ask again"
+        most = min(COORDINATOR_SPRINT_MINOR, limit.cap)
+        if limit.total + amount_minor > most:
+            return (
+                f"the coordinator may approve up to ${most / 100:.2f} in a sprint, all leads "
+                f"together, and {limit.name} has used ${limit.total / 100:.2f}; "
+                f"${amount_minor / 100:.2f} more does not fit. Only the owner allows more"
+            )
+        return ""
+
+    return _write_yes(
+        amount_minor=amount_minor,
+        presenter_minor=0,
+        words=words,
+        said=said,
+        recorded_by=recorded_by,
+        room_problem=room_problem,
+    )
+
+
+def _write_yes(
+    *,
+    amount_minor: int,
+    presenter_minor: int,
+    words: str,
+    said: datetime,
+    recorded_by: str,
+    room_problem: Callable[[sqlite3.Connection], str] | None = None,
+) -> dict[str, Any]:
+    """Put a checked yes in force. It is the coordinator's when `room_problem` is given."""
+    coordinators = room_problem is not None
+    who = "the coordinator" if coordinators else "the owner"
+    table = "test_coordinator_yes" if coordinators else "test_chat_yes"
     until = (said + timedelta(hours=TEST_BUDGET_HOURS)).isoformat(timespec="seconds")
-    stamp = now.isoformat(timespec="seconds")
+    stamp = _now()
     try:
         with closing(_connect()) as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 _test_tables(conn)
-                conn.execute(_CHAT_YES_SCHEMA)
+                conn.execute(_COORDINATOR_YES_SCHEMA if coordinators else _CHAT_YES_SCHEMA)
+                if room_problem is not None and (problem := room_problem(conn)):
+                    raise ValueError(problem)
                 row = conn.execute(
                     "SELECT amount_minor, expires_at, counted_before_minor, presenter_minor, "
-                    "presenter_before_minor FROM test_budget WHERE id = 1"
+                    "presenter_before_minor, chat_yes_id, approved_at FROM test_budget WHERE id = 1"
                 ).fetchone()
+                # An approval of the coordinator gives way to the owner's own word, and one
+                # that a run already uses is good for nothing else. A message of the owner that
+                # a run has used was for that run: the next one starts on the approval that was
+                # really given for it, not on old words. An amount the owner typed stays.
+                before = _coordinator_yes(conn)
+                gives_way = before is not None and (not coordinators or bool(before["job_id"]))
+                if coordinators and row is not None and int(row[5]) > 0:
+                    gives_way = bool(
+                        conn.execute(
+                            "SELECT 1 FROM test_runs WHERE registered_at >= ?", (str(row[6]),)
+                        ).fetchone()
+                    )
                 if row is not None and stamp <= str(row[1]):
                     left = int(row[0]) - _test_spent(conn, int(row[2]))
                     person = int(row[3]) - _test_spent(conn, int(row[4]), presenter_only=True)
-                    if left >= amount_minor:
+                    if left >= amount_minor and not gives_way:
                         raise ValueError(
                             f"${left / 100:.2f} is already approved and still good; "
                             "start the test video on that"
@@ -1164,7 +1331,7 @@ def record_chat_yes(
                     )
                 try:
                     yes_id = conn.execute(
-                        "INSERT INTO test_chat_yes "
+                        f"INSERT INTO {table} "
                         "(said_at, words, recorded_by, recorded_at, amount_minor) "
                         "VALUES (?, ?, ?, ?, ?)",
                         (
@@ -1177,7 +1344,7 @@ def record_chat_yes(
                     ).lastrowid
                 except sqlite3.IntegrityError:
                     raise ValueError(
-                        "this message was already used for a test; ask the owner again"
+                        f"this message was already used for a test; ask {who} again"
                     ) from None
                 conn.execute(
                     "INSERT OR REPLACE INTO test_budget (id, amount_minor, approved_by, "
@@ -1185,13 +1352,13 @@ def record_chat_yes(
                     "presenter_before_minor, chat_yes_id) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         amount_minor,
-                        CHAT_YES_APPROVER,
+                        COORDINATOR_APPROVER if coordinators else CHAT_YES_APPROVER,
                         stamp,
                         until,
                         used,
                         presenter_minor,
                         _test_spent(conn, presenter_only=True),
-                        yes_id,
+                        -int(yes_id or 0) if coordinators else yes_id,
                     ),
                 )
                 # Carried over for the reason given in `approve_test_budget`.
@@ -1400,7 +1567,10 @@ def test_budget() -> dict[str, Any] | None:
             if row is None:
                 return None
             chat = None
-            if int(row[7]):
+            coordinator = _coordinator_yes(conn) if int(row[7]) < 0 else None
+            if int(row[7]) < 0 and coordinator is None:
+                return None  # the same for an approval of the coordinator
+            if int(row[7]) > 0:
                 said = conn.execute(
                     "SELECT words, said_at, recorded_by FROM test_chat_yes WHERE id = ?",
                     (int(row[7]),),
@@ -1432,6 +1602,9 @@ def test_budget() -> dict[str, Any] | None:
         "presenter_left_minor": max(0, int(row[5]) - presenter_spent),
         "test_runs": runs,
         "chat": chat,  # the owner's message, or None when they typed the amount
+        # The coordinator's approval instead: words, said_at, recorded_by, and the one run
+        # that uses it ('' while none does). None when the amount is the owner's.
+        "coordinator": coordinator,
     }
 
 
@@ -1441,19 +1614,24 @@ def test_run_problem(job_id: str) -> str:
     if state is None:
         return (
             "no amount is approved for test videos. The owner approves one with "
-            "`vp spend test-budget --amount <dollars> --by <name>`."
+            "`vp spend test-budget --amount <dollars> --by <name>`, or the coordinator does."
         )
     if state["expired"]:
         return (
             f"the amount approved for test videos ran out at {state['expires_at']} (UTC). "
-            "The owner approves a new one."
+            "The owner or the coordinator approves a new one."
         )
     if state["left_minor"] <= 0:
         return (
             f"the amount approved for test videos is used up: "
             f"{state['spent_minor']} of {state['amount_minor']} cents."
         )
-    del job_id
+    used_by = (state.get("coordinator") or {}).get("job_id", "")
+    if used_by not in ("", job_id):
+        return (
+            f"the coordinator's approval was for one run and {used_by} uses it; "
+            "this one needs its own."
+        )
     return ""
 
 
@@ -1490,6 +1668,16 @@ def register_test_run(job_id: str) -> dict[str, Any]:
                     "VALUES (?, ?, ?)",
                     (job_id, state["approved_at"], _now()),
                 )
+                # Asked again inside the lock: two starts at once cannot share one approval.
+                other = _used_by_another(conn, job_id)
+                if other:
+                    conn.execute("ROLLBACK")
+                    raise PipelineFailure(
+                        FailureType.BUDGET_BLOCKED,
+                        f"this job cannot run as a test video: {other}",
+                        {"job_id": job_id},
+                    )
+                _use_coordinator_yes(conn, job_id)
                 conn.execute("COMMIT")
             except sqlite3.Error:
                 conn.execute("ROLLBACK")

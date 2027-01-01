@@ -8,7 +8,8 @@ still require a separate yes after the script or the preview is on screen.
 The one exception, the owner's decision of 28 December: a test video. Its
 owner profile says ``test_run: true``, the owner has approved one total amount
 for test videos in advance (``vp spend test-budget``) or said "run the test" in
-a lead's chat, which that command writes down as such, and then the session
+a lead's chat, which that command writes down as such, or the coordinator has
+approved this one run under the owner's rule of 1 January, and then the session
 asks nothing at all and passes ``--auto-approve``. Such a video is marked as a
 test and can never be published. The pipeline and the shared spend record check
 that again, so the flag by itself decides nothing.
@@ -136,6 +137,8 @@ class _Resolved:
     # The owner's "run the test" when it came from the chat. Read from the spend
     # record only, never from the sentence or the settings file.
     chat_yes: Mapping[str, str] | None = None
+    # The coordinator's approval instead, from the same record. Never both.
+    coordinator_yes: Mapping[str, str] | None = None
     # A test video: it runs through without waiting at approval 1 and 2, against
     # the one total amount the owner approved beforehand. Never publishable.
     test_run: bool = False
@@ -473,6 +476,7 @@ def run_once(
         resolved.cap_minor = min(resolved.cap_minor or budget["left_minor"], budget["left_minor"])
         resolved.approver = str(budget["approved_by"])
         resolved.chat_yes = budget["chat"]
+        resolved.coordinator_yes = _message(budget["coordinator"])
         # What is LEFT of the owner's one figure for the speaking person, not
         # the figure itself: they approved it once, for all the test videos
         # together, so an earlier video's lips job lowers what this one may use.
@@ -485,10 +489,11 @@ def run_once(
             approved = int(budget.get("presenter_minor") or 0)
             how = "`vp spend test-budget --amount <dollars> --presenter <dollars>`"
             if not approved:
+                who = "the coordinator" if resolved.coordinator_yes else "the owner"
                 return SessionResult(
                     "need_cap",
-                    "No test video was started: the amount the owner approved says nothing "
-                    f"about the speaking person. They set it with {how}.",
+                    f"No test video was started: the amount {who} approved says nothing "
+                    f"about the speaking person. Only the owner sets it, with {how}.",
                 )
             left = resolved.presenter_minor
             used = "all" if not left else f"${(approved - left) / 100:.2f}"
@@ -917,7 +922,7 @@ def _run_job(
             file=sys.stdout,
             flush=True,
         )
-        confirmed_with = "test-budget-chat" if resolved.chat_yes else "test-budget"
+        confirmed_with = _confirmed_with(resolved.chat_yes, resolved.coordinator_yes)
     else:
         confirm = answers.ask(shown_brief)
         if not exact_yes(confirm):
@@ -1035,6 +1040,7 @@ def _run_job(
             text_model=env.get("VP_M1_MODEL", ""),
             confirmed_with=confirmed_with,
             chat=resolved.chat_yes,
+            coordinator=resolved.coordinator_yes,
             presenter_minor=min(resolved.presenter_minor, cap),
             expires_at=_test_budget_expiry() if unattended else "",
         )
@@ -1237,6 +1243,18 @@ def _test_budget_expiry() -> str:
     return _stamp(when)
 
 
+def _message(yes: Mapping[str, Any] | None) -> dict[str, str] | None:
+    """What was written, when, and who wrote it down: what a spend file keeps of an approval."""
+    return {key: yes[key] for key in ("words", "said_at", "recorded_by")} if yes else None
+
+
+def _confirmed_with(chat: object, coordinator: object) -> str:
+    """How the amount was given: typed by the owner, from the chat, or by the coordinator."""
+    if coordinator:
+        return "test-budget-coordinator"
+    return "test-budget-chat" if chat else "test-budget"
+
+
 def _write_spend_file(
     path: Path,
     *,
@@ -1250,6 +1268,7 @@ def _write_spend_file(
     presenter_minor: int = 0,
     expires_at: str = "",
     chat: Mapping[str, str] | None = None,
+    coordinator: Mapping[str, str] | None = None,
 ) -> Path:
     """The run's own spend file. `expires_at` overrides the usual three hours.
 
@@ -1271,13 +1290,16 @@ def _write_spend_file(
         "text_provider": text_provider,
         "text_model": text_model,
         "confirmed_with": confirmed_with,
-        "tty": chat is None,  # a yes from the chat was not typed in a terminal
+        # A yes from the chat and one of the coordinator were not typed in a terminal.
+        "tty": chat is None and coordinator is None,
         "created_at": _stamp(now),
         "expires_at": expires_at or _stamp(now + _SPEND_TTL),
         "consumed": False,
     }
     if chat is not None:
         payload["owner_message"] = dict(chat)
+    if coordinator is not None:
+        payload["coordinator_message"] = dict(coordinator)
     if presenter_minor:
         # The presenter step refuses to send without this figure (see
         # docs/PRESENTER_JOBS.md, "Inside vp run").
@@ -1303,7 +1325,7 @@ def renew_test_spend_file(folder: Path, job_id: str) -> str:
 
     path = folder / f"{job_id}.json"
     budget = shared.test_budget()
-    if budget is None or budget["expired"] or budget["left_minor"] <= 0:
+    if budget is None or shared.test_run_problem(job_id):
         return ""
     if not path.is_file() or not shared.is_test_run(job_id):
         return ""
@@ -1335,22 +1357,25 @@ def renew_test_spend_file(folder: Path, job_id: str) -> str:
                 "person of this video. It goes on with the limit it started with."
             )
         person = {"presenter_max_minor": sum(jobs.values()) + left}
-    chat = budget["chat"]
+    chat, coordinator = budget["chat"], _message(budget["coordinator"])
     fields = ["max_budget_minor", "approved_by", "confirmed_with", "created_at", "expires_at"]
-    fields += ["amount_approved_at", "owner_message", "presenter_max_minor"]
+    fields += ["amount_approved_at", "owner_message", "coordinator_message", "presenter_max_minor"]
     data.setdefault("earlier_limits", []).append({k: data[k] for k in fields if k in data})
     data.pop("owner_message", None)
+    data.pop("coordinator_message", None)
     data |= {
         "max_budget_minor": spent + budget["left_minor"],
         "approved_by": budget["approved_by"],
-        "confirmed_with": "test-budget-chat" if chat else "test-budget",
-        "tty": chat is None,
+        "confirmed_with": _confirmed_with(chat, coordinator),
+        "tty": chat is None and coordinator is None,
         "expires_at": _stamp(until),
         "amount_approved_at": _stamp(approved),
         **person,
     }
     if chat:
         data["owner_message"] = dict(chat)
+    if coordinator:
+        data["coordinator_message"] = coordinator
     new = path.with_suffix(".new")
     new.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     new.replace(path)  # whole or not at all: a half-written limit would stop the job for good

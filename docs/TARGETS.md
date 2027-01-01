@@ -52,7 +52,7 @@ The resolved target configuration is frozen, hashed, and stored alongside the jo
 | `proxy_width` / `proxy_height`| pixels | 960×540 (540×960)| Renderer | Fast-preset proxy resolution for human review. |
 | `cost_cap_long_minor` | cents (minor) | 300 ($3.00) | Spend Ledger | Hard cost cap per long-form video, presenter work included. Never above the daily cap. |
 | `cost_cap_short_minor` | cents (minor) | 300 ($3.00) | Spend Ledger | Hard cost cap per Short, presenter work included (same as long-form). Never above the daily cap. |
-| `daily_spend_cap_minor` | cents (minor) | 400 ($4.00) | Spend Ledger | Max spend per UTC day across all providers; reaching it triggers the kill switch. Owner decision, 24 Dec 2026. |
+| `daily_spend_cap_minor` | cents (minor) | 500 ($5.00) | Spend Ledger | Max spend in a sprint (per UTC day while no sprint was written down) across all providers; reaching it triggers the kill switch. Owner decision, 1 Jan 2027. |
 | `daily_spend_warn_minor` | cents (minor) | 300 ($3.00) | Spend Ledger | Above this, a clear warning is printed before the next paid call. Never above the daily cap. |
 | `currency` | ISO code | "USD" | Spend Ledger | Currency unit for ledger calculations. |
 | `avatar_cost_per_accepted_minute_minor` | cents | 60 ($0.60) | Evaluation Harness | Benchmark reference value for avatar cost comparisons. |
@@ -87,7 +87,7 @@ computer in one record, at `C:\ProgramData\content-engine\spend.db` on Windows
 (`fixed_record_path` in `src/vp/ledger/shared.py` holds the place for each
 operating system). The place is written in that file and nothing reads it from
 the environment, so no variable, brief, prompt or profile can move it and every
-Windows account on the computer counts against the same $4.00 and the same kill
+Windows account on the computer counts against the same limit and the same kill
 switch. Making the record writable by a second Windows account is one
 administrator command, which `vp spend init` prints. While the record is
 missing, damaged, locked or unwritable, no paid call is made.
@@ -118,6 +118,22 @@ begins the next one: no clock and no lead does. `vp spend status` says which spr
 since when and how much is left. More money for one sprint: `vp spend raise-sprint`, with the
 same rules as for a day. While no sprint was ever written down, the limit holds for a day, as
 described above and below.
+
+**The coordinator approves test runs, up to $5.00 in a sprint (owner, 1 Jan 2027: "the
+coordinator can approve up to $5 per sprint. No need to ask the owner").** The limit of a
+sprint is $5.00 since then. The coordinator's message names the run and its highest cost, and
+whoever starts the run writes it down:
+
+`vp spend test-budget --amount 1.90 --coordinator-words "APPROVED by the coordinator: test
+video 3, at most $1.90" --chat-time <when> --recorded-by <who>`
+
+The record and the spend file of the video call it the coordinator's approval under that rule,
+never the owner's. It is refused when it does not fit what is left of the $5.00 in this sprint
+(all leads together, also when the owner raised the sprint), one video's limit or the $10.00 of
+all test videos, and while no sprint counts. It is good for 24 hours and for one run: the first
+one that uses it keeps it, and a stopped run that needs more gets a new approval. The owner's
+own words still work as before (`--chat-words`) and go before it. Only they begin a sprint,
+allow more than $5.00 in one and set money aside for a speaking person.
 
 Money counts on the UTC day a call is **sent**, not the day it was reserved. A
 reservation that waited overnight — for the kill switch, for an approval, or
