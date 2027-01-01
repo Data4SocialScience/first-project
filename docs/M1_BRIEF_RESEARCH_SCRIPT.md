@@ -130,7 +130,7 @@ the voice need not. Each thing begins with what somebody does, and what was just
 `promise.like_a_list` marks what code can tell is a list: two things that begin with "third way", or three that begin with a
 question or with the same word. The marks go to the writer with the first look at the thread (no extra call) and to the polish;
 what is still marked waits for a person at approval 1. The thread reader says where a listener would not notice that another
-thing begins. A warning stays a side remark unless the request is about it. The writer gets a model text of its own for this (`examples.LIST_TEXTS`, not yet judged by an Urdu speaker).
+thing begins. A warning may frame the video only when the viewer hears right after the opening what the video gives. The writer gets a model text of its own for this (`examples.LIST_TEXTS`, not yet judged by an Urdu speaker).
 
 With the better research (every news and explainer job since 1 January 2027) it is at most 27 calls in Urdu, 24 in
 English (each once more when the reply is not JSON), and at most 12 searches: up to three calls read the first pages, one looks for gaps, up to two read the new

@@ -209,13 +209,15 @@ _ATTENTION = (
     "prove: never blow anything up, and never hold back an answer that you then do not give.\n"
 )
 
-# The owner, 1 January 2027, on a text about five ways to earn that began and ended with a fraud:
-# "are you telling 5 ways to earn online, or are you criticizing them?"
+# The owner, 1 January 2027, on a text about five ways to earn that was framed by a fraud: first "are
+# you telling 5 ways to earn online, or are you criticizing them?", then: keep the frame. So a
+# warning may frame the video, and the viewer hears at once what the video gives.
 _WHAT_WAS_ASKED = (
-    "The video gives what the request asks for, and nothing beside it. Asked for ways to do "
-    "something, it helps the viewer to do it. A warning, a limit or a fraud is then a side remark: "
-    "never the title, the opening, the thread or the end, unless the request is about it. Say of "
-    "each thing first what it gives, and its limit only where it changes what the viewer does.\n"
+    "The video gives what the request asks for. Asked for ways to do something, it helps the viewer "
+    "to do it. A warning or a contrast may open and close it when it leads to that, and then the "
+    "viewer hears right after the opening what the video gives; otherwise it stays a side "
+    "remark. Say of each thing first what it gives. Say its limit truthfully, but the way people "
+    "talk, not like a page of conditions.\n"
 )
 
 OPENINGS = (
@@ -278,7 +280,7 @@ WRITE = (
     "about themselves is what they say, not what is proven. A sum or a count from a note that is "
     "years old, and what a person did in it, is told with its year as something of then, or not at all.\n"
     "Never stop after a fact. Close with one or two short sentences to the viewer that round it "
-    "off: what they can try or decide now. Best is an end that takes up the opening "
+    "off: what they can try, decide or watch out for now. Best is an end that takes up the opening "
     "again and now answers it. A question only when it grows out of this script: 'which one will you "
     "choose?' fits every video and ends none. They claim nothing new.\n"
     "A situation that you imagine is said to be imagined, and never mixed into what a real person "
@@ -301,8 +303,9 @@ _NO_COUNTING = (
     "another result, and its name falls in that sentence. Let what was just said lead there where "
     "it truly does: what the last one lacks or makes possible, whom it does not suit, what it costs, "
     "how long it takes. Where two have nothing to do with each other, simply go on to the new one; "
+    "one activity may run through several of them when each step is what people really do next; "
     "never invent a bond, and never press all of them into one made-up story. Move on in a new way "
-    "each time: the same question, the same 'but' or the same kind of sentence before each of them "
+    "each time, and do not tell every video after the same pattern: the same question, the same 'but' or the same kind of sentence before each of them "
     "is a list again. Only where the order itself matters, as in steps, say it the way people do: "
     "پہلے this, پھر that. How many there are may be said once, where it sounds natural.\n"
 )

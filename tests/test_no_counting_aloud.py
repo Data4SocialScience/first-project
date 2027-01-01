@@ -146,4 +146,5 @@ def test_the_model_texts_keep_our_own_rules(model: Any) -> None:
 @pytest.mark.parametrize("text", [prompts.OPENINGS, prompts.WRITE])
 def test_a_warning_does_not_take_over_what_was_asked_for(text: str) -> None:
     """The owner on the next text: "are you telling 5 ways to earn online, or are you criticizing them?" """
-    assert "nothing beside it" in text and "unless the request is about it" in text
+    assert "right after the opening what the video gives" in text
+    assert "otherwise it stays a side" in text and "Say its limit truthfully" in text
