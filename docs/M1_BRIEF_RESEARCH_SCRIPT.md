@@ -152,6 +152,12 @@ for a mark about anything else (a sentence the fact check refused late, a promis
 fact, a thread that jumps, a question nobody answered), and not for a client's video. A file from before this change
 does not say what its marks are about, so it waits. A sentence without a fitting source still stops the run in step 3.
 
+A saved line can hold several spoken thoughts. Besides the note of the whole line (`picture`) it then holds one for
+each thought (`pictures`, with `text`; the texts joined by single spaces are the line), made in the same call. Code
+splits the line, the model only fills the notes in. Where a thought compares or jokes, `does` and `topic_here` name the
+real subject and the comparison stands in `things`. `first_picture` is one thing that really happens and that a camera
+can film without anybody reading.
+
 At most 40 notes go to the writer, taken in turns from every page, so that one long page cannot push out the only
 warning. A quote must hold whole numbers: "5 percent" is no quote from "3.5 percent" or "-5 percent". The checker also
 sees the words beside each quote, only to notice that the page denies it. When a second model gives no usable answer
