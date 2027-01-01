@@ -125,9 +125,22 @@ It needs `VP_M1_PROVIDER=openai` or `gemini` and the keys of **both**: one compa
 
 At most 22 model calls in Urdu, 19 in English, up to three of them for the thread (a second model reads the whole script, the writer writes it once more where a viewer gets lost, and the end is read again; what still jumps waits for a person at approval 1), one of them only when too few notes could be used and one only when a promised number of things is not complete (the last one notes who and what each sentence shows, for the picture search) and one search, plus one repeat for each reply that is not JSON.
 
-With the better research (every news and explainer job since 1 January 2027) it is at most 26 calls in Urdu, 23 in
-English, and at most 12 searches: up to three calls read the first pages, one looks for gaps, up to two read the new
+With the better research (every news and explainer job since 1 January 2027) it is at most 27 calls in Urdu, 24 in
+English (each once more when the reply is not JSON), and at most 12 searches: up to three calls read the first pages, one looks for gaps, up to two read the new
 pages; they take the place of the one or two calls that made the notes before.
+
+A script can be read before its video starts: `VP_READY_SCRIPT=<file>` (`scripting/ready.py`) hands in a finished
+script with its research and the text of every page. The job copies them, searches and writes nothing, and refuses a
+file for another topic, language, style, region or length, or with a changed page. Step 3 and everything after it stay.
+
+At most 40 notes go to the writer, taken in turns from every page, so that one long page cannot push out the only
+warning. A quote must hold whole numbers: "5 percent" is no quote from "3.5 percent" or "-5 percent". The checker also
+sees the words beside each quote, only to notice that the page denies it. When a second model gives no usable answer
+about the thread or the sound, that is no "nothing found": a person decides at approval 1.
+
+A page's year counts, also when only its text says it. A number from a page three years old or older is refused unless
+the sentence says the year, and so is what a person did there. A script that is too long goes back to the writer in the one rewrite; what still does not
+fit is cut, and the sentences about one real person go together or stay together.
 
 The script must use what was found. Code compares the finished text with the notes: fewer than three pages used, or a
 real person or a limit in the strong notes and none in the text, and the writer writes it once more, together with what

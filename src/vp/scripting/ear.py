@@ -89,37 +89,32 @@ def written_for_readers(
 
 def heard(
     parts: Mapping[str, str], listener: TextModel, only: set[str] | None = None
-) -> list[Refusal]:
-    """What a second model would not say aloud. `only`: the parts it may mark this time."""
+) -> list[Refusal] | None:
+    """What a second model would not say aloud. `only`: the parts it may mark this time.
+
+    None: the reply could not be used, so nobody has listened.
+    """
     ask = f"Script:\n{json.dumps(dict(parts), ensure_ascii=False)}"
     if only is not None:
         ask += f"\n\nJudge only these parts, the others are settled: {', '.join(sorted(only))}"
-    return marks_of(listener, "ear", prompts.EAR.format(), ask, parts, only)
+    data = judgement(listener, "ear", prompts.EAR.format(), ask)
+    return None if data is None else marks_in(data, "items", parts, only)
 
 
-def marks_of(
-    model: TextModel,
-    step: str,
-    system: str,
-    ask: str,
-    parts: Mapping[str, str],
-    only: set[str] | None = None,
-) -> list[Refusal]:
-    """The parts that a second model marks, one entry for each.
+def judgement(model: TextModel, step: str, system: str, ask: str) -> Mapping[str, Any] | None:
+    """The reply of a second model that marks sentences, or None when it holds no list of them.
 
-    An unusable reply marks nothing: this is about how the text is told, and the fact check is
-    another step. A stop for money or a missing key still stops.
+    That costs no script: this is about how the text is told, and the fact check is another step.
+    But an empty list means "nothing to mark" and no list means "nobody looked", and a person is
+    told which one it was. A stop for money or a missing key still stops.
     """
-    return marks_in(answer_or_nothing(model, step, system, ask), "items", parts, only)
-
-
-def answer_or_nothing(model: TextModel, step: str, system: str, ask: str) -> Mapping[str, Any]:
     try:
-        return ask_json(model, step, system, ask)
+        data = ask_json(model, step, system, ask)
     except PipelineFailure as exc:
         if exc.failure_type != FailureType.INTEGRITY_FAILED:
             raise
-        return {}
+        return None
+    return data if isinstance(data.get("items"), list) else None
 
 
 def marks_in(

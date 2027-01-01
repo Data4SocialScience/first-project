@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from functools import partial
 from typing import Literal
 
 from vp.scripting.models import Sentence
@@ -17,20 +18,46 @@ def spoken_seconds(sentences: Sequence[Sentence], chars_per_second: float) -> fl
     return chars / chars_per_second
 
 
-def cut_to_length(
+def too_long(
     sentences: Sequence[Sentence], *, target_seconds: float, chars_per_second: float
+) -> bool:
+    return spoken_seconds(sentences, chars_per_second) > target_seconds * LONGEST
+
+
+def _worth(kept: Sequence[Sentence], part: Sequence[int]) -> tuple[bool, int, int]:
+    """What the script loses with these sentences. The smallest goes first."""
+    points = [s.point for s in kept]
+    # The first sentence about a promised thing names it: without it "1,000 subscribers" stood there
+    # and nobody heard that YouTube was the third way.
+    only = any(points[i] and points.index(points[i]) == i for i in part)
+    return only, max(kept[i].importance for i in part), -part[0]
+
+
+def cut_to_length(
+    sentences: Sequence[Sentence],
+    *,
+    target_seconds: float,
+    chars_per_second: float,
+    stories: Mapping[str, str] | None = None,
 ) -> list[Sentence]:
     """Remove the least important sentence until the script fits, later ones first.
+
+    `stories`: which sentences tell of one real person. They stay together or go together: without
+    its first sentences the rest of a story says "she" and nobody knows who.
 
     The first and the last sentence stay, so the opening and the ending survive. The only sentence
     left about one of the promised things goes last of all.
     """
     kept = list(sentences)
-    while len(kept) > 2 and spoken_seconds(kept, chars_per_second) > target_seconds * LONGEST:
-        middle = range(1, len(kept) - 1)
-        points = [s.point for s in kept]
-        only = [bool(s.point) and points.count(s.point) == 1 for s in kept]
-        kept.pop(min(middle, key=lambda i: (only[i], kept[i].importance, -i)))
+    of = stories or {}
+    while len(kept) > 2 and too_long(
+        kept, target_seconds=target_seconds, chars_per_second=chars_per_second
+    ):
+        parts: dict[str, list[int]] = {}
+        for i in range(1, len(kept) - 1):
+            parts.setdefault(of.get(kept[i].sentence_id) or f"alone {i}", []).append(i)
+        gone = set(min(parts.values(), key=partial(_worth, kept)))
+        kept = [s for i, s in enumerate(kept) if i not in gone]
     return kept
 
 

@@ -204,7 +204,10 @@ def test_the_whole_way_to_approval_1_with_a_promised_number(
     word = WORDS["en"][len(points)]
     _, bundle, _, _ = _run(tmp_path, monkeypatch, reply=reply, topic=f"{word} ways to cool water")
     assert bundle["title"] == f"{word.capitalize()} ways to cool water"
-    assert bundle["for_readers"] == []
+    # The title says the number and this script never does: since the second real run a person sees it.
+    assert [m["reason"] for m in bundle["for_readers"]] == [
+        f"the voice never says that {len(points)} ways are coming"
+    ]
     assert not bundle["unresolved_risks"]
 
 

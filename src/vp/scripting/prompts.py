@@ -19,7 +19,7 @@ _FOR_THE_EAR = (
     "with crop choices'. No form that hides who acts, such as بات کی گئی ہے. One thought in a "
     "sentence, about 12 words and never more than 18, and now and then a very short one, so that it "
     "does not sound even. A thought ends with a full stop, never with ؛. Never more than three "
-    "things in a row. Write اِن and اُن with their mark, because a voice reads them.\n"
+    "things in a row. Write a count of people or things up to ten as a word: دو ٹیچرز. Write اِن and اُن with their mark, because a voice reads them.\n"
     "Use the word a young person in Pakistan says at school, in a shop or on the phone. Often that "
     "is the English word, in Urdu letters. Where a note tells you which word the page says, prefer "
     "it. Nobody says these: "
@@ -142,7 +142,8 @@ CARDS_AGAIN = (
 
 READ_PAGES = (
     "Read the saved pages for a video and take notes. First say for each page what kind it is:\n"
-    "- official: an authority, a court, a central bank, a statistics office;\n"
+    "- official: an authority, a court, a central bank, a statistics office; also the help page of "
+    "a platform where it states its own rules and fees;\n"
     "- study: research with a method;\n"
     "- news: a newspaper or broadcaster with an editorial office;\n"
     "- own_account: a person tells what they did or lived through themselves;\n"
@@ -150,10 +151,14 @@ READ_PAGES = (
     "- blog: anybody else, also when you are not sure;\n"
     "- off: the page is about another matter than the video, even when some words are the same. "
     "Take no note from it.\n"
+    "Give also the year in which the page was written, as it stands on the page, not the day's date "
+    "that a newspaper prints at the top. Nothing when the page does not say it.\n"
     "Then collect up to {count} notes from each page that is not off, the most useful first. A "
     "page with little to say gets few. Each note holds one fact and one unbroken quote copied "
     "letter by letter from the page, in the page's language, that proves all of the fact. A "
-    "number in the fact must stand in its quote. Say with 'role' what the note is good for:\n"
+    "number in the fact must stand in its quote. When the page denies or doubts it, or reports it "
+    "as somebody's claim, the quote holds these words too. The quote names whom it is about: where "
+    "the page goes on with 'she' or 'both of them', begin it one sentence earlier. Say with 'role' what the note is good for:\n"
     "- person: a real person or case with a name or place: who did what, where, and what came of "
     "it. Two notes about one person are better than one that leaves out how it ended;\n"
     "- figure: a number that shows how large or how common it is, with whose count it is;\n"
@@ -167,7 +172,7 @@ READ_PAGES = (
     "the thing its full name and say who does what.\n"
     "In 'said' put up to four terms, each of one to three words, that the quote itself uses for "
     "the things in the fact and that people also say aloud, copied exactly.\n" + DATA_RULE + "\n"
-    'Shape: {{"pages": [{{"source_id": "", "kind": ""}}], "cards": [{{"fact": "", "quote": "", '
+    'Shape: {{"pages": [{{"source_id": "", "kind": "", "year": ""}}], "cards": [{{"fact": "", "quote": "", '
     '"source_id": "", "role": "", "about": "", "said": [""]}}]}}'
 )
 
@@ -181,11 +186,17 @@ GAPS = (
     "number, name the two to four points that answer the request.\n"
     "- missing: what a viewer would want and no strong note gives: for one of the things a real "
     "person and what came of it, or what it takes; for the whole a current official figure; what "
-    "goes wrong and for whom.\n"
+    "goes wrong and for whom; what could show that the answer is wrong.\n"
+    "- goal: one short sentence: what this viewer can do or explain after the video and could not "
+    "before.\n"
+    "- link: one real person, place, object or decision from the notes that can lead the viewer "
+    "from one point to the next. Empty when it would be forced; never make one up.\n"
     "- searches: up to {searches}, one for each thing that is missing, the most important first. "
     + _SEARCHES
     + "Do not repeat a search that was made. When nothing important is missing, return an empty "
-    "list.\n" + DATA_RULE + '\nShape: {{"things": [""], "missing": [""], "searches": [""]}}'
+    "list.\n"
+    + DATA_RULE
+    + '\nShape: {{"things": [""], "missing": [""], "goal": "", "link": "", "searches": [""]}}'
 )
 
 # The owner, 1 January 2027: the final video "should grasp audience attention". Test video 3 opened
@@ -200,10 +211,12 @@ _ATTENTION = (
 
 OPENINGS = (
     "Write three clearly different openings for this video. Each has a title that promises "
-    "something the cards keep, the first spoken line, the first picture, and at most six words of "
+    "something the cards keep, the first spoken line, the first picture, and at most {words} words of "
     "bold screen text (or none). Give each a story shape that suits the topic: question, myth, "
     "how-to, story, or problem and solution. Promise nothing the cards do not hold. Each opening "
-    "raises one question, and the cards must hold its answer and the reasons for it.\n"
+    "raises one question, and the cards must hold its answer and the reasons for it. It stands for "
+    "the whole video: when several things are promised, neither the title nor the first line is "
+    "about only one of them. A person or a mistake may open it when that leads to all of them.\n"
     "The first spoken line has at most 15 words and decides whether anybody stays. Begin in the "
     "middle: with a person and what happened to them, a sum that surprises, or a mistake that this "
     "viewer could make today. No greeting, no 'in this video', no general remark about our times, "
@@ -216,7 +229,9 @@ OPENINGS = (
 
 PICK = (
     "Choose the opening that most makes this audience want to keep watching and that the cards "
-    "fully support. An opening whose question the cards touch but do not answer is never the best.\n"
+    "fully support. An opening whose question the cards touch but do not answer is never the best. "
+    "Neither is one that is about a single one of several promised things: the others then look like "
+    "another video. A dry rule or a condition holds nobody; a person, a danger or a surprise does.\n"
     + DATA_RULE
     + '\nShape: {{"choice": 1, "why": ""}}'
 )
@@ -248,7 +263,8 @@ WRITE = (
     "of it. One told well is better than five who are only named. When they say what goes wrong or "
     "what it takes, say plainly the one thing of it that helps this viewer most, so that nobody is "
     "left with the bright side only. These sentences have importance 4 or 5. What somebody says "
-    "about themselves is what they say, not what is proven.\n"
+    "about themselves is what they say, not what is proven. A sum or a count from a note that is "
+    "years old, and what a person did in it, is told with its year as something of then, or not at all.\n"
     "Never stop after a fact. Close with one or two short sentences to the viewer that round it "
     "off: what they can try or ask themselves now. They claim nothing new.\n"
     "Give each sentence an importance from 1 (can go) to 5 (the video fails without it, or the "
@@ -266,7 +282,8 @@ PROMISED = (
     "to tell. Tell exactly {count}, each a different one that the cards hold, and each in one to "
     "three short sentences: what somebody does, then what it needs or brings. They differ in kind, "
     "not only in name. Do not build them all alike: where the cards tell of a real person for one "
-    "of them, tell that one through the person, and give it more room than the others. Let the "
+    "of them, tell that one through the person, and give it more room than the others: with five "
+    "in a minute that one has three sentences and the others one or two. Let the "
     "listener hear where the next one begins: a short sentence of its own that names it, with the "
     "word for first, second, next or last, never with a digit. "
     "Say the number once near the beginning, as a word. When the cards hold fewer, tell only those: "
@@ -288,7 +305,8 @@ MISSING = (
 
 REPAIR_PROMISED = (
     "The viewer is promised {count} {things}. Never take away the last sentence about one of them: "
-    "say about it what a card does prove, or tell in its place another one that the cards hold and "
+    "say about it what a card does prove and what helps somebody who wants to do it, never only that "
+    "it can be done, or tell in its place another one that the cards hold and "
     "the script does not tell yet. Here that comes before the rule against another fact."
 )
 
@@ -304,7 +322,8 @@ THREAD = (
     "- the opening, when its question is not answered, or only long after;\n"
     "- a sentence where you would ask 'why do you tell me this now?', because it has nothing to do "
     "with that question and nothing says what it has to do with it;\n"
-    "- a sentence that goes back to a matter which the script had already left.\n"
+    "- a sentence that goes back to a matter which the script had already left;\n"
+    "- the title, when the script does not give what it promises.\n"
     "A reason, an example, a limit, a consequence and the last word to the viewer belong to the "
     "thread. So do several things that the opening itself names, taken one after the other. Do not "
     "judge whether something is true or well said. An empty list is a normal answer.\n"
@@ -320,7 +339,7 @@ DULL = (
     "nothing new or could stand in any video, a row of sentences built alike. At most three, the "
     "worst first, each with what is missing there. Do not ask for anything louder than the facts. "
     "An empty list is a normal answer.\n"
-    'Shape now: {"question": "", "answer": "", "items": [{"id": "", "reason": ""}], '
+    'Shape: {"question": "", "answer": "", "items": [{"id": "", "reason": ""}], '
     '"dull": [{"id": "", "reason": ""}]}'
 )
 
@@ -330,11 +349,18 @@ THREAD_OF_A_LIST = (
     "goes back to an earlier one."
 )
 
+TOO_LONG = (
+    "The script has {have} characters and only {most} fit. What is too much is cut away without "
+    "looking at the sense. So say less about the weaker things and keep the story of the person "
+    "whole. The new script has at most {most} characters."
+)
+
 STRONGER = (
     "You have written the script below. An editor has laid it beside the notes and says what it "
     "leaves out, or where a viewer would swipe away. Write the whole script once more and put that "
     "right with what the cards hold. Give up a weaker sentence for a stronger one, so that the "
-    "script does not get longer. Keep the sentences that were good. The opening may change when it "
+    "script does not get longer. Keep the sentences that were good, and keep what tells the "
+    "listener near the beginning what the whole video gives, with its number when one is promised. The opening may change when it "
     "is what makes the viewer leave; it still raises one question, and the script answers it."
 )
 
@@ -380,10 +406,15 @@ CHECK = (
     "question that presents nothing as already true.\n"
     "Set about_client to true when the item says something about the client's own product, price, "
     "results, customers or company.\n"
+    "Set one_person to true when the item tells what a certain person, group or company does or did, "
+    "and to false when it only advises the viewer or says how something works.\n"
+    "Some cards show what stands 'beside' the quote on its page, with [...] in place of the quote. "
+    "It proves nothing. Read it only to see whether the page denies or doubts the quote, or only "
+    "reports that somebody claims it. Then an item that leaves this out is unsupported.\n"
     "Read the items in order; an item can lean on the one before it. Say in one short sentence "
     "what is wrong.\n" + DATA_RULE + "\n"
     'Shape: {{"items": [{{"id": "", "verdict": "", "cards": [""], "about_client": false, '
-    '"reason": ""}}]}}'
+    '"one_person": false, "reason": ""}}]}}'
 )
 
 REPAIR = (
@@ -428,7 +459,7 @@ PICTURES = (
 )
 
 READ_ALOUD = (
-    "Read this script aloud in your head. Change only what sounds written, stiff or repetitive: "
+    "Read this script aloud in your head. Add no counting word such as پہلا, and keep each one that is there: the listener hears by it that the next thing begins. Change only what sounds written, stiff or repetitive: "
     "rhythm, word order, a simpler word. Leave the words that tie a sentence to the one before. Do "
     "not change a fact, a number, a name or how certain "
     "something is. Return only the sentences you changed.\n"

@@ -21,12 +21,13 @@ from vp.hashing import sha256_hex
 from vp.providers.m1_backend import from_every_search, left_out
 from vp.providers.ollama import OllamaCloudResearch, joined_research
 from vp.scripting import prompts
-from vp.scripting.check import show_points
-from vp.scripting.models import FactCard, Page, ScriptBrief, Sentence
+from vp.scripting.check import show_cards, show_points
+from vp.scripting.models import FactCard, Page, ScriptBrief, Sentence, Verdict
 from vp.scripting.research import (
     FIRST_PAGES,
     FIRST_SEARCHES,
     MORE_PAGES,
+    MOST_CARDS,
     Notes,
     all_cards,
     look_for_gaps,
@@ -35,6 +36,7 @@ from vp.scripting.research import (
     unused_strengths,
 )
 from vp.scripting.stage import understand, write_script
+from vp.source_gate import quote_is_in_source
 
 BRIEF = ScriptBrief(
     request="Why does a clay pot keep water cool?",
@@ -173,6 +175,69 @@ def test_an_unusable_answer_about_the_gaps_does_not_lose_the_first_round() -> No
     assert notes.searches == () and len(notes.given) == 1
 
 
+@pytest.mark.parametrize(
+    ("page", "right", "wrong"),
+    [
+        ("In May the change was \u22125 percent.", "the change was -5 percent", "was 5 percent"),
+        ("Prices rose by 3.5 percent in May.", "by 3.5 percent in May", "5 percent in May"),
+        ("They sold 1,200 pots in one year.", "1200 pots in one year", "200 pots in one"),
+        ("Between 10-20 people came to see it.", "10-20 people came", "Between 20 people came"),
+    ],
+)
+def test_a_piece_of_a_number_is_no_quote(page: str, right: str, wrong: str) -> None:
+    assert quote_is_in_source(right, [{"content": page}])
+    assert not quote_is_in_source(wrong, [{"content": page}])
+
+
+def test_the_checker_sees_when_the_page_denies_the_quote() -> None:
+    text = "It is a myth that everybody earns well with pots. Most sellers stop within a year."
+    page = Page(identifier="m", url="https://m.example", title="m", text=text)
+    reply = {
+        "pages": [{"source_id": "m", "kind": "news"}],
+        "cards": [_note("m", "everybody earns well with pots")],
+    }
+    reader = Recorded("alpha", cards=lambda _: reply)
+    card = all_cards(BRIEF, PLANNED, [page], Notes(), reader)[0]
+    assert card.near.startswith("It is a myth that [...]")
+    assert "beside it: It is a myth that" in show_cards([card], near=True)
+    assert "myth" not in show_cards([card]) + show_points([card]), "no fact for the writer"
+    assert "It proves nothing" in prompts.CHECK
+
+
+def test_the_only_warning_reaches_the_writer_also_from_the_ninth_page() -> None:
+    def page(name: str) -> Page:
+        text = " ".join(f"Office {name} counted number{k} of pots sold there." for k in range(5))
+        return Page(identifier=name, url=f"https://{name}.example", title=name, text=text)
+
+    def note(name: str, k: int, role: str) -> dict[str, Any]:
+        return _note(name, f"Office {name} counted number{k} of pots", role)
+
+    names = [f"o{n}" for n in range(8)]
+    given = [note(name, k, "figure") for name in names for k in range(5)]
+    given += [note("last", k, "limit" if k == 4 else "figure") for k in range(5)]
+    kinds = {**dict.fromkeys(names, "official"), "last": "own_account"}
+    cards = all_cards(
+        BRIEF,
+        PLANNED,
+        [page(name) for name in [*names, "last"]],
+        Notes(given=tuple(given), kinds=kinds, read=(*names, "last")),
+        Recorded("alpha"),
+    )
+    assert len(cards) == MOST_CARDS and len({c.card_id for c in cards}) == MOST_CARDS
+    assert [c.source_id for c in cards if c.role == "limit"] == ["last"]
+
+
+def test_the_end_is_settled_before_the_first_line_is_written() -> None:
+    gaps = {"goal": "choose a pot", "link": "Amina's stall", "searches": []}
+    pages = [_page("news")]
+    reader, planner = Recorded("alpha", cards=_reads), Recorded("alpha", gaps=gaps)
+    notes = look_for_gaps(BRIEF, PLANNED, pages, reader, planner)
+    _, writer = _told({"sentences": WITH_AMINA}, notes)
+    for wanted in ("openings", "write"):
+        user = next(user for step, _, user in writer.asked if step == wanted)
+        assert "the viewer can: choose a pot" in user and "Amina's stall" in user
+
+
 # --- The script uses what was found ----------------------------------------------------------------
 
 
@@ -220,6 +285,8 @@ def test_two_addresses_of_one_publisher_are_one_source() -> None:
     ]
     assert rests_on_one_page(_says("w1", "w2"), cards, pages) is True
     assert rests_on_one_page(_says("w1", "w3"), cards, pages) is False
+    accepted = Verdict(item_id="s0", text="x", status="supported", cards=("w1",))
+    assert rests_on_one_page([accepted], cards, pages) is True, "what the checker accepted counts"
 
 
 FROM_THE_BLOG = [
@@ -236,7 +303,7 @@ WITH_AMINA = [
 ]
 
 
-def _told(write_again: Any) -> tuple[Any, Recorded]:
+def _told(write_again: Any, notes: Notes | None = None) -> tuple[Any, Recorded]:
     support = {"holes": "w3", "Amina": "w2", "humid": "w1"}
 
     def check(user: str) -> dict[str, Any]:
@@ -263,7 +330,7 @@ def _told(write_again: Any) -> tuple[Any, Recorded]:
         reader=writer,
         writer=writer,
         checker=Recorded("beta", pick={"choice": 1}, check=check, ear={"items": []}),
-        notes=Notes(things=("a pot seller",)),
+        notes=notes or Notes(things=("a pot seller",)),
     )
     return result, writer
 
