@@ -508,9 +508,9 @@ def _stamp_drawing(text: str) -> _Drawing:
 def _stamp_needs(s: _Scene) -> dict[str, _Drawing]:
     needs = {"stamp": _stamp_drawing(s.moment.lines[-1])}
     if len(s.moment.lines) > 1:
-        needs["first"] = _Drawing(
-            1000, 330, _text(s.moment.lines[0], 150, "#fff", lines=2, edge=True)
-        )
+        style = "width:740px;height:330px;border-radius:36px;background:#20252ee6;padding:0 34px"
+        code = _box(style, _text(s.moment.lines[0], 170, "#fff", lines=2))
+        needs["first"] = _Drawing(760, 350, code)
     return needs
 
 
@@ -528,10 +528,7 @@ def _stamp(s: _Scene, t: float) -> Picture:
     leaves = 1 - _part((t - s.length + 0.15) / 0.15)
     if t >= first:
         q = (t - first) / 0.2
-        # Large letters may be wider than the stamp, but they never leave the screen.
-        fits = min(size, 1.15 * w * s.w / 1000)
-        inside = min(max(cx, 500 * fits + 24), s.w - 500 * fits - 24)
-        s.put(img, "first", inside + sx, cy + sy, fits * (2.1 - 1.1 * _ease(q)),
+        s.put(img, "first", cx + sx, cy + sy, size * (2.1 - 1.1 * _ease(q)),
               _ease(q * 2) * (1 - _part((t - hits) / 0.12)))  # fmt: skip
     p = (t - hits) / 0.13
     s.put(img, "stamp", cx + sx, cy + sy, size * (2.6 - 1.6 * _ease(p)), _ease(p) * leaves, 7)
