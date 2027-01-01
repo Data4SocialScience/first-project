@@ -264,7 +264,7 @@ WRITE = (
     "what it takes, say plainly the one thing of it that helps this viewer most, so that nobody is "
     "left with the bright side only. These sentences have importance 4 or 5. What somebody says "
     "about themselves is what they say, not what is proven. A sum or a count from a note that is "
-    "years old is told with its year, or not at all.\n"
+    "years old, and what a person did in it, is told with its year as something of then, or not at all.\n"
     "Never stop after a fact. Close with one or two short sentences to the viewer that round it "
     "off: what they can try or ask themselves now. They claim nothing new.\n"
     "Give each sentence an importance from 1 (can go) to 5 (the video fails without it, or the "
@@ -305,7 +305,8 @@ MISSING = (
 
 REPAIR_PROMISED = (
     "The viewer is promised {count} {things}. Never take away the last sentence about one of them: "
-    "say about it what a card does prove, or tell in its place another one that the cards hold and "
+    "say about it what a card does prove and what helps somebody who wants to do it, never only that "
+    "it can be done, or tell in its place another one that the cards hold and "
     "the script does not tell yet. Here that comes before the rule against another fact."
 )
 
@@ -358,7 +359,8 @@ STRONGER = (
     "You have written the script below. An editor has laid it beside the notes and says what it "
     "leaves out, or where a viewer would swipe away. Write the whole script once more and put that "
     "right with what the cards hold. Give up a weaker sentence for a stronger one, so that the "
-    "script does not get longer. Keep the sentences that were good. The opening may change when it "
+    "script does not get longer. Keep the sentences that were good, and keep what tells the "
+    "listener near the beginning what the whole video gives, with its number when one is promised. The opening may change when it "
     "is what makes the viewer leave; it still raises one question, and the script answers it."
 )
 
@@ -455,7 +457,7 @@ PICTURES = (
 )
 
 READ_ALOUD = (
-    "Read this script aloud in your head. Add no counting word such as پہلا. Change only what sounds written, stiff or repetitive: "
+    "Read this script aloud in your head. Add no counting word such as پہلا, and keep each one that is there: the listener hears by it that the next thing begins. Change only what sounds written, stiff or repetitive: "
     "rhythm, word order, a simpler word. Leave the words that tie a sentence to the one before. Do "
     "not change a fact, a number, a name or how certain "
     "something is. Return only the sentences you changed.\n"

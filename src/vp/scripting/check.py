@@ -69,9 +69,11 @@ def show_points(cards: Sequence[FactCard]) -> str:
 
 
 def _year_left_out(text: str, cited: Sequence[FactCard]) -> str:
-    """The year of an old page whose number the text tells like one of today, or nothing.
+    """The year of an old page that the text tells like today, or nothing.
 
-    A newspaper of 2016 said what students earn, and the script said they earn it now.
+    A newspaper of 2016 said what students earn, and the script said they earn it now. The next
+    script let a man of the same page teach over Skype today, which no longer exists. What a page
+    says about the world in general does not age like that, so it needs no year.
     """
     said = numbers_in(text)
     if any(len(n) == 4 and n[:2] in ("19", "20") for n in said):
@@ -80,6 +82,8 @@ def _year_left_out(text: str, cited: Sequence[FactCard]) -> str:
     for card in cited:
         if card.old and (said & numbers_in(card.quote)) - fresh:
             return (card.date or "")[:4]
+    if any(card.old and card.role == "person" for card in cited) and all(c.old for c in cited):
+        return max((card.date or "")[:4] for card in cited)
     return ""
 
 
@@ -102,7 +106,7 @@ def refusal(
     for card in allowed:
         known |= numbers_in(card.quote) | numbers_in(card.date or "")
     if verdict == "supported" and (year := _year_left_out(text, cited)):
-        return f"The number is from a page of {year}: say the year with it, or leave the number out"
+        return f"This is from a page of {year}: tell it as something of {year}, with the year, or leave it out"
     extra = numbers_in(text) - known
     if extra:
         return f"Number not in the quote: {', '.join(sorted(extra))}"

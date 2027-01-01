@@ -139,7 +139,7 @@ sees the words beside each quote, only to notice that the page denies it. When a
 about the thread or the sound, that is no "nothing found": a person decides at approval 1.
 
 A page's year counts, also when only its text says it. A number from a page three years old or older is refused unless
-the sentence says the year. A script that is too long goes back to the writer in the one rewrite; what still does not
+the sentence says the year, and so is what a person did there. A script that is too long goes back to the writer in the one rewrite; what still does not
 fit is cut, and the sentences about one real person go together or stay together.
 
 The script must use what was found. Code compares the finished text with the notes: fewer than three pages used, or a
