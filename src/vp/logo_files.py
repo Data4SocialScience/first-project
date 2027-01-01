@@ -9,10 +9,12 @@ from collections.abc import Callable
 from importlib import import_module
 from typing import Any
 
+from vp.failures import FailureType, PipelineFailure
 from vp.observability import get_logger
 from vp.recipes import tokens
 
 _logger = get_logger(__name__)
+_LIMITS = (FailureType.POLICY_BLOCKED, FailureType.BUDGET_BLOCKED)  # also the kill switch
 
 
 def _finder() -> Callable[..., Any] | None:
@@ -47,7 +49,9 @@ def with_logo_files(
             found[company] = None
             try:
                 found[company] = find(company, about=logo.get("about", "")) if find else None
-            except Exception as exc:  # a missing logo never stops a film
+            except Exception as exc:  # a missing logo never stops a film, the run's limits do
+                if isinstance(exc, PipelineFailure) and exc.failure_type in _LIMITS:
+                    raise
                 _logger.warning("logos.not_found", company=company, reason=str(exc)[:200])
         genuine = found[company]
         if genuine is not None and not _is_called(name, (genuine.name, *genuine.also_called)):

@@ -235,7 +235,9 @@ class Moment(BaseModel):
         if self.kind in ("preview", "swing"):
             if not self.pictures_at_s:
                 raise ValueError(f"a {self.kind} needs moments of the film")
-        elif self.kind not in ("circle", "player", "logo") and not any(x.strip() for x in self.lines):
+        elif self.kind not in ("circle", "player", "logo") and not any(
+            x.strip() for x in self.lines
+        ):
             raise ValueError(f"a {self.kind} scene needs spoken words")
         return self
 

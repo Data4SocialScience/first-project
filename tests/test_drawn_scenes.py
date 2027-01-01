@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from vp.domain.timeline import MOMENT_KINDS, GraphicsClip, GraphicSpec, Logo, Moment
+from vp.failures import FailureType, PipelineFailure
 from vp.framing import MOST_COVERED, _free_place, covered
 from vp.logo_files import with_logo_files
 from vp.media import paint
@@ -300,6 +301,15 @@ def test_only_the_genuine_logo_of_the_named_company(spoken: str, find: Any, show
     assert [r["shown"] for r in record["logos"]] == [shown, shown if genuine else "nothing"]
     assert ("artifact" in alone["moment"]["logo"]) == genuine  # type: ignore[operator]
     assert ("logo" in inside["moment"]) == genuine
+
+
+def test_the_kill_switch_also_stops_the_search_for_logos() -> None:
+    def stopped(*_: Any, **__: Any) -> None:
+        raise PipelineFailure(FailureType.POLICY_BLOCKED, "stopped")
+
+    wanted = {"moment": {"kind": "logo", "logo": {"name": "YouTube", "company": "YouTube"}}}
+    with pytest.raises(PipelineFailure):
+        with_logo_files([{"graphics": [wanted]}], {}, Shelf(), Shelf(), stopped)
 
 
 def test_the_logo_is_shown_unchanged() -> None:
