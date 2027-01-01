@@ -778,7 +778,9 @@ def _read_aloud(
                     if exc.failure_type != FailureType.INTEGRITY_FAILED:
                         raise
                 repair = None  # so the number of calls stays bounded
-                new = {s.sentence_id for s in draft.sentences if s.text != before[s.sentence_id].text}
+                new = {
+                    s.sentence_id for s in draft.sentences if s.text != before[s.sentence_id].text
+                }
                 changed |= new & {r.item_id for r in untouched}
             failing = check() if draft.sentences else untouched
             late = {r.item_id for r in failing} & changed

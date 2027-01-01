@@ -215,7 +215,9 @@ def test_a_sentence_that_is_still_marked_is_said_anew_before_a_person_is_asked()
     result, writer, checker = _again(f"{LONG} جی ہاں۔", SHORT)
     assert result.sentences[1].text == SHORT and result.for_readers == ()
     asked = [user for step, _, user in writer.asked if step == "read_aloud"]
-    assert len(asked) == 2 and "said anew already" in asked[1] and "said anew already" not in asked[0]
+    assert (
+        len(asked) == 2 and "said anew already" in asked[1] and "said anew already" not in asked[0]
+    )
     assert {v.item_id: v.text for v in result.verdicts}["s02"] == SHORT, "checked like every other"
     assert checker.steps().count("check") == 3
 
@@ -273,7 +275,9 @@ COOLER = GOOD[2]["text"]
 MILDER = "After five hours its water was cooler."
 
 
-def _seen_late(repair: Any, wrong: tuple[str, ...] = (COOLER,), **more: Any) -> Any:
+def _seen_late(
+    repair: Any, wrong: tuple[str, ...] = (COOLER,), new: str = SHORT, **more: Any
+) -> Any:
     """Test video 3: the second fact check refuses a sentence that the first one had passed."""
     checks = [0]
 
@@ -285,7 +289,7 @@ def _seen_late(repair: Any, wrong: tuple[str, ...] = (COOLER,), **more: Any) -> 
                 item.update(verdict="unsupported", reason="the page does not say this")
         return data
 
-    return _urdu({"id": "s02", "text": SHORT}, check=check, repair=repair, **more)
+    return _urdu({"id": "s02", "text": new}, check=check, repair=repair, **more)
 
 
 def test_a_sentence_refused_only_in_the_second_check_is_repaired_and_costs_no_other() -> None:
@@ -313,7 +317,9 @@ def test_what_the_last_check_refused_never_goes_on_without_a_person(repair: Any)
     texts = [s.text for s in result.sentences]
     # Until 1 January 2027 the good new sentence was lost as well, and the refused one stayed anyway.
     assert texts[1:3] == [SHORT, COOLER], "the refused sentence costs no other"
-    assert {v.item_id for v in result.verdicts} >= {"s02", "s03"}, "what the first check found stays"
+    assert {v.item_id for v in result.verdicts} >= {"s02", "s03"}, (
+        "what the first check found stays"
+    )
     mark = {m.item_id: m.reason for m in result.for_readers}["s03"]
     assert "the fact check refused this" in mark and "the page does not say this" in mark
     assert any("has to look at this before the voice" in message for message in result.messages)
@@ -389,7 +395,10 @@ def test_the_number_of_paid_calls_in_urdu_has_a_fixed_upper_limit(
             data["sentences"].insert(2, lie)
         if system.startswith("Read this script aloud"):
             tries = sum(step.startswith("Read this script") for step in steps)
-            new = [("s01", "Harvard loves this pot."), ("s02", f"Its wall has {'so ' * tries}tiny holes.")]
+            new = [
+                ("s01", "Harvard loves this pot."),
+                ("s02", f"Its wall has {'so ' * tries}tiny holes."),
+            ]
             data = {"items": [{"id": name, "text": text} for name, text in new]}
         if system.startswith(("You listen", "You watch a video once")):
             data = {"items": [{"id": name, "reason": "stiff"} for name in ("s01", "s02")]}
