@@ -205,3 +205,37 @@ def test_a_person_sees_when_the_voice_never_says_the_promised_number() -> None:
     silent = [("Here are some easy ways.", [], 0), *five.TOLD[1:]]
     script, _, _ = five._write(silent)
     assert [m for m in script.for_readers if "never says" in m.reason]
+
+
+# --- The third real run, only written anew ----------------------------------------------------
+
+
+def test_advice_from_an_old_page_needs_no_year_when_more_than_a_person_proves_it() -> None:
+    def card(name: str, role: str) -> FactCard:
+        quote = "Teachers teach Quran to students overseas."
+        more = {"source_id": "p", "date": "2016", "role": role, "old": True}
+        return FactCard(card_id=name, kind="world", fact="f", quote=quote, **more)
+
+    cards = {"w19": card("w19", "what"), "w20": card("w20", "person")}
+    text = "بیرونِ ملک طلبہ کو قرآن پڑھائیں۔"
+
+    def look(names: list[str], **said: Any) -> str | None:
+        return refusal({"verdict": "supported", "cards": names, **said}, text, cards, "")
+
+    assert look(["w19", "w20"], one_person=False) is None
+    assert look(["w19", "w20"], one_person=True), "what a certain person does needs the year"
+    assert look(["w19", "w20"]), "no word of the checker is the strict way"
+    assert look(["w20"], one_person=False), "only a person's note behind it: strict as well"
+
+
+def test_the_sentence_that_names_a_way_is_not_cut_before_the_rest_of_that_way() -> None:
+    """The third script spoke of 1,000 subscribers and had lost the words "third, YouTube"."""
+    lines = [
+        _line(1, "open", 5, 0),
+        _line(2, "way1", 4, 1),
+        _line(3, "need", 5, 1),
+        _line(4, "way2", 4, 2),
+        _line(5, "end.", 3, 0),
+    ]
+    left = cut_to_length(lines, target_seconds=15, chars_per_second=10)
+    assert [s.sentence_id for s in left] == ["s1", "s2", "s4", "s5"]

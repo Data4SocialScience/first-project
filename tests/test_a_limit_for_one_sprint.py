@@ -243,8 +243,8 @@ def test_the_other_limits_do_not_move(tmp_path) -> None:
             with pytest.raises(PipelineFailure, match="per-job cap"):
                 _reserve_in_session(session, ledger, "job_a", 1)
             _later(minutes=1)
-            with pytest.raises(PipelineFailure, match="300 \\+ 101 > 400 minor, sprint 1"):
-                _reserve_in_session(session, ledger, "job_b", 101)
+            with pytest.raises(PipelineFailure, match="300 \\+ 201 > 500 minor, sprint 1"):
+                _reserve_in_session(session, ledger, "job_b", 201)
     finally:
         engine.dispose()
     _begin(NEXT)

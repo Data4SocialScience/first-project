@@ -2316,7 +2316,7 @@ def spend_init_cmd(
     elif sys.platform == "win32":
         typer.echo(
             "So that every Windows account on this computer counts against the same "
-            "$4.00 and the same kill switch, run this once as an administrator:"
+            "limit and the same kill switch, run this once as an administrator:"
         )
         typer.echo(f'  icacls "{where.parent}" /grant "*S-1-5-32-545:(OI)(CI)(M)" /T')
         typer.echo(
@@ -2343,6 +2343,14 @@ def spend_test_budget_cmd(
     chat_words: str = typer.Option(
         "", "--chat-words", help='The owner\'s own message with "run the test", word for word'
     ),
+    coordinator_words: str = typer.Option(
+        "",
+        "--coordinator-words",
+        help=(
+            "Instead of the owner's message: the coordinator's, word for word, with "
+            '"APPROVED by the coordinator" and "at most $1.90"'
+        ),
+    ),
     chat_time: str = typer.Option(
         "", "--chat-time", help="When they wrote it, like 2026-12-28T21:40:00+05:00"
     ),
@@ -2363,6 +2371,10 @@ def spend_test_budget_cmd(
     --chat-time and --recorded-by, for at most one video's limit. With --presenter
     both figures must stand in the owner's words. The record
     says that it came from the chat; never give a name with --by for it.
+
+    Since 1 Jan 2027 the coordinator approves test runs too, without the owner, up to $5.00
+    in a sprint for all leads together. That message is written down with --coordinator-words.
+    It is good for one run, and the record calls it the coordinator's, never the owner's.
     """
     from vp.failures import PipelineFailure
     from vp.ledger import shared
@@ -2390,6 +2402,12 @@ def spend_test_budget_cmd(
                 f'Their message:    "{state["chat"]["words"]}" ({state["chat"]["said_at"]} UTC), '
                 f"written down by {state['chat']['recorded_by']}"
             )
+        if yes := state["coordinator"]:
+            typer.echo(
+                f'Coordinator said: "{yes["words"]}" ({yes["said_at"]} UTC), '
+                f"written down by {yes['recorded_by']}; "
+                f"{'used by ' + yes['job_id'] if yes['job_id'] else 'for one run, not used yet'}"
+            )
         word = "ran out at" if state["expired"] else "good until"
         typer.echo(f"Time:             {word} {state['expires_at']} (UTC)")
 
@@ -2401,7 +2419,13 @@ def spend_test_budget_cmd(
         if minor is None or minor <= 0:
             typer.echo("The amount is not a clear USD figure, for example 5.00", err=True)
             raise typer.Exit(1) from None
-        if chat_words.strip() or chat_time.strip() or recorded_by.strip():
+        by_coordinator = bool(coordinator_words.strip())
+        if by_coordinator and (chat_words.strip() or presenter.strip()):
+            raise ValueError(
+                "--coordinator-words takes neither --chat-words, which are the owner's, nor "
+                "--presenter, which only the owner gives"
+            )
+        if by_coordinator or chat_words.strip() or chat_time.strip() or recorded_by.strip():
             if by.strip() or hours != shared.TEST_BUDGET_HOURS:
                 raise ValueError(
                     "a yes from the chat takes no --by or --hours; those are for the owner to type"
@@ -2411,18 +2435,26 @@ def spend_test_budget_cmd(
                 raise ValueError("the speaking person's part is not a clear USD figure")
             doc = load_targets_document(CONFIG_DIR / "targets.yaml")
             limits = [resolve_targets(doc, fmt=fmt) for fmt in ("long_form", "shorts")]
-            _show(
-                shared.record_chat_yes(
+            one_video = min(min(t.cost_cap_long_minor, t.cost_cap_short_minor) for t in limits)
+            if by_coordinator:
+                written_down = shared.record_coordinator_yes(
+                    amount_minor=minor,
+                    words=coordinator_words,
+                    said_at=chat_time,
+                    recorded_by=recorded_by,
+                    video_cap_minor=one_video,
+                    sprint_cap_minor=min(t.daily_spend_cap_minor for t in limits),
+                )
+            else:
+                written_down = shared.record_chat_yes(
                     amount_minor=minor,
                     words=chat_words,
                     said_at=chat_time,
                     recorded_by=recorded_by,
                     presenter_minor=person,
-                    video_cap_minor=min(
-                        min(t.cost_cap_long_minor, t.cost_cap_short_minor) for t in limits
-                    ),
+                    video_cap_minor=one_video,
                 )
-            )
+            _show(written_down)
             typer.echo("Test videos are marked as tests and can never be published.")
             typer.echo(spend_line())
             raise typer.Exit(0)

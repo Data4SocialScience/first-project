@@ -406,13 +406,15 @@ CHECK = (
     "question that presents nothing as already true.\n"
     "Set about_client to true when the item says something about the client's own product, price, "
     "results, customers or company.\n"
+    "Set one_person to true when the item tells what a certain person, group or company does or did, "
+    "and to false when it only advises the viewer or says how something works.\n"
     "Some cards show what stands 'beside' the quote on its page, with [...] in place of the quote. "
     "It proves nothing. Read it only to see whether the page denies or doubts the quote, or only "
     "reports that somebody claims it. Then an item that leaves this out is unsupported.\n"
     "Read the items in order; an item can lean on the one before it. Say in one short sentence "
     "what is wrong.\n" + DATA_RULE + "\n"
     'Shape: {{"items": [{{"id": "", "verdict": "", "cards": [""], "about_client": false, '
-    '"reason": ""}}]}}'
+    '"one_person": false, "reason": ""}}]}}'
 )
 
 REPAIR = (

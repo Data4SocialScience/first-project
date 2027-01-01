@@ -119,6 +119,8 @@ class Verdict(_Frozen):
     status: Literal["supported", "no_fact"]
     cards: tuple[str, ...] = ()
     about_client: bool = False
+    # It tells what a certain person or company does. An old page then needs its year.
+    one_person: bool = True
 
 
 class FinishedScript(_Frozen):

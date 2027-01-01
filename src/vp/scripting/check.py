@@ -68,12 +68,14 @@ def show_points(cards: Sequence[FactCard]) -> str:
     )
 
 
-def _year_left_out(text: str, cited: Sequence[FactCard]) -> str:
+def _year_left_out(text: str, cited: Sequence[FactCard], one_person: bool) -> str:
     """The year of an old page that the text tells like today, or nothing.
 
     A newspaper of 2016 said what students earn, and the script said they earn it now. The next
     script let a man of the same page teach over Skype today, which no longer exists. What a page
-    says about the world in general does not age like that, so it needs no year.
+    says about the world in general does not age like that, so it needs no year. Neither does
+    advice: the third script lost its polish because "teach students abroad" was refused. But the
+    checker's word for that counts only when a note that is not about a person stands behind it.
     """
     said = numbers_in(text)
     if any(len(n) == 4 and n[:2] in ("19", "20") for n in said):
@@ -82,7 +84,9 @@ def _year_left_out(text: str, cited: Sequence[FactCard]) -> str:
     for card in cited:
         if card.old and (said & numbers_in(card.quote)) - fresh:
             return (card.date or "")[:4]
-    if any(card.old and card.role == "person" for card in cited) and all(c.old for c in cited):
+    people = [card for card in cited if card.role == "person"]
+    told = one_person or len(people) == len(cited)
+    if people and told and all(card.old for card in cited):
         return max((card.date or "")[:4] for card in cited)
     return ""
 
@@ -105,7 +109,9 @@ def refusal(
     known = numbers_in(call_to_action) if verdict == "no_fact" else set()
     for card in allowed:
         known |= numbers_in(card.quote) | numbers_in(card.date or "")
-    if verdict == "supported" and (year := _year_left_out(text, cited)):
+    if verdict == "supported" and (
+        year := _year_left_out(text, cited, row.get("one_person") is not False)
+    ):
         return f"This is from a page of {year}: tell it as something of {year}, with the year, or leave it out"
     extra = numbers_in(text) - known
     if extra:
@@ -177,6 +183,7 @@ def check_all(
                         "status": str(row.get("verdict")).lower(),
                         "cards": [name for name in names(row.get("cards")) if name in by_id],
                         "about_client": bool(row.get("about_client")),
+                        "one_person": row.get("one_person") is not False,
                     }
                 )
             )

@@ -2,7 +2,7 @@
 
 1. The presenter scene lowers its own daily limit to $1.80. That limit applies
    to that job only. Spend from other sessions must not make it refuse, and
-   only the configured $4.00 daily cap may turn the shared kill switch on.
+   only the configured $5.00 cap may turn the shared kill switch on.
 2. A paid presenter job starts only from an attempt that has just passed the
    caps and the kill switch and recorded SUBMITTED. A retry must not get past
    the kill switch, while recovering a job that was already sent still works
@@ -130,7 +130,7 @@ def test_a_jobs_own_lower_limit_limits_only_that_job(tmp_path):
         engine.dispose()
     assert not shared.kill_switch_enabled()
     assert shared.status(400, 300)["total_minor"] == 200
-    assert presenter.owner_daily_spend_cap_minor == 400
+    assert presenter.owner_daily_spend_cap_minor == 500
     for key in ("_owner_daily_cap_minor", "owner_daily_spend_cap_minor"):
         with pytest.raises(ValueError):
             resolve_targets(doc, fmt="long_form", job_overrides={key: 9999})
