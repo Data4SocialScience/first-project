@@ -40,7 +40,7 @@ from vp.observability import install_redacting_filter
 
 install_redacting_filter()
 
-from vp.failures import FailureType, PipelineFailure
+from vp.failures import NOT_SENT, FailureType, PipelineFailure
 from vp.ids import new_id
 from vp.ledger import added_up, booking  # noqa: E402
 from vp.ledger.estimate import (  # noqa: E402
@@ -1195,9 +1195,11 @@ class ProviderHTTPClient:
             import time
 
             t0 = time.monotonic()
+            answered = False
             try:
                 with sending:
                     resp = client.request(method, url, content=body, headers=outbound_headers)
+                    answered = True
                     hops = 0
                     while (
                         resp.is_redirect
@@ -1237,6 +1239,22 @@ class ProviderHTTPClient:
                     elapsed = time.monotonic() - t0  # without waiting for the others
             except httpx.HTTPError as exc:
                 exc_msg = redact_text(repr(exc))
+                if not answered and isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
+                    # No connection, so the request never left this computer: nothing can have
+                    # been charged, and a later attempt may send it.
+                    if shared_key:
+                        from vp.ledger import shared
+
+                        shared.update(shared_key, "FAILED")
+                    if ledger and ledger_entry and ledger_entry.state == "SUBMITTED":
+                        ledger.fail(ledger_entry.id, reason=f"never sent: {exc_msg}")
+                        with contextlib.suppress(Exception):
+                            ledger.session.commit()
+                    raise PipelineFailure(
+                        FailureType.UNKNOWN_OUTCOME,
+                        f"no connection to the provider: {exc_msg}",
+                        {"url": redact_url(url), "method": method, NOT_SENT: True},
+                    ) from exc
                 if shared_key:
                     from vp.ledger import shared
 

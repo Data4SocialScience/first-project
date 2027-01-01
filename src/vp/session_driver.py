@@ -27,6 +27,7 @@ import sys
 import threading
 import time
 from collections.abc import Mapping
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -36,6 +37,7 @@ from typing import Any, Protocol, TextIO
 
 import yaml
 
+from vp.going_on import resume_with_patience
 from vp.ledger.shared import SMALLEST_PERSON_MINOR
 
 _YES = frozenset({"yes", "y"})
@@ -70,6 +72,7 @@ _PRESENTER_NOT_CONNECTED = (
     "prompt with: presenter off |"
 )
 _SCRIPT_STYLE = re.compile(r"\b(news|explainer|marketing)\b", re.IGNORECASE)
+_SPEAKING_STYLE = re.compile(r"\b(teacher|friend)\b", re.IGNORECASE)
 _DOLLARS = re.compile(r"\$(\d+(?:\.\d{1,2})?)")
 _CENTS = re.compile(r"\b(\d+)\s*cents\b", re.IGNORECASE)
 _JOB_ID = re.compile(r"Job ID:\s*(\S+)")
@@ -109,6 +112,10 @@ class SessionResult:
     commands: list[list[str]] = field(default_factory=list)
     spend_path: str = ""
     correction: str = ""
+    # For the page a person reads afterwards (`vp.going_on`): what the report warns of, and
+    # everything `vp` printed when it stopped.
+    warnings: list[str] = field(default_factory=list)
+    stopped: str = ""
 
 
 @dataclass
@@ -395,6 +402,7 @@ def _unrecognized_lead(lead: str) -> str:
         _APPROVER,
         _PRESENTER,
         _SCRIPT_STYLE,
+        _SPEAKING_STYLE,
     ):
         cleaned = pattern.sub(" ", cleaned)
     cleaned = re.sub(r"[,.;:/]+", " ", cleaned)
@@ -643,6 +651,74 @@ def run_once(
         topic = f"{topic} Leave out these claims: {'; '.join(statements)}"
 
 
+def go_on(
+    work_dir: Path,
+    *,
+    interrupted: bool = False,
+    runner: CommandRunner | None = None,
+    env: Mapping[str, str] | None = None,
+) -> SessionResult:
+    """Continue the one stopped test video in this folder: the same job, never a new one.
+
+    The keys, the network policy and the folder of the spend file come from the environment, as
+    for `vp resume`. Nothing is asked and nothing is approved here.
+
+    `interrupted`: the computer went down in the middle, and the caller has made sure that no
+    program works on this job any more. A paid request that was on its way then is still not
+    repeated; the ledger sees to that.
+    """
+    from vp.ledger import shared
+
+    files = sorted((work_dir / "run_approvals").glob("job_*.json"))
+    database = (work_dir / "jobs.db").resolve()
+    if len(files) != 1 or not database.is_file():
+        return SessionResult("failed", f"{work_dir} does not hold exactly one started video.")
+    spend_path, job_id = files[0], files[0].stem
+    if not shared.is_test_run(job_id):
+        return SessionResult("failed", f"{job_id} is not a test video; only those go on here.")
+    with closing(sqlite3.connect(database)) as conn, conn:
+        running = "FROM jobs WHERE id = ? AND state = 'running'"
+        if conn.execute(f"SELECT 1 {running}", (job_id,)).fetchone():
+            if not interrupted:
+                return SessionResult(
+                    "failed",
+                    f"{job_id} is still being made, or the computer went down in the middle. When "
+                    "no program works on it any more, go on with --interrupted.",
+                )
+            conn.execute(
+                "UPDATE jobs SET state = 'failed' WHERE id = ? AND state = 'running'", (job_id,)
+            )
+    used_env, calls = dict(os.environ if env is None else env), []  # type: ignore[var-annotated]
+    audit = _AuditLog(work_dir / "session.jsonl")
+    run = runner or subprocess_runner
+    where = ["--db-url", f"sqlite:///{database}", "--work-dir", str(work_dir)]
+
+    def resume() -> CommandResult:
+        argv = ["resume", job_id, *where, "--auto-approve"]
+        return _vp(run, calls, argv, used_env, audit, allow_auto=True)
+
+    ended = resume_with_patience(resume, may_go_on=lambda: not _authorization_status(spend_path)[1])
+    report = _report(ended.stdout)
+    master = _master_path(report)
+    gate = _paused_gate(ended.stdout + ended.stderr)
+    if ended.returncode != 0:
+        status, message = _evidence_failure(work_dir, _failure_text(ended))
+        message = _with_stage_spend(work_dir, message)
+    elif report.get("status") == "completed" and master:
+        status, message = "delivered", master
+    elif gate:
+        shown = _vp(run, calls, ["approvals", "show", job_id, gate, *where], used_env, audit)
+        page = _write_gate_report(work_dir, gate, shown.stdout, str(report.get("language") or ""))
+        status, message = "waits", _waits_for_a_person(job_id, gate, shown, page)
+    else:
+        errors = report.get("errors")
+        said = " ".join(map(str, errors)) if isinstance(errors, list) else ""
+        status, message = "failed", said or "It ended without a film and without a reason."
+    result = _with_job(job_id, spend_path, status, message, master_path=master)
+    result.commands, result.warnings, result.stopped = calls, _warnings(report), ended.stderr
+    return result
+
+
 # Both news styles use 2-6s shots, so narration length does not decide between
 # them. task16_news adds gentle zooms (punch-in); task15_news has none.
 _DEFAULT_MARKETING_STYLE = "task16_news"
@@ -752,6 +828,16 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
         script_style = style_words[0]
         noted.append(f"script style {script_style}")
 
+    speaking_style = _text(profile.get("speaking_style"), "")
+    speaking = {match.group(1).lower() for match in _SPEAKING_STYLE.finditer(lead)}
+    if len(speaking) > 1:
+        return None, (
+            "The words before | name both teacher and friend. Use one. No job was started."
+        )
+    if speaking:
+        speaking_style = speaking.pop()
+        noted.append(f"speaking style {speaking_style}")
+
     cap = _optional_int(profile.get("max_budget_minor"))
     if cap is not None and cap <= 0:
         return None, "max_budget_minor in the owner profile must be a positive number of cents."
@@ -784,7 +870,7 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
             stack_profile=stack,
             style=_visual_style(profile, script_style),
             script_style=script_style,
-            speaking_style=_text(profile.get("speaking_style"), ""),
+            speaking_style=speaking_style,
             audience_region=audience,
             presenter=presenter,
             cap_minor=cap,
@@ -1060,10 +1146,22 @@ def _run_job(
         if retry_edit:
             resume_argv.append("--retry-edit")
             retry_edit = False
-        resumed = _vp(runner, calls, resume_argv, env, audit, allow_auto=unattended)
+
+        def resume(argv: list[str] = resume_argv) -> CommandResult:
+            return _vp(runner, calls, argv, env, audit, allow_auto=unattended)
+
+        if unattended:
+            # Nobody is there to start it again after a busy minute of a service.
+            resumed = resume_with_patience(
+                resume, may_go_on=lambda: not _authorization_status(spend_path)[1]
+            )
+        else:
+            resumed = resume()
         if resumed.returncode != 0:
             status, message = _evidence_failure(work_dir, _failure_text(resumed))
-            return _with_job(job_id, spend_path, status, _with_stage_spend(work_dir, message))
+            failed = _with_job(job_id, spend_path, status, _with_stage_spend(work_dir, message))
+            failed.stopped = resumed.stderr
+            return failed
         combined = resumed.stdout + resumed.stderr
         if "CAPACITY_UNAVAILABLE" in combined:
             return _with_job(
@@ -1086,7 +1184,9 @@ def _run_job(
                 cap,
                 time.monotonic() - started_at,
             )
-            return _with_job(job_id, spend_path, "delivered", closing, master_path=master)
+            done = _with_job(job_id, spend_path, "delivered", closing, master_path=master)
+            done.warnings = _warnings(report)
+            return done
         gate = _paused_gate(combined)
         if gate is None:
             return _with_job(
@@ -2131,6 +2231,11 @@ def _entrypoint(stack_profile: str) -> str:
     if stack_profile == "offline_lipsync_rehearsal":
         return "rehearse"
     return "run"
+
+
+def _warnings(report: Mapping[str, object]) -> list[str]:
+    found = report.get("warnings")
+    return [str(line) for line in found] if isinstance(found, list) else []
 
 
 def _paused_gate(text: str) -> str | None:
