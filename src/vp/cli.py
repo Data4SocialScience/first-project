@@ -1157,6 +1157,36 @@ def approve_cmd(
         engine.dispose()
 
 
+@app.command("script-final")
+def script_final_cmd(
+    file: Path = typer.Argument(..., help="The ready script (VP_READY_SCRIPT)"),
+    by: str = typer.Option("", "--by", help="Only 'Script lead'. Without it nothing is written."),
+) -> None:
+    """The Script lead calls a ready script final, for exactly the text and marks it holds now.
+
+    A test video then goes on at approval 1 when its marks are about the style only. It is written
+    down as the Script lead's, never as the owner's. A changed text needs a new final.
+    """
+    from vp.scripting.ready import beyond_style, final_in, say_final
+
+    if by:
+        say_final(file, by)
+    script, final = final_in(file)
+    marks = script.get("for_readers") or []
+    others = beyond_style(script)
+    for mark in marks:
+        kind = "A PERSON DECIDES" if mark in others else "style only"
+        typer.echo(f"  - [{kind}] {mark.get('text', '')}\n    Why: {mark.get('reason', '')}")
+    if final is None:
+        typer.echo("NOT FINAL: nobody has called this text final.")
+    elif final.problem:
+        typer.echo(f"THE FINAL DOES NOT COUNT for approval 1: {final.problem}")
+    else:
+        typer.echo(f"FINAL: the Script lead called exactly this text final at {final.at}.")
+    if not marks:
+        typer.echo("No sentence is marked: a test video does not wait at approval 1.")
+
+
 @app.command("reject")
 def reject_cmd(
     job_id: str = typer.Argument(..., help="Job ID to reject"),

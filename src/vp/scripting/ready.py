@@ -4,6 +4,11 @@ The owner reads the text first (1 January 2027), and then the video has to say e
 without paying for it a second time. `VP_READY_SCRIPT` names a file that `write_ready` made. The job
 copies everything out of it at once, so it goes on without the file. Nothing in the file is trusted:
 the last look (`ScriptStageEvidence`) reads every quote on its page again, as for any other script.
+
+The file can also hold the "final" of the Script lead (the owner, 1 January 2027: "Once a lead
+finalizes a response, there's no need to reassess it"). It belongs to exactly the title, opening
+text, sentences and marks it was given for. Then a test video does not wait at approval 1 for marks
+that are about the sound only. See `lead_final`.
 """
 
 from __future__ import annotations
@@ -11,18 +16,21 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy import select
 
 from vp.db.models import ArtifactRow
 from vp.failures import FailureType, PipelineFailure
-from vp.hashing import sha256_hex
+from vp.hashing import canonical_hash, sha256_hex
 from vp.storage import ArtifactStore
 
 READY = "VP_READY_SCRIPT"
 ADAPTER = "ready_script"
+# In charge of the text and its fact check. Nobody else can call a script final.
+LEAD = "Script lead"
 # What the client asked for. Another wish needs another script.
 WISHES = (
     "topic",
@@ -62,13 +70,96 @@ def write_ready(
     path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
+def exact_text(script: Mapping[str, Any]) -> str:
+    """The fingerprint of what the video says and shows as text, with everything marked in it."""
+    return canonical_hash(
+        {
+            "title": script.get("title", ""),
+            "opening_text": script.get("opening_text", ""),
+            "lines": [line["text"] for p in script["segments"] for line in p["sentences"]],
+            "for_readers": script.get("for_readers") or [],
+            "style_only": script.get("style_only") or [],
+        }
+    )
+
+
+def beyond_style(script: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The marks that only a person may let pass: everything not known to be about the sound only.
+
+    A script from before 1 January 2027 does not say what its marks are about, so all of them wait.
+    """
+    style = set(script.get("style_only") or [])
+    return [dict(m) for m in script.get("for_readers") or [] if m.get("item_id") not in style]
+
+
+class LeadFinal(NamedTuple):
+    at: str
+    # Why it does not count for this text, or nothing when it does.
+    problem: str
+
+
+def _judged(word: Any, script: Mapping[str, Any]) -> LeadFinal:
+    if not isinstance(word, dict) or word.get("by") != LEAD or not word.get("at"):
+        return LeadFinal("", f"it does not say that the {LEAD} gave it, and when")
+    at = str(word["at"])
+    if word.get("text") != exact_text(script):
+        return LeadFinal(at, "the text or its marks changed after it")
+    if others := beyond_style(script):
+        why = "; ".join(str(mark.get("reason", "")) for mark in others)
+        return LeadFinal(at, f"not every mark is about the style only: {why}")
+    return LeadFinal(at, "")
+
+
+def _opened(path: Path) -> tuple[dict[str, Any], dict[str, Any], str]:
+    try:
+        data = dict(json.loads(path.read_text(encoding="utf-8")))
+        script = dict(data["script"])
+        return data, script, exact_text(script)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise _refuse("the file cannot be read", file=str(path), error=str(exc)) from exc
+
+
+def final_in(path: Path) -> tuple[dict[str, Any], LeadFinal | None]:
+    """The script in this file, and the "final" it holds. Changes nothing."""
+    data, script, _ = _opened(path)
+    return script, _judged(data["final"], script) if "final" in data else None
+
+
+def say_final(path: Path, by: str) -> None:
+    """The Script lead calls the text in this file final, with the marks it has now."""
+    if by != LEAD:
+        raise _refuse(f"only the {LEAD} is in charge of the text and can call it final", by=by)
+    data, _, text = _opened(path)
+    data["final"] = {
+        "by": by,
+        "at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "text": text,
+    }
+    new = path.with_name(path.name + ".new")
+    new.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(new, path)
+
+
+def lead_final(
+    store: ArtifactStore, tenant_id: str, job_id: str, script: Mapping[str, Any]
+) -> LeadFinal | None:
+    """The Script lead's "final" that came with the ready script, or None when there is none.
+
+    `script`: what the job is about to say. Repaired or changed since the "final", it is another text.
+    """
+    kept = _saved(store, tenant_id, job_id).get("final")
+    if kept is None:
+        return None
+    return _judged(json.loads(store.get_bytes(kept).decode("utf-8")), script)
+
+
 def _refuse(why: str, **detail: Any) -> PipelineFailure:
     return PipelineFailure(
         FailureType.USER_INPUT, f"The ready script cannot be used: {why}", detail
     )
 
 
-def _taken(store: ArtifactStore, tenant_id: str, job_id: str) -> tuple[str, str] | None:
+def _saved(store: ArtifactStore, tenant_id: str, job_id: str) -> dict[str, str]:
     rows = store.session.scalars(
         select(ArtifactRow)
         .where(
@@ -78,7 +169,11 @@ def _taken(store: ArtifactStore, tenant_id: str, job_id: str) -> tuple[str, str]
         )
         .order_by(ArtifactRow.created_at)
     )
-    found = {str(row.params_json.get("holds")): row.artifact_id for row in rows.all()}
+    return {str(row.params_json.get("holds")): row.artifact_id for row in rows.all()}
+
+
+def _taken(store: ArtifactStore, tenant_id: str, job_id: str) -> tuple[str, str] | None:
+    found = _saved(store, tenant_id, job_id)
     return (found["research"], found["script"]) if {"research", "script"} <= set(found) else None
 
 
@@ -136,4 +231,6 @@ def ready_script(
         source["excerpt_ref"] = store.ref_dict(save("page", text, "text/plain; charset=utf-8"))
     kept = json.dumps({**research, "sources": sources}, ensure_ascii=False)
     words = json.dumps(script, ensure_ascii=False)
+    if "final" in data:  # before the script: a job that has the script then has this, too
+        save("final", json.dumps(data["final"], ensure_ascii=False), "application/json")
     return save("research", kept, "application/json"), save("script", words, "application/json")
