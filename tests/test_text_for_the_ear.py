@@ -190,7 +190,8 @@ def test_a_marked_sentence_is_said_anew_and_checked_again() -> None:
     assert writer.asked[-1][0] == "read_aloud" and "[s02] one sentence has" in user
     assert result.sentences[1].text == SHORT and result.for_readers == ()
     assert {v.text for v in result.verdicts} >= {SHORT}, "the new words have a verdict of their own"
-    assert checker.steps() == ["pick", "thread", "check", "ear", "check", "thread"]
+    assert checker.steps() == ["pick", "thread", "check", "ear", "check", "ear", "thread"]
+    assert "the others are settled: s02" in checker.asked[5][2], "every new sentence is heard"
 
 
 def test_what_is_still_marked_after_one_try_is_reported_to_the_client() -> None:
@@ -312,7 +313,11 @@ def test_a_sentence_that_the_late_repair_takes_out_is_reported() -> None:
 
 
 def test_a_useless_answer_about_the_sound_costs_nothing_but_a_stop_for_money_stops() -> None:
-    assert heard({"s01": SHORT}, Recorded("beta", ear="I would rather chat")) == []
+    assert heard({"s01": SHORT}, Recorded("beta", ear="I would rather chat")) is None
+    result, _, checker = _run(GOOD, brief=TEACHER, ear="I would rather chat")
+    assert [s.text for s in result.sentences] == [s["text"] for s in GOOD]
+    assert checker.steps().count("ear") == 2
+    assert "whether the text sounds spoken" in result.for_readers[0].reason
 
     class NoMoney:
         company = "beta"

@@ -216,7 +216,7 @@ def with_made_pictures(
     """
     first = set(order[: made.OPENING]) if opening else set()
     wanted = [
-        scene
+        {**scene, "opening": shot in first}
         for scene in scenes
         if (shot := str(scene["scene_id"])) in settled
         and (shot in first or settled[shot].rank < Rank.FITS)

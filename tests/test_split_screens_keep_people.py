@@ -19,6 +19,7 @@ from vp.domain.timeline import (
     Track,
     TrackKind,
     Transform,
+    Transition,
     VideoClip,
     WindowSlot,
 )
@@ -89,6 +90,27 @@ def test_three_pictures_that_may_not_stand_together_each_get_their_time() -> Non
         (None, 2.0),
     ]
     assert [c.timeline_start_s + c.timeline_duration_s for c in clips] == [1.0, 2.0, 3.0]
+
+
+def test_the_pictures_of_a_dropped_split_screen_are_ordinary_ones() -> None:
+    timeline = _split(count=3)
+    after = timeline.video_clips[0].model_copy(
+        update={"clip_id": "z", "window": None, "timeline_start_s": 3.0, "source_out_s": 2.0}
+    )
+    links = (
+        Transition(transition_id="tr_0", kind="cut", at_s=0.0),
+        Transition(transition_id="tr_3", kind="cut", at_s=3.0, from_clip_id="a", to_clip_id="z"),
+    )
+    timeline = timeline.model_copy(
+        update={
+            "video_clips": (*timeline.video_clips, after), "transitions": links, "duration_s": 5.0,
+        }
+    )  # fmt: skip
+    alone = _without_bad_splits(timeline, {})
+    assert {c.track_id for c in alone.video_clips} == {"V1"}  # where the edit check looks
+    joined = [(t.from_clip_id, t.to_clip_id) for t in alone.transitions]
+    assert joined == [(None, None), ("a", "b"), ("b", "c"), ("c", "z")]
+    assert all(t.kind == "cut" for t in alone.transitions)
 
 
 def test_a_still_picture_that_loses_its_split_screen_moves_calmly_in_its_shorter_time() -> None:

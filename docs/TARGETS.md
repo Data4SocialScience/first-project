@@ -107,6 +107,18 @@ itself. It stands in the shared record and is read in the same locked step as th
 total. The limit for one video, the amount for test videos and a kill switch that is
 already on do not change.
 
+**One sprint, not one day (owner, 1 Jan 2027: "Now the rule is $4 per sprint. Disregard of
+the day").** From the owner's first words about a sprint on, `daily_spend_cap_minor` and
+`daily_spend_warn_minor` hold for the whole sprint, over as many days as it lasts. Whoever got
+the message writes it down with `vp spend new-sprint --chat-words "<the message>" --chat-time
+<when> --recorded-by <who>`. Everything any session paid since that moment counts, also when
+it is written down later. What was reserved earlier and never sent counts too, because its
+money would leave now. Only the owner's next message about a "new sprint" or the "next sprint"
+begins the next one: no clock and no lead does. `vp spend status` says which sprint counts,
+since when and how much is left. More money for one sprint: `vp spend raise-sprint`, with the
+same rules as for a day. While no sprint was ever written down, the limit holds for a day, as
+described above and below.
+
 Money counts on the UTC day a call is **sent**, not the day it was reserved. A
 reservation that waited overnight — for the kill switch, for an approval, or
 because the computer stopped between writing the record and saving the job

@@ -40,6 +40,18 @@ def promised_by(request: str, count: object, things: object) -> tuple[int, str]:
     return (count, name) if count in numbers_named(request) else (0, "")
 
 
+_COUNTING = {
+    "en": "first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|next|last",
+    "ur": "پہلا|پہلی|دوسرا|دوسری|تیسرا|تیسری|چوتھا|چوتھی|پانچواں|پانچویں|چھٹا|چھٹی|ساتواں|ساتویں"
+    "|آٹھواں|آٹھویں|نواں|نویں|دسواں|دسویں|اگلا|اگلی|آخری",
+}
+
+
+def counts_off(text: str, language: str) -> bool:
+    """Whether the sentence lets the listener hear that the next thing begins."""
+    return bool(re.search(rf"(?<!\w)({_COUNTING[language]})(?!\w)", text.lower()))
+
+
 def told(sentences: Sequence[Sentence]) -> int:
     return len({s.point for s in sentences if s.point})
 

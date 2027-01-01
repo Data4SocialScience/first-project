@@ -22,7 +22,7 @@ from vp.failures import FailureType, PipelineFailure
 from vp.scripting import prompts
 from vp.scripting.ear import written_for_readers
 from vp.scripting.examples import FRIEND_TEXTS, MODEL_TEXTS, SPOKEN_PAIRS
-from vp.scripting.stage import understand, write_script
+from vp.scripting.stage import _sentences, understand, write_script
 from vp.scripting.thread import jumps
 
 # ruff: noqa: RUF001
@@ -72,6 +72,37 @@ def test_where_the_viewer_gets_lost_the_script_is_written_once_more_before_the_f
     assert {v.text for v in script.verdicts} >= set(_texts(script))
 
 
+DULL = {"items": [], "dull": [{"id": "s01", "reason": "It could open any video."}]}
+
+
+def test_where_a_viewer_would_swipe_away_the_script_is_written_once_more() -> None:
+    script, writer, checker = _write([DULL, DULL])
+    assert _texts(script) == [s["text"] for s in SHORTER]
+    asked = next(user for step, _, user in writer.asked if step == "write_again")
+    assert "[s01] a viewer would leave here: It could open any video." in asked
+    assert prompts.STRONGER in asked and prompts.WRITE_AGAIN not in asked
+    looks = [system for step, system, _ in checker.asked if step == "thread"]
+    assert [prompts.DULL in system for system in looks] == [True, False]
+    assert script.for_readers == (), "a matter of taste never stops a video"
+
+
+@pytest.mark.parametrize("again", ["no JSON", {"sentences": []}])
+def test_a_dull_script_goes_on_when_the_second_text_cannot_be_used(again: Any) -> None:
+    script, writer, _ = _write(DULL, again)
+    assert _texts(script) == [s["text"] for s in GOOD] and script.for_readers == ()
+    assert writer.steps().count("write_again") == 1
+
+
+def test_a_thought_ends_with_a_full_stop_for_the_voice() -> None:
+    rows = {
+        "sentences": [{"text": "پہلا طریقہ لکھنا ہے؛ آپ بلاگ لکھتے ہیں۔"}, {"text": "**اچھا**؛"}]
+    }
+    assert [s.text for s in _sentences(rows)] == [
+        "پہلا طریقہ لکھنا ہے۔ آپ بلاگ لکھتے ہیں۔",
+        "اچھا۔",
+    ]
+
+
 def test_what_still_jumps_waits_for_a_person_and_is_not_written_a_third_time() -> None:
     script, writer, checker = _write(JUMP)
     assert writer.steps().count("write_again") == 1
@@ -96,9 +127,10 @@ def test_an_unusable_second_text_leaves_the_first_one_for_a_person(again: Any) -
     assert [m.item_id for m in script.for_readers] == ["s03"]
 
 
-def test_an_unusable_judgement_marks_nothing_and_a_stop_for_money_still_stops() -> None:
+def test_an_unusable_judgement_is_known_as_none_and_a_stop_for_money_still_stops() -> None:
     parts = {"s01": "One.", "s02": "Two."}
-    assert jumps(parts, Recorded("beta", thread="not JSON")) == []
+    assert jumps(parts, Recorded("beta", thread="not JSON")) is None
+    assert jumps(parts, Recorded("beta", thread={"question": "Why?"})) is None
     strange = {"items": [{"id": "s09", "reason": "x"}, {"id": "s01", "reason": " "}, "?"]}
     assert jumps(parts, Recorded("beta", thread=strange)) == []
 
@@ -107,6 +139,25 @@ def test_an_unusable_judgement_marks_nothing_and_a_stop_for_money_still_stops() 
 
     with pytest.raises(PipelineFailure, match="stop"):
         jumps(parts, Recorded("beta", thread=no_money))
+
+
+def test_when_nobody_could_judge_the_thread_a_person_is_told() -> None:
+    script, _, checker = _write("I would rather chat")
+    assert _texts(script) == [s["text"] for s in GOOD], "it costs no script"
+    assert checker.steps().count("thread") == 2, "the end is looked at instead"
+    assert [m.item_id for m in script.for_readers] == ["title"]
+    assert "whether a viewer can follow the text" in script.for_readers[0].reason
+    # The second look counts when only the first one failed.
+    assert _write(["no JSON", CLEAN])[0].for_readers == ()
+
+
+def test_the_viewer_judges_the_title_as_well() -> None:
+    lost = {"items": [{"id": "title", "reason": "It promises prices and none is told"}]}
+    script, _, checker = _write(lost)
+    assert [m.item_id for m in script.for_readers] == ["title"]
+    first = next((system, user) for step, system, user in checker.asked if step == "thread")
+    assert f'"title": "{script.title}"' in first[1]
+    assert first[0].count("Shape:") == 1, "one shape for the reply"
 
 
 # --- Together with a promised number ------------------------------------------------------------
