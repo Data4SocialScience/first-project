@@ -128,7 +128,7 @@ At most 22 model calls in Urdu, 19 in English, up to three of them for the threa
 **Several promised things ("five ways to ...")** are told and not counted off (owner, 1 January 2027). The title says the number;
 the voice need not. Each thing begins with what somebody does, and what was just said leads to it only where it truly does.
 `promise.like_a_list` marks what code can tell is a list: two things that begin with "third way", or three that begin with a
-question or with the same word. The marks go to the writer with the first look at the thread (no extra call) and to the polish;
+question or with the same word, or three that each say "but". The marks go to the writer with the first look at the thread (no extra call) and to the polish;
 what is still marked waits for a person at approval 1. The thread reader says where a listener would not notice that another
 thing begins. A warning may frame the video only when the viewer hears right after the opening what the video gives. The writer gets a model text of its own for this (`examples.LIST_TEXTS`, not yet judged by an Urdu speaker).
 

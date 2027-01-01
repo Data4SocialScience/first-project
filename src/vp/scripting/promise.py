@@ -49,6 +49,11 @@ _COUNTING = {
 
 
 _NUMBER = {"en": r"(?:number|no\.) \w+|\d+[.)]", "ur": r"نمبر \w+|\d+[.)]"}
+# Words that turn a sentence. Before each thing they are heard as a pattern, wherever they stand.
+_TURNS = {
+    "en": {"but": {"but"}, "however": {"however"}},
+    "ur": {"لیکن": {"لیکن"}, "مگر": {"مگر"}, "البتہ": {"البتہ"}},
+}
 # So many things brought in the same way are a list, also when nobody counts.
 ALIKE = 3
 
@@ -91,6 +96,13 @@ def like_a_list(sentences: Sequence[Sentence], language: str) -> list[Refusal]:
     for word, those in words.items():
         if len(those) >= ALIKE:
             mark(those[1:], f"{len(those)} things begin with {word}; go on in another way here")
+    for turn, forms in _TURNS[language].items():
+        points = {s.point for s in sentences if s.point and forms & set(plain_words(s.text))}
+        if len(points) >= ALIKE:
+            those = [s for s in sentences if s.point and forms & set(plain_words(s.text))]
+            mark(
+                those[1:], f"{turn} comes with {len(points)} things; say this limit in another way"
+            )
     return list(found.values())
 
 

@@ -207,6 +207,11 @@ _ATTENTION = (
     "place, a sum, a moment, never a sentence that could stand in any video. Put something strong "
     "early and keep something strong for the last third. Win attention only with what the cards "
     "prove: never blow anything up, and never hold back an answer that you then do not give.\n"
+    "Let a person be heard all the way through, not only at the beginning and the end: a small "
+    "moment that the viewer knows from home, a reaction of two words, once or twice something to "
+    "smile about, when it comes out of the matter itself. Nothing forced, nothing about a group of "
+    "people, and nothing light in the news or where somebody suffers. A joke is never a fact. Mix "
+    "long and very short sentences.\n"
 )
 
 # The owner, 1 January 2027, on a text about five ways to earn that was framed by a fraud: first "are

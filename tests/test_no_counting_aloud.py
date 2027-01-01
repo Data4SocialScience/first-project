@@ -66,6 +66,23 @@ def test_another_trick_in_place_of_the_numbers_is_marked_as_well() -> None:
     ]
 
 
+def test_the_same_turn_before_every_thing_is_a_pattern_too() -> None:
+    """Another agent's text for video 3 had no numbers and a "but" in each of its five ways."""
+    but = (
+        "کام بیچیں، لیکن نمونے بنائیں۔",
+        "سکھا دیں، لیکن خود سیکھیں۔",
+        "ویڈیو بنائیں، لیکن صبر کریں۔",
+    )
+    assert _marked("ur", *but) == ["s2", "s3"]
+    assert _marked("ur", *but[:2], "دکان کھول لیں۔") == []
+    assert _marked("en", "Walk, but slowly.", "Sleep, but early.", "Read, but less.") == [
+        "s2",
+        "s3",
+    ]
+    one = [s.model_copy(update={"point": 1}) for s in _lines(*but)]
+    assert like_a_list(one, "ur") == [], "within one thing it is no pattern"
+
+
 def test_only_the_first_sentence_about_a_thing_is_looked_at() -> None:
     lines = [
         s.model_copy(update={"point": 1}) for s in _lines("پہلا قدم۔", "دوسرا قدم۔", "تیسرا قدم۔")
