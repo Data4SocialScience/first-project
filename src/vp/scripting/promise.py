@@ -9,7 +9,8 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
-from vp.scripting.models import Sentence
+from vp.scripting.models import Refusal, Sentence
+from vp.scripting.spoken import plain_words, spoken_sentences
 from vp.source_gate import numbers_in
 
 FEWEST, MOST = 2, 10
@@ -47,9 +48,62 @@ _COUNTING = {
 }
 
 
+_NUMBER = {"en": r"(?:number|no\.) \w+|\d+[.)]", "ur": r"نمبر \w+|\d+[.)]"}
+# Words that turn a sentence. Before each thing they are heard as a pattern, wherever they stand.
+_TURNS = {
+    "en": {"but": {"but"}, "however": {"however"}},
+    "ur": {"لیکن": {"لیکن"}, "مگر": {"مگر"}, "البتہ": {"البتہ"}},
+}
+# So many things brought in the same way are a list, also when nobody counts.
+ALIKE = 3
+
+
 def counts_off(text: str, language: str) -> bool:
-    """Whether the sentence lets the listener hear that the next thing begins."""
-    return bool(re.search(rf"(?<!\w)({_COUNTING[language]})(?!\w)", text.lower()))
+    """Whether a sentence begins by counting: "third way: ...". Inside a sentence it is a fact."""
+    begins = rf"(?:(?:and|the|your|اور)\s+)*(?:{_COUNTING[language]}|{_NUMBER[language]})(?!\w)"
+    return any(re.match(begins, part.strip().lower()) for part in spoken_sentences(text))
+
+
+def like_a_list(sentences: Sequence[Sentence], language: str) -> list[Refusal]:
+    """Where promised things are read out like a list, by what code can tell.
+
+    The owner on "third way, fourth way" (1 January 2027): "more like a textbook description". One
+    such word is no list, so nothing is marked before the second.
+    """
+    first: dict[int, Sentence] = {}
+    for sentence in sentences:
+        if sentence.point:
+            first.setdefault(sentence.point, sentence)
+    found: dict[str, Refusal] = {}
+
+    def mark(those: Sequence[Sentence], reason: str) -> None:
+        for s in those:
+            found.setdefault(
+                s.sentence_id, Refusal(item_id=s.sentence_id, text=s.text, reason=reason)
+            )
+
+    counted = [s for s in first.values() if counts_off(s.text, language)]
+    if len(counted) > 1:
+        mark(counted, "counts off like a textbook; begin with what somebody does")
+    # The first mark that ends a sentence: is it a question mark?
+    asked = [s for s in first.values() if re.match(r"[^.\u06d4!?\u061f]*[?\u061f]", s.text)]
+    if len(asked) >= ALIKE:
+        mark(asked[1:], f"{len(asked)} things begin with a question; go on in another way here")
+    words: dict[str, list[Sentence]] = {}
+    for s in first.values():
+        if heard := plain_words(s.text):
+            words.setdefault(heard[0], []).append(s)
+    for word, those in words.items():
+        if len(those) >= ALIKE:
+            mark(those[1:], f"{len(those)} things begin with {word}; go on in another way here")
+    for turn, forms in _TURNS[language].items():
+        points = {s.point for s in sentences if s.point and forms & set(plain_words(s.text))}
+        if len(points) >= ALIKE:
+            those = [s for s in sentences if s.point and forms & set(plain_words(s.text))]
+            mark(
+                those[1:], f"{turn} comes with {len(points)} things; say this limit in another way"
+            )
+    return list(found.values())
 
 
 def told(sentences: Sequence[Sentence]) -> int:

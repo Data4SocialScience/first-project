@@ -30,9 +30,9 @@ PLAN = Plan(
 OPENING = {"title": "3 ways to keep water cool", "spoken_line": "Look", "first_picture": "Pot"}
 TOLD = [
     ("Here are 3 easy ways.", [], 0),
-    ("First, a clay pot has tiny holes.", ["w1"], 1),
-    ("Second, after five hours the water was 9 degrees cooler.", ["w2"], 2),
-    ("Last, leave out the glazed pot.", ["w3"], 3),
+    ("A clay pot has tiny holes.", ["w1"], 1),
+    ("After five hours the water was 9 degrees cooler.", ["w2"], 2),
+    ("Leave out the glazed pot.", ["w3"], 3),
     ("Which one will you try?", [], 0),
 ]
 
@@ -204,10 +204,8 @@ def test_the_whole_way_to_approval_1_with_a_promised_number(
     word = WORDS["en"][len(points)]
     _, bundle, _, _ = _run(tmp_path, monkeypatch, reply=reply, topic=f"{word} ways to cool water")
     assert bundle["title"] == f"{word.capitalize()} ways to cool water"
-    # The title says the number and this script never does: since the second real run a person sees it.
-    assert [m["reason"] for m in bundle["for_readers"]] == [
-        f"the voice never says that {len(points)} ways are coming"
-    ]
+    # The title says the number and the voice need not: the owner's decision of 1 January 2027.
+    assert bundle["for_readers"] == []
     assert not bundle["unresolved_risks"]
 
 
