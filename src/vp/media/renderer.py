@@ -362,8 +362,8 @@ def build_render_plan(
         return start, start + sum(clip_by_id[c].timeline_duration_s for c in member_ids) - fades
 
     spans = [_group_span(member_ids) for member_ids in groups]
-    stretches = [only] if only else _parts(
-        spans, [len(g) for g in groups], timeline.duration_s, fps
+    stretches = (
+        [only] if only else _parts(spans, [len(g) for g in groups], timeline.duration_s, fps)
     )
     video_filters: list[str] = []
     clip_idx = 0
