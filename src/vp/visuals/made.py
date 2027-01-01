@@ -82,9 +82,12 @@ _ORDER = (
     "The people belong to the words. If the words leave it open, they are ordinary people from the "
     "viewers' part of the world, named only as a large region, for example South Asian, never by "
     'their country or nationality. Write this region once in "region". Clothes, '
-    "homes and work are everyday ones, neither poor nor rich unless the words say so. Say what "
-    "the people wear: what the viewers themselves wear on such a day, in every photograph "
-    "another colour.\n"
+    "homes and work are everyday ones, neither poor nor rich unless the words say so: well kept, "
+    "of today, the people rested and well groomed, as the viewers would like to see themselves. "
+    "Say for every person which garments they wear and in which colour: what people in the "
+    "viewers' own country wear on such a day, never what marks a neighbouring country or another "
+    "faith; the same for people in a film on a screen. Each photograph has other colours than "
+    "the ones before it; blue-green at most once.\n"
     '"before" and "after" are what is said around the words. They only tell who and what is meant: '
     'the photograph shows "words" and nothing else.\n'
     '"whole" is the complete sentence when "words" are only a part of it, and "meant" is a note '
@@ -111,6 +114,12 @@ _FIRST = (
     "surprising thing that could really be seen: the very moment in which somebody wins or loses "
     "by it, or a bold scene of real things that could be set up on a table or in a street and "
     "photographed, in which the promise or the danger of the subject becomes visible as a thing. "
+    "Somebody who sees only this photograph for one second, without sound, must be able to say "
+    "the subject of the film: so the event stands together with the thing by which everybody "
+    "knows that subject, both large. If the subject happens on a computer or a phone, an open "
+    "one stands right in the middle of the event, its screen turned away. At least one of these "
+    "shots is the bold scene without any person or with hands only: for a film about crash "
+    "diets a tape measure pulled tight around an empty plate. "
     "One strong main thing, near, in full daylight and clear colours, with something just "
     "happening to it. Never merely somebody who holds, watches or is worried over a device, never "
     "a person sitting at a table, a tired face or a dark room: that could open any film. Each one "

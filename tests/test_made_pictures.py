@@ -507,6 +507,14 @@ def test_money_is_seen_as_money_and_the_wish_of_the_writer_is_the_picture() -> N
     assert "uneven" not in made._LOOK  # it gave people stained faces
 
 
+def test_the_viewers_see_themselves_and_the_opening_names_the_subject() -> None:
+    """Coordinator on the twelve pictures of 2 January 2027: the same teal eight times, worn people,
+    clothes of a neighbouring country, and an opening that could begin any film."""
+    for rule in ("in which colour", "viewers' own country", "never what marks a neighbouring"):
+        assert rule in made._ORDER
+    assert "say the subject of the film" in made._FIRST and "screen turned away" in made._FIRST
+
+
 def test_the_stronger_picture_opens_the_film_also_when_it_was_found(monkeypatch) -> None:
     shop = Workshop(monkeypatch)
     shop.found_is_better = True
