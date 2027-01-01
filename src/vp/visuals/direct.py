@@ -69,7 +69,8 @@ _DIRECT = (
 
 _WHOLE = (
     '\nSome shots carry "whole": the complete words that they share with their neighbours. Show '
-    'what "words" say; what the rest of "whole" says is shown by the neighbours.'
+    'what "words" say; what the rest of "whole" says is shown by the neighbours. "meant" is a note '
+    'about the whole sentence: take from it only what "words" themselves say.'
 )
 
 # The owner, 1 January 2027: the film must hold the attention of its viewers.

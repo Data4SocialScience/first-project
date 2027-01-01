@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -31,7 +31,9 @@ _LOOK = (
     "thing, real skin and everyday materials, ordinary people nobody knows. The main person "
     "or thing stands in the middle third of the wide picture, so that an upright cut still shows "
     "all of it. Hands with five fingers. No famous person, no recognisable landmark, no flag, no "
-    "logo, no brand, no caption, everything held and used the right way round, no readable text or numbers anywhere, also not on packets."
+    "logo, no brand, no caption, everything held and used the right way round, no readable text or "
+    "numbers anywhere, also not on packets. A screen that is seen shows only a few plain coloured "
+    "shapes, without a single letter."
 )
 
 _ORDER = (
@@ -41,14 +43,20 @@ _ORDER = (
     'For every shot write in English, in "order", what is to be seen, in one to three short '
     "sentences: who does what, with which things, where. A viewer who hears the words must at once "
     "see the action or the thing they are about, not only the place, a tool or a symbol. For "
-    "general words choose one everyday moment that shows what they mean. If they are about "
-    "something without a body of its own, such as a program or a service, show it at work: the "
-    "thing it runs on is large and near, seen over a shoulder or lying on a table, so that its "
-    "front is seen, with a few simple shapes on it that show what it does for the person. Somebody "
-    "who only holds or uses a device does not show it. Show one clear moment "
+    "general words choose one everyday moment that shows what they mean. Where the words compare "
+    "with something from everyday life, show that. Show one clear moment "
     "with few people and large main things; no split picture, no arrows, no writing, no numbers, "
     "no screen that must be read. No banknotes, coins or bank cards: show the work that brings "
-    "the money, or what it is used for.\n"
+    "the money, or what it is used for. No holy book, no scripture and no prayer.\n"
+    "The picture model cannot write: it fills a screen or a sheet with nonsense, or with the very "
+    "words of your order. So never say what a message, a page, a button or a label says or is "
+    "called. If the words are about a message, a program, a website or a service, show what "
+    "somebody does because of it, with hands, face and the things around, so that one understands "
+    "it without reading: packing what was ordered, filming with a camera on a stand, explaining "
+    "something to the person beside them, laying the phone away. Only where the device itself "
+    "belongs to the words is it in the picture, held the right way, its front seen from the side "
+    "with one or two plain shapes on it. At most one in three photographs has a screen in it; "
+    "nobody just sits and looks at one.\n"
     "The photographs of one film must not repeat each other. Where the words count several ways, "
     "things or steps, show in each one what is made, sold, taught or done there, with other "
     "people and another place.\n"
@@ -57,6 +65,9 @@ _ORDER = (
     "homes and work are everyday ones, neither poor nor rich unless the words say so.\n"
     '"before" and "after" are what is said around the words. They only tell who and what is meant: '
     'the photograph shows "words" and nothing else.\n'
+    '"whole" is the complete sentence when "words" are only a part of it, and "meant" is a note '
+    'about that whole sentence. Take from the note only what "words" themselves say; the rest is '
+    "shown by other photographs.\n"
     "Never name or describe a person who exists, an event that happened, a company, or a town, "
     "country or building by name.\n"
     '"real": true if the words tell of a real person, a case or event that is reported as having '
@@ -76,7 +87,8 @@ _FIRST = (
 )
 _AGAIN = (
     '\nSome shots carry "failed": an order that was tried and what was wrong with its picture. '
-    "Write a clearly simpler one that avoids this."
+    "Write a clearly simpler one that avoids this. If there was writing, leave the screen or the "
+    "sheet out, or give it one single plain shape."
 )
 
 _FAULTS = (
@@ -118,6 +130,13 @@ class Order:
         return f"{self.text} {_LOOK}"
 
 
+# The model often sets its marks like a printed book. They are no reason to refuse an order.
+_PRINTED_MARKS = str.maketrans(
+    {"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2010": "-", "\u2011": "-",
+     "\u2013": "-", "\u2014": "-", "\u2026": "..."}
+)  # fmt: skip
+
+
 def allowed(text: str) -> bool:
     """No name of anybody or anything, no number, nothing but plain English."""
     if not text or not text.isascii() or len(text) > 900 or re.search(r"\d", text):
@@ -137,9 +156,11 @@ def orders(
     failed: Mapping[str, tuple[str, str]] | None = None,
     subject_seen: str = "",
     refused: dict[str, tuple[str, str]] | None = None,
+    there: Sequence[str] = (),
 ) -> dict[str, Order]:
     """What to make for these shots. A shot without a usable order is left out.
 
+    `there` are the orders of the pictures that the film already has.
     `refused` takes the orders that only failed because of a name or a number in them, and why.
     """
     if not scenes:
@@ -165,11 +186,15 @@ def orders(
     prompt = _ORDER + (_FIRST if any("opening" in row for row in rows) else "")
     prompt += _AGAIN if failed else ""
     prompt += f"\nThe film is about: {json.dumps(about, ensure_ascii=False)}" if about else ""
+    if there:
+        prompt += "\nThe film already has these photographs; show other moments and places: "
+        prompt += json.dumps(list(there), ensure_ascii=False)
     prompt += f"\nIts look: {json.dumps(world, ensure_ascii=False)}\nShots:\n"
     prompt += "\n".join(json.dumps(row, ensure_ascii=False) for row in rows)
     found: dict[str, Order] = {}
     for row in _rows(ask(prompt, (), "order"), "shots"):
         shot, text = str(row.get("id")), " ".join(str(row.get("order") or "").split())
+        text = text.translate(_PRINTED_MARKS)
         if shot not in said or row.get("real") is not False or not text:
             continue
         if allowed(text):
@@ -215,18 +240,42 @@ def fill(
     frame: Callable[[Any], bytes],
     note: Callable[[dict[str, Any]], None],
     subject_seen: str = "",
+    can_wait: Collection[str] = (),
 ) -> dict[str, Any]:
     """The shots that get a made picture, with what the check said about it.
 
     `wanted` stands in the order of importance: when the limit is reached, the last ones go
     without. `make` hands back what could be paid and made. `look` is the check of the film.
+    Shots in `can_wait` have a picture that stops no film: they get what both tries of the
+    others leave of the limit.
     """
+    known = [scene for scene in wanted if str(scene["scene_id"]) in lines]
+    first = [scene for scene in known if str(scene["scene_id"]) not in can_wait]
+    later = [scene for scene in known if str(scene["scene_id"]) in can_wait]
+    there: list[str] = []
+    ways = (lines, world, ask, make, look, good, frame, note, subject_seen, there)
+    return _tries(first, *ways) | _tries(later, *ways)
+
+
+def _tries(
+    left: list[Mapping[str, Any]],
+    lines: Mapping[str, Line],
+    world: str,
+    ask: Ask,
+    make: Make,
+    look: Callable[[dict[str, Any]], Mapping[str, Any]],
+    good: Callable[[str, Any], bool],
+    frame: Callable[[Any], bytes],
+    note: Callable[[dict[str, Any]], None],
+    subject_seen: str,
+    there: list[str],
+) -> dict[str, Any]:
+    """`there` takes the order of every picture that is taken."""
     taken: dict[str, Any] = {}
     failed: dict[str, tuple[str, str]] = {}
-    left = [scene for scene in wanted if str(scene["scene_id"]) in lines]
-    for attempt in range(1, TRIES + 1):
+    for attempt in range(1, TRIES + 1 if left else 1):
         refused: dict[str, tuple[str, str]] = {}
-        ordered = orders(left, world, ask, failed or None, subject_seen, refused)
+        ordered = orders(left, world, ask, failed or None, subject_seen, refused, there)
         in_order = [ordered[s] for scene in left if (s := str(scene["scene_id"])) in ordered]
         made = dict(make(in_order, attempt)) if in_order else {}
         if not made and not refused:
@@ -242,6 +291,7 @@ def fill(
             reason = wrong.get(shot, one.reason)
             if shot in fits and not reason:
                 taken[shot] = one
+                there.append(ordered[shot].text)
             else:
                 failed[shot] = (ordered[shot].text, reason)
             note({"scene_id": shot, "rung": "made", "attempt": attempt, "taken": shot in taken,

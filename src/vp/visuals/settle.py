@@ -241,6 +241,7 @@ def with_made_pictures(
     found = made.fill(
         wanted, lines, direction.world, ask, make, look,
         good, frame, note, direction.subject.see,
+        {shot for shot, one in settled.items() if shot not in first and one.rank is Rank.HINT},
     )  # fmt: skip
     return {
         shot: replace(one, other_people=settled[shot].other_people) for shot, one in found.items()
