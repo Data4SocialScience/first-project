@@ -27,7 +27,7 @@ defaults:
   master_render_short_s: 900
   proxy_width: 960
   proxy_height: 540
-  # Spend caps. The owner set the daily cap (24 Dec 2026): a hard stop at $4.00 and a
+  # Spend caps. The owner set the daily cap (24 Dec 2026): a hard stop, then $4.00, and a
   # warning at $3.00, across every provider, presenter work included. No per-video
   # cap may be above the daily cap, and a brief can only lower these values, never
   # raise them (src/vp/profiles/targets.py). Raising the daily cap is an edit to
@@ -39,7 +39,8 @@ defaults:
   cost_cap_short_minor: 300   # $3.00 per Short, the same, so a vertical presenter video fits
   # Since the owner's "$4 per sprint. Disregard of the day" (1 Jan 2027) the two values below
   # hold for a sprint as soon as one is written down (`vp spend new-sprint`), else for a day.
-  daily_spend_cap_minor: 400  # $4.00 across all providers; breach triggers kill switch
+  # $5.00 since the same day, 07:10: "the coordinator can approve up to $5 per sprint".
+  daily_spend_cap_minor: 500  # $5.00 across all providers; breach triggers kill switch
   daily_spend_warn_minor: 300 # $3.00: a clear warning before the next paid call
   currency: USD
   avatar_cost_per_accepted_minute_minor: 60  # $0.60 reference value

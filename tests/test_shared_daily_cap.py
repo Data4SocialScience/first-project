@@ -60,10 +60,10 @@ def test_two_sessions_share_one_daily_cap_and_one_kill_switch(tmp_path: Path) ->
             sb.flush()
             la, lb = LedgerService(sa, _targets()), LedgerService(sb, _targets())
             _reserve(sa, la, "job_a", 250)  # $2.50 in session A
-            # $2.50 more in session B: each is under its $3.00 video cap, but the
-            # day would reach $5.00 across both sessions.
+            # $2.51 in session B: each is under its $3.00 video cap, but the day
+            # would reach $5.01 across both sessions, one cent more than its $5.00.
             with pytest.raises(PipelineFailure, match="global daily spend cap") as exc:
-                _reserve(sb, lb, "job_b", 250)
+                _reserve(sb, lb, "job_b", 251)
             assert exc.value.failure_type is FailureType.BUDGET_BLOCKED
             # Session A is stopped too, by the same kill switch: nothing more is sent.
             assert la.kill_switch_enabled() and lb.kill_switch_enabled()
@@ -326,7 +326,7 @@ def test_a_session_stops_when_its_cap_does_not_fit_what_is_left(capsys) -> None:
     from vp.session_driver import _spend_today_problem
 
     shared.reserve(
-        entry_key="k", job_id="j", provider_id="openai", amount_minor=300, daily_cap_minor=400
+        entry_key="k", job_id="j", provider_id="openai", amount_minor=400, daily_cap_minor=500
     )
     problem = _spend_today_problem(200, "long_form")
     assert problem and "$1.00 left today" in problem

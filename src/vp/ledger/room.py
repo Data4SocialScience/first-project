@@ -35,6 +35,6 @@ def minor_left(client: Any, run_id: str) -> int:
     )
     left: int = min(video - client.get_cumulative_spend(), day)
     if shared.is_test_run(run_id):  # what the owner approved for all test videos together
-        room = shared.test_budget()
-        left = min(left, 0 if room is None or room["expired"] else int(room["left_minor"]))
+        room = None if shared.test_run_problem(run_id) else shared.test_budget()
+        left = min(left, 0 if room is None else int(room["left_minor"]))
     return left
