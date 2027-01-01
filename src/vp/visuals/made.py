@@ -112,7 +112,8 @@ _FIRST = (
     "happening to it. Never merely somebody who holds, watches or is worried over a device, never "
     "a person sitting at a table, a tired face or a dark room: that could open any film. Each one "
     "differs from the others in main thing, place and distance. It stays believable, goes with "
-    "its words and promises nothing that the film does not say."
+    'its words and promises nothing that the film does not say. "writers_wish" is what the writer '
+    "saw at the first words: take its event, but not its screen or its writing."
 )
 _AGAIN = (
     '\nSome shots carry "failed": an order that was tried and what was wrong with its picture. '
@@ -245,6 +246,8 @@ def orders(
             row["meant"] = meant
         if scene.get("opening"):
             row["opening"] = True
+            if scene.get("writers_wish"):
+                row["writers_wish"] = str(scene["writers_wish"])
         if failed and shot in failed:
             row["failed"] = dict(zip(("order", "wrong"), failed[shot], strict=True))
         rows.append(row)

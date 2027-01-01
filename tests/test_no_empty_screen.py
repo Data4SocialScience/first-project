@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from test_picture_direction import Studio, _hit, _idea, _review, _scene
 from test_pictures_tell_the_subject import ABOUT, _run
 from vp.providers import pixabay
-from vp.visual_story import fitted_beat_count
+from vp.visual_story import fitted_beat_count, picture_notes
 from vp.visuals import direct, judge, subject
 from vp.visuals.judge import Line
 from vp.visuals.settle import Rank, Settled, picture_ending, too_doubtful
@@ -183,3 +183,16 @@ def test_after_the_voice_the_ending_is_a_picture_too(monkeypatch) -> None:
     found = {clip.scene_id: clip for clip in _last_look(look, monkeypatch, shots).candidates}
     assert found["scene_1"].media_kind == "card"
     assert (found["scene_2"].provider_clip_id, found["scene_2"].media_kind) == (str(MUG), "video")
+
+
+def test_each_thought_of_a_sentence_has_its_own_note() -> None:
+    parts = [{"text": "Upload it.", "does": "uploads a film"},
+             {"text": "Then it says yes or no.", "does": "waits for the answer"}]  # fmt: skip
+    line = {"sentence_id": "s1", "text": "Upload it. Then it says yes or no.",
+            "picture": {"does": "the whole"}, "pictures": parts}  # fmt: skip
+    script = {"segments": [{"text": line["text"], "sentences": [line]}]}
+    assert [n["does"] for n in picture_notes(script, line["text"])] == [p["does"] for p in parts]
+    (note,) = picture_notes(script, "Then it says yes or no.")
+    assert (note["does"], note["sentence_id"]) == ("waits for the answer", "s1")
+    line["pictures"] = [parts[0]]  # not the whole sentence: the old note stays
+    assert [n["does"] for n in picture_notes(script, line["text"])] == ["the whole"]

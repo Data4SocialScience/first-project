@@ -72,6 +72,7 @@ from vp.visuals.settle import (
     settle,
     show_subject,
     too_doubtful,
+    use_the_released,
     with_made_pictures,
 )
 
@@ -1454,6 +1455,9 @@ class PixabayStock:
         if directed and about:
             wanted = {name: about.get(name) or "" for name in ("topic", "audience")}
             scenes = [{**scene, **wanted} for scene in scenes]
+        wish = str((request.params or {}).get("first_picture") or "")
+        if directed and wish and scenes:
+            scenes = [{**scenes[0], "writers_wish": wish}, *scenes[1:]]
         # The last look at a finished edit: the clips are there, and the words are known exactly.
         last_look = (request.params or {}).get("last_look")
         if last_look:
@@ -2898,7 +2902,14 @@ class PixabayStock:
 
         shots = len(order)
         settled = settle(scenes, picked, frames=frames, note=note, seen_before=seen_before, **parts)
+        found_before = dict(settled)
         self._make_pictures(request, ctx, scenes, settled, order, frames, note, parts)
+        names = ("lines", "direction", "ask", "ask_ahead")
+        use_the_released(
+            found_before, settled, order, frames=frames, note=note,
+            topic=picture_subject.known(scenes[0], "topic") if scenes else "",
+            **{name: parts[name] for name in names},
+        )  # fmt: skip
         for shot in other_people & settled.keys():
             settled[shot] = replace(settled[shot], other_people=True)
         if not too_doubtful(list(settled.values()), shots):
@@ -2906,7 +2917,6 @@ class PixabayStock:
                 order, settled, scenes, frames=frames, note=note, promise=promise, **parts
             )
         by_id = {str(scene["scene_id"]): scene for scene in scenes}
-        names = ("lines", "direction", "ask", "ask_ahead")
         picture_ending(
             [shot for shot in order if shot in settled] if order[-1] in settled else [],
             settled,
@@ -2919,7 +2929,7 @@ class PixabayStock:
             clip = found.clip
             if not found.may_be_shown:  # a picture against the words is never shown
                 clip = self._title_card(request, ctx, by_id[shot])
-            elif found.rung == "ending":
+            elif found.rung in ("ending", "released"):
                 clip = _in_another_shot(clip, by_id[shot])
             grade = {Rank.FITS: "good", Rank.CARD: "card"}.get(found.rank, "weak")
             grade = grade if found.may_be_shown else "card"

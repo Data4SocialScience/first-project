@@ -274,6 +274,47 @@ def with_made_pictures(
     }
 
 
+def use_the_released(
+    before: dict[str, Settled],
+    settled: dict[str, Settled],
+    order: Sequence[str],
+    *,
+    lines: dict[str, Line],
+    direction: Direction,
+    ask: Ask,
+    frames: Callable[[Any], tuple[bytes, ...]],
+    note: Callable[[dict[str, Any]], None],
+    topic: str = "",
+    ask_ahead: AskAhead = lambda jobs, each: None,
+) -> None:
+    """A found picture that made way for a made one may fill a shot that has only a card.
+
+    In test video 3 the film of an open Quran was set free in this way, while the shot beside it,
+    about the two Quran teachers, got the empty screen. The nearest ones are asked first.
+    """
+    free = [
+        shot
+        for shot, old in before.items()
+        if old.worth > Rank.CARD and settled[shot].clip is not old.clip
+    ]
+    for shot in order:
+        if not free or shot not in settled or settled[shot].worth > Rank.CARD:
+            continue
+        near = sorted(free, key=lambda s: abs(order.index(s) - order.index(shot)))[:3]
+        looked = _look(
+            {s: before[s].clip for s in near}, "released", {s: lines[shot] for s in near},
+            direction.world, ask, frames, False, topic, ask_ahead,
+        )  # fmt: skip
+        best = max(near, key=lambda s: looked[s].worth)
+        one = looked[best]
+        taken = one.rank is not Rank.UNCHECKED and one.worth > Rank.CARD
+        note({"scene_id": shot, "rung": "released", "verdict": one.rank.name.lower(),
+              "reason": one.reason, "from": best, "taken": taken})  # fmt: skip
+        if taken:
+            settled[shot] = replace(one, other_people=settled[shot].other_people)
+            free.remove(best)
+
+
 def picture_ending(
     order: Sequence[str],
     settled: dict[str, Settled],

@@ -56,6 +56,7 @@ class Workshop(Studio):
         self.misused: set[int] = set()
         self.faulty: dict[str, set[int]] = {}  # gloomy, artificial, face
         self.found_is_better = False
+        self.wish = ""
         self.beside_real: set[str] = set()
         self.hints: set[int] = set()  # belong to the words without showing what they say
         self.refused = False
@@ -108,6 +109,7 @@ class Workshop(Studio):
     def film(self, *, model: str = MODEL) -> StockSearchResult:
         scenes = [_scene(n, SAID[n], "x") for n in range(self.shots)]
         params = {"made_pictures": {"model": model}} if model else {}
+        params |= {"first_picture": self.wish} if self.wish else {}
         return StockSearchResult.model_validate(
             pixabay.PixabayStock(self.ctx).execute(
                 StockSearchRequest(
@@ -452,6 +454,18 @@ def test_a_dull_or_artificial_picture_never_opens_a_film(monkeypatch, fault: str
     assert made._LOOKS[fault] in second  # the next order hears what was wrong
 
 
+def test_a_found_picture_that_made_way_fills_the_empty_shot_beside_it(monkeypatch) -> None:
+    """A real case gets no made picture. In test video 3 it got an empty screen, while a film that
+    suits its words had just been set free by the shot before."""
+    shop = Workshop(monkeypatch)
+    shop.library["thing d"] = []
+    shop.real = {"scene_3"}
+    result = shop.film()
+    assert _clips(result) == ["made", "made", "made", "102", "104"]
+    moved = result.candidates[3]
+    assert (moved.scene_id, moved.sentence, moved.media_kind) == ("scene_3", SAID[3], "video")
+
+
 def test_later_a_dull_picture_is_better_than_none_after_the_second_try(monkeypatch) -> None:
     shop = Workshop(monkeypatch)
     shop.weak, shop.faulty = {104}, {"gloomy": {314, 324}}
@@ -491,6 +505,18 @@ def test_the_order_knows_the_world_of_the_subject_and_keeps_it_before_a_comparis
     assert '"world_of_the_subject": ["smoke over a hive"]' in asked[0]
     assert "the subject is the main thing in the picture" in asked[0]
     assert "photograph that everyday moment" not in asked[0]
+
+
+def test_the_wish_of_the_writer_reaches_the_first_picture(monkeypatch) -> None:
+    """The script chose it together with the opening line, and no picture step ever read it."""
+    shop = Workshop(monkeypatch)
+    shop.wish = "A kettle boils over"
+    shop.film()
+    editor = next(prompt for name, prompt in shop.calls if name == "direct")
+    assert 'very first picture: "A kettle boils over". It is material' in editor
+    order = next(prompt for name, prompt in shop.calls if name == "order")
+    rows = [json.loads(x) for x in order.splitlines() if x.startswith('{"id"')]
+    assert [row.get("writers_wish") for row in rows] == [shop.wish, None, None]
 
 
 def test_the_look_itself_names_nobody() -> None:

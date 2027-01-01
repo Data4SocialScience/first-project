@@ -205,6 +205,13 @@ def _video_about(brief: dict[str, Any]) -> dict[str, dict[str, str]]:
     return {"video_about": about} if about else {}
 
 
+def _first_picture(script: dict[str, Any]) -> dict[str, str]:
+    """What the writer wants to see first, chosen together with the opening line."""
+    wish = script.get("first_picture")
+    wish = " ".join(wish.split())[:300] if isinstance(wish, str) else ""
+    return {"first_picture": wish} if wish else {}
+
+
 def _next_timeline_revision(session: Session, job_id: str) -> tuple[int, int | None]:
     previous = (
         session.execute(
@@ -1969,13 +1976,18 @@ class OfflinePipeline:
                 paced_stock = True
                 stock_limit = min(30, stock_shots_needed + 4)
 
+        written = json.loads(self.store.get_bytes(script_ref.artifact_id).decode("utf-8"))
         stock_params: dict[str, Any] = {
             "tenant_id": tenant_id,
             "job_id": job.id,
             "queries": tuple(stock_queries),
             "aspect_ratio": "16:9" if fmt == "long_form" else "9:16",
             "max_candidates": stock_limit,
-            "params": {**_stock_stage_identity(), **_video_about(brief)},
+            "params": {
+                **_stock_stage_identity(),
+                **_video_about(brief),
+                **_first_picture(written),
+            },
             "representation_rules": stock_rules,
             "scenes": ranked_scenes if ranked_reuse else (),
             "language": language,
