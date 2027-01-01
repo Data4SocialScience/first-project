@@ -36,6 +36,7 @@ from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from vp.observability import get_logger
+from vp.providers.http import ProviderCall
 from vp.providers.m1_backend import (
     chat_completion,
     from_every_search,
@@ -540,7 +541,7 @@ from vp.contracts.capabilities import (
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
 from vp.providers.config import get_provider_config
-from vp.providers.http import ProviderCall, ProviderHTTPClient
+from vp.providers.http import ProviderHTTPClient
 from vp.providers.pdf_text import is_pdf, pdf_text
 
 MODEL_LICENCES: dict[str, dict[str, str]] = {
