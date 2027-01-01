@@ -840,7 +840,10 @@ class EditQCChecker:
         # A screen with next to nothing on it looks like a fault: in test video 3 two dark cards
         # with one tiny word, the second as the end of the film.
         empty, unread = _almost_empty(timeline, ctx.read_bytes)
-        said = [f"{c.timeline_start_s:.1f}-{c.timeline_start_s + c.timeline_duration_s:.1f}s" for c in empty]
+        said = [
+            f"{c.timeline_start_s:.1f}-{c.timeline_start_s + c.timeline_duration_s:.1f}s"
+            for c in empty
+        ]
         message = f"almost empty: {', '.join(said)}" if said else ""
         if unread:
             message += ("; " if message else "") + f"{unread} pictures could not be looked at"
@@ -938,7 +941,11 @@ def _almost_empty(
                 return None
 
     shares = [used(clip) for clip in clips]
-    empty = [c for c, share in zip(clips, shares, strict=True) if share is not None and share < LEAST_IN_USE]
+    empty = [
+        c
+        for c, share in zip(clips, shares, strict=True)
+        if share is not None and share < LEAST_IN_USE
+    ]
     return empty, sum(share is None for share in shares)
 
 
