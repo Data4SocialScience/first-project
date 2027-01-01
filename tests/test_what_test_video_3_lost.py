@@ -110,7 +110,7 @@ def test_a_raised_hand_is_not_lost_by_a_hair(shape: float) -> None:
 
 def test_who_is_spoken_to_stays_in_the_upright_picture() -> None:
     # Two elders at the left listen to the young man, and only he was named.
-    young, *elders = _face(0.7, size=0.09), _face(0.1, size=0.08), _face(0.3, size=0.08)
+    young, *elders = _face(0.7, size=0.09), _face(0.1, size=0.065), _face(0.3, size=0.065)
     seen = Seen(WIDE, (young, *elders), (0.5, 1.0))
     timeline = _photo(1080, 1920)
     clip = _in_view(timeline.video_clips[0], seen, timeline, WHOLE)

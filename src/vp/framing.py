@@ -61,7 +61,9 @@ BAND = (0.36, 0.8)
 BAND_CLOSER = 1.12  # a photo there begins with a little more around the main thing
 BAND_MIDDLES = (0.5, 0.45, 0.4)
 EDGE_SLACK = 0.03  # the edges of the main thing are answered in tenths
-AS_LARGE = 0.6  # of the main face: a person who belongs to the scene, not one who stands by
+# Of the main face, by area: a person who belongs to the scene and not one who stands by. Seen
+# from the side a face is measured smaller: the two elders of test video 3 have 0.55 and 0.49.
+AS_LARGE = 0.4
 MOST_PEOPLE = 4
 CALMER = (0.5, 0.25, 0.0)  # how much of its movement a photo keeps when a text needs the room
 WHOLE_CLOSER = 1.05  # the slow movement of a picture that stands whole in its window
