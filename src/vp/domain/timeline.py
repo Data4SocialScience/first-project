@@ -178,8 +178,22 @@ MAX_SCREEN_WORDS = {"en": 6, "ur": 5}
 
 MOMENT_KINDS = (
     "message", "stamp", "big_words", "preview", "chapter", "swing", "route", "count", "player",
-    "writing", "circle", "share", "pages", "notice",
+    "writing", "circle", "share", "pages", "notice", "logo",
 )  # fmt: skip
+
+
+class Logo(BaseModel):
+    """The sign of a company that the voice names. Without a genuine file its name in letters."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(min_length=1, max_length=40)  # as it is spoken
+    company: str = Field(default="", max_length=60)  # as the AI editor looked for it
+    about: str = Field(default="", max_length=120)  # against namesakes
+    artifact: ArtifactRef | None = None  # the genuine file, never drawn and never changed
+    plate: Literal["light", "dark"] = "light"  # the ground on which it can be seen
+    at_s: float = 0.0  # after the start of the scene
+    until_s: float = 1e9
 
 
 class Moment(BaseModel):
@@ -192,7 +206,7 @@ class Moment(BaseModel):
 
     kind: Literal[
         "message", "stamp", "big_words", "preview", "chapter", "swing", "route", "count", "player",
-        "writing", "circle", "share", "pages", "notice",
+        "writing", "circle", "share", "pages", "notice", "logo",
     ]  # fmt: skip
     lines: tuple[str, ...] = Field(default=(), max_length=4)
     times_s: tuple[float, ...] = ()  # when the voice says each line, after the start of the scene
@@ -204,6 +218,7 @@ class Moment(BaseModel):
     spots: tuple[tuple[float, float], ...] = ()  # east and north of each place in `lines`
     pictures_at_s: tuple[float, ...] = Field(default=(), max_length=9)  # seconds of the film
     region: tuple[float, float, float, float] | None = None  # what the circle goes round
+    logo: Logo | None = None
     hides_captions: bool = False  # the same words already stand large on the screen
 
     @model_validator(mode="after")
@@ -215,10 +230,12 @@ class Moment(BaseModel):
             raise ValueError("a route needs the place of each name")
         if self.kind == "count" and self.value is None:
             raise ValueError("a count needs its figure")
+        if self.kind == "logo" and self.logo is None:
+            raise ValueError("a logo scene needs a company")
         if self.kind in ("preview", "swing"):
             if not self.pictures_at_s:
                 raise ValueError(f"a {self.kind} needs moments of the film")
-        elif self.kind not in ("circle", "player") and not any(x.strip() for x in self.lines):
+        elif self.kind not in ("circle", "player", "logo") and not any(x.strip() for x in self.lines):
             raise ValueError(f"a {self.kind} scene needs spoken words")
         return self
 

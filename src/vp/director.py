@@ -114,9 +114,10 @@ def _question(phrases: list[dict[str, Any]], params: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def _scenes_of(answer: str) -> Any:
-    """The drawn scenes of an answer whose phrases were usable."""
-    return json.loads(answer[answer.find("{") : answer.rfind("}") + 1]).get("scenes")
+def _drawn(answer: str) -> dict[str, Any]:
+    """The part for the drawn scenes of an answer whose phrases were usable."""
+    said = json.loads(answer[answer.find("{") : answer.rfind("}") + 1])
+    return {k: said.get(k) for k in ("scenes", "brands", "warn")}
 
 
 def _read(answer: str, phrases: list[dict[str, Any]], language: str) -> tuple[list[Any], list[str]]:
@@ -338,9 +339,11 @@ def direct(
                 notes.append(f"phrase {choice['n']}: there was no room for {choice['treatment']}")
                 choice["treatment"] = "full"
         notes += _add_lists(plan, scenes, phrases, choices, params)
+        wanted = _drawn(answer)
         drawn, left_out = add_scenes(
-            plan, _scenes_of(answer), params, lambda row: row.get("visual_source") == "avatar"
-        )
+            plan, wanted["scenes"], params, lambda row: row.get("visual_source") == "avatar",
+            wanted["brands"], wanted["warn"],
+        )  # fmt: skip
         record = {"used": True, "choices": choices, "notes": notes + left_out}
         return plan, {**record, "scenes": drawn} if drawn else record
 

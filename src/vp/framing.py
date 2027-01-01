@@ -452,7 +452,7 @@ def _free_place(kind: str, heads: Sequence[Rect], tall: bool) -> Rect | None:
     first, last = TEXT_ROWS_TALL if tall else TEXT_ROWS_WIDE
     wide, high = ON_PICTURE[kind][tall]
     # A stamp falls low on the picture, news comes from above, a calendar hangs at the side.
-    usual_x, usual_y = {"stamp": (0.5, 1.0), "notice": (1.0, 0.0), "pages": (0.0, 0.3)}[kind]
+    usual_x, usual_y = {"stamp": (0.5, 1.0), "notice": (1.0, 0.0), "pages": (0.0, 0.3), "logo": (1.0, 0.1)}[kind]
     best: tuple[float, Rect] | None = None
     for size in (1.0, 0.85, 0.7, 0.6):
         w, h = wide * size / screen_w, high * size / screen_h

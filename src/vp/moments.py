@@ -50,7 +50,25 @@ the sentence names them (moods good and bad), else none.
 "pages" time passes: the words that say how much.
 "notice" something arrives: an order, a payment, an answer. 2 to 4 words.
 "swing" an energetic sentence with several pictures. No words.
-reason: at most 12 words, why this scene helps exactly this sentence."""
+reason: at most 12 words, why this scene helps exactly this sentence.
+Also "brands": [{"s": 3, "word": "...", "company": "YouTube", "about": "video platform"}]: each time
+a sentence is about a company, platform or product, so that its real logo can be shown. word: its
+name exactly as spoken there. company: its usual English name. about: what it is, in a few words.
+Not when it is only named in passing. And "warn": [2, 19]: the numbers of all sentences that speak
+of fraud, crime, danger or of something wrong, so that no logo stands there."""
+
+# A logo: from just before the name on, long enough to be recognised, never like an advertisement.
+LOGO_BEFORE_S, LOGO_S, LOGO_LEAST_S, LOGO_AFTER_SENTENCE_S = 0.15, 2.4, 1.1, 1.5
+LOGO_GONE_S = 0.3  # before a sentence about fraud begins
+LOGO_AGAIN_S = 6.0  # not the same one again within this time
+# Words of fraud and harm. The editor marks such sentences too; either one is enough.
+_HARM = frozenset(
+    """scam scams scammer scammers fraud fraudster fraudsters swindler swindlers cheat cheated cheating
+    fake stolen steal thief thieves crime criminal criminals illegal trap blackmail hack hacked
+    hacker hackers phishing danger dangerous victim victims
+    فراڈ فراڈیا فراڈیے فراڈیوں دھوکہ دھوکا دھوکے دھوکہ باز جعلی جعلساز ٹھگ چور چوری جرم مجرم
+    غیرقانونی بلیک میل ہیک ہیکر خطرہ خطرناک نقصان لوٹ لوٹتے""".split()
+)
 
 # For each kind: seconds before its first word and after its last one, shortest and longest.
 _TIMES = {
@@ -68,7 +86,7 @@ _PIECES = {
     "preview": (0, 0, 0), "swing": (0, 0, 0),
 }  # fmt: skip
 # These lie on the picture; the others fill the screen.
-ON_PICTURE = frozenset({"stamp", "circle", "pages", "notice", "swing"})
+ON_PICTURE = frozenset({"stamp", "circle", "pages", "notice", "swing", "logo"})
 OPENERS = frozenset({"message", "big_words", "count", "route"})  # may take the opening text's place
 OPENING_S = 3.2
 OPENED_S = 0.8  # a scene that comes later would leave the first second without anything
@@ -534,15 +552,91 @@ def _moment(wish: _Wish, sentences: Sequence[Said]) -> dict[str, Any]:
     return made.model_dump(mode="json", exclude_defaults=True)
 
 
+def _with_logos(
+    wishes: list[_Wish], brands: Any, warn: Any, sentences: Sequence[Said], total_s: float,
+    blocked: Sequence[Span], notes: list[str],
+) -> list[_Wish]:  # fmt: skip
+    """The sign of each named company while its name is spoken: on its own over the picture, or as
+    a part of the scene that fills the screen just then. Never beside a word of fraud or harm."""
+    marked = {n for n in warn if type(n) is int} if isinstance(warn, list) else set()
+    harm = [
+        (s.starts[0] - LOGO_GONE_S, s.ends[-1])
+        for n, s in enumerate(sentences, 1)
+        if n in marked or _HARM & set(tokens(s.text))
+    ]
+    kept = list(wishes)
+    last_seen: dict[str, float] = {}
+
+    def leave(name: str, number: Any, why: str) -> None:
+        notes.append(f"sentence {number}: no logo of {name!r}, {why}")
+
+    rows = [r for r in brands if isinstance(r, dict)] if isinstance(brands, list) else []
+    for row in sorted(rows, key=lambda r: r["s"] if type(r.get("s")) is int else 0):
+        n, word = row.get("s"), str(row.get("word") or "").strip()
+        if type(n) is not int or not 1 <= n <= len(sentences) or not word:
+            leave(word, n, "it is not clear where it is named")
+            continue
+        here = sentences[n - 1]
+        piece = _find(word, here.words, 0, len(here.words))
+        if piece is None or len(piece.text) > 40:
+            leave(word, n, "it is not spoken there")
+            continue
+        company = " ".join(str(row.get("company") or "").split())[:60]
+        said, key = here.starts[piece.first], (company or piece.text).lower()
+        begin = max(0.0, said - LOGO_BEFORE_S)
+        end = min(total_s, begin + LOGO_S, here.ends[-1] + LOGO_AFTER_SENTENCE_S)
+        if begin - last_seen.get(key, -99.0) < LOGO_AGAIN_S:
+            continue
+        for a, b in harm:
+            if begin < b and end > a:
+                end = min(end, a)
+        brand = {
+            "name": piece.text, "company": company,
+            "about": " ".join(str(row.get("about") or "").split())[:120],
+        }  # fmt: skip
+        # A scene that fills the screen takes the logo in.
+        full = [w for w in kept if w.kind not in ON_PICTURE and w.kind not in ("preview", "logo")]
+        over = [w for w in full if w.begins <= said < w.ends - 0.5]
+        if over and "logo" not in over[0].fields:
+            scene = over[0]
+            clear = min([scene.ends, *(a for a, b in harm if b > said)])
+            if clear - begin < LOGO_LEAST_S:
+                leave(piece.text, n, "the film speaks of fraud or harm there")
+                continue
+            at = 0.0 if scene.kind == "chapter" else round(max(0.0, begin - scene.begins), 3)
+            scene.fields["logo"] = {**brand, "at_s": at, "until_s": round(clear - scene.begins, 3)}
+            last_seen[key] = said
+            continue
+        for wish in [w for w in kept if w.begins < end and w.ends > begin]:
+            if wish.kind in ("swing", "circle", "pages", "notice"):
+                kept.remove(wish)
+                notes.append(f"sentence {wish.number}: no {wish.kind}, a logo stands there")
+            elif wish.begins > said:
+                end = min(end, wish.begins)
+            else:
+                begin = max(begin, wish.ends)
+        begin = max(begin, 0.0 if kept and kept[0].begins < OPENED_S else OPENING_S)
+        if end - begin < LOGO_LEAST_S:
+            harmful = any(said < b and begin + LOGO_LEAST_S > a for a, b in harm)
+            leave(piece.text, n, "the film speaks of fraud or harm there" if harmful else "no time")
+            continue
+        if any(begin < b and end > a for a, b in blocked):
+            leave(piece.text, n, "the speaking person or a list stands there")
+            continue
+        kept.append(_Wish(n, "logo", begin, end, {"lines": (), "logo": brand}, (), "it is named"))
+        last_seen[key] = said
+    return sorted(kept, key=lambda w: w.begins)
+
+
 def add_scenes(
     plan: list[dict[str, Any]], answer: Any, params: dict[str, Any],
-    person: Callable[[dict[str, Any]], bool],
+    person: Callable[[dict[str, Any]], bool], brands: Any = None, warn: Any = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:  # fmt: skip
     """Put the checked scenes into the edit plan. Returns what was taken and what was not."""
     notes: list[str] = []
     rows = answer if isinstance(answer, list) else []
     sentences = spoken_sentences(params.get("word_timings", []))
-    if not rows or not sentences:
+    if not (rows or brands) or not sentences:
         return [], notes
     total_s = float(params["total_duration_s"])
     starts = [0]
@@ -583,7 +677,8 @@ def add_scenes(
         if not found:
             notes.append(f"sentence {wish.number}: no swing, its picture does not change")
     taken = []
-    for wish in _fitted(wishes, total_s, blocked, cuts, notes):
+    fitted = _fitted(wishes, total_s, blocked, cuts, notes)
+    for wish in _with_logos(fitted, brands, warn, sentences, total_s, blocked, notes):
         moment = _moment(wish, sentences)
         row = [r for r in plan if float(r["timeline_start_s"]) <= wish.begins + 1e-6][-1]
         row["graphics"] = [
@@ -594,8 +689,10 @@ def add_scenes(
                 "hold_s": round(wish.ends - wish.begins, 3),
             },
         ]  # fmt: skip
+        logo = {"logo": wish.fields["logo"]["name"]} if "logo" in wish.fields else {}
         taken.append(
             {
+                **logo,
                 "sentence": wish.number, "kind": wish.kind, "from_s": round(wish.begins, 2),
                 "to_s": round(wish.ends, 2), "words": list(wish.fields["lines"]),
                 "reason": wish.reason,

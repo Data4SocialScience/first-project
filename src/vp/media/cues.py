@@ -88,6 +88,8 @@ def _cues(m: Moment, length: float) -> list[tuple[float, Sound]]:
         return [(at[0] + 0.28 * k, _swish(0.18, 0.07, 7 + k)) for k in range(5)]
     if m.kind == "notice":
         return each(at, bell)
+    if m.kind == "logo":
+        return [(0.0, _tone(620, 620, 0.12, 0.05))]  # quiet: it is no advertisement
     if m.kind == "share":
         return each(at, short)
     return each(at or [0.1], rise)

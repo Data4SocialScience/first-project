@@ -12,8 +12,9 @@ from typing import Any
 import numpy as np
 import pytest
 
-from vp.domain.timeline import MOMENT_KINDS, GraphicsClip, GraphicSpec, Moment
+from vp.domain.timeline import MOMENT_KINDS, GraphicsClip, GraphicSpec, Logo, Moment
 from vp.framing import MOST_COVERED, _free_place, covered
+from vp.logo_files import with_logo_files
 from vp.media import paint
 from vp.media.cues import cue_sound
 from vp.media.graphics import _without_doubles
@@ -187,11 +188,130 @@ def test_sentences_follow_the_marks() -> None:
     assert len(spoken_sentences(heard("ایک بات۔ دوسری بات؟ تیسری"))) == 3
 
 
+# --- the logos of named companies -----------------------------------------------------
+
+SHOPS = (
+    "Here begins our little film about earning money from your home today. "
+    "You can put your own lessons on YouTube and earn from there. "
+    "And if you like to sell things then there is Daraz. "
+    "A man who wants money before any work is a scammer."
+)
+
+
+def brand(s: int, word: str, **more: Any) -> dict[str, Any]:
+    return {"s": s, "word": word, "company": word, "about": "a platform", **more}
+
+
+def logos(brands: Any, warn: Any = None, scenes: Any = None, text: str = SHOPS) -> Any:
+    words = heard(text)
+    total = words[-1]["end_s"] + 0.5
+    plan = [{"scene_id": "s0", "timeline_start_s": 0.0, "target_duration_s": total}]
+    taken, notes = add_scenes(
+        plan,
+        scenes,
+        {"word_timings": words, "total_duration_s": total},
+        lambda _: False,
+        brands,
+        warn,
+    )
+    return taken, notes, plan, words
+
+
+def test_a_logo_stands_there_when_its_name_is_spoken() -> None:
+    [logo], _, _, words = logos([brand(2, "YouTube")])
+    said = next(w["start_s"] for w in words if w["word"] == "YouTube")
+    assert logo["kind"] == "logo"
+    assert logo["from_s"] <= said < logo["to_s"]
+    assert 1.1 <= logo["to_s"] - logo["from_s"] <= 2.5
+
+
+@pytest.mark.parametrize("warn", [None, [4], ["4"], "4"])
+def test_a_logo_is_gone_before_the_film_speaks_of_fraud(warn: Any) -> None:
+    """The sentence about the shop stands right before the swindler, as in test video 3."""
+    taken, notes, _, words = logos([brand(3, "Daraz")], warn)
+    swindler = next(w["start_s"] for w in words if w["word"] == "A" and w["start_s"] > 5)
+    assert all(t["to_s"] <= swindler for t in taken)
+    assert taken or "fraud or harm" in notes[0]
+
+
+def test_no_logo_in_a_sentence_the_editor_marks() -> None:
+    taken, notes, *_ = logos([brand(2, "YouTube")], [2])
+    assert taken == []
+    assert "fraud or harm" in notes[0]
+
+
+def test_a_company_that_nobody_names_gets_no_logo() -> None:
+    taken, notes, *_ = logos([brand(2, "Facebook"), brand(9, "YouTube"), {"s": 2}, 7])
+    assert taken == []
+    assert len(notes) == 3
+
+
+def test_a_chapter_about_a_company_carries_its_logo() -> None:
+    text = (
+        "This is a film about three good ways to earn money today. You can open a shop on Daraz now "
+        "and sell things there. You can teach many people on YouTube every evening as well. "
+        "You can write small texts for people on Fiverr at home. That was all for this film."
+    )
+    ways = [scene(n, "chapter", w) for n, w in ((2, "Daraz"), (3, "YouTube"), (4, "Fiverr"))]
+    _, _, plan, _ = logos([brand(3, "YouTube")], None, ways, text)
+    moments = [g["moment"] for g in plan[0]["graphics"]]
+    assert [m["kind"] for m in moments] == ["chapter"] * 3
+    assert [m.get("logo", {}).get("name") for m in moments] == [None, "YouTube", None]
+
+
+class Found:
+    png, width, height, has_ground, is_dark = b"png", 10, 5, False, False
+    name, source_url, source = "YouTube", "https://example.org/logo", "wikidata"
+    also_called = ("یوٹیوب",)
+
+
+class Shelf:
+    """Only keeps what is written."""
+
+    adapter_id, version = "x", "1"
+
+    def write_artifact(self, data: bytes, **_: Any) -> dict[str, Any]:
+        return {"artifact_id": "logo1", "data": data}
+
+
+@pytest.mark.parametrize(
+    ("spoken", "find", "shown"),
+    [
+        ("یوٹیوب", lambda *_, **__: Found(), "genuine logo"),
+        ("دراز", lambda *_, **__: Found(), "name in letters"),
+        ("یوٹیوب", lambda *_, **__: None, "name in letters"),
+        ("یوٹیوب", lambda *_, **__: 1 / 0, "name in letters"),
+    ],
+)
+def test_only_the_genuine_logo_of_the_named_company(spoken: str, find: Any, shown: str) -> None:
+    alone = {"moment": {"kind": "logo", "logo": {"name": spoken, "company": "YouTube"}}}
+    inside = {"moment": {"kind": "chapter", "logo": {"name": spoken, "company": "YouTube"}}}
+    record: dict[str, Any] = {}
+    with_logo_files([{"graphics": [alone, inside]}], record, Shelf(), Shelf(), find)
+    genuine = shown == "genuine logo"
+    assert [r["shown"] for r in record["logos"]] == [shown, shown if genuine else "nothing"]
+    assert ("artifact" in alone["moment"]["logo"]) == genuine  # type: ignore[operator]
+    assert ("logo" in inside["moment"]) == genuine
+
+
+def test_the_logo_is_shown_unchanged() -> None:
+    s = paint._Scene(
+        Moment(kind="logo", logo=Logo(name="x", plate="dark")), None, False, 0.5, "en", 3.0
+    )
+    s.sign = np.zeros((40, 120, 4), np.uint8)
+    s.sign[:, :60] = (10, 20, 200, 255)  # the right half is clear
+    card = paint._plate(s, 560, 300)
+    rows, columns = np.nonzero((card[..., :3] == (10, 20, 200)).all(axis=2))
+    width, height = np.ptp(columns) + 1, np.ptp(rows) + 1
+    assert width / height == pytest.approx(60 / 40, abs=0.06)
+    assert tuple(card[75, 200, :3]) == (30, 26, 24)
+
+
 # --- on the screen --------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("tall", [False, True])
-@pytest.mark.parametrize("kind", ["stamp", "pages", "notice"])
+@pytest.mark.parametrize("kind", ["stamp", "pages", "notice", "logo"])
 def test_a_scene_on_the_picture_stays_beside_a_face(kind: str, tall: bool) -> None:
     head = (0.3, 0.1, 0.4, 0.3)
     place = _free_place(kind, [head], tall)
@@ -211,6 +331,7 @@ def example(kind: str, look: str = "") -> Moment:
         "big_words": {"lines": ("ایک", "دو", "تین"), "moods": ("plain", "good", "bad"), "value": 1},
         "chapter": {"value": 2, "of": 4},
         "message": {"lines": ("ایک", "دو"), "marked": ("دو",)},
+        "logo": {"lines": (), "logo": {"name": "دراز"}},
     }.get(kind, {})  # fmt: skip
     return Moment(**{"kind": kind, "lines": ("ایک", "دو"), "look": look, **more})
 

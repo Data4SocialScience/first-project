@@ -25,6 +25,7 @@ from typing import Any
 import cv2 as _cv2
 import numpy as np
 
+from vp.contracts.base import ArtifactRef
 from vp.domain.timeline import CropFit, GraphicsClip, Moment, StillClip, Timeline, VideoClip
 from vp.media.ffmpeg import encode_raw_frames, ffmpeg_bin, growing_limit_s
 from vp.media.graphics import GraphicsError, TextLayer, _run_browser, find_browser
@@ -58,6 +59,7 @@ ON_PICTURE = {  # width and height in pixels of a wide and of an upright screen
     "stamp": ((760, 370), (800, 390)),
     "pages": ((440, 470), (440, 470)),
     "notice": ((900, 190), (900, 190)),
+    "logo": ((560, 300), (620, 330)),
 }
 # The kinds that stand on one half of a wide screen, beside the picture.
 SIDE = frozenset({"message", "writing"})
@@ -248,6 +250,7 @@ class _Scene:
     film: Picture = None  # the picture of the film at this moment
     clip: Picture = None  # the clip of this moment, whole and wide
     pictures: list[Picture] = field(default_factory=list)  # `pictures_at_s`
+    sign: Picture = None  # the genuine logo of a named company
 
     @property
     def w(self) -> int:
@@ -641,6 +644,15 @@ def _chapter_needs(s: _Scene) -> dict[str, _Drawing]:
     }
 
 
+def _named(s: _Scene, img: Picture, x: float, y: float, size: float, alpha: float) -> None:
+    """The name of the chapter; of a company its genuine logo in the same place."""
+    if s.sign is None:
+        s.put(img, "name", x, y, size, alpha)
+    else:
+        wide = s.tall or s.moment.look != "window"
+        s.put(img, _plate(s, *((760, 340) if wide else (600, 290))), x, y, size, alpha)
+
+
 def _sheet(s: _Scene, t: float) -> Picture:
     """Three sheets cross the screen in reading direction; the last one carries the number."""
     m, last = s.moment, s.length - 0.55
@@ -658,7 +670,7 @@ def _sheet(s: _Scene, t: float) -> Picture:
             ny, ty = (s.mid - 260, s.mid + 160) if s.tall else (s.mid - 40, s.mid - 40)
             s.put(sheet, "number", nx, ny, 0.5 + 0.5 * _back((t - 0.25) / 0.3), (t - 0.25) / 0.08)
             shown = _ease((t - 0.38) / 0.25)
-            s.put(sheet, "name", tx, ty + 60 * (1 - shown), 1, shown)
+            _named(s, sheet, tx, ty + 60 * (1 - shown), 1, shown)
             step = -130 if way else 130
             for d in range(m.of):
                 x = s.w / 2 + step * (d - (m.of - 1) / 2)
@@ -702,7 +714,7 @@ def _room(s: _Scene, t: float) -> Picture:
         img = cv2.addWeighted(img, mix, s.film, 1 - mix, 0)
     size = 0.8 if s.tall and s.room <= ROOM_TALL else min(1.0, room / 900)
     s.put(img, "number", nx, ny, size * _back((t - 0.25) / 0.3), gone)
-    s.put(img, "name", tx, ty, size, _ease((t - 0.4) / 0.25) * gone)
+    _named(s, img, tx, ty, size, _ease((t - 0.4) / 0.25) * gone)
     return img
 
 
@@ -1170,6 +1182,64 @@ def _notice(s: _Scene, t: float) -> Picture:
     return img
 
 
+def _plate(s: _Scene, w: int, h: int) -> Picture:
+    """A genuine logo, whole and unchanged, on a plain plate with air around it."""
+    logo = s.moment.logo
+    assert logo is not None
+    wide, high = s.px(w), s.px(h)
+    card = np.zeros((high, wide, 4), np.uint8)
+    card[..., :3] = WHITE if logo.plate == "light" else (30, 26, 24)
+    card[..., 3] = _rounded(wide, high, s.px(38))
+    size = min(0.78 * wide / s.sign.shape[1], 0.66 * high / s.sign.shape[0])
+    way = cv2.INTER_AREA if size < 1 else cv2.INTER_CUBIC
+    inside = s.sign.astype(np.float32)
+    inside[..., :3] *= inside[..., 3:] / 255  # so that no colour of the clear parts shows
+    inside = cv2.resize(inside, None, fx=size, fy=size, interpolation=way).clip(0, 255)
+    y, x = (high - inside.shape[0]) // 2, (wide - inside.shape[1]) // 2
+    under = card[y : y + inside.shape[0], x : x + inside.shape[1], :3]
+    under[:] = (under * (1 - inside[..., 3:] / 255) + inside[..., :3]).clip(0, 255)
+    return card
+
+
+def _logo_needs(s: _Scene) -> dict[str, _Drawing]:
+    logo = s.moment.logo
+    assert logo is not None
+    w, h = ON_PICTURE["logo"][s.tall]
+    style = f"width:{w}px;height:{h}px;background:#fff;border-radius:38px;padding:0 40px"
+    return {"name": _Drawing(w, h, _box(style, _text(logo.name, 130, "#20252e")))}
+
+
+def _logo(s: _Scene, t: float) -> Picture:
+    """The sign of the company that is being named, calm and only as long as it is the subject."""
+    img = s.film.copy()
+    full_w, full_h = ON_PICTURE["logo"][s.tall]
+    x, y, w, h = s.place or (0.6, 0.06, full_w / s.w, full_h / s.h)
+    size = min(1.0, w * s.w / full_w, h * s.h / full_h)
+    card = s.drawn["name"] if s.sign is None else _plate(s, full_w, full_h)
+    shown = _ease(t / 0.25) * (1 - _part((t - s.length + 0.2) / 0.2))
+    cx, cy = (x + w / 2) * s.w, (y + h / 2) * s.h + 30 * (1 - _ease(t / 0.25))
+    s.put(img, _shade(card), cx + 8, cy + 12, size, 0.28 * shown)
+    s.put(img, card, cx, cy, size * (0.94 + 0.06 * _ease(t / 0.25)), shown)
+    return img
+
+
+def _with_sign(s: _Scene, img: Picture, t: float) -> Picture:
+    """The logo inside a scene that fills the screen."""
+    logo = s.moment.logo
+    if logo is None or s.sign is None or s.moment.kind in ("logo", "chapter"):
+        return img
+    shown = _ease((t - logo.at_s) / 0.25) * (1 - _part((t - logo.until_s + 0.2) / 0.2))
+    if shown > 0:
+        w, h = (420, 225) if s.tall else (330, 176)
+        side = s.place is not None and s.place[0] < 0.5  # the scene itself stands on the left
+        x = s.w / 2 if s.tall else (s.w - 40 - w / 2 if side or s.face == "ur" else 40 + w / 2)
+        if not s.tall and s.place is not None and s.place[0] >= 0.5:
+            x = 40 + w / 2
+        y = (s.top if s.tall else 30) + h / 2
+        s.put(img, _plate(s, w, h), x, y, 1, shown)
+    return img
+
+
 _Needs = Callable[[_Scene], dict[str, _Drawing]]
 _SCENES: dict[str, tuple[_Needs, Callable[[_Scene, float], Picture]]] = {
     "message": (_message_needs, _message),
@@ -1186,6 +1256,7 @@ _SCENES: dict[str, tuple[_Needs, Callable[[_Scene, float], Picture]]] = {
     "share": (_share_needs, _share),
     "pages": (_pages_needs, _pages),
     "notice": (_notice_needs, _notice),
+    "logo": (_logo_needs, _logo),
 }
 
 
@@ -1274,6 +1345,13 @@ def scene_pictures(
             _one(film, media, preset, at, work / f"at{n}.mp4")
             for n, at in enumerate(moment.pictures_at_s)
         ]
+    if moment.logo is not None and moment.logo.artifact is not None:
+        file = media[moment.logo.artifact.artifact_id]
+        sign = cv2.imdecode(np.frombuffer(file.read_bytes(), np.uint8), cv2.IMREAD_UNCHANGED)
+        if sign is None or sign.ndim != 3 or sign.dtype != np.uint8:
+            raise GraphicsError(f"The logo of {moment.logo.name!r} is no usable picture")
+        clear = np.full((*sign.shape[:2], 1), 255, np.uint8)
+        scene.sign = sign if sign.shape[2] == 4 else np.dstack([sign, clear])
     needs, paint = _SCENES[moment.kind]
     if wanted := needs(scene):
         scene.drawn = _draw(wanted, scene.face, scene.scale, fonts, work)
@@ -1289,7 +1367,8 @@ def scene_pictures(
             scene.film = picture
             if beside is not None:
                 scene.clip = next(beside)
-            yield paint(scene, (number - first) / fps)
+            at_s = (number - first) / fps
+            yield _with_sign(scene, paint(scene, at_s), at_s)
 
     if only is None:
         yield from pictures(first, last)
@@ -1301,6 +1380,12 @@ def scene_pictures(
 
 def moments_of(timeline: Timeline) -> list[GraphicsClip]:
     return [g for g in timeline.graphics_clips if g.spec and g.spec.moment]
+
+
+def logos_of(timeline: Timeline) -> list[ArtifactRef]:
+    """The genuine logo files that the scenes of this film need."""
+    logos = [g.spec.moment.logo for g in moments_of(timeline) if g.spec and g.spec.moment]
+    return [logo.artifact for logo in logos if logo is not None and logo.artifact is not None]
 
 
 def paint_scenes(

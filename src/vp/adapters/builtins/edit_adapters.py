@@ -45,6 +45,7 @@ from vp.domain.timeline import (
 )
 from vp.failures import FailureType, PipelineFailure
 from vp.framing import FASTEST_MOVE, with_people_in_view
+from vp.logo_files import with_logo_files
 from vp.recipes import OWN_WORDS_LEAST, beside_a_face, planned_share
 from vp.writing_marks import without_marks
 
@@ -130,6 +131,7 @@ class FakeEditPlanner:
                 script = json.loads(ctx.read_bytes(request.script_ref.artifact_id).decode("utf-8"))
                 known = {"language": language, "opening_text": script.get("opening_text")}
                 scenes_in, direction = direct(scenes_in, {**params, **known}, ask)
+                with_logo_files(scenes_in, direction, ctx, self)
             else:
                 scenes_in = story_plan(scenes_in, params)
             # The edit check would stop this film, but only after the person's lips are paid.

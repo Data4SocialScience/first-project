@@ -32,7 +32,7 @@ from vp.framing import NO_FACE
 from vp.ledger import shared
 from vp.media.ffmpeg import ffprobe, growing_limit_s, run_ffmpeg
 from vp.media.graphics import GraphicsError, draw_text_layers
-from vp.media.paint import paint_scenes
+from vp.media.paint import logos_of, paint_scenes
 from vp.media.people import FaceFinderError, share_in_use
 from vp.media.renderer import (
     RenderPlanError,
@@ -121,6 +121,7 @@ class FFmpegRenderer:
             media_paths: dict[str, Path] = {}
             needed = {c.artifact.artifact_id for c in timeline.video_clips}
             needed |= {c.artifact.artifact_id for c in timeline.audio_clips}
+            needed |= {logo.artifact_id for logo in logos_of(timeline)}
             for aid in needed:
                 p = work / f"m_{aid}{_ext_for(ctx.store.get_row(aid).media_type)}"
                 p.write_bytes(ctx.read_bytes(aid))
