@@ -127,20 +127,40 @@ def card_typeface(language: str) -> tuple[str, str, str, int]:
     return "ur", "rtl", "bundled/NotoNastaliqUrdu-VF.ttf", 100
 
 
-def _filling_the_card(
-    text: str, width: int, height: int, size: int, *, urdu: bool
-) -> tuple[str, int]:
-    """Whole words go over several lines and fill the frame; a figure stays as it is."""
-    if len(text) <= 16:
-        return text, size
-    # Of a letter and a line, in font sizes. Nastaliq is drawn three times smaller than its size.
-    wide, tall = (0.12, 1.05) if urdu else (0.56, 1.4)
-    size = size * 3 if urdu else size * 5 // 4
-    while True:
-        lines = textwrap.wrap(text, max(8, int(width * 0.86 / (size * wide))))
-        if len(lines) * size * tall <= height * 0.72:
-            return "\\N".join(lines), size
-        size = int(size * 0.9)
+def _layouts(text: str) -> list[str]:
+    """The text on one line, on two, and so on; whole words, about equal lines."""
+    found: dict[str, None] = {}
+    for count in range(1, 8):
+        for letters in range(max(1, len(text) // count), len(text) + 1):
+            lines = textwrap.wrap(text, letters, break_long_words=False, break_on_hyphens=False)
+            if len(lines) <= count:
+                break
+        if max(map(len, lines), default=0) <= _CARD_LINE:
+            found["\\N".join(lines)] = None
+    return list(found) or ["\\N".join(textwrap.wrap(text, _CARD_LINE))]
+
+
+def _ink(png: bytes) -> tuple[float, float, float, float]:
+    """Left, top, right and bottom edge of what is drawn, measured from the middle."""
+    import cv2
+    import numpy as np
+
+    picture = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR).astype(int)
+    drawn = np.abs(picture - picture[0, 0]).max(2) > 24
+    rows, columns = np.nonzero(drawn.any(1))[0], np.nonzero(drawn.any(0))[0]
+    if not len(rows):
+        return -1.0, -1.0, 1.0, 1.0
+    high, wide = drawn.shape
+    return (
+        float(columns[0]) - wide / 2,
+        float(rows[0]) - high / 2,
+        float(columns[-1]) - wide / 2,
+        float(rows[-1]) - high / 2,
+    )
+
+
+_CARD_LINE = 60  # letters that surely fit on one line of the large frame for measuring
+_CARD_MEASURED_AT = 50
 
 
 def render_figure_card(
@@ -152,58 +172,82 @@ def render_figure_card(
     job_id: str,
     tenant_id: str,
 ) -> tuple[bytes, str]:
-    """Draw a sourced figure on a plain frame. Returns the PNG and the ASS used."""
+    """Draw words or a sourced figure so that they fill the frame. Returns the PNG and the ASS.
+
+    Letters differ much in width, above all in Nastaliq, so every layout is drawn once and
+    measured, and the one that can stand largest is taken. A card with small letters looks like
+    an empty screen (owner, 1 January 2027).
+    """
     from vp.domain.timeline import CaptionClip, Timeline, Track, TrackKind
     from vp.media.captions import ass_escape_path, build_ass
 
-    width, height = card_canvas(aspect_ratio)
-    card_language, direction, font, size = card_typeface(language)
-    safe = text.replace("{", "").replace("}", "").replace("\\", "")
-    safe, size = _filling_the_card(safe, width, height, size, urdu=card_language == "ur")
-    timeline = Timeline(
-        timeline_id="card",
-        job_id=job_id,
-        tenant_id=tenant_id,
-        duration_s=1,
-        width=width,
-        height=height,
-        aspect_ratio="9:16" if (width, height) == (1080, 1920) else "16:9",
-        tracks=(Track(track_id="C1", kind=TrackKind.CAPTION),),
-        caption_clips=(
-            CaptionClip(
-                clip_id="number",
-                track_id="C1",
-                language=card_language,
-                direction=direction,
-                text=safe,
-                position="center",
-                font_asset_id=font,
-                font_size_px=size,
-                timeline_start_s=0,
-                timeline_end_s=1,
+    canvas = card_canvas(aspect_ratio)
+    card_language, direction, font, _ = card_typeface(language)
+    safe = " ".join(text.replace("{", "").replace("}", "").replace("\\", "").split())
+
+    def draw(
+        texts: list[str], size: int, frame: tuple[int, int], band: str = ""
+    ) -> tuple[list[bytes], str]:
+        """One picture for each text, all in one call of the program that draws."""
+        width, height = frame
+        timeline = Timeline(
+            timeline_id="card",
+            job_id=job_id,
+            tenant_id=tenant_id,
+            duration_s=len(texts),
+            width=width,
+            height=height,
+            aspect_ratio="9:16" if height > width else "16:9",
+            tracks=(Track(track_id="C1", kind=TrackKind.CAPTION),),
+            caption_clips=tuple(
+                CaptionClip(
+                    clip_id=f"text{second}",
+                    track_id="C1",
+                    language=card_language,
+                    direction=direction,
+                    text=said,
+                    position="center",
+                    font_asset_id=font,
+                    font_size_px=size,
+                    timeline_start_s=second,
+                    timeline_end_s=second + 1,
+                )
+                for second, said in enumerate(texts)
             ),
-        ),
-    )
-    ass = build_ass(timeline, font_dir, font, size)
-    with tempfile.TemporaryDirectory(prefix="vp_card_") as directory:
-        root = Path(directory)
-        ass_path = root / "card.ass"
-        ass_path.write_text(ass, encoding="utf-8")
-        output = root / "card.png"
-        run_ffmpeg(
-            [
-                "-f",
-                "lavfi",
-                "-i",
-                f"color=c=0x102030:s={width}x{height}:d=1",
-                "-vf",
-                f"subtitles=filename='{ass_escape_path(ass_path)}':fontsdir='{ass_escape_path(font_dir)}'",
-                "-frames:v",
-                "1",
-                str(output),
-            ]
         )
-        return output.read_bytes(), ass
+        ass = build_ass(timeline, font_dir, font, size)
+        with tempfile.TemporaryDirectory(prefix="vp_card_") as directory:
+            root = Path(directory)
+            ass_path = root / "card.ass"
+            ass_path.write_text(ass, encoding="utf-8")
+            letters = (
+                f"subtitles=filename='{ass_escape_path(ass_path)}'"
+                f":fontsdir='{ass_escape_path(font_dir)}'"
+            )
+            run_ffmpeg(
+                ["-f", "lavfi", "-i", f"color=c=0x102030:s={width}x{height}:r=1:d={len(texts)}",
+                 "-vf", band + letters, "-start_number", "0", str(root / "%d.png")]
+            )  # fmt: skip
+            return [(root / f"{n}.png").read_bytes() for n in range(len(texts))], ass
+
+    best = (0.0, safe, 0.0, 0.0)
+    layouts = _layouts(safe)
+    pictures, _ = draw(layouts, _CARD_MEASURED_AT, (1920, 1080))
+    for said, picture in zip(layouts, pictures, strict=True):
+        left, top, right, bottom = _ink(picture)
+        # The letters stand in the middle of the frame, but not exactly.
+        larger = min(
+            0.42 * canvas[0] / max(-left, right, 1.0), 0.38 * canvas[1] / max(-top, bottom, 1.0)
+        )
+        if larger > best[0]:
+            best = (larger, said, top, bottom)
+    larger, said, top, bottom = best
+    room = 0.05 * canvas[1]
+    above = round(canvas[1] / 2 + top * larger - room)
+    high = round((bottom - top) * larger + 2 * room)
+    band = f"drawbox=x=0:y={above}:w=iw:h={high}:color=0x1b4f5c:t=fill,"
+    (card,), ass = draw([said], max(1, int(_CARD_MEASURED_AT * larger)), canvas, band)
+    return card, ass
 
 
 def _in_another_shot(clip: StockCandidate, scene: dict[str, Any]) -> StockCandidate:

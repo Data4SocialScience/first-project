@@ -6,7 +6,12 @@ on a dark screen, once as the very last picture. Every answer of a model is made
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import pytest
 
 from test_picture_direction import Studio, _hit, _idea, _review, _scene
 from test_pictures_tell_the_subject import ABOUT, _run
@@ -17,6 +22,7 @@ from vp.visuals.judge import Line
 from vp.visuals.settle import Rank, Settled, picture_ending, too_doubtful
 
 PARK, HIVE, STREET = 11, 12, 13
+FONTS = Path("config/fonts")
 
 
 class Look(Studio):
@@ -127,13 +133,27 @@ def test_a_card_says_the_words_and_never_the_search_word(monkeypatch) -> None:
     assert set(look.cards) == {TWO["sentence"]}
 
 
-def test_words_fill_the_card_and_a_figure_stays_as_it_is() -> None:
-    fill = pixabay._filling_the_card
-    assert fill("$117", 1920, 1080, 120, urdu=False) == ("$117", 120)
-    for wide, high in ((1920, 1080), (1080, 1920)):
-        text, size = fill("one two three four five six seven " * 5, wide, high, 120, urdu=False)
-        assert "\\N" in text and len(text.split("\\N")) * size * 1.4 <= high * 0.72
-    assert fill("a word and another one", 1920, 1080, 100, urdu=True)[1] > 200
+@pytest.mark.parametrize("frame", ["16:9", "9:16"])
+@pytest.mark.parametrize(
+    "language, text",
+    [("ur", "رک جائیں"), ("ur", "1,000"), ("en", "7"), ("en", "$117,500"),
+     ("en", "Two teachers in Lahore taught the Quran online to America.")],
+)  # fmt: skip
+def test_every_card_fills_its_frame(language: str, text: str, frame: str) -> None:
+    """Editing measured 0.1 to 1.3 percent for short words: as empty as what the owner saw."""
+    png, _ = pixabay.render_figure_card(
+        text=text, language=language, aspect_ratio=frame, font_dir=FONTS,
+        job_id="j", tenant_id="t",
+    )  # fmt: skip
+    picture = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR).astype(int)
+    assert picture.shape[:2] == ((1080, 1920) if frame == "16:9" else (1920, 1080))
+    yellow = (picture[..., 2] > 150) & (picture[..., 0] < 90)  # the letters, not their ground
+    down, across = np.nonzero(yellow.any(1))[0], np.nonzero(yellow.any(0))[0]
+    wide = (across[-1] - across[0]) / picture.shape[1]
+    high = (down[-1] - down[0]) / picture.shape[0]
+    assert across[0] > 0.04 * picture.shape[1] and across[-1] < 0.96 * picture.shape[1]
+    assert wide > 0.7 or high > 0.6
+    assert (np.abs(picture - picture[0, 0]).max(2) > 24).mean() > 0.15
 
 
 def test_a_harmless_picture_counts_as_doubtful() -> None:
