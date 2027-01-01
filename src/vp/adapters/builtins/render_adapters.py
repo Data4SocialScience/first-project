@@ -11,9 +11,10 @@ import contextlib
 import itertools
 import json
 import re
+import subprocess
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from itertools import pairwise
 from pathlib import Path
@@ -26,11 +27,12 @@ from vp.adapters.manifest import AdapterManifest, NetworkPolicy
 from vp.client_clips import timeline_spans
 from vp.contracts.base import Capability
 from vp.domain.lipsync_rights import CONSENT_BY_WORD
-from vp.domain.timeline import Timeline
+from vp.domain.timeline import StillClip, Timeline, VideoClip
 from vp.framing import NO_FACE
 from vp.ledger import shared
 from vp.media.ffmpeg import ffprobe, growing_limit_s, run_ffmpeg
 from vp.media.graphics import GraphicsError, draw_text_layers
+from vp.media.people import FaceFinderError, share_in_use
 from vp.media.renderer import (
     RenderPlanError,
     RenderPreset,
@@ -58,6 +60,7 @@ def _time_limit_s(duration_s: float, drawn_text: bool) -> float:
 
 
 CLEAN_UP_S = 5.0
+LEAST_IN_USE = 0.03  # of a screen; less looks like a fault, see `share_in_use`
 
 
 @contextlib.contextmanager
@@ -834,6 +837,15 @@ class EditQCChecker:
         flash_frames = [c.clip_id for c in timeline.video_clips if c.timeline_duration_s < 0.1]
         check("no_flash_frames", not flash_frames, str(flash_frames[:3]))
 
+        # A screen with next to nothing on it looks like a fault: in test video 3 two dark cards
+        # with one tiny word, the second as the end of the film.
+        empty, unread = _almost_empty(timeline, ctx.read_bytes)
+        said = [f"{c.timeline_start_s:.1f}-{c.timeline_start_s + c.timeline_duration_s:.1f}s" for c in empty]
+        message = f"almost empty: {', '.join(said)}" if said else ""
+        if unread:
+            message += ("; " if message else "") + f"{unread} pictures could not be looked at"
+        check("no_empty_screens", not empty, message, warning=bool(unread) and not empty)
+
         # Pacing and reuse distance (F14 configurable)
         params = request.params or {}
         min_distance = float(params.get("min_reuse_distance_s", 45.0))
@@ -893,6 +905,41 @@ class EditQCChecker:
             version=self.version,
             extra={"checks": checks, "overall": overall},
         )
+
+
+def _almost_empty(
+    timeline: Timeline, read: Callable[[str], bytes]
+) -> tuple[list[VideoClip | StillClip], int]:
+    """The clips that leave the screen almost empty, and how many could not be looked at.
+
+    Not the speaking person, and no clip that carries a drawn text for half of its time."""
+
+    def carries_text(clip: VideoClip | StillClip) -> bool:
+        begins, ends = clip.timeline_start_s, clip.timeline_start_s + clip.timeline_duration_s
+        shared = sum(
+            max(0.0, min(ends, g.timeline_end_s) - max(begins, g.timeline_start_s))
+            for g in timeline.graphics_clips
+        )
+        return shared >= 0.5 * (ends - begins)
+
+    clips = [
+        c
+        for c in timeline.video_clips
+        if c.visual_intent.get("narration_aligned") is not True and not carries_text(c)
+    ]
+
+    def used(clip: VideoClip | StillClip) -> float | None:
+        with tempfile.TemporaryDirectory(prefix="vp_empty_", ignore_cleanup_errors=True) as folder:
+            media = Path(folder) / f"clip{_ext_for(clip.artifact.media_type)}"
+            try:
+                media.write_bytes(read(clip.artifact.artifact_id))
+                return share_in_use(media, clip.source_in_s, clip.source_out_s - clip.source_in_s)
+            except (KeyError, OSError, FaceFinderError, subprocess.SubprocessError):
+                return None
+
+    shares = [used(clip) for clip in clips]
+    empty = [c for c, share in zip(clips, shares, strict=True) if share is not None and share < LEAST_IN_USE]
+    return empty, sum(share is None for share in shares)
 
 
 def _stock_licence_allowed(provider: str, licence_type: str) -> bool:
