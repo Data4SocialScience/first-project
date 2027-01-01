@@ -38,6 +38,7 @@ STEP_NAMES = {
     "script": "Script",
     "script_review": "Script",
     "script_plan": "Script",
+    "script_gaps": "Research and facts",
     "script_stage": "Script",
     "shot_planning": "Shot list",
     "stock": "Clips",

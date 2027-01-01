@@ -126,6 +126,7 @@ from vp.script_repair import (
 from vp.script_styles import load_script_style_guide
 from vp.scripting.adapters import (
     EVIDENCE,
+    GAPS,
     PLAN,
     SCRIPT,
     SCRIPT_STAGE_ADAPTERS,
@@ -663,18 +664,30 @@ class OfflinePipeline:
             plan = json.loads(self.store.get_bytes(plan_ref.artifact_id).decode("utf-8"))
             questions = tuple(plan["questions"])
             stage_params["plan_artifact_id"] = plan_ref.artifact_id
-        research_res = self._run(
-            C("research"),
-            request=ResearchRequest(
-                tenant_id=tenant_id,
-                job_id=job.id,
-                topic=str(brief.get("topic", "topic")),
-                format_policy=format_policy,
-                queries=questions,
-            ),
-            result_type=ResearchResult,
-        )
-        research_art = research_res.artifacts[0]
+
+        def _research(queries: tuple[str, ...], **more: Any) -> ArtifactRef:
+            found = self._run(
+                C("research"),
+                request=ResearchRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    topic=str(brief.get("topic", "topic")),
+                    format_policy={**format_policy, **more},
+                    queries=queries,
+                ),
+                result_type=ResearchResult,
+            )
+            ref: ArtifactRef = found.artifacts[0]
+            return ref
+
+        # A plan from before has no searches; its job goes on as it began and pays nothing twice.
+        searches = tuple(plan.get("searches") or ()) if new_script else ()
+        if searches and str(brief.get("script_style") or "") != "marketing":
+            research_art = self._research_twice(
+                job, C("script_gaps"), brief_ref, _research, searches, stage_params
+            )
+        else:
+            research_art = _research(questions)
         report.timings["intake_research_s"] = round(time.monotonic() - t0, 2)
 
         # 3. script + evidence review + script review --------------------------
@@ -3977,6 +3990,56 @@ class OfflinePipeline:
             raise last_error
         assert self._last_result is not None
         return self._last_result
+
+    def _research_twice(
+        self,
+        job: Job,
+        gaps_ctx: StageContext,
+        brief_ref: ArtifactRef,
+        research: Callable[..., ArtifactRef],
+        searches: tuple[str, ...],
+        stage_params: dict[str, Any],
+    ) -> ArtifactRef:
+        """Search, read, see what is missing, and search for that. Both rounds become one."""
+        from vp.providers.ollama import joined_research
+        from vp.scripting.research import FIRST_PAGES, MORE_PAGES
+
+        def _load(ref: ArtifactRef) -> dict[str, Any]:
+            data: dict[str, Any] = json.loads(self.store.get_bytes(ref.artifact_id).decode("utf-8"))
+            return data
+
+        first = research(searches, read_pages=FIRST_PAGES)
+        notes_ref = self._run(
+            gaps_ctx,
+            request=BriefNormalizationRequest(
+                tenant_id=job.tenant_id,
+                job_id=job.id,
+                raw_brief_ref=brief_ref,
+                params={**stage_params, "research_artifact_id": first.artifact_id},
+            ),
+            result_type=BriefNormalizationResult,
+            adapter_id=GAPS,
+        ).artifacts[0]
+        stage_params["notes_artifact_id"] = notes_ref.artifact_id
+        more = tuple(_load(notes_ref)["searches"])
+        if not more:
+            return first
+        found = _load(first)
+        second = research(
+            more, read_pages=MORE_PAGES, known_urls=[s.get("url") for s in found["sources"]]
+        )
+        row = self.store.put(
+            tenant_id=job.tenant_id,
+            job_id=job.id,
+            data=json.dumps(
+                joined_research(found, _load(second)), ensure_ascii=False, indent=2
+            ).encode("utf-8"),
+            media_type="application/json; charset=utf-8",
+            adapter_id="offline_pipeline",
+            adapter_version="1.0.0",
+            exact_params={"job_id": job.id, "rounds": 2},
+        )
+        return _as_ref(self.store.ref_dict(row.artifact_id))
 
     def _promise_length(
         self, job: Job, brief: dict[str, Any], brief_ref: ArtifactRef, script_ref: ArtifactRef
