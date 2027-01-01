@@ -120,10 +120,11 @@ It needs `VP_M1_PROVIDER=openai` or `gemini` and the keys of **both**: one compa
    the checking model first mark sentences that sound written, and the edit says those anew, once.
 3. `script_stage_evidence`: no model. Every exact sentence needs its own verdict, and every quote must be on the saved
    page. Anything else stops the run.
-4. The editorial review and approval 1 stay as they are, with one exception: sentences that still sound written
-   (`for_readers`) wait at approval 1 for a person, also in a test video. `vp approve` and `vp resume` go on from there.
-   In a test video with a ready script (below), the Script lead's "final" is enough when all marks are about the sound
-   only (`style_only`).
+4. The editorial review and approval 1 stay as they are, with one exception: marked sentences (`for_readers`) wait at
+   approval 1 for a person, also in a test video. `vp approve` and `vp resume` go on from there. A **test video** goes on
+   by itself when all marks are about the sound only (`style_only`), and lists those sentences in its report (owner,
+   1 January 2027: "Yes, let them go on"). Nobody's approval is written down for it. Any other mark still waits, and so
+   does a ready script (below) whose "final" was given for another text.
 
 At most 22 model calls in Urdu, 19 in English, up to three of them for the thread (a second model reads the whole script, the writer writes it once more where a viewer gets lost, and the end is read again; what still jumps waits for a person at approval 1, whoever called the text final), one of them only when too few notes could be used and one only when a promised number of things is not complete (the last one notes who and what each sentence shows, for the picture search) and one search, plus one repeat for each reply that is not JSON.
 
