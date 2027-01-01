@@ -26,7 +26,7 @@ from vp.failures import FailureType, PipelineFailure
 from vp.scripting import prompts
 from vp.scripting.models import FactCard, FinishedScript, ScriptBrief, Sentence, Verdict
 from vp.scripting.output import script_payload
-from vp.scripting.pictures import with_picture_notes
+from vp.scripting.pictures import thoughts, with_picture_notes
 from vp.visual_story import complete_visual_beats, picture_notes
 
 # ruff: noqa: RUF001
@@ -177,6 +177,76 @@ def test_only_numbers_from_the_quote_can_be_drawn() -> None:
 def test_a_sentence_without_an_answer_has_no_note() -> None:
     notes = _notes({"id": "s99", "who": "nobody"}, {**GOOD_NOTE, "id": "s01"}, {"id": "s05"})
     assert notes["s01"] and notes["s03"] is None and notes["s05"] is None
+
+
+CHANNEL = "ویڈیو یوٹیوب پر ڈال دیں۔"
+JOKE = "پھر یوٹیوب ہاں یا ناں کرتا ہے، رشتے والوں کی طرح۔"
+SEVERAL = SCRIPT.model_copy(
+    update={
+        "sentences": (Sentence(sentence_id="s01", text=f"{CHANNEL} {JOKE}"), *SCRIPT.sentences[1:])
+    }
+)
+
+
+def _several(*rows: Any) -> tuple[Sentence, ...]:
+    reader = Recorded("alpha", pictures={"sentences": list(rows)})
+    return with_picture_notes(SEVERAL, "AI", reader).sentences
+
+
+def test_each_thought_of_a_line_has_a_picture_note_of_its_own() -> None:
+    """Test video 3: one note for three thoughts, and a family stood where YouTube was meant."""
+    whole = {"id": "s01", "does": "uploads a video"}
+    joke = {"id": "s01.2", "does": "channel owner waits for an answer", "things": ["family visit"]}
+    line, other, *_ = _several(whole, {"id": "s01.1", "does": "uploads a film"}, joke)
+    assert line.picture and line.picture.does == "uploads a video", "the note of the line stays"
+    assert [p.text for p in line.pictures] == [CHANNEL, JOKE]
+    assert [p.does for p in line.pictures] == [
+        "uploads a film",
+        "channel owner waits for an answer",
+    ]
+    assert line.pictures[1].things == ("family visit",)
+    assert other.pictures == (), "one thought needs no second note"
+
+
+def test_a_thought_without_an_answer_keeps_its_words_so_that_the_line_stays_whole() -> None:
+    line, *_ = _several({"id": "s01.2", "does": "waits"})
+    assert [(p.text, p.does) for p in line.pictures] == [(CHANNEL, ""), (JOKE, "waits")]
+    assert _several({"id": "s01", "does": "uploads"})[0].pictures == ()
+
+
+def test_a_thought_is_held_to_the_words_like_a_line() -> None:
+    row = {"id": "s01.1", "people": "woman", "country": "India", "said_by": {"country": "India"}}
+    assert _several({**row, "does": "uploads"})[0].pictures[0].country == ""
+    assert _several({**row, "does": "uploads"})[0].pictures[0].people == ""
+
+
+@pytest.mark.parametrize(
+    ("text", "parts"),
+    [
+        (f"{CHANNEL} {JOKE}", [CHANNEL, JOKE]),
+        ("کیسے؟ فیس لے کر سکھا دیں۔", ["کیسے؟ فیس لے کر سکھا دیں۔"]),
+        ("It pays 3.5 percent. Ask first. Yes!", ["It pays 3.5 percent.", "Ask first. Yes!"]),
+        ("No end", ["No end"]),
+    ],
+)
+def test_the_thoughts_joined_by_spaces_are_the_line(text: str, parts: list[str]) -> None:
+    assert thoughts(text) == parts and " ".join(parts) == text
+
+
+def test_the_notes_of_the_thoughts_are_saved_on_the_line() -> None:
+    brief = ScriptBrief(
+        request="online earning",
+        style="explainer",
+        language="ur",
+        target_seconds=20,
+        chars_per_second=13,
+    )
+    reader = Recorded("alpha", pictures={"sentences": [{"id": "s01.2", "does": "waits"}]})
+    saved = script_payload(with_picture_notes(SEVERAL, "AI", reader), brief)
+    line = saved["segments"][0]["sentences"][0]
+    assert " ".join(p["text"] for p in line["pictures"]) == line["text"]
+    assert ScriptSentence.model_validate(line).pictures[1].does == "waits"
+    assert "nobody has to read" in prompts.OPENINGS, "the picture model cannot write"
 
 
 def test_a_useless_reply_costs_the_notes_and_never_the_script() -> None:

@@ -183,6 +183,12 @@ class PictureNote(BaseModel):
     numbers: tuple[PictureNumber, ...] = ()
 
 
+class ThoughtPicture(PictureNote):
+    """The note of one thought inside a line that holds several. ``text`` is what is said there."""
+
+    text: str = Field(min_length=1)
+
+
 class ScriptSentence(BaseModel):
     """One spoken sentence, saved in ``ScriptSegment.sentences``.
 
@@ -199,6 +205,9 @@ class ScriptSentence(BaseModel):
     stress: tuple[str, ...] = ()  # words of this sentence that the voice should stress
     on_camera: bool = False  # the presenter is on screen while this is spoken
     picture: PictureNote | None = None  # only from the new script stage
+    # One note for each thought of a line with several. The texts, joined by single spaces, are
+    # ``text``. Empty when the line is one thought, and for a script from before 2 January 2027.
+    pictures: tuple[ThoughtPicture, ...] = ()
 
     @model_validator(mode="after")
     def _stress_is_spoken(self) -> Self:
