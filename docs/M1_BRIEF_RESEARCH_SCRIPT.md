@@ -125,6 +125,13 @@ It needs `VP_M1_PROVIDER=openai` or `gemini` and the keys of **both**: one compa
 
 At most 22 model calls in Urdu, 19 in English, up to three of them for the thread (a second model reads the whole script, the writer writes it once more where a viewer gets lost, and the end is read again; what still jumps waits for a person at approval 1), one of them only when too few notes could be used and one only when a promised number of things is not complete (the last one notes who and what each sentence shows, for the picture search) and one search, plus one repeat for each reply that is not JSON.
 
+**Several promised things ("five ways to ...")** are told and not counted off (owner, 1 January 2027). The title says the number;
+the voice need not. Each thing begins with what somebody does, and what was just said leads to it only where it truly does.
+`promise.like_a_list` marks what code can tell is a list: two things that begin with "third way", or three that begin with a
+question or with the same word. The marks go to the writer with the first look at the thread (no extra call) and to the polish;
+what is still marked waits for a person at approval 1. The thread reader says where a listener would not notice that another
+thing begins. The writer gets a model text of its own for this (`examples.LIST_TEXTS`, not yet judged by an Urdu speaker).
+
 With the better research (every news and explainer job since 1 January 2027) it is at most 27 calls in Urdu, 24 in
 English (each once more when the reply is not JSON), and at most 12 searches: up to three calls read the first pages, one looks for gaps, up to two read the new
 pages; they take the place of the one or two calls that made the notes before.
