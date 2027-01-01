@@ -16,6 +16,7 @@ from tests.test_soft_look_on_every_picture import _photo
 from tests.test_split_screens_keep_people import _split
 
 from vp import framing
+from vp.adapters.builtins import media_adapters
 from vp.adapters.builtins.render_adapters import LEAST_IN_USE, EditQCChecker
 from vp.contracts.base import Capability
 from vp.contracts.capabilities import QCRequest
@@ -208,3 +209,29 @@ def test_a_film_counts_by_its_fuller_moment(tmp_path: Path) -> None:
          "drawbox=x=0:w=320:color=white:t=fill:enable='gt(t,2)'", "-pix_fmt", "yuv420p", str(media)]
     )  # fmt: skip
     assert share_in_use(media, 0.0, 1.5) < LEAST_IN_USE < 0.4 < share_in_use(media, 0.0, 4.0)
+
+
+def test_a_stand_in_picture_shows_something_and_follows_from_its_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Random colours were now and then almost one plain colour: the free demo failed by chance."""
+    monkeypatch.setattr(media_adapters, "_result", lambda *_, **__: {})
+
+    def picture(words: str) -> bytes:
+        made: list[bytes] = []
+        ctx: Any = SimpleNamespace(
+            read_bytes=lambda _: words.encode(), write_artifact=lambda data, **_: made.append(data)
+        )
+        ref = SimpleNamespace(artifact_id="prompt")
+        media_adapters.FakeImageGen(ctx).execute(
+            SimpleNamespace(aspect_ratio="16:9", prompt_ref=ref)
+        )
+        return made[0]
+
+    pictures = [picture(f"scene {n}") for n in range(6)]
+    assert picture("scene 0") == pictures[0]
+    assert len(set(pictures)) == 6
+    for n, data in enumerate(pictures):
+        shown = tmp_path / f"{n}.png"
+        shown.write_bytes(data)
+        assert share_in_use(shown, 0, 0) > 2 * LEAST_IN_USE
