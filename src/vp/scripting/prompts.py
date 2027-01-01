@@ -513,8 +513,7 @@ PICTURES = (
     "subject: name that subject again in 'does' and 'topic_here'.\n"
     "Where a thought compares or jokes, 'does' and 'topic_here' show the real subject, and what it "
     "is compared with goes only into 'things'. In 'the bank looks at your form like a strict "
-    "teacher' a bank clerk reads a form, and 'strict teacher' is a thing.\n"
-    + DATA_RULE + "\n"
+    "teacher' a bank clerk reads a form, and 'strict teacher' is a thing.\n" + DATA_RULE + "\n"
     'Shape: {{"sentences": [{{"id": "", "who": "", "people": "", "country": "", "place": "", '
     '"life": "", "said_by": {{"people": "", "country": "", "life": ""}}, "does": "", '
     '"topic_here": "", "things": [""], "numbers": [{{"label": "", "value": 0, "of": null}}]}}]}}'
