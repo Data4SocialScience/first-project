@@ -17,8 +17,11 @@ from vp.scripting.cards import with_who
 from vp.scripting.check import refusal
 from vp.scripting.length import cut_to_length
 from vp.scripting.models import FactCard, Page, Sentence
+from vp.scripting.promise import counts_off
 from vp.scripting.research import Notes, all_cards, stories
 from vp.scripting.stage import write_script
+
+# ruff: noqa: RUF001
 
 LAHORE = (
     "By Shahzada Irfan Ahmed\n28 November, 2016\n"
@@ -59,7 +62,8 @@ def test_an_old_sum_is_told_with_its_year_or_not_at_all() -> None:
 
     assert "page of 2016" in str(look("They earn up to 50,000 rupees."))
     assert look("In 2016 they earned up to 50,000 rupees.") is None
-    assert look("They teach students overseas.") is None
+    assert "page of 2016" in str(look("They teach students overseas.")), "since the second run"
+    assert look("In 2016 they taught students overseas.") is None
     fresh = card.model_copy(update={"card_id": "w9", "old": False, "date": "2026"})
     assert look("They earn up to 50,000 rupees.", fresh) is None
 
@@ -126,3 +130,78 @@ def test_the_writer_shortens_a_long_script_before_code_cuts_it() -> None:
 @pytest.mark.parametrize("text", [prompts.OPENINGS, prompts.PICK])
 def test_the_opening_stands_for_all_promised_things(text: str) -> None:
     assert "several" in text and "one of" in text
+
+
+# --- The second real run, from the same pages -------------------------------------------------
+
+
+def test_what_a_person_did_years_ago_is_not_told_as_today() -> None:
+    """A man of an article of 2016 was said to teach over Skype now, which has closed since."""
+    quote = "Here in Lahore he hires teachers to teach Quran to students via skype."
+    usman = FactCard(
+        card_id="w20",
+        kind="world",
+        fact="f",
+        quote=quote,
+        source_id="p",
+        date="2016",
+        role="person",
+        old=True,
+    )
+
+    def look(text: str, card: FactCard, *more: FactCard) -> str | None:
+        cards = {c.card_id: c for c in (card, *more)}
+        return refusal({"verdict": "supported", "cards": list(cards)}, text, cards, "")
+
+    now = "لاہور میں محمد عثمان اسکائپ پر قرآن پڑھواتے ہیں۔"
+    assert "page of 2016" in str(look(now, usman))
+    assert look("2016 میں لاہور کے محمد عثمان اسکائپ پر قرآن پڑھواتے تھے۔", usman) is None
+    assert look(now, usman.model_copy(update={"old": False})) is None
+    fresh = usman.model_copy(update={"card_id": "w9", "old": False, "date": "2026"})
+    assert look(now, usman, fresh) is None
+    general = usman.model_copy(update={"role": "what"})
+    assert look("شہد کی مکھیاں شہد بناتی ہیں۔", general) is None, (
+        "the world in general does not age"
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "language", "heard"),
+    [
+        ("دوسرا راستہ، آن لائن تدریس۔", "ur", True),
+        ("آخری راستہ، بلاگنگ۔", "ur", True),
+        ("آن لائن پڑھانے کا کام۔", "ur", False),
+        ("پہلے اپنے کام کے نمونے بنائیں۔", "ur", False),
+        ("Second, teach online.", "en", True),
+        ("It takes seconds.", "en", False),
+    ],
+)
+def test_the_word_that_counts_off_is_known(text: str, language: str, heard: bool) -> None:
+    assert counts_off(text, language) is heard
+
+
+@pytest.mark.parametrize(
+    ("better", "taken"),
+    [("After five hours: 9 degrees less.", False), ("Second: 9 degrees less in five hours.", True)],
+)
+def test_the_polish_keeps_the_word_that_counts_off(better: str, taken: bool) -> None:
+    from tests import test_a_promised_number as five
+
+    def fine(user: str) -> dict[str, Any]:
+        listed = user.split("Script items:\n", 1)[1].splitlines()
+        names = [line[1:].split("] ", 1)[0] for line in listed]
+        return {"items": [{"id": n, "verdict": "no_fact", "cards": []} for n in names]}
+
+    change = {"items": [{"id": "s03", "text": better}]}
+    script, _, _ = five._write(list(five.TOLD), fine, read_aloud=change)
+    assert (better in [s.text for s in script.sentences]) is taken
+
+
+def test_a_person_sees_when_the_voice_never_says_the_promised_number() -> None:
+    from tests import test_a_promised_number as five
+
+    script, _, _ = five._write(list(five.TOLD))
+    assert not [m for m in script.for_readers if "never says" in m.reason]
+    silent = [("Here are some easy ways.", [], 0), *five.TOLD[1:]]
+    script, _, _ = five._write(silent)
+    assert [m for m in script.for_readers if "never says" in m.reason]

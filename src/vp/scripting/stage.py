@@ -39,7 +39,15 @@ from vp.scripting.models import (
     TextModel,
     Verdict,
 )
-from vp.scripting.promise import WORDS, in_order, promised_by, told, with_number
+from vp.scripting.promise import (
+    WORDS,
+    counts_off,
+    in_order,
+    numbers_named,
+    promised_by,
+    told,
+    with_number,
+)
 from vp.scripting.research import (
     FIRST_SEARCHES,
     Notes,
@@ -636,7 +644,17 @@ def _one_thread(
 def _unkept_promise(draft: _Draft, brief: ScriptBrief, plan: Plan) -> list[Refusal]:
     """The request promised a number and the script tells another. Nobody but a person decides."""
     count = told(draft.sentences)
-    if not plan.promised or count == plan.promised:
+    if plan.promised and count == plan.promised:
+        if any(count in numbers_named(s.text) for s in draft.sentences if not s.point):
+            return []
+        return [
+            Refusal(
+                item_id=draft.sentences[0].sentence_id,
+                text=draft.sentences[0].text,
+                reason=f"the voice never says that {count} {plan.things} are coming",
+            )
+        ]
+    if not plan.promised:
         return []
     reason = (
         f"the request promises {plan.promised} {plan.things}, "
@@ -700,6 +718,10 @@ def _read_aloud(
     for row in rows(data, "items"):
         item_id, text = str(row.get("id") or ""), str(row.get("text") or "")
         if item_id in before and text.strip() and text.strip() != before[item_id].text:
+            old = before[item_id]
+            promised = plan.promised and old.point and counts_off(old.text, brief.language)
+            if promised and not counts_off(text, brief.language):
+                continue  # by that word the listener hears that the next thing begins
             draft.replace(item_id, text)
             changed.add(item_id)
 
