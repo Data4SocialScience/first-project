@@ -244,6 +244,31 @@ def test_words_about_something_real_get_no_made_picture(monkeypatch) -> None:
     assert _clips(shop.film())[:3] == ["made", "101", "made"]
 
 
+def test_the_order_knows_who_the_words_around_it_mean(monkeypatch) -> None:
+    """'She now earns more' tells of nobody real, until one hears the sentence before it."""
+    shop = Workshop(monkeypatch)
+    shop.film()
+    prompt = next(prompt for name, prompt in shop.calls if name == "order")
+    rows = [json.loads(x) for x in prompt.splitlines() if x.startswith('{"id"')]
+    assert [row["words"] for row in rows[:3]] == list(SAID[:3])
+    assert "before" not in rows[0]
+    assert rows[1]["before"] == SAID[0] and rows[1]["after"] == SAID[2]
+    assert "Also true if only the words around them tell it" in prompt
+
+
+def test_the_opening_is_ordered_as_the_moment_where_the_viewer_stays(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.hints = {103}
+    shop.film()
+    order = next(prompt for name, prompt in shop.calls if name == "order")
+    rows = [json.loads(x) for x in order.splitlines() if x.startswith('{"id"')]
+    assert [row["id"] for row in rows if row.get("opening")] == ["scene_0", "scene_1", "scene_2"]
+    assert [row["id"] for row in rows if "opening" not in row] == ["scene_3"]
+    assert "there the viewer decides whether to stay" in order
+    found = next(prompt for name, prompt in shop.calls if name == "direct")
+    assert "The first three shots are the opening" in found
+
+
 @pytest.mark.parametrize(
     "text",
     ["A man walks through Karachi.", "The singer Madonna on a stage.", "A crowd of 500 people.",
@@ -309,8 +334,8 @@ def _image_reply(cost: float = 0.014, **size: int) -> httpx.Response:
     return httpx.Response(200, json={"data": [{"b64_json": _png(**size)}], "usage": {"cost": cost}})
 
 
-def _order(place: str = "kitchen", shot: str = "scene_1") -> made.Order:
-    return made.Order(shot, f"A woman pours tea in a {place}.")
+def _order(place: str = "kitchen", shot: str = "scene_1", words: str = "She pours.") -> made.Order:
+    return made.Order(shot, f"A woman pours tea in a {place}.", words)
 
 
 def _paint(desk, order: made.Order, attempt: int = 1):  # noqa: F811
@@ -336,15 +361,58 @@ def test_one_order_is_one_booked_call_to_one_maker(desk) -> None:  # noqa: F811
 def test_a_video_that_goes_on_does_not_pay_for_its_pictures_again(desk) -> None:  # noqa: F811
     desk.replies.append(_image_reply())
     assert _paint(desk, _order()) == _paint(desk, _order())
+    assert _paint(desk, _order("garden")) is not None  # the same shot, ordered in other words
     assert len(desk.sent) == 1
+    for other in (_order(words="He waits."), _order(shot="scene_2")):
+        desk.replies.append(_image_reply())
+        _paint(desk, other)
+    assert len(desk.sent) == 3
+    _paint(desk, _order(), attempt=2)
+    desk.ctx.extra["last_look"] = True
+    _paint(desk, _order())
+    assert len(desk.sent) == 5
+
+
+def _make(desk, orders: list[made.Order], attempt: int = 1) -> set[str]:  # noqa: F811
+    scenes = {order.shot: {"scene_id": order.shot} for order in orders}
+    write = desk.ctx.write_artifact  # the stand-in does not know the mark for made things
+    desk.ctx.write_artifact = lambda data, synthetic=False, **more: write(data, **more)
+    return set(made_pictures.make(
+        desk.ctx, orders, attempt, model=MODEL, scenes=scenes, aspect_ratio="16:9",
+        adapter_id="pixabay_stock", adapter_version="1.0.0",
+    ))  # fmt: skip
+
+
+def test_all_paid_pictures_come_back_at_the_limit_in_other_words(desk) -> None:  # noqa: F811
+    """The free rehearsal of 31 December 2026: 12 pictures were paid before a stop. The video went
+    on with other orders for the same shots, the limit was reached, and none was in the film."""
+    desk.replies += [_image_reply(0.007) for _ in range(MOST_ORDERS)]
+    paid = [f"shot_{n}" for n in range(MOST_ORDERS)]
+    assert _make(desk, [_order(shot=shot) for shot in paid]) == set(paid)
+    again = [_order("garden", shot=shot) for shot in ["new_1", "new_2", *paid, "new_3"]]
+    assert _make(desk, again) == set(paid)
+    assert len(desk.sent) == MOST_ORDERS
+
+
+def test_one_lost_order_does_not_cost_the_other_pictures(desk) -> None:  # noqa: F811
+    desk.replies += [httpx.ReadTimeout("late"), *[_image_reply() for _ in range(3)]]
+    orders = [_order(shot=f"shot_{n}") for n in range(4)]
+    assert _make(desk, orders) == {"shot_1", "shot_2", "shot_3"}
+
+
+def test_a_refusal_is_not_repeated_for_all(desk) -> None:  # noqa: F811
+    no = {"error": {"message": "no maker"}}
+    desk.replies += [httpx.Response(404, json=no) for _ in range(4)]
+    assert _make(desk, [_order(shot=f"shot_{n}") for n in range(4)]) == set()
+    assert len(desk.sent) == 2
 
 
 def test_a_video_gets_a_fixed_number_of_made_pictures(desk) -> None:  # noqa: F811
     desk.replies += [_image_reply(0.007) for _ in range(MOST_ORDERS + 2)]
-    got = [_paint(desk, _order(f"room with {'x' * n} light")) for n in range(MOST_ORDERS + 2)]
+    got = [_paint(desk, _order(shot=f"shot_{n}")) for n in range(MOST_ORDERS + 2)]
     assert [g is not None for g in got] == [True] * MOST_ORDERS + [False] * 2
     assert len(desk.sent) == MOST_ORDERS
-    assert _paint(desk, _order("room with  light")) is not None  # an old one is still there
+    assert _paint(desk, _order(shot="shot_0")) is not None  # an old one is still there
     client = pixabay.ProviderHTTPClient(allowed_hosts=("openrouter.ai",), run_id=JOB)
     assert picture_questions.booked_minor(client, JOB) == 0  # the check keeps its own money
 

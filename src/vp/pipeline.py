@@ -18,6 +18,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import func, select
@@ -26,6 +27,7 @@ from sqlalchemy.orm import Session
 from vp.adapters.registry import AdapterRegistry
 from vp.approvals import (
     AUTOMATIC_TEST,
+    LEAD_FINAL,
     POLICY_CHECK,
     ApprovalError,
     create_approval,
@@ -126,12 +128,14 @@ from vp.script_repair import (
 from vp.script_styles import load_script_style_guide
 from vp.scripting.adapters import (
     EVIDENCE,
+    GAPS,
     PLAN,
     SCRIPT,
     SCRIPT_STAGE_ADAPTERS,
     new_stage_is_on,
     refuse_another_way,
 )
+from vp.scripting.ready import LEAD, lead_final, ready_script
 from vp.stages import StageContext, StageRunner, _emit
 from vp.storage import ArtifactStore, ObjectStore
 from vp.unused_ideas import texts_left_out, unused_ideas
@@ -611,6 +615,11 @@ class OfflinePipeline:
         brief_ref = _as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id))
         # The new script stage is off unless the operator sets VP_SCRIPT_STAGE=new.
         new_script = not supplied and new_stage_is_on()
+        # Written and read by the owner before this video: nothing of it is paid again.
+        ready = None
+        if not supplied:
+            steps = self._steps_so_far(job.id)
+            ready = ready_script(self.store, tenant_id, job.id, brief, steps, new_way=new_script)
         if brief.get("speaking_style") == "friend" and not new_script and not supplied:
             # Said before anything is paid: the old way knows one style and would ignore the choice.
             raise PipelineFailure(
@@ -640,7 +649,7 @@ class OfflinePipeline:
                 format_policy[key] = brief[key]
         questions: tuple[str, ...] = ()
         stage_params: dict[str, Any] = {}
-        if new_script:
+        if new_script and not ready:
             from vp.providers.ollama import chars_per_second_for
 
             stage_params = {
@@ -663,18 +672,32 @@ class OfflinePipeline:
             plan = json.loads(self.store.get_bytes(plan_ref.artifact_id).decode("utf-8"))
             questions = tuple(plan["questions"])
             stage_params["plan_artifact_id"] = plan_ref.artifact_id
-        research_res = self._run(
-            C("research"),
-            request=ResearchRequest(
-                tenant_id=tenant_id,
-                job_id=job.id,
-                topic=str(brief.get("topic", "topic")),
-                format_policy=format_policy,
-                queries=questions,
-            ),
-            result_type=ResearchResult,
-        )
-        research_art = research_res.artifacts[0]
+
+        def _research(queries: tuple[str, ...], **more: Any) -> ArtifactRef:
+            found = self._run(
+                C("research"),
+                request=ResearchRequest(
+                    tenant_id=tenant_id,
+                    job_id=job.id,
+                    topic=str(brief.get("topic", "topic")),
+                    format_policy={**format_policy, **more},
+                    queries=queries,
+                ),
+                result_type=ResearchResult,
+            )
+            ref: ArtifactRef = found.artifacts[0]
+            return ref
+
+        # A plan from before has no searches; its job goes on as it began and pays nothing twice.
+        searches = tuple(plan.get("searches") or ()) if new_script and not ready else ()
+        if ready:
+            research_art = _as_ref(self.store.ref_dict(ready[0]))
+        elif searches and str(brief.get("script_style") or "") != "marketing":
+            research_art = self._research_twice(
+                job, C("script_gaps"), brief_ref, _research, searches, stage_params
+            )
+        else:
+            research_art = _research(questions)
         report.timings["intake_research_s"] = round(time.monotonic() - t0, 2)
 
         # 3. script + evidence review + script review --------------------------
@@ -772,7 +795,14 @@ class OfflinePipeline:
                 adapter_id="supplied_script" if supplied else None,
             )
 
-        if new_script:
+        script_res: Any
+        if ready:
+            written = json.loads(self.store.get_bytes(ready[1]).decode("utf-8"))
+            script_res = SimpleNamespace(
+                artifacts=[_as_ref(self.store.ref_dict(ready[1]))],
+                warnings=tuple(written.get("warnings") or ()),
+            )
+        elif new_script:
             script_res = self._run(
                 C("script_stage"),
                 request=ScriptWritingRequest(
@@ -1628,9 +1658,35 @@ class OfflinePipeline:
             bundle=approval1_bundle,
         )
         # A text that still sounds written waits for a person, also in a test video: the voice is the
-        # next thing that costs money. Approved and resumed, the job goes on from here.
+        # next thing that costs money. Approved and resumed, the job goes on from here. In a test
+        # video the Script lead's "final" for exactly this text is enough when all marks are about
+        # the style. A mark about the facts, a promise or the thread waits as before.
         for_readers = approval1_bundle.get("for_readers") or []
-        if auto_approve and not for_readers:
+        final = None
+        if auto_approve and for_readers:
+            final = lead_final(self.store, tenant_id, job.id, script_data)
+            if final is not None and final.problem:
+                report.warnings.append(
+                    f"The {LEAD}'s final does not count here, a person decides: {final.problem}"
+                )
+                final = None
+        if final is not None:
+            _refuse_auto_approve_on_real_job(self.session, job)
+            said = (
+                f"the {LEAD} called exactly this text final at {final.at}; "
+                f"{len(for_readers)} sentence(s) marked for style only stay as they are"
+            )
+            decide(
+                self.session,
+                approval_id=apr1.id,
+                decision="approved",
+                decided_by=LEAD,
+                approver_role=LEAD_FINAL,
+                notes=f"{said} ({_automatic_note(self.session, job)})",
+                bundle_hash=apr1.required_config_hash,
+            )
+            report.warnings.append(f"Approval 1: {said}.")
+        elif auto_approve and not for_readers:
             _refuse_auto_approve_on_real_job(self.session, job)
             decide(
                 self.session,
@@ -1641,6 +1697,7 @@ class OfflinePipeline:
                 notes=f"approval1 approved automatically ({_automatic_note(self.session, job)})",
                 bundle_hash=apr1.required_config_hash,
             )
+        if final is not None or (auto_approve and not for_readers):
             require_approved(
                 self.session,
                 job_id=job.id,
@@ -1923,7 +1980,7 @@ class OfflinePipeline:
             "scenes": ranked_scenes if ranked_reuse else (),
             "language": language,
         }
-        made_by = self.resolved_bindings.get("image_generation", {})
+        made_by = getattr(self, "resolved_bindings", {}).get("image_generation", {})
         picture_model = made_by.get("adapter") == "openrouter_pictures" and not is_not_used(
             "image_generation"
         )
@@ -2327,6 +2384,12 @@ class OfflinePipeline:
                         "allow_stock_reuse": curated_reuse,
                         "visual_story": visual_story,
                         "require_scene_match": ranked_reuse,
+                        # The part of each picture that must stay in view, for split screens.
+                        "keep": {
+                            c["scene_id"]: c["keep"]
+                            for c in stock_clip_dicts
+                            if c.get("scene_id") and c.get("keep")
+                        },
                         "pacing": {
                             "min_shot_s": style.pacing.min_shot_s,
                             "max_shot_s": style.pacing.max_shot_s,
@@ -3977,6 +4040,56 @@ class OfflinePipeline:
             raise last_error
         assert self._last_result is not None
         return self._last_result
+
+    def _research_twice(
+        self,
+        job: Job,
+        gaps_ctx: StageContext,
+        brief_ref: ArtifactRef,
+        research: Callable[..., ArtifactRef],
+        searches: tuple[str, ...],
+        stage_params: dict[str, Any],
+    ) -> ArtifactRef:
+        """Search, read, see what is missing, and search for that. Both rounds become one."""
+        from vp.providers.ollama import joined_research
+        from vp.scripting.research import FIRST_PAGES, MORE_PAGES
+
+        def _load(ref: ArtifactRef) -> dict[str, Any]:
+            data: dict[str, Any] = json.loads(self.store.get_bytes(ref.artifact_id).decode("utf-8"))
+            return data
+
+        first = research(searches, read_pages=FIRST_PAGES)
+        notes_ref = self._run(
+            gaps_ctx,
+            request=BriefNormalizationRequest(
+                tenant_id=job.tenant_id,
+                job_id=job.id,
+                raw_brief_ref=brief_ref,
+                params={**stage_params, "research_artifact_id": first.artifact_id},
+            ),
+            result_type=BriefNormalizationResult,
+            adapter_id=GAPS,
+        ).artifacts[0]
+        stage_params["notes_artifact_id"] = notes_ref.artifact_id
+        more = tuple(_load(notes_ref)["searches"])
+        if not more:
+            return first
+        found = _load(first)
+        second = research(
+            more, read_pages=MORE_PAGES, known_urls=[s.get("url") for s in found["sources"]]
+        )
+        row = self.store.put(
+            tenant_id=job.tenant_id,
+            job_id=job.id,
+            data=json.dumps(
+                joined_research(found, _load(second)), ensure_ascii=False, indent=2
+            ).encode("utf-8"),
+            media_type="application/json; charset=utf-8",
+            adapter_id="offline_pipeline",
+            adapter_version="1.0.0",
+            exact_params={"job_id": job.id, "rounds": 2},
+        )
+        return _as_ref(self.store.ref_dict(row.artifact_id))
 
     def _promise_length(
         self, job: Job, brief: dict[str, Any], brief_ref: ArtifactRef, script_ref: ArtifactRef

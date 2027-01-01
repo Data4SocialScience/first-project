@@ -41,11 +41,11 @@ def test_the_urdu_writer_sees_the_notes_and_the_text_made_from_them() -> None:
     assert not any(n in system + user for _, system, user in checker.asked for n in FIRST.notes)
 
 
-def test_every_step_that_writes_urdu_sees_the_ten_pairs() -> None:
+def test_every_step_that_writes_urdu_sees_all_pairs() -> None:
     fixed = {"items": [{"id": "s02", "text": GOOD[1]["text"], "cards": ["w1"]}]}
     _, writer, checker = _run([GOOD[0], BAD, *GOOD[2:]], brief=URDU, repair=fixed)
     pairs = SPOKEN_PAIRS["ur"]
-    assert len(pairs) == 10
+    assert len(pairs) == 11
     for step, system, _ in writer.asked:
         shown = [text in system for pair in pairs for text in pair]
         assert not any(shown) if step == "cards" else all(shown), step

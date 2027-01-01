@@ -15,10 +15,10 @@ from vp.profiles.targets import (
 
 def test_defaults_match_brief() -> None:
     r = ResolvedTargets()
-    # Owner decision 24 Dec 2026: $4.00 a day, warning at $3.00.
+    # Owner: $5.00 a sprint (1 Jan 2027), warning at $3.00 (24 Dec 2026).
     assert r.cost_cap_long_minor == 300
     assert r.cost_cap_short_minor == 300
-    assert r.daily_spend_cap_minor == 400
+    assert r.daily_spend_cap_minor == 500
     assert r.daily_spend_warn_minor == 300
     assert r.loudness_lufs == -14.0
     assert r.true_peak_dbtp == -1.0

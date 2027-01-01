@@ -26,6 +26,19 @@ def _ago(**kw: float) -> str:
     return (datetime.now(UTC) - timedelta(**kw)).isoformat()
 
 
+def _clock(changes: dict[str, Any]) -> dict[str, Any]:
+    """A distance in a list of cases becomes a time now, when the test runs.
+
+    The list itself is read when the tests are collected, and a full run takes longer
+    than an hour: "in one hour", worked out there, is in the past when its turn comes.
+    """
+    now = datetime.now(UTC)
+    return {
+        key: (now + value).isoformat() if isinstance(value, timedelta) else value
+        for key, value in changes.items()
+    }
+
+
 def _chat(**changes: Any) -> dict[str, Any]:
     given = {
         "amount_minor": 120,
@@ -104,13 +117,13 @@ def test_a_real_video_gets_nothing_from_a_yes_in_the_chat(tmp_path: Any) -> None
         ({"amount_minor": 301}, "limit for one video"),
         ({"said_at": "yesterday"}, "not clear"),
         ({"said_at": "2026-12-28T21:40:00"}, "time zone"),
-        ({"said_at": _ago(hours=-1)}, "future"),
-        ({"said_at": _ago(hours=25)}, "older than 24 hours"),
+        ({"said_at": timedelta(hours=1)}, "future"),
+        ({"said_at": timedelta(hours=-25)}, "older than 24 hours"),
     ],
 )
 def test_an_unclear_or_too_large_yes_is_refused(changes: dict[str, Any], why: str) -> None:
     with pytest.raises(ValueError, match=why):
-        _chat(**changes)
+        _chat(**_clock(changes))
     assert shared.test_budget() is None, "nothing was approved"
 
 

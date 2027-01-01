@@ -205,7 +205,7 @@ def test_f17_ledger_daily_cap_trips_kill_switch_and_no_double_counting(tmp_path:
             # 2. Daily cap breach must actually trip the kill switch
             session.add(Job(id="job_other", tenant_id="t_def", format="long_form"))
             session.add(Job(id="job_daily", tenant_id="t_def", format="long_form"))
-            # Pre-load near the daily cap (400 minor across jobs): 250 + 120 = 370
+            # Pre-load near the daily cap (500 minor across jobs): 250 + 220 = 470
             session.add(
                 LedgerEntry(
                     id="led_near_cap",
@@ -216,7 +216,7 @@ def test_f17_ledger_daily_cap_trips_kill_switch_and_no_double_counting(tmp_path:
                     state="SETTLED",
                     estimated_minor=0,
                     reserved_minor=0,
-                    settled_minor=120,
+                    settled_minor=220,
                     day=led._today(),
                 )
             )

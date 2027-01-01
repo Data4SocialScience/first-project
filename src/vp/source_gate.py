@@ -367,15 +367,23 @@ def unsourced_numbers(sentence: str, sources: list[Mapping[str, Any]]) -> set[st
     return numbers_in(sentence) - allowed
 
 
+def _with_whole_numbers(text: str) -> str:
+    """Plain words in which minus 5, 3.5 and 1,200 are one word each, so none passes for 5 or 200."""
+    whole = ascii_digits(_folded(text)).replace("\u066b", ".")
+    whole = _GROUPED.sub(lambda m: re.sub(r"[,\u066c]", "", m.group()), whole)
+    whole = re.sub(r"(?<![^\s(\[])[-\u2212\u2013](?=\d)", "minus_", whole)
+    return _plain(re.sub(r"(?<=\d)\.(?=\d)", "_point_", whole))
+
+
 def quote_is_in_source(quote: str, sources: list[Mapping[str, Any]]) -> bool:
     """The quote is one unbroken passage of a cited source, not a single common word."""
-    plain = _plain(quote)
+    plain = _with_whole_numbers(quote)
     if not plain:
         return False
     long_enough = len(plain.split()) >= _MIN_QUOTE_WORDS
     for source in sources:
         for saved in _saved_texts(source):
-            body = _plain(saved)
+            body = _with_whole_numbers(saved)
             if plain == body or (long_enough and f" {plain} " in f" {body} "):
                 return True
     return False

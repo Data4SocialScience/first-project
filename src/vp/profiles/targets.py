@@ -72,10 +72,10 @@ class ResolvedTargets(BaseModel):
     proxy_width: int = Field(default=960, ge=1)
     proxy_height: int = Field(default=540, ge=1)
 
-    # Cost caps (minor units, USD). Owner decision 24 Dec 2026: $4.00 a day, warn at $3.00.
+    # Cost caps (minor units, USD). Owner: $5.00 a sprint (1 Jan 2027), warn at $3.00 (24 Dec 2026).
     cost_cap_long_minor: int = Field(default=300, ge=0)  # $3.00
     cost_cap_short_minor: int = Field(default=300, ge=0)  # $3.00
-    daily_spend_cap_minor: int = Field(default=400, ge=0)  # $4.00
+    daily_spend_cap_minor: int = Field(default=500, ge=0)  # $5.00
     daily_spend_warn_minor: int = Field(default=300, ge=0)  # $3.00
     currency: str = "USD"
     avatar_cost_per_accepted_minute_minor: int = Field(default=60, ge=0)  # $0.60

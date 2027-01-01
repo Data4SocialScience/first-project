@@ -58,6 +58,15 @@ class FactCard(_Frozen):
     date: str | None = None
     # Single words the page itself uses, copied from the quote: "math" and not "mathematics".
     said: tuple[str, ...] = ()
+    # From the better research: what kind of page it is, what the note is good for, and the side
+    # of the subject it belongs to. Empty in scripts from before.
+    page_kind: str = ""
+    role: str = ""
+    about: str = ""
+    # The words beside the quote on its page: a page can deny what a piece of its sentence says.
+    near: str = ""
+    # The page is years old: its numbers are told with their year or not at all.
+    old: bool = False
 
 
 class Plan(_Frozen):
@@ -65,6 +74,8 @@ class Plan(_Frozen):
     promise: str
     tone: str
     questions: tuple[str, ...]
+    # As typed into a search engine. A plan from before 1 January 2027 has none.
+    searches: tuple[str, ...] = ()
     assumptions: tuple[str, ...] = ()
     # What people call the subject, in the language of the video.
     subject: str = ""
@@ -108,6 +119,8 @@ class Verdict(_Frozen):
     status: Literal["supported", "no_fact"]
     cards: tuple[str, ...] = ()
     about_client: bool = False
+    # It tells what a certain person or company does. An old page then needs its year.
+    one_person: bool = True
 
 
 class FinishedScript(_Frozen):
@@ -124,3 +137,6 @@ class FinishedScript(_Frozen):
     verdicts: tuple[Verdict, ...] = ()
     # Sentences that still sound written after one rewriting. A person looks before the voice.
     for_readers: tuple[Refusal, ...] = ()
+    # Those of them that are marked for their sound and for nothing else. The others are about the
+    # facts, a promise or the thread, and only a person may let them pass.
+    style_only: tuple[str, ...] = ()

@@ -107,8 +107,13 @@ A stopped job goes on only in the way it began with, unless it already waits at 
 It needs `VP_M1_PROVIDER=openai` or `gemini` and the keys of **both**: one company writes, the other checks.
 `VP_M1_MODEL` must be unset, because it names one model for every company.
 
-1. `script_stage_plan`: audience, promise and 3 to 8 research questions from the client's full request. The normal
-   research stage searches for exactly these questions.
+1. `script_stage_plan`: audience, promise, 3 to 8 research questions from the client's full request, and up to 6
+   searches as a person types them (at most 10 words; a paragraph is dropped). The normal research stage makes these
+   searches and reads up to 12 pages: the best page of each search first, at most 3 of one publisher.
+   `script_stage_gaps` then reads every page, says what kind it is (official, study, news, own account, blog, trade,
+   or about something else) and what the script still lacks (a real person, a figure, what goes wrong), and names up to
+   6 more searches. A second research round makes them and reads up to 8 new pages. Nothing missing: no second round.
+   Marketing, and a plan saved before 1 January 2027, search for the questions as before.
 2. `script_stage`: fact cards with exact quotes (a card whose quote is not on the page is dropped), three openings,
    the whole script as speech, a check of title, opening text and every sentence by the other company, at most two
    repair rounds, and a read-aloud edit; what fails the check in it goes back. In Urdu, code (`scripting/ear.py`) and
@@ -117,8 +122,49 @@ It needs `VP_M1_PROVIDER=openai` or `gemini` and the keys of **both**: one compa
    page. Anything else stops the run.
 4. The editorial review and approval 1 stay as they are, with one exception: sentences that still sound written
    (`for_readers`) wait at approval 1 for a person, also in a test video. `vp approve` and `vp resume` go on from there.
+   In a test video with a ready script (below), the Script lead's "final" is enough when all marks are about the sound
+   only (`style_only`).
 
-At most 19 model calls in Urdu, 16 in English, one of them only when too few notes could be used and one only when a promised number of things is not complete (the last one notes who and what each sentence shows, for the picture search) and one search, plus one repeat for each reply that is not JSON.
+At most 22 model calls in Urdu, 19 in English, up to three of them for the thread (a second model reads the whole script, the writer writes it once more where a viewer gets lost, and the end is read again; what still jumps waits for a person at approval 1, whoever called the text final), one of them only when too few notes could be used and one only when a promised number of things is not complete (the last one notes who and what each sentence shows, for the picture search) and one search, plus one repeat for each reply that is not JSON.
+
+**Several promised things ("five ways to ...")** are told and not counted off (owner, 1 January 2027). The title says the number;
+the voice need not. Each thing begins with what somebody does, and what was just said leads to it only where it truly does.
+`promise.like_a_list` marks what code can tell is a list: two things that begin with "third way", or three that begin with a
+question or with the same word, or three that each say "but". The marks go to the writer with the first look at the thread (no extra call) and to the polish;
+what is still marked waits for a person at approval 1. The thread reader says where a listener would not notice that another
+thing begins. A warning may frame the video only when the viewer hears right after the opening what the video gives. The writer gets a model text of its own for this (`examples.LIST_TEXTS`, not yet judged by an Urdu speaker).
+
+With the better research (every news and explainer job since 1 January 2027) it is at most 27 calls in Urdu, 24 in
+English (each once more when the reply is not JSON), and at most 12 searches: up to three calls read the first pages, one looks for gaps, up to two read the new
+pages; they take the place of the one or two calls that made the notes before.
+
+A script can be read before its video starts: `VP_READY_SCRIPT=<file>` (`scripting/ready.py`) hands in a finished
+script with its research and the text of every page. The job copies them, searches and writes nothing, and refuses a
+file for another topic, language, style, region or length, or with a changed page. Step 3 and everything after it stay.
+
+**The Script lead's "final"** (owner, 1 January 2027: "Once a lead finalizes a response, there's no need to reassess
+it"). `uv run python -m vp.scripting.final <file>` shows the marks and changes nothing; the Script lead adds `--by "Script lead"`. That is
+saved in the file for exactly this title, opening text, sentences and marks; after any change it does not count. With
+it a **test video** goes on at approval 1 although sentences are marked for their sound. The approval is then written
+down as the Script lead's (`lead_final`), never as the owner's, and the video can never be published. It does not count
+for a mark about anything else (a sentence the fact check refused late, a promised number, one publisher for every
+fact, a thread that jumps, a question nobody answered), and not for a client's video. A file from before this change
+does not say what its marks are about, so it waits. A sentence without a fitting source still stops the run in step 3.
+
+At most 40 notes go to the writer, taken in turns from every page, so that one long page cannot push out the only
+warning. A quote must hold whole numbers: "5 percent" is no quote from "3.5 percent" or "-5 percent". The checker also
+sees the words beside each quote, only to notice that the page denies it. When a second model gives no usable answer
+about the thread or the sound, that is no "nothing found": a person decides at approval 1.
+
+A page's year counts, also when only its text says it. A number from a page three years old or older is refused unless
+the sentence says the year, and so is what a person did there. A script that is too long goes back to the writer in the one rewrite; what still does not
+fit is cut, and the sentences about one real person go together or stay together.
+
+The script must use what was found. Code compares the finished text with the notes: fewer than three pages used, or a
+real person or a limit in the strong notes and none in the text, and the writer writes it once more, together with what
+the reader of the thread marked (never a second extra call). The same reader also names, in the same call, up to three
+places where a viewer would swipe away; they help that one rewrite and never stop a video. When every fact in the script still comes from one publisher, a person
+decides at approval 1.
 
 Too long: the least important sentences go. Too little material: the video gets shorter. Approval 1 compares the
 script with the length that was asked, so a person sees this before the voice is paid. The voice may then be up to 15% shorter than the script promises, and never more than 15% longer than

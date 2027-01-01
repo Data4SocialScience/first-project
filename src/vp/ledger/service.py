@@ -359,6 +359,8 @@ class LedgerService:
                     f"{job_daily} minor (the ${owner_cap / 100:.2f} daily cap is not)",
                     {"job_id": entry.job_id, "cap_minor": job_daily},
                 )
+        if shared.sprint_now():
+            return  # the limit is not for a day: `shared` counts the sprint, for all sessions
         # The owner may have raised the limit for today; `shared` says so and counts by it.
         owner_cap = shared.daily_cap_today(owner_cap)
         if self.committed_for_provider_day(entry.tenant_id, entry.provider_id) + amount > owner_cap:
@@ -388,17 +390,20 @@ class LedgerService:
         return cap, warn
 
     def _warn_near_daily_cap(self, day_total_minor: int) -> None:
-        """Say clearly, once a day per job, when today's spend passes the warning point."""
+        """Say clearly, once a day per job, when the spend passes the warning point."""
         cap, warn = self._owner_daily_limits()
         today = self._today()
         if day_total_minor <= warn or self._warned_day == today:
             return
         self._warned_day = today
         cap = shared.daily_cap_today(cap)
+        sprint = shared.sprint_now()
+        period = f"sprint {sprint['number']}" if sprint else "today"
         message = (
-            f"WARNING: today's spend reaches ${day_total_minor / 100:.2f} of the "
-            f"${cap / 100:.2f} daily cap (warning at ${warn / 100:.2f}); "
-            f"${max(cap - day_total_minor, 0) / 100:.2f} left today (UTC day, all sessions)."
+            f"WARNING: {period}'s spend reaches ${day_total_minor / 100:.2f} of the "
+            f"${cap / 100:.2f} {'sprint' if sprint else 'daily'} cap (warning at "
+            f"${warn / 100:.2f}); ${max(cap - day_total_minor, 0) / 100:.2f} left "
+            f"{f'in {period} (all sessions)' if sprint else 'today (UTC day, all sessions)'}."
         )
         # A broken log or console must never stop a spend check.
         with contextlib.suppress(Exception):

@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
+from typing import Any
 
 from vp.failures import FailureType, PipelineFailure
 from vp.scripting import prompts
@@ -88,23 +89,39 @@ def written_for_readers(
 
 def heard(
     parts: Mapping[str, str], listener: TextModel, only: set[str] | None = None
-) -> list[Refusal]:
+) -> list[Refusal] | None:
     """What a second model would not say aloud. `only`: the parts it may mark this time.
 
-    An unusable reply marks nothing: this is about the sound, and the fact check is another step.
-    A stop for money or a missing key still stops.
+    None: the reply could not be used, so nobody has listened.
     """
     ask = f"Script:\n{json.dumps(dict(parts), ensure_ascii=False)}"
     if only is not None:
         ask += f"\n\nJudge only these parts, the others are settled: {', '.join(sorted(only))}"
+    data = judgement(listener, "ear", prompts.EAR.format(), ask)
+    return None if data is None else marks_in(data, "items", parts, only)
+
+
+def judgement(model: TextModel, step: str, system: str, ask: str) -> Mapping[str, Any] | None:
+    """The reply of a second model that marks sentences, or None when it holds no list of them.
+
+    That costs no script: this is about how the text is told, and the fact check is another step.
+    But an empty list means "nothing to mark" and no list means "nobody looked", and a person is
+    told which one it was. A stop for money or a missing key still stops.
+    """
     try:
-        data = ask_json(listener, "ear", prompts.EAR.format(), ask)
+        data = ask_json(model, step, system, ask)
     except PipelineFailure as exc:
         if exc.failure_type != FailureType.INTEGRITY_FAILED:
             raise
-        return []
+        return None
+    return data if isinstance(data.get("items"), list) else None
+
+
+def marks_in(
+    data: Mapping[str, Any], key: str, parts: Mapping[str, str], only: set[str] | None = None
+) -> list[Refusal]:
     found: dict[str, Refusal] = {}
-    for row in rows(data, "items"):
+    for row in rows(data, key):
         part, reason = str(row.get("id") or ""), " ".join(str(row.get("reason") or "").split())
         if part in parts and reason and (only is None or part in only):
             found.setdefault(part, Refusal(item_id=part, text=parts[part], reason=reason))

@@ -156,7 +156,7 @@ def test_the_other_limits_do_not_move(tmp_path) -> None:
             _reserve_in_session(session, ledger, "job_a", 300)
             with pytest.raises(PipelineFailure, match="per-job cap"):
                 _reserve_in_session(session, ledger, "job_a", 1)
-            # The second video passes $4.00: the job's own database must know the raise too.
+            # The second video passes $5.00: the job's own database must know the raise too.
             _reserve_in_session(session, ledger, "job_b", 300)
     finally:
         engine.dispose()
@@ -188,7 +188,7 @@ def test_the_command_says_from_when_to_when() -> None:
     done = run(app, ["spend", "raise-day", "--to", "7.50", *given])
     assert done.exit_code == 0, done.output
     assert "$7.50 in all from 30 Dec 05:00 to 31 Dec 05:00 Pakistan time" in done.output
-    assert "Then $4.00 a day holds again" in done.output
+    assert "Then $5.00 a day holds again" in done.output
     shown = run(app, ["spend", "status"]).output
     assert "Daily cap:        $7.50" in shown and WORDS in shown
     refused = run(app, ["spend", "raise-day", "--to", "9", *given])
