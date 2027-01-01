@@ -40,7 +40,8 @@ from vp.observability import install_redacting_filter
 
 install_redacting_filter()
 
-from vp.failures import NOT_SENT, FailureType, PipelineFailure
+from vp.failures import FailureType, PipelineFailure
+from vp.failures import NOT_SENT  # noqa: E402
 from vp.ids import new_id
 from vp.ledger import added_up, booking  # noqa: E402
 from vp.ledger.estimate import (  # noqa: E402
