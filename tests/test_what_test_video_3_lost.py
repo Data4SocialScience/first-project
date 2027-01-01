@@ -21,6 +21,7 @@ from vp.adapters.builtins.render_adapters import LEAST_IN_USE, EditQCChecker
 from vp.contracts.base import Capability
 from vp.contracts.capabilities import QCRequest
 from vp.domain.timeline import GraphicSpec, Timeline, Transform
+from vp.fixtures import ensure_fixtures
 from vp.framing import (
     BAND_CLOSER,
     MOST_COVERED,
@@ -235,3 +236,12 @@ def test_a_stand_in_picture_shows_something_and_follows_from_its_words(
         shown = tmp_path / f"{n}.png"
         shown.write_bytes(data)
         assert share_in_use(shown, 0, 0) > 2 * LEAST_IN_USE
+
+
+def test_the_photo_that_opens_the_demo_film_is_always_the_same_and_shows_something(
+    tmp_path: Path,
+) -> None:
+    """Its colours were random too: about one demo film in thirty began with an empty screen."""
+    first, second = (ensure_fixtures(tmp_path / name)["owner_photo"] for name in ("a", "b"))
+    assert first.read_bytes() == second.read_bytes()
+    assert share_in_use(first, 0, 0) > 2 * LEAST_IN_USE
