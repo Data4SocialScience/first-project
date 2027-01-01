@@ -2340,6 +2340,12 @@ class OfflinePipeline:
                         "allow_stock_reuse": curated_reuse,
                         "visual_story": visual_story,
                         "require_scene_match": ranked_reuse,
+                        # The part of each picture that must stay in view, for split screens.
+                        "keep": {
+                            c["scene_id"]: c["keep"]
+                            for c in stock_clip_dicts
+                            if c.get("scene_id") and c.get("keep")
+                        },
                         "pacing": {
                             "min_shot_s": style.pacing.min_shot_s,
                             "max_shot_s": style.pacing.max_shot_s,

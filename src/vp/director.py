@@ -32,6 +32,7 @@ _AFTER_LAST_ITEM_S = 1.8
 # Pictures belong to their sentences. Below this share of the film a wish that costs more than the
 # second number is left out: first the wished pace, then the wished treatment.
 _OWN_WORDS_GOAL, _WISH_MAY_COST = 0.9, 0.03
+ONE_SPLIT = "all but one split screen"
 
 # A sentence with one of these says less than a piece of it would: a denial, a doubt
 # or condition, a source, a limit. Word lists are never complete, so numbers and
@@ -314,14 +315,23 @@ def direct(
                     notes.append(f"phrase {choice['n']}: {FEWER}")
                 else:
                     choice["treatment"] = "windows_3"
+        split = [n for n, c in enumerate(choices) if c["treatment"].startswith("windows_")]
+        one_each = [  # one split screen may be cheap where two are too much
+            [c if n == kept else {**c, "treatment": "full"} for n, c in enumerate(choices)]
+            for kept in split
+            if len(split) > 1
+        ]
         for name, fewer in (
             ("its pace", _wished(scenes, phrases, choices, pace=False)),
+            *((ONE_SPLIT, _wished(scenes, phrases, only, pace=False)) for only in one_each),
             ("its pace and treatments", scenes),
         ):
             share = planned_share(plan, params)
             if share >= _OWN_WORDS_GOAL:
                 break
             other = _planned(fewer, params)
+            if name == ONE_SPLIT and other and not any("windows_" in s["recipe"] for s in other):
+                continue  # this one has no room even alone; perhaps the next
             if other and planned_share(other, params) > share + _WISH_MAY_COST:
                 plan = other
                 notes.append(f"{name} took pictures away from their words and was left out")

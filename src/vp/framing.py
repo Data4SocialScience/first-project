@@ -29,6 +29,7 @@ from vp.domain.timeline import (
     StillClip,
     Timeline,
     Transform,
+    Transition,
     VideoClip,
 )
 from vp.media.people import Face, FaceFinderError, Light, check_ready, faces_shown
@@ -593,7 +594,44 @@ def _without_bad_splits(timeline: Timeline, seen: dict[str, Seen]) -> Timeline:
         else c
         for c in timeline.video_clips
     )
-    return timeline.model_copy(update={"video_clips": clips})
+    return _on_the_main_track(timeline.model_copy(update={"video_clips": clips}), timeline, bad)
+
+
+def _on_the_main_track(now: Timeline, before: Timeline, bad: set[str]) -> Timeline:
+    """The pictures of a dropped split screen are ordinary ones: on the track of the first, joined
+    by cuts. On the track of a window the edit check would not look at them."""
+    after = {c.clip_id: c for c in now.video_clips}
+    tracks: dict[str, str] = {}
+    links = list(now.transitions)
+    for group in sorted(bad):
+        row = sorted(
+            (c for c in before.video_clips if c.window is not None and c.window.group == group),
+            key=lambda c: c.window.index if c.window else 0,
+        )
+        tracks |= {c.clip_id: row[0].track_id for c in row}
+        # What came after the split screen now follows its last picture.
+        links = [
+            t.model_copy(update={"from_clip_id": row[-1].clip_id})
+            if t.from_clip_id == row[0].clip_id
+            else t
+            for t in links
+        ]
+        links += [
+            Transition(
+                transition_id=f"tr_{b.clip_id}",
+                kind="cut",
+                at_s=after[b.clip_id].timeline_start_s,
+                from_clip_id=a.clip_id,
+                to_clip_id=b.clip_id,
+            )
+            for a, b in pairwise(row)
+        ]
+    clips = tuple(
+        c.model_copy(update={"track_id": tracks.get(c.clip_id, c.track_id)})
+        for c in now.video_clips
+    )
+    links.sort(key=lambda t: t.at_s)
+    return now.model_copy(update={"video_clips": clips, "transitions": tuple(links)})
 
 
 # --- all for a whole timeline --------------------------------------------------
