@@ -214,5 +214,12 @@ def test_each_thought_of_a_sentence_has_its_own_note() -> None:
     assert [n["does"] for n in picture_notes(script, line["text"])] == [p["does"] for p in parts]
     (note,) = picture_notes(script, "Then it says yes or no.")
     assert (note["does"], note["sentence_id"]) == ("waits for the answer", "s1")
+    line["pictures"] = [parts[0], {"text": parts[1]["text"], "does": "", "things": []}]
+    assert [n["does"] for n in picture_notes(script, line["text"])] == [
+        "uploads a film",
+        "the whole",
+    ]
+    line["pictures"] = []  # one thought only
+    assert [n["does"] for n in picture_notes(script, line["text"])] == ["the whole"]
     line["pictures"] = [parts[0]]  # not the whole sentence: the old note stays
     assert [n["does"] for n in picture_notes(script, line["text"])] == ["the whole"]

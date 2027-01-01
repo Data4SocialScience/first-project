@@ -116,7 +116,10 @@ def narration_sentences(script: dict[str, Any]) -> list[str]:
 
 
 def _thoughts(line: dict[str, Any]) -> list[dict[str, Any]]:
-    """The line cut into its thoughts, or whole when their texts are not exactly its own."""
+    """The line cut into its thoughts, or whole when their texts are not exactly its own.
+
+    A thought that nobody could describe has only its text: then the note of the line counts.
+    """
     rows = line.get("pictures")
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         return [line]
@@ -127,9 +130,10 @@ def _thoughts(line: dict[str, Any]) -> list[dict[str, Any]]:
         {
             "sentence_id": line.get("sentence_id"),
             "text": row["text"],
-            "picture": {name: value for name, value in row.items() if name != "text"},
+            "picture": note if any(note.values()) else line.get("picture"),
         }
         for row in rows
+        for note in ({name: value for name, value in row.items() if name != "text"},)
     ]
 
 
