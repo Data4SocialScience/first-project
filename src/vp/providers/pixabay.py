@@ -55,7 +55,13 @@ from vp.visuals import people as picture_people
 from vp.visuals import picture_questions
 from vp.visuals import subject as picture_subject
 from vp.visuals.ahead import Ahead, BusyError, questions_at_once
-from vp.visuals.frames import nearly_black, screen_crop, shot_frames, shows_nothing
+from vp.visuals.frames import (
+    nearly_black,
+    same_picture,
+    screen_crop,
+    shot_frames,
+    shows_nothing,
+)
 from vp.visuals.settle import (
     Rank,
     Settled,
@@ -1667,6 +1673,11 @@ class PixabayStock:
                 previews[clip] = load_preview(hit, kind)
             return previews[clip]
 
+        def looks_the_same(clip: tuple[str, str], other: dict[str, Any], kind: str) -> bool:
+            """One film under two numbers. Only previews that are there already are compared."""
+            one, two = previews.get(clip), previews.get((kind, str(other.get("id") or "")))
+            return bool(one and two and same_picture(one, two))
+
         def load_preview_ahead(hit: dict[str, Any], kind: str) -> None:
             previews[(kind, str(hit.get("id") or ""))] = load_preview(hit, kind, early=True)
 
@@ -1809,7 +1820,7 @@ class PixabayStock:
             )
 
         regions: collections.Counter[str] = collections.Counter()  # searches and clips so far
-        taken: dict[str, list[dict[str, Any]]] = {}  # shot -> its clips, as the library has them
+        taken: dict[str, list[tuple[dict[str, Any], str]]] = {}  # shot -> its clips and their kind
         other_people: set[str] = set()  # shots with a clip that failed only by its people
         seen_before: set[str] = set()  # chosen clips that show the place of another shot again
 
@@ -2011,10 +2022,10 @@ class PixabayStock:
                     continue
                 hit, kind = by_id[clip_id]
                 if any(
-                    same_filming(hit, other)
+                    same_filming(hit, other) or looks_the_same((kind, clip_id), other, other_kind)
                     for shot, clips in taken.items()
                     if shot != str(scene["scene_id"])  # it may change to a clip beside its own
-                    for other in clips
+                    for other, other_kind in clips
                 ):
                     again.add(clip_id)
                 waits = kind != "video" or clip_id in again or (kind, clip_id) in dark
@@ -2052,7 +2063,7 @@ class PixabayStock:
                 chosen = accept_fn(hit, kind, review, scene)
                 if chosen is not None:
                     used.add((kind, str(hit["id"])))
-                    taken.setdefault(str(scene["scene_id"]), []).append(hit)
+                    taken.setdefault(str(scene["scene_id"]), []).append((hit, kind))
                     if _clip_id in again:
                         seen_before.add(_clip_id)
                     return cast(StockCandidate, chosen.model_copy(update={"grade": "good"}))
