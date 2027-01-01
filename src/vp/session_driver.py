@@ -345,6 +345,12 @@ def _spend_today_problem(cap_minor: int, fmt: str) -> str | None:
             f"The run was not started: the kill switch is on ({s['kill_reason']}). "
             "See `vp spend status`."
         )
+    if cap_minor > s["left_minor"] and s["sprint"]:
+        return (
+            f"The run was not started: the cap ${cap_minor / 100:.2f} is more than the "
+            f"${s['left_minor'] / 100:.2f} left in {s['period']} (all sessions). "
+            "Type a smaller cap, or the owner begins a new sprint."
+        )
     if cap_minor > s["left_minor"]:
         return (
             f"The run was not started: the cap ${cap_minor / 100:.2f} is more than the "
