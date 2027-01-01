@@ -1,0 +1,9 @@
+{
+  "id": "viral_short",
+  "shot_seconds_hint": "0.6-2.5",
+  "story": "Surprising outcome / context / payoff",
+  "direction": "Cut on a change of idea. Keep the payoff legible.",
+  "color": "natural",
+  "optional_boundary": "cut",
+  "default_transition": "cut"
+}

@@ -1,0 +1,13 @@
+{
+  "provider": "openrouter",
+  "max_budget_minor": 40,
+  "currency": "USD",
+  "purpose": "A second script for the topic of test video 3 from the pages that best-research-1 has already paid for (no new search; reading, writing, checking only); no voice, no pictures, no film; branch feat/ready-script c4bd574; one start, ends at the first step that fails",
+  "approved_by": "Raza",
+  "approved_how": "Typed by the owner in the Script lead's own chat, 01 Jan 2027, shortly before 06:46 Pakistan time: 'Run the test: second script for video 3, at most $0.40.' Written down by the Script lead. Nothing is signed.",
+  "expires_at": "2027-01-01T10:46:31+00:00",
+  "consumed": true,
+  "consumed_at": "2027-01-01T01:46:44.284966+00:00",
+  "consumed_by_run": "best-script-2",
+  "spent_minor": 20
+}

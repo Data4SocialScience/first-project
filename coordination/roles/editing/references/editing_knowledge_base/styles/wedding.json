@@ -1,0 +1,9 @@
+{
+  "id": "wedding",
+  "shot_seconds_hint": "3-6",
+  "story": "Setting / anticipation / vows / reaction",
+  "direction": "Let vows bridge reaction shots. Keep skin and dress detail.",
+  "color": "natural",
+  "optional_boundary": "fade",
+  "default_transition": "cut"
+}

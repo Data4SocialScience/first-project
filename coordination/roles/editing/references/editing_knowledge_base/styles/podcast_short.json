@@ -1,0 +1,9 @@
+{
+  "id": "podcast_short",
+  "shot_seconds_hint": "2-6",
+  "story": "Complete quote / context / payoff",
+  "direction": "Retain qualifiers. Cut to reactions only when authentic.",
+  "color": "natural",
+  "optional_boundary": "cut",
+  "default_transition": "cut"
+}

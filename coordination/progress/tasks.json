@@ -1,12 +1,12 @@
 {
- "updated": "01 Jan, 02:40",
+ "updated": "01 Jan, 06:51",
  "next": {
   "platform": 21,
   "owner": 18,
   "presenter": 14,
   "voice": 10,
   "script": 12,
-  "editing": 27,
+  "editing": 28,
   "visuals": 14,
   "coordinator": 10
  },
@@ -233,7 +233,7 @@
        "agent": "script",
        "text": "Several speaking styles the client can choose (teacher, friendly conversation, more)",
        "status": "working",
-       "note": "Script of video 3 read. Repair ready as PR 166: a refused sentence is never kept without a word."
+       "note": "Better research for video 3 is built (draft pull request). Older tests wait for the PC. A paid check of at most $0.60 needs the owner's sentence."
       }
      ]
     },
@@ -512,7 +512,7 @@
        "agent": "platform",
        "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown)",
        "status": "working",
-       "note": "The owner wants test video 3 anew with the repaired script and better research; the first run stays stopped at 17 cents. Next: Script's part into main, new rehearsal, then the owner's new start sentence"
+       "note": "Time-dependent test repaired on 167 (d252f91). Waiting for the final version and Script's final text, then the last free rehearsal."
       }
      ]
     },
@@ -710,6 +710,13 @@
        "text": "The upright film keeps the person with hands and the thing in use, not only the face",
        "status": "done",
        "note": "Pull request 162 merged (main dd8bfc2), in test video 3"
+      },
+      {
+       "id": "E27",
+       "agent": "editing",
+       "text": "Split screens the AI editor wishes really come, and the colours stay the same through the whole film",
+       "status": "check",
+       "note": "Pull request 172 is open, waits to be merged"
       }
      ]
     }
@@ -866,41 +873,6 @@
   }
  ],
  "history": [
-  {
-   "at": "28 Dec, 09:08",
-   "by": "coordinator",
-   "text": "New way of writing scripts is in the program, switched off: completed"
-  },
-  {
-   "at": "28 Dec, 09:08",
-   "by": "coordinator",
-   "text": "Wrong clips are thrown out and replaced, doubtful ones are marked for you: completed"
-  },
-  {
-   "at": "28 Dec, 09:09",
-   "by": "script",
-   "text": "Scripts run through OpenRouter: completed"
-  },
-  {
-   "at": "28 Dec, 09:09",
-   "by": "script",
-   "text": "New way of writing scripts is in the program, switched off: completed"
-  },
-  {
-   "at": "28 Dec, 09:09",
-   "by": "script",
-   "text": "Test with planted errors: waiting for you"
-  },
-  {
-   "at": "28 Dec, 09:09",
-   "by": "presenter",
-   "text": "Give back money that was counted but never spent: completed"
-  },
-  {
-   "at": "28 Dec, 09:09",
-   "by": "presenter",
-   "text": "new task \"Command to prepare a person once, with one look at the result\""
-  },
   {
    "at": "28 Dec, 09:09",
    "by": "presenter",
@@ -2363,6 +2335,41 @@
   },
   {
    "at": "01 Jan, 02:40",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
+  },
+  {
+   "at": "01 Jan, 03:19",
+   "by": "script",
+   "text": "Several speaking styles the client can choose (teacher, friendly conversation, more): working on it"
+  },
+  {
+   "at": "01 Jan, 05:00",
+   "by": "editing",
+   "text": "new task \"Split screens the AI editor wishes really come, and the colours stay the same through the whole film\""
+  },
+  {
+   "at": "01 Jan, 05:00",
+   "by": "editing",
+   "text": "Split screens the AI editor wishes really come, and the colours stay the same through the whole film: being checked"
+  },
+  {
+   "at": "01 Jan, 05:05",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
+  },
+  {
+   "at": "01 Jan, 05:26",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
+  },
+  {
+   "at": "01 Jan, 05:43",
+   "by": "platform",
+   "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
+  },
+  {
+   "at": "01 Jan, 06:51",
    "by": "platform",
    "text": "Third test video: preparation (friendly voice style, AI-made pictures with a fixed limit, lost ideas of the editor shown): working on it"
   }

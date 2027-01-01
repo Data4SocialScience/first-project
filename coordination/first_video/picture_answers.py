@@ -66,13 +66,18 @@ def _fit(kind: str, part: str, place: int = 0) -> dict:
     return {"people_fit": fit} if fit else {}
 
 
-def people_problems(told: str) -> list[str]:
+def people_problems(told: str, script: str = "") -> list[str]:
     """After the pictures: was every made-up case met, and what became of it? `told` is what the command said."""
     met = {(k, next((n for n in (POOR, FIRST_IS_ANOTHER, SEEN_LATER, NO_ANSWER) if n in w), ""), a) for k, w, a in people_asked}
     print("PEOPLE", len(people_asked), "answers:", {a or "none": sum(x[2] == a for x in people_asked) for a in ("yes", "no", "nobody", "")})
     said = re.findall(r"stock\.people_fit.*?(of=.*)", told)
     print("PEOPLE FIT", *said, sep="\n   ")
     wanted = {("compare", POOR, "no"), ("compare", POOR, "nobody"), ("compare", FIRST_IS_ANOTHER, "no"), ("judge", SEEN_LATER, "no"), ("judge", NO_ANSWER, "")}
+    if script:  # a ready script that somebody else wrote: only the cases whose people it speaks of can happen
+        absent = {case for case in wanted if case[1] not in script}
+        if absent: print("NOT IN THIS SCRIPT, so not tried here:", sorted(absent))
+        wanted -= absent
+        if not wanted: return []
     return [f"never happened: {case}" for case in sorted(wanted - met)] + ([] if said else ["the program reported nothing about the people"])
 
 
@@ -120,7 +125,7 @@ def _orders(prompt: str) -> dict:
         if "failed" in row: second_orders.append(row["id"])
         text = f"A person at a wooden table in a {room} looks at a {thing}{', close up' if 'failed' in row else ''}."
         if len(orders_written) == 5: text = text.replace("A person", "A person in Lahore")  # a name: refused, written once more
-        shots.append({"id": row["id"], "real": "پاکستان" in json.dumps(row, ensure_ascii=False), "order": text})
+        shots.append({"id": row["id"], "real": "پاکستان" in str(row.get("words")), "order": text})
     return {"shots": shots}
 
 

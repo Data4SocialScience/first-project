@@ -1,0 +1,58 @@
+[
+  {
+    "id": "U1",
+    "fit": "unnecessary formal expansion",
+    "before": "مصنوعی ذہانت کے استعمال کا آغاز کیسے کیا جائے؟",
+    "after": "آپ اے آئی استعمال کرنا کیسے شروع کریں؟",
+    "prompt": "Use a familiar name and ask directly. Preserve the action of using the tool.",
+    "skip": "Formal title or verbatim quotation."
+  },
+  {
+    "id": "U2",
+    "fit": "hidden actor",
+    "before": "درخواست جمع کروانے کا عمل مکمل کریں۔",
+    "after": "آپ درخواست جمع کر دیں۔",
+    "prompt": "Give the listener the action directly when they are the one responsible.",
+    "skip": "The source assigns submission to another person."
+  },
+  {
+    "id": "U3",
+    "fit": "ambiguous pronoun",
+    "before": "علی نے بلال کو فون کیا۔ اُس نے وقت پوچھا۔",
+    "after": "علی نے بلال کو فون کر کے وقت پوچھا۔",
+    "prompt": "Name the caller once and join the actions only if the evidence says Ali asked.",
+    "skip": "The caller and the questioner differ or identity is uncertain."
+  },
+  {
+    "id": "U4",
+    "fit": "certainty drift",
+    "before": "شاید آپ کو جواب مل جائے۔",
+    "after": "ہو سکتا ہے آپ کو جواب مل جائے۔",
+    "prompt": "Keep possibility audible. Either version can work. Never shorten this to آپ کو جواب مل جائے گا۔",
+    "skip": "A direct quotation or a different degree of certainty."
+  },
+  {
+    "id": "U5",
+    "fit": "stacked instructions",
+    "before": "نام، پتہ اور نمبر درج کرنے کے بعد تصدیق کریں۔",
+    "after": "پہلے اپنا نام، پتہ اور نمبر لکھیں۔ پھر دیکھ لیں کہ سب ٹھیک ہے۔",
+    "prompt": "Separate entry from a simple accuracy check. Keep all required fields.",
+    "skip": "Confirmation means pressing a button or verifying identity."
+  },
+  {
+    "id": "U6",
+    "fit": "literal translation of ranking",
+    "before": "سسٹم نے اُسے نیچے کر دیا۔",
+    "after": "سسٹم نے فہرست میں اُس کا نام پہلے سے نیچے رکھا۔",
+    "prompt": "Say what moved and where. Use پہلے سے only when comparing earlier and later ranks.",
+    "skip": "The evidence shows a lower score or a comparison between people, without a previous rank."
+  },
+  {
+    "id": "U7",
+    "fit": "technical term mismatch",
+    "before": "سرکٹ کو تار کہہ دیں۔",
+    "after": "اگر بات پورے سرکٹ کی ہے تو سرکٹ ہی کہیں۔",
+    "prompt": "Simplify the sentence around an exact term. Never swap a component for a system.",
+    "skip": "The evidence names the wire itself. Then say تار۔"
+  }
+]

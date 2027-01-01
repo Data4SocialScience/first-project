@@ -1,0 +1,9 @@
+{
+  "id": "luxury_product",
+  "shot_seconds_hint": "2-5",
+  "story": "Hero / texture / context / brand",
+  "direction": "Hold reflections and details. Avoid hue shifts.",
+  "color": "product",
+  "optional_boundary": "fade",
+  "default_transition": "cut"
+}

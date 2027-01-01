@@ -1,0 +1,6 @@
+{
+  "natural": "Match adjacent faces to a neutral reference and preserve highlights.",
+  "product": "Compare key product colors with the approved reference. Skip creative changes on uncertainty.",
+  "screen": "Preserve UI colors, edge detail and legibility.",
+  "pipeline": "Resolve source transfer, primaries, matrix and range before grading. Unknown log/HDR input requires review. Match exposure and neutral balance between shots first. Use only an approved LUT for the specified input and output space."
+}

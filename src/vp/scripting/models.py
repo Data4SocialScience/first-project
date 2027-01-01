@@ -58,6 +58,15 @@ class FactCard(_Frozen):
     date: str | None = None
     # Single words the page itself uses, copied from the quote: "math" and not "mathematics".
     said: tuple[str, ...] = ()
+    # From the better research: what kind of page it is, what the note is good for, and the side
+    # of the subject it belongs to. Empty in scripts from before.
+    page_kind: str = ""
+    role: str = ""
+    about: str = ""
+    # The words beside the quote on its page: a page can deny what a piece of its sentence says.
+    near: str = ""
+    # The page is years old: its numbers are told with their year or not at all.
+    old: bool = False
 
 
 class Plan(_Frozen):
@@ -65,6 +74,8 @@ class Plan(_Frozen):
     promise: str
     tone: str
     questions: tuple[str, ...]
+    # As typed into a search engine. A plan from before 1 January 2027 has none.
+    searches: tuple[str, ...] = ()
     assumptions: tuple[str, ...] = ()
     # What people call the subject, in the language of the video.
     subject: str = ""

@@ -3,7 +3,13 @@
 **RULE: the final video must hold the audience's attention (owner, 1 Jan 2027).** In the owner's words: "does,, all agents keep one thing in mind.. the script, the visuals, the voice over, the editing, the research,, the footage seaarch should be.. in a way .. that final video should grasp audience attention"
 This is the one goal all parts share. Each lead decides what it means for their own part, and judges their work by it before calling it finished. It never overrides the facts: nothing untrue or promised to win attention.
 
-**Money (owner, 1 Jan 2027): $4.00 per sprint, no longer per day.** One sprint is one round for one test video, all leads together; only the owner's word begins a new one. What is used stands in `ROUND.md`. Before any paid test ask the coordinator what is left of the sprint, because the program still counts by day. The owner's own sentence with an amount in your chat stays necessary.
+**Money (owner, 1 Jan 2027, 07:10): the coordinator approves paid runs, up to $5.00 per sprint.** In the owner's words: "Alright, so update a new rule that the coordinator can approve up to $5 per sprint. No need to ask the owner and to type the owner word. Please change this rule now. So if you say so, do it, they have to do it."
+- One sprint is one round for one test video, all leads together; only the owner's word begins a new one. What is used stands in `ROUND.md`.
+- Tell the coordinator what you need: what for, expected cost, highest cost. Start only on a message `APPROVED by the coordinator: <what>, at most $X`. It is good for that one run; then report the real cost.
+- Write down truthfully who approved: the coordinator, under this rule. Never write that the owner said it.
+- It begins for you when the owner has allowed it once in your own chat. Until then the owner's own sentence with an amount.
+- No lead approves a run themself. Above $5.00 in a sprint only the owner. Unchanged: $3.00 a video, $10.00 for all test videos, the spend record, the kill switch.
+- This replaces "the owner's start sentence in your own chat" wherever it still stands.
 
 Your prompt says what result is needed. This file holds the rules that are the same for everyone. If the two differ, follow your prompt.
 
@@ -20,7 +26,7 @@ The shared page is `E:\content-engine\coordination\ROUND.md`: the goal, what goe
 In the owner's words: "we haven't developed the MVP yet. So all the legal dynamics and the rules will come into play once we launch for the professional use. For the testing, we can use anything."
 - Material the owner gives may be used for private tests. Do not ask who agreed, who read a licence, or for a name. Do not hold up a test for it.
 - Write down what is true: "test material from the owner, agreement not asked". Never write that a person agreed when nobody said so.
-- Stays as it is: a test is never published or given to a client; no pictures of children; the owner's start sentence with an amount for every paid run.
+- Stays as it is: a test is never published or given to a client; no pictures of children; an approval with an amount for every paid run (see Money above).
 - Hugging Face has credit. Never ask for it: check with the command line. Only if a job is refused for lack of credit, tell the coordinator, and the owner adds money.
 - Everything about agreements and licences waits on one list for the launch. The coordinator brings it up then, not before.
 

@@ -1,0 +1,9 @@
+{
+  "id": "cinematic_trailer",
+  "shot_seconds_hint": "variable",
+  "story": "Premise / escalation / pause / title",
+  "direction": "Vary pace by tension. Reserve black for a deliberate break.",
+  "color": "natural",
+  "optional_boundary": "fadeblack",
+  "default_transition": "cut"
+}

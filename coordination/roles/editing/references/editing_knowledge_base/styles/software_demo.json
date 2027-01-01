@@ -1,0 +1,9 @@
+{
+  "id": "software_demo",
+  "shot_seconds_hint": "3-8",
+  "story": "Result / input / action / response",
+  "direction": "Protect pointer and response. Hold text through narration.",
+  "color": "screen",
+  "optional_boundary": "cut",
+  "default_transition": "cut"
+}

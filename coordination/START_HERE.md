@@ -4,7 +4,7 @@ For a coworker (or a new Claude Code account). Everything the coordinator and al
 
 ## Three rules before anything else
 1. **Only one coordinator and one agent per role at a time, over all PCs.** Ask the owner whether the others have stopped.
-2. **Paid runs only on the owner's word, and only from one PC at a time.** Each PC has its own spend record, so the limit of $4.00 per sprint would not see what another PC spends.
+2. **Paid runs only with the coordinator's written approval (up to $5.00 per sprint; above that the owner's word), and only from one PC at a time.** Each PC has its own spend record, so the limit per sprint would not see what another PC spends.
 3. **On the owner's PC the living notes are `E:\content-engine\coordination`.** The folder `coordination` inside a working copy of the program is only the last saved copy: read it, never write in it.
 
 ## Set up a new PC (Windows)

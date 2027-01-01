@@ -1,0 +1,5 @@
+{
+  "action": "Use the approved verb and destination.",
+  "test": "Read the whole CTA at normal speed on the target screen. Hold longer if needed.",
+  "missing": "Do not invent a price, urgency, endorsement or URL."
+}

@@ -1,0 +1,20 @@
+[
+  {
+    "asset_id": "A",
+    "in_s": 0,
+    "out_s": 3,
+    "role": "hero",
+    "observations": [
+      "Label fully visible"
+    ],
+    "source_audio": "none",
+    "protected_text": true,
+    "subject_box_normalized": [
+      0.25,
+      0.2,
+      0.7,
+      0.75
+    ],
+    "confidence": "example"
+  }
+]

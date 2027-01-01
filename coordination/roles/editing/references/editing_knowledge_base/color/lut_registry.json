@@ -1,0 +1,14 @@
+{
+  "approved": [],
+  "required_fields": [
+    "asset_id",
+    "input_gamut",
+    "input_transfer",
+    "range",
+    "output_gamut",
+    "output_transfer",
+    "rights",
+    "reference_frame"
+  ],
+  "empty_action": "No LUT"
+}

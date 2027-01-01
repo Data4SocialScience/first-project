@@ -1,0 +1,56 @@
+REAL CLIPS 15
+SPEND RECORD C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-975\spend0\spend.db
+Spend today (UTC day 2027-01-01, all sessions): $0.00 of $4.00, $4.00 left; warning at $3.00.
+Topic: آنلائن پیسے کمانے کے پانچ طریقے
+Language: ur
+Format: long_form
+Length: 60s
+Vertical extra: yes, a 9:16 cut as well
+Script style: explainer
+Speaking style: teacher
+Visual style: task15_news
+Profile: openai_elevenlabs_pixabay
+Text model: openrouter (openai/gpt-6-luna)
+Cap: $2.00 (200 cents)
+Presenter: off
+Options: off (this profile cannot make a speaking person)
+From your sentence: none
+Network: allow_listed
+Approver: Test Person
+Start this run? yes/no
+Test video: no questions. It runs on the $2.00 left of the amount Test Person approved for test videos. It is marked as a test and can never be published.
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-975\test_video10\runs\whole-video\job
+Creating the job
+VP run  exit 0 1 s
+VP resume auto exit 0 3 s
+VP approvals  exit 0 0 s
+This test video waits at approval1 for a person. Nothing more is paid until then.
+These sentences still sound written, not spoken:
+  - یہ پروگرام غلطی بھی کرتے ہیں، اس لیے آخر میں فیصلہ کوئی انسان ہی کرے۔
+    Why: sounds like an article
+Everything to look at: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-975\test_video10\runs\whole-video\job\approval1.md
+To go on: vp approve job_bab6f9151ec6 approval1 --by <your name>, then vp resume job_bab6f9151ec6. What is paid is not paid again.
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-975\test_video10\runs\whole-video\job (job job_bab6f9151ec6)
+TOPIC آنلائن پیسے کمانے کے پانچ طریقے
+ASKED ['understand', 'cards', 'gaps', 'cards', 'openings', 'openings', 'pick', 'write', 'missing', 'thread', 'write_again', 'check', 'repair', 'check', 'ear', 'read_aloud', 'check', 'ear', 'thread', 'pictures']
+TURN A waits at approval 1 | exit 4 | booked 34 cents, 34 of 120 allowed | {'understand': 1, 'search': 3, 'page': 5, 'cards': 2, 'gaps': 1, 'openings': 2, 'pick': 1, 'write': 1, 'missing': 1, 'thread': 2, 'write_again': 1, 'check': 3, 'repair': 1, 'ear': 2, 'read_aloud': 1, 'pictures': 1, 'review': 1, 'shots': 1}
+VP resume auto exit 0 0 s
+TURN B without a yes it still waits | exit 0 | booked 34 cents, 0 of 0 allowed | {}
+VP approvals  exit 0 0 s
+VP approve  exit 0 0 s
+VP resume auto exit 1 0 s
+Spend today (UTC day 2027-01-01, all sessions): $0.34 of $4.00, $3.66 left; warning at $3.00.
+Stock footage: started (pixabay_stock)
+Stock footage: failed after 0.1s (pixabay_stock) — spent $0.35 of $2.00 cap
+error: The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+Stopped: The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+  Type: BUDGET_BLOCKED
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-975\test_video10\runs\whole-video\job\vp-log.jsonl
+
+SystemExit(1) Exit()
+AFTER THE YES {'refused_402': 1}
+TURN C on to the first picture | exit 1 | booked 34 cents, 0 of 0 allowed | {'refused_402': 1}
+.
+1 passed in 31.79s
+CODE 24a0775e283d87eb18ea60067dba5fdb71440157
+WRITING new

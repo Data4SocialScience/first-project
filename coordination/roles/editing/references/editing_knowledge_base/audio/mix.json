@@ -1,0 +1,7 @@
+{
+  "speech": "Keep dialogue continuous over cutaways. Audition consonants and breaths before removing gaps.",
+  "silence": "Use silencedetect as a candidate list only.",
+  "bed": "Use only supplied or cleared audio. Duck under foreground speech, then check for pumping.",
+  "target": "Use delivery spec. Measure with ebur128. Use measured two-pass loudnorm for fixed deliverables.",
+  "absent": "Do not assume an audio stream. Omit audio or create matched silence where concat requires it."
+}

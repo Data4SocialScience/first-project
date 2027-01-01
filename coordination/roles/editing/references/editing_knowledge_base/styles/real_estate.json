@@ -1,0 +1,9 @@
+{
+  "id": "real_estate",
+  "shot_seconds_hint": "2-5",
+  "story": "Exterior / entry / connected rooms / feature / contact",
+  "direction": "Keep movement and room geography consistent. Protect window detail.",
+  "color": "natural",
+  "optional_boundary": "cut",
+  "default_transition": "cut"
+}

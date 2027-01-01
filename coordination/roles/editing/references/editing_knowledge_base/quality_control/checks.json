@@ -1,0 +1,13 @@
+{
+  "before": [
+    "Confirm available clips, in/out bounds, aspect, color tags and audio layout",
+    "Validate filter availability and overlap math"
+  ],
+  "after": [
+    "Check source ranges, missing audio, overlap budget, end frame, requested aspect ratio and decode success.",
+    "Review frames before, during and after every join. Check face and product crops, color continuity, captions, platform UI and text reading time.",
+    "Listen to every speech edit. Review muted playback for comprehension. Verify claims and CTA against brief.",
+    "Test one change per experiment. Use the campaign objective as primary metric and retention as a diagnostic."
+  ],
+  "fail": "Identify timecode, change one cause, render affected span again, then decode full delivery."
+}

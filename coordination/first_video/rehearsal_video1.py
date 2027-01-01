@@ -34,6 +34,7 @@ PAGES = {
 }
 # The new way of writing has its own pages and answers. run_rehearsal.ps1 -NewScript switches it on.
 NEW_WAY = os.environ.get("VP_SCRIPT_STAGE") == "new"
+READY = os.environ.get("VP_READY_SCRIPT", "")  # a script from before: then nothing of the text may be asked
 if NEW_WAY:
     import new_way_answers as new_way
     PAGES = new_way.PAGES
@@ -83,6 +84,15 @@ def own_film(clips, n, tmp, made={}, lock=threading.Lock()):
             run_ffmpeg(["-i", str(a), "-vf", look, "-an", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(b)])
             made[n] = b.read_bytes(); a.unlink(); b.unlink()
         return made[n]
+
+
+def own_preview(number):
+    """A preview of its own for every clip number: the program compares previews, and clips that look alike
+    count as one film. With one preview for all, every shot after the first was a repeat (1 Jan)."""
+    import cv2
+    import numpy as np
+    parts = np.random.default_rng(number).integers(30, 226, (9, 16, 3), dtype="uint8")
+    return cv2.imencode(".jpg", cv2.resize(parts, (640, 360), interpolation=cv2.INTER_NEAREST))[1].tobytes()
 
 
 def speech(text):
@@ -184,6 +194,7 @@ def only_script(once, vp, job, seen, turn, credit):
     was = turn("B on to the first picture", r.returncode, was, 120)
     assert r.returncode != 0 and first[:-1] + again == new_way.CALLS, "a finished text was asked again, or one is missing"
     bad = new_way.problems(job / "objects"); assert not bad, bad
+    if importlib.util.find_spec("vp.scripting.ready"): new_way.leave_ready(job)
     if os.environ.get("VP_THEN_OLD_WAY"):  # what a continue without the switch would do
         r = vp(argv, env | {"VP_SCRIPT_STAGE": "old"}); print("WITHOUT THE SWITCH exit", r.returncode, dict(seen["kinds"]), r.stderr[-600:])
 
@@ -209,6 +220,28 @@ def waits_for_a_person(once, vp, job, seen, turn):
     assert r.returncode != 0 and seen["kinds"].get("refused_402"), "it did not go on to the pictures"
     assert len(new_way.asked) == len(first), "the script was asked again"
     turn("C on to the first picture", r.returncode, was, 0)
+
+
+def ready_text():
+    """The words of the ready script, or nothing when the program writes its own."""
+    if not READY: return ""
+    parts = json.loads(Path(READY).read_text(encoding="utf-8"))["script"]["segments"]
+    return " ".join(s["text"] for p in parts for s in p["sentences"])
+
+
+def yes_to_the_sentences(vp, job, job_id, seen, told):
+    """A ready script can hold sentences that were marked when it was written. Then the start waits here as well,
+    before the first picture; the way on is the one of sentences_yes.ps1."""
+    assert not {k for k in seen["kinds"] if k not in ("review", "shots")}, "something was asked while a person had to decide"
+    spend = json.loads((job / "run_approvals" / f"{job_id}.json").read_text(encoding="utf-8"))
+    env = {"VP_NETWORK_POLICY": "allow_listed", "VP_M1_PROVIDER": spend["text_provider"], "VP_M1_MODEL": spend["text_model"], "VP_RUN_APPROVALS_DIR": str(job / "run_approvals")}
+    where = ["--db-url", "sqlite:///" + str(job / "jobs.db"), "--work-dir", str(job)]
+    shown = vp(["approvals", "show", job_id, "approval1", *where], env).stdout
+    assert "THESE LINES SOUND WRITTEN" in shown, shown[-600:]
+    asked = re.search(r"Bundle hash:\s*([0-9a-f]{16,})", shown).group(1)
+    r = vp(["approve", job_id, "approval1", "--by", "Test Person", "--notes", "the owner's words", "--seen-hash", asked, *where], env); assert r.returncode == 0, r.stdout + r.stderr
+    r = vp(["resume", job_id, *where, "--auto-approve"], env); told += [r.stdout, r.stderr]
+    print("WAITED FOR A PERSON, then went on: exit", r.returncode); return r.returncode
 
 
 def made_in_film(session):
@@ -238,7 +271,7 @@ def stopped_twice(vp, job, job_id, seen, credit, turn, was, texts_1, people_bad,
     assert r.returncode != 0
 
     if NEW_WAY and importlib.util.find_spec("vp.visuals.people"):
-        people_bad += people_problems(r.stdout + r.stderr)  # a resumed job tells it in its normal output, not in vp-log.jsonl
+        people_bad += people_problems(r.stdout + r.stderr, ready_text())  # a resumed job tells it in its normal output, not in vp-log.jsonl
     if makes_pictures: people_bad += made_problems(delivered())
     if os.environ.get("VP_ONLY_PICTURES"): return was, people_bad
 
@@ -272,11 +305,13 @@ def test_video1(tmp_path, monkeypatch, request):
         elif not shared.is_test_run(files[0].stem): seen["unmarked"].append(url)
         def count(k): seen["kinds"][k] = seen["kinds"].get(k, 0) + 1
         if url in PAGES:
+            if NEW_WAY: new_way.pages_read.append(url)
             count("page"); return httpx.Response(200, headers={"content-type": "text/html"}, text=f'<html><head><meta property="article:published_time" content="2026-11-0{list(PAGES).index(url)+1}T08:00:00Z"></head><body><article><p>{" ".join([PAGES[url]] * 3)}</p></article></body></html>')
         if url.endswith("/responses"):
             count("search"); pay(req, "search")
-            cited = [{"type": "url_citation", "url": u, "title": "AI report", "start_index": 0, "end_index": 4} for u in PAGES]
-            return httpx.Response(200, json={"model": LUNA, "error": None, "output": [{"type": "message", "content": [{"type": "output_text", "text": "AI in society", "annotations": cited}]}], "usage": {"input_tokens": 5000, "output_tokens": 300, "cost": 0.03}})
+            calls, found = new_way.search_reply(json.loads(req.content)) if NEW_WAY and new_way.RESEARCH else ([], PAGES)
+            cited = [{"type": "url_citation", "url": u, "title": "AI report", "start_index": 0, "end_index": 4} for u in found]
+            return httpx.Response(200, json={"model": LUNA, "error": None, "output": [*calls, {"type": "message", "content": [{"type": "output_text", "text": "AI in society", "annotations": cited}]}], "usage": {"input_tokens": 5000, "output_tokens": 300, "cost": 0.03}})
         if host == "openrouter.ai":
             sent = json.loads(req.content)
             if url.endswith("/images"):  # a picture made by an AI model; the third order is refused
@@ -325,7 +360,7 @@ def test_video1(tmp_path, monkeypatch, request):
         if host == "cdn.pixabay.com":
             count("stock_file")
             if seen["kinds"]["stock_file"] == 20 and not credit.get("server_busy"): credit["server_busy"] = True; count("server_429"); return httpx.Response(429)
-            if url.endswith(".jpg"): return httpx.Response(200, headers={"content-type": "image/jpeg"}, content=picture)
+            if url.endswith(".jpg"): return httpx.Response(200, headers={"content-type": "image/jpeg"}, content=own_preview(int(re.search(r"/(\d+)_", url).group(1))))
             k = re.search(r"/(\d+)_", url).group(1); n = files_seen.setdefault(k, len(files_seen)); return httpx.Response(200, headers={"content-type": "video/mp4"}, content=own_film(clips, n, tmp_path))
         log.append(("URL", req.method, url[:300])); count("unknown_url"); return httpx.Response(404)
 
@@ -361,7 +396,8 @@ def test_video1(tmp_path, monkeypatch, request):
         assert now - before <= allowed and not log and not twice, twice
         seen["kinds"].clear(); return now
 
-    TEXTS = ("search", *dict.fromkeys(new_way.CALLS), "review", "shots") if NEW_WAY else ("search", "outline", "script", "evidence", "review", "shots")
+    if READY: print("READY SCRIPT", hashlib.sha256(Path(READY).read_bytes()).hexdigest())
+    TEXTS = ("review", "shots") if READY else ("search", *dict.fromkeys(new_way.CALLS), "review", "shots") if NEW_WAY else ("search", "outline", "script", "evidence", "review", "shots")
     if os.environ.get("VP_ONLY_SCRIPT") and new_way.WAIT: return waits_for_a_person(once, vp, job, seen, turn)
     if os.environ.get("VP_ONLY_SCRIPT"): return only_script(once, vp, job, seen, turn, credit)
 
@@ -373,16 +409,18 @@ def test_video1(tmp_path, monkeypatch, request):
     code = once.main([TOPIC, "--profile", str(PROFILE), "--work-dir", str(job)])
     job_id = next((job / "run_approvals").glob("job_*.json")).stem
     assert yaml.safe_load((job / "brief.yaml").read_text(encoding="utf-8"))["topic"] == TOPIC; print("TOPIC", TOPIC)
+    if READY and code == 4: code = yes_to_the_sentences(vp, job, job_id, seen, told)
     texts_1 = {k: seen["kinds"].get(k, 0) for k in TEXTS}
     was = turn("1 to the end, without a stop" if STRAIGHT else "1 credit gone at the look for the subject", code, 0, FIRST_AMOUNT)
     if STRAIGHT:
         if makes_pictures: people_bad += made_problems(delivered())
-        people_bad += people_problems("".join(told)); assert code == 0 and all(texts_1.values())
+        people_bad += people_problems("".join(told), ready_text()); assert code == 0 and all(texts_1.values())
     else: assert code != 0 and all(texts_1.values()) and credit["gone"]
 
     if NEW_WAY:
-        assert [k for k, _ in new_way.asked] == new_way.CALLS, new_way.asked
-        bad = new_way.problems(job / "objects"); assert not bad, bad
+        assert [k for k, _ in new_way.asked] == ([] if READY else new_way.CALLS), new_way.asked
+        assert not READY or not (new_way.searched or new_way.pages_read), "a search or a page was asked again"
+        bad = new_way.ready_problems(job / "objects", READY) if READY else new_way.problems(job / "objects"); assert not bad, bad
 
     if not STRAIGHT: was, people_bad = stopped_twice(vp, job, job_id, seen, credit, turn, was, texts_1, people_bad, makes_pictures, delivered)
     if os.environ.get("VP_ONLY_PICTURES"):
@@ -432,5 +470,6 @@ def test_video1(tmp_path, monkeypatch, request):
         import shutil; shutil.copytree(job / "outputs", kept, dirs_exist_ok=True); print("KEPT", kept)
     # Last, so that everything else is said and kept before: does each picture stand on its own sentence?
     measured.append(True); bad = keep_plan.problems(keep_plan.keep(job, Path(kept or tmp_path) / "plan"))
-    bad += keep_plan.list_problems(Path(kept or tmp_path) / "plan", LIST)
+    # A real script does not hold the two words that the rehearsal's list needs.
+    if not READY or all(w in Path(READY).read_text(encoding="utf-8") for w in LIST): bad += keep_plan.list_problems(Path(kept or tmp_path) / "plan", LIST)
     assert not bad and not people_bad, bad + people_bad

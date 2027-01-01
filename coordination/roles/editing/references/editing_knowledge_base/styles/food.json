@@ -1,0 +1,9 @@
+{
+  "id": "food",
+  "shot_seconds_hint": "1-3",
+  "story": "Finished dish / technique / texture / serving",
+  "direction": "Match hand motion. Preserve ingredient hue and steam detail.",
+  "color": "product",
+  "optional_boundary": "cut",
+  "default_transition": "cut"
+}

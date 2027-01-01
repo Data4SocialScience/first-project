@@ -43,15 +43,18 @@
                  person goes on only with the settings that name the same person.
     -NewScript   the new way of writing (VP_SCRIPT_STAGE=new). Only for a new test video: a stopped
                  one goes on in the way it began, whatever is given here.
+    -ReadyScript <file>  with -NewScript: research and script that were written, paid and read before.
+                 The video says exactly that text. A copy stays in the run folder, and a continue uses it.
 #>
 [CmdletBinding()]
 param(
     [string]$Topic = "the impact of AI on society",
     [string]$Cap = "1.00",
-    [ValidatePattern("^test-video-\d+$")][string]$Video = "test-video-1",
+    [ValidatePattern("^test-video-\d+[a-z]?$")][string]$Video = "test-video-1",
     [string]$ContinueRun = "",
     [string]$ProfileFile = "",
     [switch]$NewScript,
+    [string]$ReadyScript = "",
     [switch]$CheckOnly,
     [switch]$Rehearse,
     [switch]$Real
@@ -73,6 +76,16 @@ if ($ProfileFile -ne "") {
     $OwnerFile = (Resolve-Path -LiteralPath $ProfileFile).ProviderPath
 }
 if ($NewScript -and ($Real -or $Rehearse)) { Write-Host "STOP: -NewScript is for a test video only." -ForegroundColor Red; exit 2 }
+Remove-Item Env:VP_READY_SCRIPT -ErrorAction SilentlyContinue   # only what is said here, never left from the window
+$KnowsReady = Test-Path -LiteralPath (Join-Path $Repo "src\vp\scripting\ready.py")
+if ($ReadyScript -ne "") {
+    if (-not $NewScript -or $ContinueRun -ne "") { Write-Host "STOP: -ReadyScript needs -NewScript and a new test video." -ForegroundColor Red; exit 2 }
+    if (-not (Test-Path -LiteralPath $ReadyScript)) { Write-Host "STOP: missing $ReadyScript" -ForegroundColor Red; exit 2 }
+    # A main without it would say nothing, and write and pay a script of its own.
+    if (-not $KnowsReady) { Write-Host "STOP: this main cannot use a ready script." -ForegroundColor Red; exit 2 }
+    $ReadyScript = (Resolve-Path -LiteralPath $ReadyScript).ProviderPath
+    Write-Host "Ready script:  $ReadyScript ($((Get-FileHash -LiteralPath $ReadyScript).Hash))"
+}
 $Preflight = Join-Path $Here "first_video\preflight.py"
 $Stamp     = Get-Date -Format "yyyyMMdd-HHmmss"
 $OutRoot   = "E:\content-engine\runs\$Video"     # outside the repository; one folder for each video
@@ -187,6 +200,12 @@ if ($ContinueRun -ne "") {
     if ($NewScript -and "$way" -ne "new") { Write-Host "STOP: this job began in the old way of writing; leave -NewScript out." -ForegroundColor Red; exit 2 }
     $env:VP_SCRIPT_STAGE = "$way"
     Write-Host "Way of writing: $way (from the job itself)"
+    $kept = Join-Path $ContinueRun "ready_script.json"
+    if (Test-Path -LiteralPath $kept) {
+        if (-not $KnowsReady) { Write-Host "STOP: this job has a ready script, and this main cannot use one." -ForegroundColor Red; exit 2 }
+        $env:VP_READY_SCRIPT = $kept
+        Write-Host "Ready script:  $kept"
+    }
     Write-Host ("Continuing " + $files[0].BaseName + " in $ContinueRun. No new job is made.")
     & uv run python $Preflight --online ("--profile=" + $OwnerFile) --test-video ("--continue=" + $ContinueRun)
     if ($LASTEXITCODE -ne 0) {
@@ -268,6 +287,10 @@ if ($Topic.Trim() -eq "") {
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Set-Content -LiteralPath (Join-Path $OutDir "way_of_writing.txt") -Value $env:VP_SCRIPT_STAGE -Encoding ascii   # a continue reads it
+if ($ReadyScript -ne "") {
+    $env:VP_READY_SCRIPT = Join-Path $OutDir "ready_script.json"
+    Copy-Item -LiteralPath $ReadyScript -Destination $env:VP_READY_SCRIPT -ErrorAction Stop
+}
 # Windows PowerShell 5.1 drops double quotation marks on the way to a program:
 # 'AI and the "future" of work' arrives as 'AI and the future of work'. Escaping
 # them keeps the sentence the owner typed. Tested both ways before trusting it.

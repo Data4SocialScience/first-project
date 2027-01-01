@@ -12,6 +12,8 @@
   -ProfileFile  other settings than those of test video 1, for example with a speaking person.
   -Presenter    with a person only: the part of -Amount that is for them, as the owner wrote it.
   -NewScript    the new way of writing; then -Trial must be a rehearsal in the new way too.
+  -ReadyScript  a file with the research and script that the owner has read; needs -NewScript. The
+                rehearsal in -Trial must have used exactly this file (run_rehearsal.ps1 -ReadyScript).
   -LookOnly  every free check, writes nothing down and starts nothing.
   It waits until no other session tests or renders, then keeps the PC until the video has ended.
 
@@ -30,6 +32,7 @@ param(
     [string]$Presenter = "",
     [string]$Trial = "",      # needed: the log of my free rehearsal of the main that is used
     [switch]$NewScript,
+    [string]$ReadyScript = "",
     [switch]$LookOnly
 )
 if ($TopicFile) {
@@ -37,6 +40,7 @@ if ($TopicFile) {
     $Topic = [IO.File]::ReadAllText($TopicFile, [Text.Encoding]::UTF8).Trim()
 }
 $way = @(); if ($NewScript) { $way = @("-NewScript") }
+if ($ReadyScript) { $way += @("-ReadyScript", $ReadyScript) }
 $repo   = "E:\content-engine\work\platform"
 $start  = "E:\content-engine\coordination\run_first_video.ps1"
 $folder = "E:\content-engine\runs\$Name"
@@ -60,6 +64,10 @@ function Test-Ready {
     if (-not (Select-String -LiteralPath $Trial -Pattern '^OWN SENTENCE 9:16' -Quiet -ErrorAction SilentlyContinue)) { Stop-Here "this rehearsal did not measure the pictures ($Trial)" }
     $new = [bool](Select-String -LiteralPath $Trial -Pattern '^WRITING new' -Quiet -ErrorAction SilentlyContinue)
     if ($new -ne [bool]$NewScript) { Stop-Here "the rehearsal used the $(if ($new) { 'new' } else { 'old' }) way of writing, this start the other one ($Trial)" }
+    $used = Select-String -LiteralPath $Trial -Pattern '^READY SCRIPT ([0-9A-Fa-f]{64})' -ErrorAction SilentlyContinue | Select-Object -First 1
+    $used = if ($used) { $used.Matches[0].Groups[1].Value } else { "none" }
+    $wanted = if ($ReadyScript) { (Get-FileHash -LiteralPath $ReadyScript -ErrorAction Stop).Hash } else { "none" }
+    if ($used -ne $wanted) { Stop-Here "the rehearsal used another ready script than this start ($used, not $wanted)" }
     if ($TopicFile -and -not (Select-String -LiteralPath $Trial -SimpleMatch "TOPIC $Topic" -Encoding UTF8 -Quiet -ErrorAction SilentlyContinue)) { Stop-Here "the rehearsal had another topic ($Trial)" }
     if (-not (Select-String -LiteralPath $Trial -Pattern '^1 passed in ' -Quiet -ErrorAction SilentlyContinue)) { Stop-Here "the free rehearsal has not passed ($Trial)" }
     & git -C $repo fetch -q origin

@@ -1,0 +1,9 @@
+{
+  "id": "ugc_ad",
+  "shot_seconds_hint": "1-4",
+  "story": "Personal problem / use / honest result / CTA",
+  "direction": "Keep speech rhythm and show the product being used.",
+  "color": "natural",
+  "optional_boundary": "cut",
+  "default_transition": "cut"
+}

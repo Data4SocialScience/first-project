@@ -1,0 +1,50 @@
+[
+  {
+    "id": "V1",
+    "voice": "teacher",
+    "prompt": "Explain one distinction. Demonstrate it. Give the listener a small way to apply it.",
+    "en": "First write what the customer needs to know. Start with the size.",
+    "ur": "پہلے وہ بات لکھیں جو گاہک جاننا چاہتا ہے۔ سائز سے شروع کریں۔",
+    "skip": "The client chose a different voice."
+  },
+  {
+    "id": "V2",
+    "voice": "friend",
+    "prompt": "Notice one snag alongside the listener. Use one brief reaction. After the opener allow at most one follow-up question and answer it immediately.",
+    "en": "I'd start with the size. Imagine trying to pick a pair without it.",
+    "ur": "ذرا سوچیں، سائز ہی نہ لکھا ہو تو جوتے کیسے چُنیں گے؟ پہلے سائز لکھ دیں۔",
+    "skip": "The reaction implies personal experience or changes certainty."
+  },
+  {
+    "id": "V3",
+    "voice": "concise",
+    "prompt": "Use an action and a concrete noun. Cut throat-clearing. Keep units, negation and who said it.",
+    "en": "Write the size. Then add the colour.",
+    "ur": "سائز لکھیں۔ پھر رنگ بھی لکھ دیں۔",
+    "skip": "A cut removes a condition or creates a fragment."
+  },
+  {
+    "id": "V4",
+    "voice": "curious",
+    "prompt": "Follow one observation to a question. Give the answer before adding a second detail.",
+    "en": "What would you check first? Try finding the size.",
+    "ur": "آپ پہلے کیا دیکھیں گے؟ ذرا سائز ڈھونڈ کر دیکھیں۔",
+    "skip": "The question implies a false premise."
+  },
+  {
+    "id": "V5",
+    "voice": "calm reporter",
+    "prompt": "Lead with the verified action. Put the speaker next to the claim. End with the unresolved point.",
+    "en": "According to the buyer, the parcel arrived. The buyer gave no date.",
+    "ur": "خریدار کے مطابق پارسل پہنچ گیا۔ خریدار نے تاریخ نہیں بتائی۔",
+    "skip": "The complete account is unavailable. Absence from an excerpt proves nothing."
+  },
+  {
+    "id": "V6",
+    "voice": "warm coach",
+    "prompt": "Invite the listener to make one small sample. Give a way to check it. Promise no result.",
+    "en": "Try writing two lines. Can a reader find the size?",
+    "ur": "دو لائنیں لکھ کر دیکھیں۔ کیا پڑھنے والے کو سائز پتا چل رہا ہے؟",
+    "skip": "The action is risky, inappropriate or outside the brief."
+  }
+]

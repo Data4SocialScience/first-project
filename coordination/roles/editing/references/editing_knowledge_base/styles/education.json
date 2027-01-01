@@ -1,0 +1,9 @@
+{
+  "id": "education",
+  "shot_seconds_hint": "3-8",
+  "story": "Question / example / explanation / recap",
+  "direction": "Hold formulas until explained. Avoid covering the work.",
+  "color": "screen",
+  "optional_boundary": "cut",
+  "default_transition": "cut"
+}

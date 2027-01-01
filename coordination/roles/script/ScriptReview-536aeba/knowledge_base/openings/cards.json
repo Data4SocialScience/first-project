@@ -1,0 +1,56 @@
+[
+  {
+    "id": "H1",
+    "fit": "one familiar object",
+    "prompt": "Ask what the listener could do with the object. Answer with the first concrete action.",
+    "en": "Imagine a pair of shoes. What work could you offer the seller?",
+    "ur": "فرض کریں آپ کے سامنے جوتوں کی ایک جوڑی ہے۔ آپ دکاندار کو کیا کام کر کے دکھائیں گے؟",
+    "skip": "The object fits only the first item.",
+    "method": "M1"
+  },
+  {
+    "id": "H2",
+    "fit": "decision with a real constraint",
+    "prompt": "Let the viewer choose under one constraint. Name the condition that decides it in the next line.",
+    "en": "Which would you take if you had to walk home?",
+    "ur": "اگر پیدل واپس آنا ہو تو آپ کیا لے جائیں گے؟",
+    "skip": "The evidence does not distinguish the choices.",
+    "method": "M2"
+  },
+  {
+    "id": "H3",
+    "fit": "a documented exception",
+    "prompt": "Lead with the narrow exception as a question. Establish the general rule immediately after.",
+    "en": "Does the deadline apply to you too?",
+    "ur": "کیا آپ کے لیے بھی یہی آخری تاریخ ہے؟",
+    "skip": "No verified deadline or exception.",
+    "method": "M3"
+  },
+  {
+    "id": "H4",
+    "fit": "a visible result with a hidden step",
+    "prompt": "Begin at the result. Ask about the one missing step. Name it before explaining it.",
+    "en": "What happens between pressing send and seeing a reply?",
+    "ur": "آپ میسج بھیجتے ہیں۔ جواب آنے تک بیچ میں کیا ہوتا ہے؟",
+    "skip": "The mechanism is speculation.",
+    "method": "M1"
+  },
+  {
+    "id": "H5",
+    "fit": "a number needing context",
+    "prompt": "Ask who or what was counted. Give the unit before the figure.",
+    "en": "Are we counting journeys or people?",
+    "ur": "ہم سفر گن رہے ہیں یا مسافر؟",
+    "skip": "No direct evidence for the unit.",
+    "method": "M4"
+  },
+  {
+    "id": "H6",
+    "fit": "attributed case",
+    "prompt": "Open on the exact task someone requested. Keep the result in the same account.",
+    "en": "What did the customer ask for?",
+    "ur": "گاہک نے کس کام کے لیے کہا تھا؟",
+    "skip": "The account only mentions an outcome.",
+    "method": "M2"
+  }
+]

@@ -1,0 +1,261 @@
+[
+  {
+    "file": "sources/gitethanwoo/video-editing/LICENSE",
+    "source": "https://github.com/gitethanwoo/video-editing/blob/main/LICENSE",
+    "blob": "9deeef028bd20d3736cfa2f62c63f196835b93a9",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/gitethanwoo/video-editing/README.md.txt",
+    "source": "https://github.com/gitethanwoo/video-editing/blob/main/README.md",
+    "blob": "59ad473dbefb1edfa768750c9c87ecf8f17569b0",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/gitethanwoo/video-editing/skills/video-editing/SKILL.md.txt",
+    "source": "https://github.com/gitethanwoo/video-editing/blob/main/skills/video-editing/SKILL.md",
+    "blob": "a24bf5f583a2423037b17f17a0c3432b4b7aca58",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/gitethanwoo/video-editing/skills/analyze-video-editing/SKILL.md.txt",
+    "source": "https://github.com/gitethanwoo/video-editing/blob/main/skills/analyze-video-editing/SKILL.md",
+    "blob": "184bc5c00a4e55aaa1dd1f25b476ea82c5bea0dd",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/gitethanwoo/video-editing/skills/video-editing/references/workflow.md.txt",
+    "source": "https://github.com/gitethanwoo/video-editing/blob/main/skills/video-editing/references/workflow.md",
+    "blob": "316d2849475742d597fdef0aa647ed83e8875bab",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/gitethanwoo/video-editing/skills/video-editing/references/timeline-and-compositing.md.txt",
+    "source": "https://github.com/gitethanwoo/video-editing/blob/main/skills/video-editing/references/timeline-and-compositing.md",
+    "blob": "399f96486a46e4f8278c600fe1a6826a7913bff3",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/gitethanwoo/video-editing/skills/video-editing/references/ffmpeg-recipes.md.txt",
+    "source": "https://github.com/gitethanwoo/video-editing/blob/main/skills/video-editing/references/ffmpeg-recipes.md",
+    "blob": "0cb0b0d0ec2da22591c5f080d5b628c837a87266",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/gitethanwoo/video-editing/skills/video-editing/references/motion-graphics.md.txt",
+    "source": "https://github.com/gitethanwoo/video-editing/blob/main/skills/video-editing/references/motion-graphics.md",
+    "blob": "4e49635e08586df1958573cfbb26772e2b00040c",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/gitethanwoo/video-editing/skills/video-editing/references/quality-gates.md.txt",
+    "source": "https://github.com/gitethanwoo/video-editing/blob/main/skills/video-editing/references/quality-gates.md",
+    "blob": "1cfaa6c7c4c47c4c8d98fc9855bae52125cc6ba7",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/gitethanwoo/video-editing/skills/video-editing/references/render-plan.md.txt",
+    "source": "https://github.com/gitethanwoo/video-editing/blob/main/skills/video-editing/references/render-plan.md",
+    "blob": "409088d7c4916dd0c14086dcf7c1d5dbd34a19c4",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/mifi/editly/LICENSE",
+    "source": "https://github.com/mifi/editly/blob/master/LICENSE",
+    "blob": "1abed255ada97fc94bb18f3fc81aecfa2f524683",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/mifi/editly/README.md.txt",
+    "source": "https://github.com/mifi/editly/blob/master/README.md",
+    "blob": "b133c8050e45cdf5339f1852966bbfa6a5398c21",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/mifi/editly/examples/commonFeatures.json5.txt",
+    "source": "https://github.com/mifi/editly/blob/master/examples/commonFeatures.json5",
+    "blob": "382f341be2180ecfa8e2c62efbda6dda8984e883",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/andykais/ffmpeg-templates/LICENSE",
+    "source": "https://github.com/andykais/ffmpeg-templates/blob/main/LICENSE",
+    "blob": "e80c651411db448f8c1eb62662761d469083f0e9",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/andykais/ffmpeg-templates/README.md.txt",
+    "source": "https://github.com/andykais/ffmpeg-templates/blob/main/README.md",
+    "blob": "8beed2dc6e46dc39229e16cb779de15ab5301c50",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/andykais/ffmpeg-templates/lib/template_input.ts.txt",
+    "source": "https://github.com/andykais/ffmpeg-templates/blob/main/lib/template_input.ts",
+    "blob": "3811d849251fe791d365fbb923bc8ce26a72a83e",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/Theolin-Nadasen/cwm-editor/LICENSE",
+    "source": "https://github.com/Theolin-Nadasen/cwm-editor/blob/main/LICENSE",
+    "blob": "2367f246f598e6a14115363c6306cd9b3eb2464e",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/Theolin-Nadasen/cwm-editor/README.md.txt",
+    "source": "https://github.com/Theolin-Nadasen/cwm-editor/blob/main/README.md",
+    "blob": "84f50e4bc8283970fad7fca24711655a605a54d9",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/matt-j-penny/ai-video-marketing/LICENSE",
+    "source": "https://github.com/matt-j-penny/ai-video-marketing/blob/main/LICENSE",
+    "blob": "51a5df64a3853323d9c7f2fa98f462dcbc5a67c8",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/matt-j-penny/ai-video-marketing/README.md.txt",
+    "source": "https://github.com/matt-j-penny/ai-video-marketing/blob/main/README.md",
+    "blob": "f403e2036bd77ac26f0567ce34f7b247155cfd9b",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/matt-j-penny/ai-video-marketing/skills/video-editing/create-frames-md/SKILL.md.txt",
+    "source": "https://github.com/matt-j-penny/ai-video-marketing/blob/main/skills/video-editing/create-frames-md/SKILL.md",
+    "blob": "2d1664e91061d3f21782d16b1261f8c1affad701",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/matt-j-penny/ai-video-marketing/skills/video-editing/create-design-md/SKILL.md.txt",
+    "source": "https://github.com/matt-j-penny/ai-video-marketing/blob/main/skills/video-editing/create-design-md/SKILL.md",
+    "blob": "1f0ac0e17bbaa201e793176b0f138cda43592edc",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/matt-j-penny/ai-video-marketing/skills/video-editing/level-audio/SKILL.md.txt",
+    "source": "https://github.com/matt-j-penny/ai-video-marketing/blob/main/skills/video-editing/level-audio/SKILL.md",
+    "blob": "1d71468a38de7757ccf13208713f1da087945eff",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/matt-j-penny/ai-video-marketing/skills/video-editing/rough-cut/SKILL.md.txt",
+    "source": "https://github.com/matt-j-penny/ai-video-marketing/blob/main/skills/video-editing/rough-cut/SKILL.md",
+    "blob": "93cbca46f3b79a68822272ac28cb82224523b757",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/matt-j-penny/ai-video-marketing/skills/video-editing/transcribe/SKILL.md.txt",
+    "source": "https://github.com/matt-j-penny/ai-video-marketing/blob/main/skills/video-editing/transcribe/SKILL.md",
+    "blob": "4692834372fb5b0aad52fbd7249d7f96c1e83559",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/matt-j-penny/ai-video-marketing/skills/content-writing/hook-generator/SKILL.md.txt",
+    "source": "https://github.com/matt-j-penny/ai-video-marketing/blob/main/skills/content-writing/hook-generator/SKILL.md",
+    "blob": "32c82563929d2dbc82c4d0f9cb8175dd90cfcc65",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/pilotpirxie/json-to-ffmpeg/LICENSE",
+    "source": "https://github.com/pilotpirxie/json-to-ffmpeg/blob/main/LICENSE",
+    "blob": "1f17c8fa5abb29286dc317da4bbe98066e9e2669",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/pilotpirxie/json-to-ffmpeg/README.md.txt",
+    "source": "https://github.com/pilotpirxie/json-to-ffmpeg/blob/main/README.md",
+    "blob": "6f28f5c96cc97f53f866af6bc2a0156c9c76765e",
+    "ending": false,
+    "crlf": false
+  },
+  {
+    "file": "sources/bryanwhl/ffmpeg-video-editor/LICENSE",
+    "source": "https://github.com/bryanwhl/ffmpeg-video-editor/blob/main/LICENSE",
+    "blob": "a39a73de276c3e39e0a2e162413a092a81e8fb1a",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/bryanwhl/ffmpeg-video-editor/README.md.txt",
+    "source": "https://github.com/bryanwhl/ffmpeg-video-editor/blob/main/README.md",
+    "blob": "f89ea6d1c00d8d19997e6e87918290781fa8908f",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/bryanwhl/ffmpeg-video-editor/SKILL.md.txt",
+    "source": "https://github.com/bryanwhl/ffmpeg-video-editor/blob/main/SKILL.md",
+    "blob": "a03b48ac028385ac3aac6bfe42054f62d7e032d9",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/bryanwhl/ffmpeg-video-editor/references/TRANSITIONS.md.txt",
+    "source": "https://github.com/bryanwhl/ffmpeg-video-editor/blob/main/references/TRANSITIONS.md",
+    "blob": "541df25d2f3d56b0dafa71d46b1764e4beeb5965",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/bryanwhl/ffmpeg-video-editor/references/CODECS.md.txt",
+    "source": "https://github.com/bryanwhl/ffmpeg-video-editor/blob/main/references/CODECS.md",
+    "blob": "3672e9eb090cbd6ec498a8017fd544db5e5e6a73",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/bryanwhl/ffmpeg-video-editor/references/HARDWARE-ACCEL.md.txt",
+    "source": "https://github.com/bryanwhl/ffmpeg-video-editor/blob/main/references/HARDWARE-ACCEL.md",
+    "blob": "4046a766c849db0edf5bc95bc8241929ee319183",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/bryanwhl/ffmpeg-video-editor/references/FILTERS.md.txt",
+    "source": "https://github.com/bryanwhl/ffmpeg-video-editor/blob/main/references/FILTERS.md",
+    "blob": "feec76e1c89f0205a006fa8a81eef630faef9309",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/scriptituk/xfade-easing/LICENSE",
+    "source": "https://github.com/scriptituk/xfade-easing/blob/main/LICENSE",
+    "blob": "e615242a4ec8a44d52549da6564fe9da15bf576a",
+    "ending": true,
+    "crlf": false
+  },
+  {
+    "file": "sources/scriptituk/xfade-easing/README.md.txt",
+    "source": "https://github.com/scriptituk/xfade-easing/blob/main/README.md",
+    "blob": "fa7745e0be036ddf4020a0dc8adf82eb3b55d89b",
+    "ending": true,
+    "crlf": false
+  }
+]

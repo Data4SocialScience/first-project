@@ -1,0 +1,15 @@
+{
+  "order": [
+    "Reject unavailable or misleading material",
+    "Prefer direct evidence of the story beat",
+    "Check focus, framing, sound and handles",
+    "Choose continuity over novelty",
+    "Drop redundant shots before shortening essential speech"
+  ],
+  "keep": [
+    "qualifiers",
+    "reaction context",
+    "complete actions",
+    "readable evidence"
+  ]
+}

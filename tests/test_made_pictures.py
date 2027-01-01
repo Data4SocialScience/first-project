@@ -244,6 +244,31 @@ def test_words_about_something_real_get_no_made_picture(monkeypatch) -> None:
     assert _clips(shop.film())[:3] == ["made", "101", "made"]
 
 
+def test_the_order_knows_who_the_words_around_it_mean(monkeypatch) -> None:
+    """'She now earns more' tells of nobody real, until one hears the sentence before it."""
+    shop = Workshop(monkeypatch)
+    shop.film()
+    prompt = next(prompt for name, prompt in shop.calls if name == "order")
+    rows = [json.loads(x) for x in prompt.splitlines() if x.startswith('{"id"')]
+    assert [row["words"] for row in rows[:3]] == list(SAID[:3])
+    assert "before" not in rows[0]
+    assert rows[1]["before"] == SAID[0] and rows[1]["after"] == SAID[2]
+    assert "Also true if only the words around them tell it" in prompt
+
+
+def test_the_opening_is_ordered_as_the_moment_where_the_viewer_stays(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.hints = {103}
+    shop.film()
+    order = next(prompt for name, prompt in shop.calls if name == "order")
+    rows = [json.loads(x) for x in order.splitlines() if x.startswith('{"id"')]
+    assert [row["id"] for row in rows if row.get("opening")] == ["scene_0", "scene_1", "scene_2"]
+    assert [row["id"] for row in rows if "opening" not in row] == ["scene_3"]
+    assert "there the viewer decides whether to stay" in order
+    found = next(prompt for name, prompt in shop.calls if name == "direct")
+    assert "The first three shots are the opening" in found
+
+
 @pytest.mark.parametrize(
     "text",
     ["A man walks through Karachi.", "The singer Madonna on a stage.", "A crowd of 500 people.",

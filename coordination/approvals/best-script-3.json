@@ -1,0 +1,13 @@
+{
+  "provider": "openrouter",
+  "max_budget_minor": 35,
+  "currency": "USD",
+  "purpose": "A third script for the topic of test video 3, only the writing and checking, from the notes that best-script-2 has already paid for; no search, no voice, no pictures, no film; branch feat/ready-script 8c86eac; one start, ends at the first step that fails",
+  "approved_by": "Raza",
+  "approved_how": "Answer of the owner in the Script lead's own chat, 01 Jan 2027, shortly before 07:03 Pakistan time. Question: 'Run the test: third script from the same notes, at most $0.35?' Answer: 'Yes, at most $0.35'. Written down by the Script lead. Nothing is signed.",
+  "expires_at": "2027-01-01T11:03:40+00:00",
+  "consumed": true,
+  "consumed_at": "2027-01-01T02:03:49.455874+00:00",
+  "consumed_by_run": "best-script-3",
+  "spent_minor": 14
+}

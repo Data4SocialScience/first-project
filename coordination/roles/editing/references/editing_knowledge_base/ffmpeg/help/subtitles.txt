@@ -1,0 +1,24 @@
+Filter subtitles
+  Render text subtitles onto input video using the libass library.
+    Inputs:
+       #0: default (video)
+    Outputs:
+       #0: default (video)
+subtitles AVOptions:
+   filename          <string>     ..FV....... set the filename of file to read
+   f                 <string>     ..FV....... set the filename of file to read
+   original_size     <image_size> ..FV....... set the size of the original video (used to scale fonts)
+   fontsdir          <string>     ..FV....... set the directory containing the fonts to read
+   alpha             <boolean>    ..FV....... enable processing of alpha channel (default false)
+   charenc           <string>     ..FV....... set input character encoding
+   stream_index      <int>        ..FV....... set stream index (from -1 to INT_MAX) (default -1)
+   si                <int>        ..FV....... set stream index (from -1 to INT_MAX) (default -1)
+   force_style       <string>     ..FV....... force subtitle style
+   wrap_unicode      <boolean>    ..FV....... break lines according to the Unicode Line Breaking Algorithm (default auto)
+   shaping           <int>        ..FV....... set shaping engine (from -1 to 1) (default auto)
+     auto            -1           ..FV.......
+     simple          0            ..FV....... simple shaping
+     complex         1            ..FV....... complex shaping
+
+
+Exiting with exit code 0

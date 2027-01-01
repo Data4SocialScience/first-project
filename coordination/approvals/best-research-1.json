@@ -1,0 +1,13 @@
+{
+  "provider": "openrouter",
+  "max_budget_minor": 60,
+  "currency": "USD",
+  "purpose": "One real research and script for the topic of test video 3 (up to 12 searches, reading, writing, checking); no voice, no pictures, no film; branch feat/ready-script 541e25d; starts only after both groups of tests passed (two failures in the second were repaired in 541e25d and pass); ends at the first step that fails",
+  "approved_by": "Raza",
+  "approved_how": "Typed by the owner in the Script lead's own chat, 1 Jan 2027, shortly before 03:53 Pakistan time: 'when ready, Run the test: best research for video 3, at most $0.60.' Written down by the Script lead. Nothing is signed.",
+  "expires_at": "2027-01-01T12:53:13+00:00",
+  "consumed": true,
+  "consumed_at": "2026-12-31T23:42:45.420920+00:00",
+  "consumed_by_run": "best-research-1",
+  "spent_minor": 34
+}

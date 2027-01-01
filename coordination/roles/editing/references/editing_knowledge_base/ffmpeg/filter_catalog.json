@@ -1,0 +1,41 @@
+{
+  "cuts": [
+    "trim",
+    "setpts",
+    "concat",
+    "atrim",
+    "asetpts"
+  ],
+  "motion": [
+    "zoompan",
+    "scale",
+    "crop",
+    "pad",
+    "overlay"
+  ],
+  "text": [
+    "subtitles",
+    "drawtext"
+  ],
+  "analysis": [
+    "signalstats",
+    "blackdetect",
+    "freezedetect",
+    "silencedetect",
+    "ebur128"
+  ],
+  "color": [
+    "colorspace",
+    "zscale",
+    "tonemap",
+    "curves",
+    "colorbalance",
+    "lut3d"
+  ],
+  "sound": [
+    "acrossfade",
+    "amix",
+    "loudnorm",
+    "sidechaincompress"
+  ]
+}

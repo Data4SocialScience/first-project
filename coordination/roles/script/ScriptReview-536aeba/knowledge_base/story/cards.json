@@ -1,0 +1,62 @@
+[
+  {
+    "id": "S1",
+    "fit": "distinct options in one setting",
+    "prompt": "Keep one object in view. Answer with the choice set early. Follow the object through different hands. Close by inviting one sample.",
+    "seconds": "6 object / 6 answer / 34 outputs / 8 limit / 6 invitation",
+    "en": "Imagine one empty shop window. What could you contribute?",
+    "ur": "فرض کریں دکان کی کھڑکی خالی ہے۔ آپ وہاں کیا سجائیں گے؟",
+    "skip": "A shared scene would distort the options. Use a common decision instead.",
+    "research": "R1"
+  },
+  {
+    "id": "S2",
+    "fit": "verified update",
+    "prompt": "State the change immediately. Name the affected group and date. Explain one exception. Finish with the next confirmed milestone or what is unknown.",
+    "seconds": "8 change / 12 scope / 20 example / 12 exception / 8 next",
+    "en": "Who has to act, and when?",
+    "ur": "کس کو کیا کرنا ہے، اور کب تک؟",
+    "skip": "The change is only proposed. Lead with that status instead.",
+    "research": "R2"
+  },
+  {
+    "id": "S3",
+    "fit": "a choice depends on one constraint",
+    "prompt": "Name both options and the deciding condition. Apply one fair test to both. Show when the choice reverses and return to the condition.",
+    "seconds": "6 dilemma / 8 answer / 24 test / 14 reversal / 8 choice",
+    "en": "Would you choose differently if you had to carry it home?",
+    "ur": "اگر آپ کو یہ خود اٹھا کر گھر لے جانا ہو تو کیا پسند بدل جائے گی؟",
+    "skip": "No supported reversal. State the evidence gap in that time.",
+    "research": "R3"
+  },
+  {
+    "id": "S4",
+    "fit": "mechanism",
+    "prompt": "Start with something observable. Give a short explanation. Walk through two supported links. Change one condition and revisit the observation.",
+    "seconds": "6 observation / 8 explanation / 26 links / 12 boundary / 8 return",
+    "en": "Imagine turning the handle. What moves first?",
+    "ur": "فرض کریں آپ ہینڈل گھماتے ہیں۔ پہلے کیا ہلتا ہے؟",
+    "skip": "Only a sequence is known. Avoid causal wording.",
+    "research": "R4"
+  },
+  {
+    "id": "S5",
+    "fit": "documented case",
+    "prompt": "Begin at a verified choice. State what happened. Reconstruct the two details that explain it. Distinguish the person's account from independent evidence. End at the limit.",
+    "seconds": "7 choice / 8 outcome / 22 details / 14 evidence / 9 limit",
+    "en": "What did the buyer actually receive?",
+    "ur": "خریدار کو آخر ملا کیا؟",
+    "skip": "No attributable action and outcome. Avoid invented scenes.",
+    "research": "R5"
+  },
+  {
+    "id": "S6",
+    "fit": "a misleading comparison",
+    "prompt": "Name the exact question. Give the narrow answer. Explain the denominator in familiar words. Show what remains outside the count. End with a better question.",
+    "seconds": "6 question / 8 answer / 23 counted / 15 omitted / 8 return",
+    "en": "Who gets counted here?",
+    "ur": "اِس گنتی میں کون کون شامل ہے؟",
+    "skip": "The denominator is unknown. Say that early and avoid a rate.",
+    "research": "R6"
+  }
+]

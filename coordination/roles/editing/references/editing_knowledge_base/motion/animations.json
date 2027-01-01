@@ -1,0 +1,7 @@
+{
+  "still": "If focus box remains inside safe crop throughout, zoom from 1.00 to 1.05 over the shot centered on subject. Else hold or fit with padding.",
+  "pan": "Only pan in overscan. Clamp x to 0..iw-iw/zoom and y to 0..ih-ih/zoom.",
+  "punch_in": "Emphasize a change in idea if source resolution allows. Avoid consecutive jumps.",
+  "screen": "Keep pointer and result visible. Hold while reading. Never animate during dense text.",
+  "easing": "For t clamped to [0,1], use t*t*(3-2*t). Start and finish at rest."
+}

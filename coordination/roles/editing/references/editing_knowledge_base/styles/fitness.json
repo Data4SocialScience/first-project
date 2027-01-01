@@ -1,0 +1,9 @@
+{
+  "id": "fitness",
+  "shot_seconds_hint": "0.5-2",
+  "story": "Outcome / movement / technique / finish",
+  "direction": "Match the action phase. Keep full repetitions when teaching.",
+  "color": "natural",
+  "optional_boundary": "cut",
+  "default_transition": "cut"
+}

@@ -1,0 +1,313 @@
+{
+  "version": 1,
+  "description": "Editorial policy for an AI planner. Custom JSON, not FFmpeg input. Times are frames at 30 fps. Durations and style choices are starting hypotheses for creative testing.",
+  "tested": {
+    "build": "FFmpeg 9.0.1 essentials Gyan Windows",
+    "test": "Each named xfade rendered to null with testsrc2 and red color, 96x160, 30 fps, 1 s each, offset 0.8 s, overlap 0.2 s. No visual scoring.",
+    "xfade": [
+      "fade",
+      "wipeleft",
+      "wiperight",
+      "wipeup",
+      "wipedown",
+      "slideleft",
+      "slideright",
+      "slideup",
+      "slidedown",
+      "circlecrop",
+      "rectcrop",
+      "distance",
+      "fadeblack",
+      "fadewhite",
+      "radial",
+      "smoothleft",
+      "smoothright",
+      "smoothup",
+      "smoothdown",
+      "circleopen",
+      "circleclose",
+      "vertopen",
+      "vertclose",
+      "horzopen",
+      "horzclose",
+      "dissolve",
+      "pixelize",
+      "diagtl",
+      "diagtr",
+      "diagbl",
+      "diagbr",
+      "hlslice",
+      "hrslice",
+      "vuslice",
+      "vdslice",
+      "hblur",
+      "fadegrays",
+      "wipetl",
+      "wipetr",
+      "wipebl",
+      "wipebr",
+      "squeezeh",
+      "squeezev",
+      "zoomin",
+      "fadefast",
+      "fadeslow",
+      "hlwind",
+      "hrwind",
+      "vuwind",
+      "vdwind",
+      "coverleft",
+      "coverright",
+      "coverup",
+      "coverdown",
+      "revealleft",
+      "revealright",
+      "revealup",
+      "revealdown"
+    ]
+  },
+  "runtime": [
+    "Discover local capabilities using ffmpeg -filters and ffmpeg -h filter=xfade. Intersect with allowed names. Never accept arbitrary filter strings from the planner.",
+    "Use ffprobe for stream metadata and color tags. Obtain timestamped transcript, shot boundaries, subject boxes, text regions and content labels separately. Missing evidence stays unknown.",
+    "Choose a profile by brief, then select source ranges based on story roles. Preserve complete claims and qualifications. If proof is absent, use an accurate demonstration or flag the gap.",
+    "Use the first matching rule at each boundary. All listed conditions must be true. Unknown conditions fail. If unsupported, insufficient handles, or over budget, use cut. Count only non-cut transitions against budget.",
+    "Use consistent resolution, SAR, pixel format, constant fps and time base before xfade. Reset trimmed timestamps. Offset in seconds = (assembled frames minus overlap frames) / fps. Subtract overlap once per join from assembled duration.",
+    "Keep narration on its own timeline. Avoid crossfading spoken words. Trim and pad other audio to picture duration, duck under speech and review the mix."
+  ],
+  "profiles": {
+    "vertical_product": {
+      "size": [
+        1080,
+        1920
+      ],
+      "frames": 450,
+      "beats": [
+        [
+          "show product outcome",
+          60
+        ],
+        [
+          "show action",
+          150
+        ],
+        [
+          "demonstrate benefit",
+          150
+        ],
+        [
+          "one call to action",
+          90
+        ]
+      ],
+      "max_noncut": 2,
+      "look": "accurate_product"
+    },
+    "testimonial": {
+      "size": [
+        1080,
+        1920
+      ],
+      "frames": 900,
+      "beats": [
+        [
+          "specific first-person result",
+          120
+        ],
+        [
+          "problem",
+          180
+        ],
+        [
+          "experience with product",
+          360
+        ],
+        [
+          "qualification or evidence",
+          150
+        ],
+        [
+          "call to action",
+          90
+        ]
+      ],
+      "max_noncut": 1,
+      "look": "natural_face"
+    },
+    "software_demo": {
+      "size": [
+        1920,
+        1080
+      ],
+      "frames": 600,
+      "beats": [
+        [
+          "show completed task",
+          90
+        ],
+        [
+          "show input",
+          120
+        ],
+        [
+          "show action and response",
+          240
+        ],
+        [
+          "result and next step",
+          150
+        ]
+      ],
+      "max_noncut": 1,
+      "look": "preserve_ui"
+    },
+    "premium_stills": {
+      "size": [
+        1080,
+        1920
+      ],
+      "frames": 450,
+      "beats": [
+        [
+          "hero image",
+          105
+        ],
+        [
+          "detail",
+          105
+        ],
+        [
+          "context of use",
+          120
+        ],
+        [
+          "brand and next step",
+          120
+        ]
+      ],
+      "max_noncut": 3,
+      "look": "accurate_product"
+    }
+  },
+  "beat_definition": "Net program frames including overlap. Extend source handles to cover overlaps. Adapt pacing to speech and readability.",
+  "boundary_rules": [
+    {
+      "condition": "continuous_action",
+      "effect": "cut",
+      "frames": 0
+    },
+    {
+      "condition": "critical_text_visible",
+      "effect": "cut",
+      "frames": 0
+    },
+    {
+      "condition": "direct_comparison",
+      "effect": "cut",
+      "frames": 0
+    },
+    {
+      "condition": "new_chapter_with_pause",
+      "effect": "fadeblack",
+      "frames": 12
+    },
+    {
+      "condition": "leftward_panel_navigation",
+      "effect": "slideleft",
+      "frames": 8
+    },
+    {
+      "condition": "rightward_panel_navigation",
+      "effect": "slideright",
+      "frames": 8
+    },
+    {
+      "condition": "elapsed_time_similar_composition",
+      "effect": "fade",
+      "frames": 12
+    },
+    {
+      "condition": "paired_stills_same_mood",
+      "effect": "fade",
+      "frames": 10
+    },
+    {
+      "condition": "otherwise",
+      "effect": "cut",
+      "frames": 0
+    }
+  ],
+  "other_xfade_policy": "Manual opt-in only. Do not choose randomly. fade is a conventional crossfade. dissolve is a distinct FFmpeg effect.",
+  "looks": {
+    "common": "Resolve source transfer, primaries, matrix and range before grading. Unknown log/HDR input requires review. Match exposure and neutral balance between shots first. Use only an approved LUT for the specified input and output space.",
+    "accurate_product": "Compare label, whites and product hue to approved reference. Skip creative LUT if no reference.",
+    "natural_face": "Use a representative skin and neutral reference across angles. Avoid crushed shadows, clipped highlights and strong saturation.",
+    "preserve_ui": "Preserve UI colors and small text. No creative grade."
+  },
+  "motion": {
+    "still": "If focus box remains inside safe crop throughout, zoom from 1.00 to 1.05 over the shot centered on subject. Else hold or fit with padding.",
+    "screen": "Keep pointer and result visible. Hold while reading. Never animate during dense text.",
+    "live": "Preserve intentional camera movement. Avoid adding zoom over existing moves."
+  },
+  "filters": {
+    "cuts": [
+      "trim",
+      "setpts",
+      "concat",
+      "atrim",
+      "asetpts"
+    ],
+    "motion": [
+      "zoompan",
+      "scale",
+      "crop",
+      "pad",
+      "overlay"
+    ],
+    "text": [
+      "subtitles",
+      "drawtext"
+    ],
+    "analysis": [
+      "signalstats",
+      "blackdetect",
+      "freezedetect",
+      "silencedetect",
+      "ebur128"
+    ],
+    "color": [
+      "colorspace",
+      "zscale",
+      "tonemap",
+      "curves",
+      "colorbalance",
+      "lut3d"
+    ],
+    "sound": [
+      "acrossfade",
+      "amix",
+      "loudnorm",
+      "sidechaincompress"
+    ]
+  },
+  "example_boundary": {
+    "profile": "premium_stills",
+    "outgoing": "hero",
+    "incoming": "detail",
+    "condition": "paired_stills_same_mood",
+    "effect": "fade",
+    "frames": 10,
+    "reason": "Both images show the same product under matching light. No copy crosses the join."
+  },
+  "review": [
+    "Check source ranges, missing audio, overlap budget, end frame, requested aspect ratio and decode success.",
+    "Review frames before, during and after every join. Check face and product crops, color continuity, captions, platform UI and text reading time.",
+    "Listen to every speech edit. Review muted playback for comprehension. Verify claims and CTA against brief.",
+    "Test one change per experiment. Use the campaign objective as primary metric and retention as a diagnostic."
+  ],
+  "references": [
+    "https://ffmpeg.org/ffmpeg-filters.html",
+    "https://support.google.com/google-ads/answer/14783551",
+    "https://ads.tiktok.com/business/en/creative-codes",
+    "https://github.com/gitethanwoo/video-editing",
+    "https://shotstack.io/templates/"
+  ]
+}

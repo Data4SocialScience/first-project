@@ -1,0 +1,96 @@
+REAL CLIPS 15
+SPEND RECORD C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-976\spend0\spend.db
+READY SCRIPT 60972ce5b734eb78851c41b995604ec32b890c67bb640508c35598f3500b71d7
+Spend today (UTC day 2027-01-01, all sessions): $0.00 of $4.00, $4.00 left; warning at $3.00.
+Topic: آنلائن پیسے کمانے کے پانچ طریقے
+Language: ur
+Format: long_form
+Length: 60s
+Vertical extra: yes, a 9:16 cut as well
+Script style: explainer
+Speaking style: teacher
+Visual style: task15_news
+Profile: openai_elevenlabs_pixabay
+Text model: openrouter (openai/gpt-6-luna)
+Cap: $2.00 (200 cents)
+Presenter: off
+Options: off (this profile cannot make a speaking person)
+From your sentence: none
+Network: allow_listed
+Approver: Test Person
+Start this run? yes/no
+Test video: no questions. It runs on the $2.00 left of the amount Test Person approved for test videos. It is marked as a test and can never be published.
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-976\test_video10\runs\whole-video\job
+Creating the job
+VP run  exit 0 1 s
+VP resume auto exit 1 179 s
+The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+Spend by stage:
+script_review: 1 calls, 1 cents
+shot_planning: 1 calls, 1 cents
+stock: 237 calls, 32 cents
+Job total: 34 cents
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-976\test_video10\runs\whole-video\job (job job_7c52209bbdda)
+Spend today (UTC day 2027-01-01, all sessions): $0.00 of $4.00, $4.00 left; warning at $3.00.
+Brief: started (brief_normalizer)
+Brief: finished in 0.0s (brief_normalizer) — 1 file — spent $0.00 of $2.00 cap
+Evidence review: started (script_stage_evidence)
+Evidence review: finished in 0.0s (script_stage_evidence) — 5 opinion, 10 supported; repair round 0 — spent $0.00 of $2.00 cap
+Script review: started (ollama_cloud_script_review)
+Script review: finished in 0.1s (ollama_cloud_script_review) — 1 file — spent $0.01 of $2.00 cap
+Shot plan: started (ollama_cloud_shot_planner)
+Shot plan: finished in 0.1s (ollama_cloud_shot_planner) — 18 shots — spent $0.02 of $2.00 cap
+Stock footage: started (pixabay_stock)
+Stock footage: still running, 60s
+Stock footage: still running, 120s
+Stock footage: failed after 178.1s (pixabay_stock) — spent $0.34 of $2.00 cap
+error: The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+Stopped: The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+  Type: BUDGET_BLOCKED
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-976\test_video10\runs\whole-video\job\vp-log.jsonl
+
+SystemExit(1) Exit()
+TOPIC آنلائن پیسے کمانے کے پانچ طریقے
+TURN 1 credit gone at the look for the subject | exit 1 | booked 29 cents, 29 of 200 allowed | {'review': 1, 'shots': 1, 'pic_direction': 1, 'stock_search': 42, 'stock_file': 133, 'server_429': 1, 'pic_compare_together': 13, 'refused_429': 1, 'refused_400': 1, 'pic_compare': 2, 'pic_describe': 12, 'pic_judge': 12, 'pic_film': 1, 'pic_new_ideas': 1, 'pic_order': 2, 'made_order': 13, 'made_refused': 1, 'pic_faults': 2, 'refused_402': 1}
+READY 13 sentences, 1 script saved in the job
+VP resume auto exit 1 132 s
+Spend today (UTC day 2027-01-01, all sessions): $0.29 of $4.00, $3.71 left; warning at $3.00.
+A newer amount for test videos is approved by Test Person. This video has used $0.29 and may now use up to $0.41 in all.
+Brief: cached (brief_normalizer) — 1 file — spent $0.34 of $0.41 cap
+Evidence review: cached (script_stage_evidence) — 5 opinion, 10 supported; repair round 0 — spent $0.34 of $0.41 cap
+Script review: cached (ollama_cloud_script_review) — 1 file — spent $0.34 of $0.41 cap
+Shot plan: cached (ollama_cloud_shot_planner) — 18 shots — spent $0.34 of $0.41 cap
+Stock footage: started (pixabay_stock)
+Stock footage: still running, 60s
+Stock footage: still running, 120s
+Stock footage: finished in 131.4s (pixabay_stock) — 18 files — spent $0.39 of $0.41 cap
+Narration: started (elevenlabs_voice)
+Narration: failed after 0.0s (elevenlabs_voice) — spent $0.39 of $0.41 cap
+error: run budget exceeded: committed 34 + 14 > 41 minor (§4.2)
+Stopped: run budget exceeded: committed 34 + 14 > 41 minor (§4.2)
+  Type: BUDGET_BLOCKED
+  job_id: job_7c52209bbdda
+  committed: 34
+  max_budget_minor: 41
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-976\test_video10\runs\whole-video\job\vp-log.jsonl
+
+SystemExit(1) Exit()
+cked                  correlation_id=job_7c52209bbdda reason='what the words say is not to be seen; seen' rung=subject scene_id=scene_17 taken=True verdict=hint
+2027-01-01 05:12:35 [info     ] stock.checked                  correlation_id=job_7c52209bbdda reason=seen rung=subject scene_id=scene_16 taken=True verdict=fits
+2027-01-01 05:12:35 [warning  ] stock.subject_shown            correlation_id=job_7c52209bbdda gaps=[['scene_1', 'scene_2']] of=18 shots=['scene_5', 'scene_8', 'scene_11', 'scene_13', 'scene_16', 'scene_17'] shown=6 symbols=[]
+2027-01-01 05:12:35 [info     ] stock.people_fit               correlation_id=job_7c52209bbdda of=4 only_a_card=[] turned_away=['scene_4', 'scene_7']
+
+TURN 2 the amount is too small for the voice | exit 1 | booked 34 cents, 5 of 12 allowed | {'stock_file': 107, 'pic_compare_together': 8, 'pic_describe': 8, 'pic_judge': 8, 'pic_film': 1, 'pic_new_ideas': 1, 'pic_order': 2, 'pic_faults': 1, 'look_for_subject': 4}
+PEOPLE 173 answers: {'yes': 95, 'no': 50, 'nobody': 27, 'none': 1}
+PEOPLE FIT
+   of=4 only_a_card=[] turned_away=['scene_4', 'scene_7']
+MADE 12 pictures for 34 orders, 13 of them second tries, 9 looks for faults; 91 looks at the words, 57 without them; 0 looks at another place []
+ORDER QUESTIONS
+   1 2 3 5 6 7 10 12 14 15 16 17 18
+   again 1 5 6 7 12 14 17 18
+   1 2 3 5 7 14 17 18
+   again 5 7 14 17 18
+.
+1 passed in 341.58s (0:05:41)
+CODE 24a0775e283d87eb18ea60067dba5fdb71440157
+WRITING new

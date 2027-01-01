@@ -1,0 +1,6 @@
+{
+  "visible_result": "Start on the result, then show the action that produced it.",
+  "question": "Use an existing question with an answer in the footage.",
+  "comparison": "Match scale, timing and lighting. Label both conditions.",
+  "missing_proof": "Lead with the demonstrated feature."
+}

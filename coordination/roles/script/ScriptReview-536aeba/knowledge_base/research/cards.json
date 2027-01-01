@@ -1,0 +1,62 @@
+[
+  {
+    "id": "R1",
+    "fit": "counted services or options",
+    "question": "Which distinct result can each person hand over?",
+    "prompt": "Find direct examples of each output, a buyer or independent account and a relevant constraint. Group by deliverable. Search for the weakest missing output next.",
+    "queries": "{output} service example | {customer} {output} review | {activity} risks {country}",
+    "check": "Reject two labels for the same result. An offer proves availability only.",
+    "skip": "No requested count or comparable choices.",
+    "story": "S1"
+  },
+  {
+    "id": "R2",
+    "fit": "new rule or announcement",
+    "question": "What changed, when and for whom?",
+    "prompt": "Find the issuing body's operative text, earlier version and independent reporting. Separate announcement, commencement and enforcement. Record exceptions.",
+    "queries": "{issuer} {rule} notification | {rule} effective date {year} | {rule} exemption {country}",
+    "check": "When dates clash, identify what each date refers to. Hold unresolved advice.",
+    "skip": "No dated change.",
+    "story": "S2"
+  },
+  {
+    "id": "R3",
+    "fit": "comparison",
+    "question": "What one measure would change the choice?",
+    "prompt": "Get specifications for both sides, then a comparison using the same period, denominator and conditions. Seek one condition where the answer changes.",
+    "queries": "{A} {measure} specification | {B} {measure} specification | {A} {B} independent test conditions",
+    "check": "If the units or periods differ, describe each separately. Never rank them.",
+    "skip": "Different user goals with no common measure.",
+    "story": "S3"
+  },
+  {
+    "id": "R4",
+    "fit": "how or why",
+    "question": "Which link explains the observed result?",
+    "prompt": "Find a direct observation, a primary explanation of each link and an alternative explanation. Look for the boundary where the effect stops.",
+    "queries": "{effect} mechanism | {cause} {effect} study methods | {effect} alternative explanation",
+    "check": "A correlation supports association only. Drop any causal arrow without direct evidence.",
+    "skip": "No process or causal claim.",
+    "story": "S4"
+  },
+  {
+    "id": "R5",
+    "fit": "individual case",
+    "question": "What did this person do and what was observed afterward?",
+    "prompt": "Find the original account, a record confirming the relevant event and evidence about typicality. Keep who said what attached to each note.",
+    "queries": "{name} interview {event} | {event} record {place} | {outcome} population data {country}",
+    "check": "Do not merge people, infer motives or turn an individual outcome into a forecast.",
+    "skip": "The person is incidental or identification could cause harm.",
+    "story": "S5"
+  },
+  {
+    "id": "R6",
+    "fit": "contested claim or statistic",
+    "question": "Which precise statement can the evidence settle?",
+    "prompt": "Trace the figure to the original table and definitions. Find a credible challenge or correction. Compare group, unit, period and geography.",
+    "queries": "{metric} methodology {issuer} | {metric} revision {year} | {alternative explanation} evidence",
+    "check": "Record shared data origins. If evidence is one-sided, do not manufacture balance.",
+    "skip": "No disputed claim or quantity.",
+    "story": "S6"
+  }
+]

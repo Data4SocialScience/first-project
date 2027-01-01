@@ -1,0 +1,9 @@
+{
+  "id": "product_ad",
+  "shot_seconds_hint": "1-3",
+  "story": "Result / demonstration / proof / CTA",
+  "direction": "Match action between wide and detail. Preserve label readability.",
+  "color": "product",
+  "optional_boundary": "cut",
+  "default_transition": "cut"
+}

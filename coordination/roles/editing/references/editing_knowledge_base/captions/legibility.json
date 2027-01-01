@@ -1,0 +1,10 @@
+{
+  "timing": "Use word timings in final program time. Break at phrases. Review names and numbers.",
+  "layout": "Prefer one or two lines. Measure rendered glyphs against face, UI, label and CTA boxes.",
+  "styles": {
+    "interview": "Restrained contrast-backed type",
+    "tutorial": "Keep clear of controls",
+    "social": "Emphasize a key word only when timing is reliable"
+  },
+  "render": "Check libass and bundled font availability. Supply sidecar if allowed and burn-in unavailable."
+}

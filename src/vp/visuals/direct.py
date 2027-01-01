@@ -48,7 +48,10 @@ _DIRECT = (
     "process tells more than an object standing still. If the film counts several ways, things or "
     "steps, a viewer must tell them apart without sound: show what is made, sold, taught or done "
     "in each one, not a person at a device every time. If the words are abstract, show a person "
-    "in that very situation: the real people, work and places that the words touch.\n"
+    "in that very situation: the real people, work and places that the words touch. If the words "
+    "tell of one real person, by name or as a reported case, every person in a stock clip is a "
+    "stranger: show the work, what is made or sold, or the place, with hands, a back or people "
+    "from afar, never a face that a viewer would take for that person.\n"
     '- "wrong": what a keyword search would bring that does not fit: a related but different '
     "thing or action, the opposite light, weather, season or mood, anything unpleasant.\n"
     '- "searches": three DIFFERENT pictures that would each fit, best first. Each is one or two '
@@ -67,6 +70,14 @@ _DIRECT = (
 _WHOLE = (
     '\nSome shots carry "whole": the complete words that they share with their neighbours. Show '
     'what "words" say; what the rest of "whole" says is shown by the neighbours.'
+)
+
+# The owner, 1 January 2027: the film must hold the attention of its viewers.
+_OPENING = (
+    "\nThe first three shots are the opening: there the viewer decides whether to stay. Show in them "
+    "the most telling moment of their words, near and in the middle of the action, each one "
+    "clearly different from the others; never only an empty room, a desk or a device. They must "
+    "still show what the words say, and nothing that the film does not tell."
 )
 
 _RETHINK = (
@@ -186,6 +197,7 @@ def direct(scenes: Sequence[dict[str, Any]], ask: Ask) -> Direction:
         prompt = (
             _DIRECT
             + _about(scenes[0])
+            + (_OPENING if start == 0 else "")
             + (_WHOLE if any("whole" in row for row in rows) else "")
             + (people.EDITOR_NOTE if any(map(_meant, part)) else "")
             + (f"\nThe world is already decided: {world}" if world else "")

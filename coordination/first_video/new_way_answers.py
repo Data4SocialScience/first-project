@@ -9,6 +9,11 @@ and a sentence without anybody. Some answers are wrong on purpose, and the progr
   - a sentence too many (the least important one must go),
   - a picture note that names a man without a word that says so, and a number that is on no page,
   - with a topic that promises five things (test video 3): a first text that tells only four of them.
+With the better research (Script's pull request 169, seen by its question GAPS) also:
+  - a search that is a whole paragraph (never searched), and one the search model leaves out (asked again),
+  - a page about fish farming (nothing of it may be used), and a page found twice (read once),
+  - a first text that does not say what goes wrong, and a dull sentence: both must reach the writer.
+  The internet numbers then stand only on a page that the second search finds.
 """
 
 import json
@@ -18,14 +23,21 @@ import re
 HOSPITAL = "https://health.example.com/ai-hospitals"
 VILLAGE = "https://learning.example.org/ai-villages"
 WORK = "https://work.example.net/ai-jobs"
+STATS = "https://stats.example.gov/internet-users"
+FISH = "https://fish.example.com/pond-farming"
+try:
+    from vp.scripting import prompts as _p
+    RESEARCH = hasattr(_p, "GAPS")
+except ImportError: RESEARCH = False  # run by itself, without the program
+NUMBERS = STATS if RESEARCH else VILLAGE  # the page with the internet numbers
 
 # key -> (page, bare fact for the writer, exact quote for the checker)
 FACTS = {
     "farmer": (VILLAGE, "Pakistan, village near Bahawalpur: a poor man grows cotton", "A poor man in a village near Bahawalpur in Pakistan grows cotton on a small field."),
     "leaves": (VILLAGE, "Cotton leaves turned yellow, the son took a phone photo", "When the leaves of his cotton turned yellow his son took a photo with a phone."),
     "saved": (VILLAGE, "Program named the plant disease, the crop was saved", "A program named the disease of the plants and the crop was saved that year."),
-    "online": (VILLAGE, "Pakistan: 45 of 100 people use the internet", "In Pakistan 45 of 100 people use the internet."),
-    "women": (VILLAGE, "Villages: 20 of 100 women use the internet", "Among women in the villages it is only 20 of 100."),
+    "online": (NUMBERS, "Pakistan: 45 of 100 people use the internet", "In Pakistan 45 of 100 people use the internet."),
+    "women": (NUMBERS, "Villages: 20 of 100 women use the internet", "Among women in the villages it is only 20 of 100."),
     "doctor": (HOSPITAL, "Pakistan, Lahore: a woman doctor looks at 100 X-rays a day", "In a hospital in Lahore in Pakistan a woman who is a doctor looks at 100 X-rays every day."),
     "first": (HOSPITAL, "Program says which X-ray needs a look at once", "A program tells her which X-ray needs a look at once."),
     "mistakes": (HOSPITAL, "Programs make mistakes, a person must decide in the end", "These programs also make mistakes, so a person has to decide in the end."),
@@ -38,7 +50,34 @@ _MORE = {
     VILLAGE: "The family had asked neighbours for advice before, but nobody knew the disease. Now other people in the village come with photos of their plants as well. The connection is slow, and many houses have no phone of their own.",
     WORK: "People who learn to work with the machines find new tasks more easily. The study talked to workers in several cities. Most of them want more training, and many did not know that a program had sorted their work before.",
 }
-PAGES = {page: " ".join([*(q for p, _, q in FACTS.values() if p == page), _MORE[page]]) for page in (HOSPITAL, VILLAGE, WORK)}
+OFF = {"fact": "Pakistan: a young man sells 5 tons of fish a year", "quote": "A young man in Sheikhupura sells 5 tons of fish from his ponds every year.", "source_id": FISH}
+if RESEARCH:
+    _MORE |= {
+        STATS: "The office asks the same questions in every province each year. It counts people from the age of ten, and it visits homes in cities and in villages. The next count begins in the spring, and the tables are free for everybody.",
+        FISH: OFF["quote"] + " The water is cleaned with a pump, and the fish grow faster in warm months. The family began with one pond behind the house and now has six. Buyers come from the city early in the morning, and most of the fish is sold before noon.",
+    }
+PAGES = {page: " ".join([*(q for p, _, q in FACTS.values() if p == page), _MORE[page]]) for page in _MORE}
+
+# The searches of the better research, and what each one finds.
+SEARCH_1 = {"cotton farmer AI Pakistan": [VILLAGE, FISH], "لاہور ہسپتال ایکسرے پروگرام": [HOSPITAL, VILLAGE], "AI jobs study workers": [WORK]}
+LEFT_OUT = "AI jobs study workers"  # the search model does not make this one while others stand beside it
+PARAGRAPH = "Please find out for a viewer in Pakistan which people use these ways and what came of it for them"
+SEARCH_2 = {"internet users Pakistan official": [VILLAGE, STATS]}
+KINDS = {HOSPITAL: "news", VILLAGE: "own_account", WORK: "study", STATS: "official", FISH: "off"}
+ROLES = {"farmer": "person", "leaves": "person", "saved": "person", "online": "figure", "women": "figure", "mistakes": "limit"}
+searched, pages_read = [], []  # each request with its searches; each page as often as it was asked for
+
+
+def search_reply(body):
+    """What the search service sends back: the searches it made with their pages, and the cited pages."""
+    said = body["input"] if isinstance(body["input"], str) else json.dumps(body["input"], ensure_ascii=False).replace("\\n", "\n")
+    asked_for = re.findall(r"^- (.*?)\"?[}\]]*$", said.split("Queries:\n", 1)[1], re.M); searched.append(asked_for)
+    made = [q for q in asked_for if q != LEFT_OUT or len(asked_for) == 1]
+    known = SEARCH_1 | SEARCH_2
+    calls = [{"type": "openrouter:web_search", "action": {"query": q, "sources": [{"url": u} for u in known.get(q, [])]}} for q in made]
+    return calls, list(dict.fromkeys(u for q in made for u in known.get(q, [])))
+
+GOAL, LINK = "tell which of these already helps near home", "the farmer's phone"  # the writer must hear both
 
 TITLE = "اے آئی آپ کے کتنے قریب ہے؟"
 SCREEN = "یہ مشین کس کی ہے؟"
@@ -105,10 +144,13 @@ try:
     _topic = os.environ.get("VP_REHEARSE_TOPIC_FILE")
     FIVE = bool(_topic) and hasattr(_prompts, "MISSING") and "پانچ" in open(_topic, encoding="utf-8-sig").read()
     if FIVE: CALLS.insert(CALLS.index("write") + 1, "missing")
+    if RESEARCH: CALLS[1:2] = ["cards", "gaps", "cards"]  # the pages of the first search, what is missing, the new pages
     if hasattr(_prompts, "THREAD"):  # a second model reads the whole script, before the facts and at the end
         CALLS.insert(CALLS.index("check"), "thread"); CALLS.insert(CALLS.index("check"), "write_again"); THREAD = True
         CALLS.insert(CALLS.index("pictures"), "thread")
-except ImportError: FIVE = False  # run by itself, without the program
+    JOINED = hasattr(_prompts, "TOO_LONG")  # since 1 Jan, pull request 170: what the last edit changed is listened to as well
+    if JOINED: CALLS.insert(len(CALLS) - 2, "ear")
+except ImportError: FIVE = JOINED = False  # run by itself, without the program
 THINGS = {FARMER: 1, LEAVES: 1, STIFF: 1, DOCTOR: 2, FIRST: 2, ONLINE: 3, WOMEN: 3, MACHINES: 4, TOO_MUCH: 5}
 asked = []  # (question, model) as they came
 WAIT = os.environ.get("VP_REHEARSE_WAIT") == "1"
@@ -116,7 +158,7 @@ WAIT = os.environ.get("VP_REHEARSE_WAIT") == "1"
 
 def _card_ids(user):
     """The program numbers the cards itself; the fact tells which one it is."""
-    return {fact: card for card, fact in re.findall(r"^\[(w\d+)\] \([^)]*\) (.*?)(?: \| quote: .*)?$", user, re.M)}
+    return {fact: card for card, fact in re.findall(r"^\[(w\d+)\] \([^)]*\) (.*?)(?: \| .*)?$", user, re.M)}
 
 
 def answer(system, user, model=""):
@@ -136,13 +178,22 @@ def _answer(system, user):
     def cards(facts): return [ids[FACTS[f][1]] for f in facts]
     if system.startswith("A client asks for a video"):
         return "understand", {"audience": "families in Pakistan", "promise": "you will see where it already helps", "tone": "warm",
-                              "questions": ["Where does artificial intelligence help in villages?", "What does it do in hospitals?", "Who is left out?"], "assumptions": []} | ({"promised": 5, "things": "طریقے"} if FIVE else {})
+                              "questions": ["Where does artificial intelligence help in villages?", "What does it do in hospitals?", "Who is left out?"], "assumptions": []} | ({"searches": [PARAGRAPH, *SEARCH_1]} if RESEARCH else {}) | ({"promised": 5, "things": "طریقے"} if FIVE else {})
     if system.startswith("Read the saved pages"):
         page_ids = re.findall(r"^\[(\S+?)\] ", user, re.M)
         def on(page):  # the page is known by its words, because the program gives it a name of its own
-            return next(i for i in page_ids if PAGES[page][:40] in user.split(f"[{i}] ", 1)[1].split("\n\n[", 1)[0])
+            return next((i for i in page_ids if PAGES[page][:40] in user.split(f"[{i}] ", 1)[1].split("\n\n[", 1)[0]), None)
+        if system.startswith("Read the saved pages for a video and take notes"):
+            assert ("Look above all for: " in user) == (on(STATS) is not None), "the second reading was not told what is missing"
+            rows = [{"fact": f, "quote": q, "source_id": on(p), "role": ROLES.get(k, "what"), "about": "work", "said": []} for k, (p, f, q) in FACTS.items()]
+            rows += [r | {"source_id": on(r["source_id"]), "role": "person", "about": "work", "said": []} for r in (INVENTED, OFF)]
+            return "cards", {"pages": [{"source_id": on(p), "kind": KINDS[p]} for p in PAGES if on(p)], "cards": [r for r in rows if r["source_id"]]}
         rows = [{"fact": f, "quote": q, "source_id": on(p)} for p, f, q in FACTS.values()]
         return "cards", {"cards": rows[:3] + [INVENTED | {"source_id": on(VILLAGE)}] + rows[3:]}
+    if system.startswith("You are the editor of a short video. The first search is done"):
+        assert "fish" not in user and "900 schools" not in user, "a note that must not be used reached the editor"
+        assert "Searched so far:\n" + "\n".join(SEARCH_1) + "\n\n" in user, "the paragraph was searched, or a search is missing"
+        return "gaps", {"things": ["farming", "hospital", "internet", "offices", "new skills"][:5 if FIVE else 3], "missing": ["how many people are online"], "searches": [*SEARCH_2, next(iter(SEARCH_1))]} | ({"goal": GOAL, "link": LINK} if JOINED else {})
     if system.startswith("Write three clearly different openings"):
         if "previous reply was not one JSON object" not in user: return "openings", "Here are three openings for you."
         first = {"title": TITLE, "spoken_line": OPENING, "first_picture": "a phone on a kitchen table", "screen_text": SCREEN, "shape": "question"}
@@ -153,9 +204,13 @@ def _answer(system, user):
     if system.startswith("Write the whole script as speech"):
         assert ("promised exactly 5 طریقے" in system) == FIVE, "the writer was not told what the topic promises"
         if "a viewer lost the thread where it is marked" in user:
-            assert "what the moon has to do" in user.split("\nMarked:\n", 1)[1], "the writer was not told what jumps"
+            marked = user.split("\nMarked:\n", 1)[1]
+            assert "what the moon has to do" in marked, "the writer was not told what jumps"
+            assert not RESEARCH or ("The notes say what goes wrong" in marked and "a viewer would leave here: says nothing new" in marked), marked
             return "write_again", {"sentences": [_said(t, cards(f), n) for t, f, n in DRAFT]}
-        rows = [_said(t, cards(f), n) for t, f, n in DRAFT if not (FIVE and t == TOO_MUCH)]
+        assert not RESEARCH or "An editor who saw the first notes suggests telling these" in user, "the writer was not told what the editor chose"
+        assert not JOINED or (GOAL in user and LINK in user), "the writer was not told where the video leads"
+        rows = [_said(t, cards(f), n) for t, f, n in DRAFT if not (FIVE and t == TOO_MUCH) and not (RESEARCH and t == MISTAKES)]
         if THREAD: rows.insert(6, _said(JUMP, [], 5))
         return "write", {"sentences": rows}
     if system.startswith("Your script promises 5"):
@@ -180,7 +235,9 @@ def _answer(system, user):
         return "ear", {"items": [{"id": i, "reason": "sounds like an article"} for i in marked]}
     if system.startswith("You watch a video once, on a phone"):
         lines = json.loads(user.split("Script:\n", 1)[1])
-        return "thread", {"question": "Is it near me?", "answer": "Yes, in small things.", "items": [{"id": i, "reason": "nothing says what the moon has to do with it"} for i, t in lines.items() if t == JUMP]}
+        assert not JOINED or lines.get("title") == TITLE, "the title was not judged with the script"
+        return "thread", {"question": "Is it near me?", "answer": "Yes, in small things.", "items": [{"id": i, "reason": "nothing says what the moon has to do with it"} for i, t in lines.items() if t == JUMP]} | (
+            {"dull": [{"id": i, "reason": "says nothing new"} for i, t in lines.items() if t == EXTRA]} if "'dull'" in system else {})
     if system.startswith("Read this script aloud in your head"):
         script = json.loads(user.split("\n\nMarked:\n", 1)[0])  # behind it may stand what a listener marked
         return "read_aloud", {"items": [{"id": i, "text": SPOKEN} for i, t in script.items() if t == STIFF]}
@@ -203,6 +260,43 @@ def shots(user, subjects):
     return {"scenes": scenes}
 
 
+READY_FILE = "E:/content-engine/runs/rehearsals/ready_script_rehearsal.json"
+
+
+def _saved(objects):
+    for f in sorted((f for f in objects.rglob("*") if f.is_file() and f.stat().st_size < 3e6), key=lambda f: f.stat().st_mtime):
+        if f.open("rb").read(1) != b"{": continue
+        try: data = json.loads(f.read_bytes())
+        except ValueError: continue
+        yield data
+
+
+def leave_ready(job):
+    """The script of this rehearsal as a ready one, for a rehearsal with -ReadyScript."""
+    from pathlib import Path
+    from vp.db.session import make_engine, session_scope
+    from vp.scripting.ready import write_ready
+    from vp.storage import ArtifactStore, FilesystemObjectStore
+    found = list(_saved(job / "objects"))
+    import yaml
+    brief = yaml.safe_load((job / "brief.yaml").read_text(encoding="utf-8"))  # the order itself; the tidied copy has other names
+    research = max((d for d in found if d.get("sources") and "research_summary" in d), key=lambda d: len(d["sources"]))
+    script = [d for d in found if "segments" in d and "verdicts" in d][-1]
+    with session_scope(make_engine("sqlite:///" + str(job / "jobs.db"))) as session:
+        store = ArtifactStore(session, FilesystemObjectStore(job / "objects"))
+        pages = {s["identifier"]: store.get_bytes(s["excerpt_ref"]["artifact_id"]).decode("utf-8") for s in research["sources"]}
+    write_ready(Path(READY_FILE), brief, research, pages, script); print("LEFT", READY_FILE)
+
+
+def ready_problems(objects, file):
+    """The film must say exactly the text in the file."""
+    lines = lambda d: [line["text"] for part in d["segments"] for line in part["sentences"]]
+    wanted = lines(json.loads(open(file, encoding="utf-8").read())["script"])
+    scripts = [lines(d) for d in _saved(objects) if "segments" in d and "verdicts" in d]
+    print("READY", len(wanted), "sentences,", len(scripts), "script saved in the job")
+    return [] if scripts and all(s == wanted for s in scripts) else ["the job has another text than the ready script"]
+
+
 def problems(objects):
     """What is wrong with the saved script and the shots of a rehearsal. Empty when all is as it must be."""
     script = scenes = None
@@ -216,6 +310,10 @@ def problems(objects):
     said = {line["text"]: line for part in script["segments"] for line in part["sentences"]}
     print("NEW SCRIPT", script["spoken_seconds"], "s,", len(said), "sentences,", len(script["cards"]), "cards |", script["title"], "|", script["opening_text"], "|", script["warnings"])
     bad = []
+    if RESEARCH:
+        print("SEARCHED", searched, "| PAGES READ", [u.split("/")[2] for u in pages_read])
+        if searched != [list(SEARCH_1), [LEFT_OUT], list(SEARCH_2)]: bad.append(f"other searches than expected: {searched}")
+        if sorted(pages_read) != sorted(PAGES): bad.append(f"a page was read twice, or one is missing: {pages_read}")
     if list(said) != FINAL: bad.append(f"other sentences than expected: {[t for t in said if t not in FINAL]} missing {[t for t in FINAL if t not in said]}")
     if len(script["cards"]) != len(FACTS): bad.append(f"{len(script['cards'])} cards instead of {len(FACTS)}")
     for text, wanted in EXPECTED.items():

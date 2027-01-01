@@ -10,3 +10,5 @@
 - **A refusal must be loud.** A script sentence refused by the last fact check was kept without a word. For every check ask: what happens when it says no at the very end? (166)
 - **Known failure:** `test_f27_build_brief_is_verbatim` fails on this PC only.
 - **Failure when much runs at once:** repeat that test alone before believing it.
+- **"Related tests passed" is not the full test.** On 31 Dec / 1 Jan two failing tests came into main unseen (download limit with 158, split screens with 162), because the full test did not run. Run the full test on the final version before a paid video whenever GitHub allows it. (1 Jan)
+- **The full test takes about 1 h 40 on GitHub.** A test that works out "one hour from now" at the start fails by the end. Work out times inside the test. (1 Jan)

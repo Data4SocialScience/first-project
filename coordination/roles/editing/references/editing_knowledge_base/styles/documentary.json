@@ -1,0 +1,9 @@
+{
+  "id": "documentary",
+  "shot_seconds_hint": "3-8",
+  "story": "Place / subject / event / consequence",
+  "direction": "Preserve chronology and context. Use real ambient continuity.",
+  "color": "natural",
+  "optional_boundary": "cut",
+  "default_transition": "cut"
+}

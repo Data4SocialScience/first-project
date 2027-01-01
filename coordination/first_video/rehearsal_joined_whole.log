@@ -1,0 +1,212 @@
+REAL CLIPS 15
+SPEND RECORD C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-981\spend0\spend.db
+READY SCRIPT 3767ebaeee9adc29daf092eea715ef35c931e3e01b3632d171d00dc6b59f9361
+Spend today (UTC day 2027-01-01, all sessions): $0.00 of $4.00, $4.00 left; warning at $3.00.
+Topic: آنلائن پیسے کمانے کے پانچ طریقے
+Language: ur
+Format: long_form
+Length: 60s
+Vertical extra: yes, a 9:16 cut as well
+Script style: explainer
+Speaking style: teacher
+Visual style: task15_news
+Profile: openai_elevenlabs_pixabay
+Text model: openrouter (openai/gpt-6-luna)
+Cap: $2.00 (200 cents)
+Presenter: off
+Options: off (this profile cannot make a speaking person)
+From your sentence: none
+Network: allow_listed
+Approver: Test Person
+Start this run? yes/no
+Test video: no questions. It runs on the $2.00 left of the amount Test Person approved for test videos. It is marked as a test and can never be published.
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-981\test_video10\runs\whole-video\job
+Creating the job
+VP run  exit 0 2 s
+VP resume auto exit 0 2 s
+VP approvals  exit 0 0 s
+This test video waits at approval1 for a person. Nothing more is paid until then.
+These sentences still sound written, not spoken:
+  - چوتھا راستہ، واٹس ایپ ری سیلنگ: سپلائر کا سامان شیئر کریں، اپنا منافع رکھیں، آرڈر پر ادائیگی کریں۔
+    Why: lists too many things at once
+  - 1,000 سبسکرائبرز اور 12 مہینوں میں 4,000 واچ آورز، یا 90 دن میں 10 ملین شارٹس ویوز چاہییں۔
+    Why: Several numbers, two conditions and an 'or' are packed into one sentence, which is too much to follow by ear; people would split it into short sentences with the numbers said plainly.
+  - پہلا راستہ، فری لانسنگ: اپنی لکھنے، ڈیزائن یا ویڈیو ایڈیٹنگ کی خدمت آن لائن بیچیں۔
+    Why: 'اپنی لکھنے، ڈیزائن یا ویڈیو ایڈیٹنگ' is garbled by ear; people would say 'اپنی لکھائی، ڈیزائننگ یا ویڈیو ایڈیٹنگ'.
+  - دوسرا راستہ، آن لائن تدریس: پاکستانی طلبہ بیرونِ ملک طلبہ کو آن لائن پڑھا کر ماہانہ 30,000 روپے تک کما سکتے ہیں۔
+    Why: 'تدریس' is a written word; people would say 'پڑھانا' or 'ٹیوشن دینا', and 'طلبہ' is also a written form where people say 'بچے' or 'سٹوڈنٹس'.
+  - تیسرا راستہ، یوٹیوب ویڈیوز: ویڈیوز بنائیں، مگر اشتہارات کے لیے اوپر والی شرط پوری کرنا ضروری ہے۔
+    Why: 'اوپر والی شرط' points to text on a page, which a listener cannot see; people would say 'جو شرط میں نے ابھی بتائی'.
+  - اپنی صلاحیت، وقت اور انٹرنیٹ دیکھ کر ایک راستہ چنیں۔ پہلے اس کی رکاوٹ سمجھیں۔
+    Why: 'صلاحیت' is a written word where people say 'ہنر', and 'اس کی رکاوٹ' is unclear after five paths, since 'اس' no longer shows which one; people would name the path again.
+Everything to look at: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-981\test_video10\runs\whole-video\job\approval1.md
+To go on: vp approve job_ae24c3985b3a approval1 --by <your name>, then vp resume job_ae24c3985b3a. What is paid is not paid again.
+Work folder: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-981\test_video10\runs\whole-video\job (job job_ae24c3985b3a)
+TOPIC آنلائن پیسے کمانے کے پانچ طریقے
+VP approvals  exit 0 0 s
+VP approve  exit 0 0 s
+VP resume auto exit 1 268 s
+Spend today (UTC day 2027-01-01, all sessions): $0.02 of $4.00, $3.98 left; warning at $3.00.
+Stock footage: started (pixabay_stock)
+Stock footage: still running, 60s
+Stock footage: still running, 120s
+Stock footage: still running, 180s
+Stock footage: still running, 240s
+Stock footage: failed after 267.3s (pixabay_stock) — spent $0.32 of $2.00 cap
+error: The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+Stopped: The account of the picture model has no credit left (HTTP 402). Add credit, then continue this job; nothing that is finished is paid again.
+  Type: BUDGET_BLOCKED
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-981\test_video10\runs\whole-video\job\vp-log.jsonl
+
+SystemExit(1) Exit()
+WAITED FOR A PERSON, then went on: exit 1
+TURN 1 credit gone at the look for the subject | exit 1 | booked 27 cents, 27 of 200 allowed | {'review': 1, 'shots': 1, 'pic_direction': 1, 'stock_search': 33, 'stock_file': 117, 'server_429': 1, 'pic_compare_together': 11, 'refused_429': 1, 'refused_400': 1, 'pic_compare': 1, 'pic_describe': 9, 'pic_judge': 9, 'pic_film': 1, 'pic_new_ideas': 1, 'pic_order': 2, 'made_order': 13, 'made_refused': 1, 'pic_faults': 2, 'refused_402': 1}
+READY 9 sentences, 1 script saved in the job
+VP resume auto exit 1 156 s
+Spend today (UTC day 2027-01-01, all sessions): $0.27 of $4.00, $3.73 left; warning at $3.00.
+A newer amount for test videos is approved by Test Person. This video has used $0.27 and may now use up to $0.39 in all.
+Stock footage: started (pixabay_stock)
+Stock footage: still running, 60s
+Stock footage: still running, 120s
+Stock footage: finished in 155.3s (pixabay_stock) — 15 files — spent $0.37 of $0.39 cap
+Narration: started (elevenlabs_voice)
+Narration: failed after 0.0s (elevenlabs_voice) — spent $0.37 of $0.39 cap
+error: run budget exceeded: committed 32 + 14 > 39 minor (§4.2)
+Stopped: run budget exceeded: committed 32 + 14 > 39 minor (§4.2)
+  Type: BUDGET_BLOCKED
+  job_id: job_ae24c3985b3a
+  committed: 32
+  max_budget_minor: 39
+  Full log: C:\Users\codex\AppData\Local\Temp\pytest-of-codex\pytest-981\test_video10\runs\whole-video\job\vp-log.jsonl
+
+SystemExit(1) Exit()
+t scene_id=scene_8 taken=True verdict=hint
+2027-01-01 05:35:18 [info     ] stock.checked                  correlation_id=job_ae24c3985b3a reason=seen rung=subject scene_id=scene_11 taken=True verdict=fits
+2027-01-01 05:35:18 [info     ] stock.checked                  correlation_id=job_ae24c3985b3a reason=seen rung=subject scene_id=scene_14 taken=True verdict=fits
+2027-01-01 05:35:18 [warning  ] stock.subject_shown            correlation_id=job_ae24c3985b3a gaps=[['scene_1', 'scene_2']] of=15 shots=['scene_5', 'scene_8', 'scene_11', 'scene_14'] shown=4 symbols=[]
+2027-01-01 05:35:18 [info     ] stock.people_fit               correlation_id=job_ae24c3985b3a of=2 only_a_card=[] turned_away=[]
+
+TURN 2 the amount is too small for the voice | exit 1 | booked 32 cents, 5 of 12 allowed | {'stock_file': 120, 'pic_compare_together': 9, 'pic_describe': 5, 'pic_judge': 5, 'pic_new_ideas': 1, 'pic_order': 2, 'pic_faults': 1, 'look_for_subject': 4}
+PEOPLE 91 answers: {'yes': 91, 'no': 0, 'nobody': 0, 'none': 0}
+PEOPLE FIT
+   of=2 only_a_card=[] turned_away=[]
+NOT IN THIS SCRIPT, so not tried here: [('compare', 'عورت ڈاکٹر', 'no'), ('compare', 'غریب', 'no'), ('compare', 'غریب', 'nobody'), ('judge', '45 لوگ', ''), ('judge', 'گاؤں کی عورتوں', 'no')]
+MADE 12 pictures for 33 orders, 11 of them second tries, 10 looks for faults; 79 looks at the words, 62 without them; 0 looks at another place []
+ORDER QUESTIONS
+   1 2 3 5 6 7 8 9 11 12 13 14 15
+   again 1 5 6 8 11 12 15
+   1 2 3 5 6 7 8 12 15
+   again 5 8 12 15
+VP resume auto exit 0 423 s
+hint",
+            "reason": "what the words say is not to be seen; seen",
+            "taken": true
+          }
+        ]
+      },
+      {
+        "of": 12,
+        "shots": [
+          "scene_4",
+          "scene_6",
+          "scene_9",
+          "scene_11",
+          "scene_12",
+          "scene_15"
+        ],
+        "symbols": [],
+        "gaps": []
+      },
+      {
+        "of": 2,
+        "turned_away": [],
+        "only_a_card": []
+      },
+      {
+        "shots": []
+      }
+    ]
+  },
+  "warnings": [
+    "An idea of the AI editor is not in the film: at 0:06: there was no room for two pictures side by side",
+    "TEST approvals: dry run only; this job can never be published"
+  ]
+}
+
+TURN 3 to the end | exit 0 | booked 62 cents, 30 of 100 allowed | {'voice': 2, 'director': 1, 'pic_describe': 4, 'pic_judge': 4, 'pic_order': 1, 'stock_file': 24, 'look_for_subject': 3, 'pic_compare_together': 3, 'metadata': 1}
+MADE 12 pictures for 40 orders, 11 of them second tries, 10 looks for faults; 98 looks at the words, 69 without them; 4 looks at another place ['scene_9 with the picture of scene_8', 'scene_8 with the picture of scene_9', 'scene_12 with the picture of scene_11', 'scene_11 with the picture of scene_12']
+ORDER QUESTIONS
+   1 2 3 5 6 7 8 9 11 12 13 14 15
+   again 1 5 6 8 11 12 15
+   1 2 3 5 6 7 8 12 15
+   again 5 8 12 15
+   5 6 7 15 10 13 14
+MADE PICTURES IN THE FILM 16:9 ['1', '2', '3']
+CAN BE
+   ('1', ['full'])
+   ('2', ['full', 'windows_2'])
+   ('3', ['full'])
+   ('4', ['full', 'windows_2'])
+   ('5', ['full', 'windows_2'])
+APPROVAL approval1 approved Test Person developer_test the owner's words
+APPROVAL approval2 approved automatic (test run) automatic_test approval2 approved automatically (test video, never publishable)
+PUBLISH Not published: both approvals must be the owner's. approval1: approved by Test Person [DEVELOPER TEST: this job can never be published]; approval2: approved by automatic (test run) [AUTOMATIC TEST: nobody approved this; it can never be published]
+PICTURES 84 questions, 32 cents booked, exact 31.4
+STEPS [('brief', 'succeeded', 0.0), ('evidence', 'succeeded', 0.0), ('script_review', 'succeeded', 0.0), ('shot_planning', 'succeeded', 0.0), ('stock', 'failed', 267.0), ('stock', 'succeeded', 155.0), ('voice', 'failed', 0.0), ('voice', 'succeeded', 1.0), ('captions', 'succeeded', 0.0), ('edit_planning', 'succeeded', 1.0), ('timeline_building', 'succeeded', 2.0), ('last_look', 'succeeded', 24.0), ('timeline_building', 'succeeded', 3.0), ('render_proxy', 'succeeded', 43.0), ('technical_qc_proxy', 'succeeded', 5.0), ('edit_qc', 'succeeded', 0.0), ('policy_qc', 'succeeded', 0.0), ('render_master', 'succeeded', 144.0), ('technical_qc_master', 'succeeded', 20.0), ('reframing', 'succeeded', 10.0), ('render_vertical', 'succeeded', 146.0), ('technical_qc_vertical', 'succeeded', 22.0), ('metadata', 'succeeded', 0.0), ('publish_dry_run', 'succeeded', 0.0)]
+SPLIT SCREENS 16:9 []
+FRAMING 16:9 clips 15 with a chosen part 0 notes No face found in 1 of 5 clips.
+1 split screen(s) became single pictures: a window cut off too much.
+TEXTS
+   16:9
+   62.053
+   s, notes:
+   No face found in 1 of 5 clips.
+1 split screen(s) became single pictures: a window cut off too much.
+   {'kind': 'graphics', 'clip_id': 'text_scene_1_0', 'track_id': 'G1', 'graphic_kind': 'hook_band', 'spec': {'template': 'hook_band', 'language': 'ur', 'text': 'یوٹیوب سے کمائی', 'accent': [], 'value': '', 'items': [], 'item_times_s': [], 'place': [0.51, 0.071, 0.46, 0.588], 'size': 1.0, 'tone': 'light'}, 'timeline_start_s': 0.0, 'timeline_end_s': 2.6}
+TEXTS
+   16:9
+   62.053
+   s, notes:
+   No face found in 1 of 5 clips.
+1 split screen(s) became single pictures: a window cut off too much.
+   {'kind': 'graphics', 'clip_id': 'text_scene_1_0', 'track_id': 'G1', 'graphic_kind': 'hook_band', 'spec': {'template': 'hook_band', 'language': 'ur', 'text': 'یوٹیوب سے کمائی', 'accent': [], 'value': '', 'items': [], 'item_times_s': [], 'place': [0.51, 0.071, 0.46, 0.588], 'size': 1.0, 'tone': 'light'}, 'timeline_start_s': 0.0, 'timeline_end_s': 2.6}
+TEXTS
+   9:16
+   62.053
+   s, notes:
+   No face found in 1 of 5 clips.
+1 split screen(s) became single pictures: a window cut off too much.
+No face found in 2 of 15 clips. Their middle is shown.
+   {'kind': 'graphics', 'clip_id': 'text_scene_1_0', 'track_id': 'G1', 'graphic_kind': 'hook_band', 'spec': {'template': 'hook_band', 'language': 'ur', 'text': 'یوٹیوب سے کمائی', 'accent': [], 'value': '', 'items': [], 'item_times_s': [], 'place': [0.03, 0.4637, 0.94, 0.1163], 'size': 0.6, 'tone': 'light'}, 'timeline_start_s': 0.0, 'timeline_end_s': 2.6}
+FILMS IN THE LIBRARY 46 clip numbers, 15 real films, the others changed from them
+SCRIPT names place and example False
+whole-video: finished, 62 s long, آنلائن پیسے کمانے کے پانچ طریقے
+  booked 62 cents; charged 30.2 cents, and 26 booked cents whose real charge is unknown (810 voice credits)
+  14 minutes of work, 1556 MB stored, 3 steps done again, 25 cents booked in steps that failed
+  Step                  Booked  Charged  Seconds  Times  Failed
+  Research and facts         0     0.00        0      2       0
+  Script                     1     0.20        0      1       0
+  Shot list                  1     0.20        0      1       0
+  Clips                     12    10.44      423      2       1
+  Voice                     26  unknown        1      2       1
+  Edit plan                  1     0.20       16      5       0
+  Last look                  2     2.16       24      1       0
+  Preview film               0     0.00       43      1       0
+  Wide film                  0     0.00      144      1       0
+  Upright film               0     0.00      146      1       0
+  Checks                     0     0.00       47      5       0
+  Title and text             1     0.20        0      1       0
+  Made pictures             18    16.80        0      0       0
+  Other                      0     0.00        0      1       0
+CAPTIONS 30 of which run on after a sentence: []
+VIDEOS [('job_ae24c3985b3a_master.mp4', 34328317), ('job_ae24c3985b3a_proxy.mp4', 3999351), ('job_ae24c3985b3a_vertical.mp4', 32422617)]
+KEPT E:\content-engine\runs\rehearsals\joined-24a0775
+KEPT PLAN E:\content-engine\runs\rehearsals\joined-24a0775\plan ['edit_plan', 'shots', 'timeline_tall', 'timeline_wide', 'words'] missing: ['script']
+OWN SENTENCE 16:9: 91% of the time; 14 of 15 pictures at least half; 0 not measured
+   scene_3: starts at 4.7 s, its sentence at 0.0 s (4.7 s too late); 0.6 of 2.1 s on it
+OWN SENTENCE 9:16: 91% of the time; 14 of 15 pictures at least half; 0 not measured
+   scene_3: starts at 4.7 s, its sentence at 0.0 s (4.7 s too late); 0.6 of 2.1 s on it
+.
+1 passed in 942.95s (0:15:42)
+CODE 24a0775e283d87eb18ea60067dba5fdb71440157
+WRITING new

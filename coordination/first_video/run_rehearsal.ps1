@@ -6,6 +6,8 @@
   -OnlyPictures ends before voice and films: start that one through  pc_turn.py platform -- powershell ...
   -NewScript uses the new way of writing (VP_SCRIPT_STAGE=new), with the answers in new_way_answers.py.
   -OnlyScript with it: two minutes, the script part only; start it through pc_turn.py like -OnlyPictures.
+  Each one that passes leaves its script as a ready one: runs\rehearsals\ready_script_rehearsal.json.
+  -ReadyScript <file> with -NewScript: the video says the script in that file, and no text is asked again.
   -KeepIn <folder> keeps the finished files to look at.
   In <folder>\plan: script, shots, word times, edit plan, both timelines and own_sentence.json (how long each
   picture is shown during its own sentence), also when the rehearsal fails. See keep_plan.py.
@@ -26,9 +28,13 @@ param(
     [switch]$OnlyPictures,
     [switch]$NewScript,
     [switch]$OnlyScript,
+    [string]$ReadyScript = "",
     [switch]$Waiting                         # with -OnlyScript: a sentence stays marked, so the video waits for a person
 )
 if ($OnlyScript -and -not $NewScript) { "-OnlyScript needs -NewScript."; exit 1 }
+if ($ReadyScript -and ($OnlyScript -or -not $NewScript -or -not (Test-Path -LiteralPath $ReadyScript))) { "-ReadyScript needs a file that is there, -NewScript, and more than -OnlyScript."; exit 1 }
+if ($ReadyScript -and -not (Test-Path -LiteralPath (Join-Path $WorkCopy "src\vp\scripting\ready.py"))) { "This version cannot use a ready script."; exit 1 }
+$env:VP_READY_SCRIPT = $(if ($ReadyScript) { (Resolve-Path -LiteralPath $ReadyScript).ProviderPath } else { "" })
 if ((Split-Path $WorkCopy -Leaf) -eq "platform") { "Not in work\platform."; exit 1 }
 # Alone on the PC it stays behind the owner's own programs; its children inherit this. In a place beside
 # another session it must not: on 31 Dec it got no processor time at all there and only blocked the place.

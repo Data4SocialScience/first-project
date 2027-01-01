@@ -1,0 +1,56 @@
+{
+  "priority": "first matching condition with sufficient handles, capability and budget, otherwise cut",
+  "rules": [
+    {
+      "condition": "continuous_action",
+      "effect": "cut",
+      "frames": 0
+    },
+    {
+      "condition": "critical_text_visible",
+      "effect": "cut",
+      "frames": 0
+    },
+    {
+      "condition": "direct_comparison",
+      "effect": "cut",
+      "frames": 0
+    },
+    {
+      "condition": "new_chapter_with_pause",
+      "effect": "fadeblack",
+      "frames": 12
+    },
+    {
+      "condition": "leftward_panel_navigation",
+      "effect": "slideleft",
+      "frames": 8
+    },
+    {
+      "condition": "rightward_panel_navigation",
+      "effect": "slideright",
+      "frames": 8
+    },
+    {
+      "condition": "elapsed_time_similar_composition",
+      "effect": "fade",
+      "frames": 12
+    },
+    {
+      "condition": "paired_stills_same_mood",
+      "effect": "fade",
+      "frames": 10
+    },
+    {
+      "condition": "otherwise",
+      "effect": "cut",
+      "frames": 0
+    }
+  ],
+  "restrictions": [
+    "No random choice",
+    "No overlap across critical labels or a direct comparison",
+    "Never lose speech to a visual overlap",
+    "Use fade for optical crossfade, not dissolve"
+  ]
+}
