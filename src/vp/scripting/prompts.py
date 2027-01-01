@@ -209,6 +209,15 @@ _ATTENTION = (
     "prove: never blow anything up, and never hold back an answer that you then do not give.\n"
 )
 
+# The owner, 1 January 2027, on a text about five ways to earn that began and ended with a fraud:
+# "are you telling 5 ways to earn online, or are you criticizing them?"
+_WHAT_WAS_ASKED = (
+    "The video gives what the request asks for, and nothing beside it. Asked for ways to do "
+    "something, it helps the viewer to do it. A warning, a limit or a fraud is then a side remark: "
+    "never the title, the opening, the thread or the end, unless the request is about it. Say of "
+    "each thing first what it gives, and its limit only where it changes what the viewer does.\n"
+)
+
 OPENINGS = (
     "Write three clearly different openings for this video. Each has a title that promises "
     "something the cards keep, the first spoken line, the first picture, and at most {words} words of "
@@ -217,7 +226,8 @@ OPENINGS = (
     "raises one question, and the cards must hold its answer and the reasons for it. It stands for "
     "the whole video: when several things are promised, neither the title nor the first line is "
     "about only one of them. A person or a mistake may open it when that leads to all of them.\n"
-    "The first spoken line has at most 15 words and decides whether anybody stays. Begin in the "
+    + _WHAT_WAS_ASKED
+    + "The first spoken line has at most 15 words and decides whether anybody stays. Begin in the "
     "middle: with a person and what happened to them, a sum that surprises, or a mistake that this "
     "viewer could make today. No greeting, no 'in this video', no general remark about our times, "
     "and no doubt or belief that nobody really has. At least one of the three begins with a real "
@@ -251,6 +261,7 @@ WRITE = (
     "something new is fine. "
     "Where the matter changes, say in the sentence itself what the new one has to do with the one "
     "before.\n"
+    + _WHAT_WAS_ASKED
     + _ATTENTION
     + "The cards are notes, not wording: tell them the way a person would say them aloud. "
     "Every fact comes from a card, and the sentence lists the cards it uses. You may link, ask and "
@@ -263,11 +274,11 @@ WRITE = (
     "person or case that fits, tell one of them properly: who, where, what they did and what came "
     "of it. One told well is better than five who are only named. When they say what goes wrong or "
     "what it takes, say plainly the one thing of it that helps this viewer most, so that nobody is "
-    "left with the bright side only. These sentences have importance 4 or 5. What somebody says "
+    "left with the bright side only. One or two sentences are enough for that. These sentences have importance 4 or 5. What somebody says "
     "about themselves is what they say, not what is proven. A sum or a count from a note that is "
     "years old, and what a person did in it, is told with its year as something of then, or not at all.\n"
     "Never stop after a fact. Close with one or two short sentences to the viewer that round it "
-    "off: what they can try, decide or watch out for now. Best is an end that takes up the opening "
+    "off: what they can try or decide now. Best is an end that takes up the opening "
     "again and now answers it. A question only when it grows out of this script: 'which one will you "
     "choose?' fits every video and ends none. They claim nothing new.\n"
     "A situation that you imagine is said to be imagined, and never mixed into what a real person "

@@ -141,3 +141,9 @@ def test_the_model_texts_keep_our_own_rules(model: Any) -> None:
     assert written_for_readers(parts, language="ur", style="friend") == []
     assert _marked("ur", *model.spoken) == []
     assert model.several and not any(m.several for m in MODEL_TEXTS["ur"])
+
+
+@pytest.mark.parametrize("text", [prompts.OPENINGS, prompts.WRITE])
+def test_a_warning_does_not_take_over_what_was_asked_for(text: str) -> None:
+    """The owner on the next text: "are you telling 5 ways to earn online, or are you criticizing them?" """
+    assert "nothing beside it" in text and "unless the request is about it" in text
