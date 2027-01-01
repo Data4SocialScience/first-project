@@ -19,7 +19,7 @@ from vp.hashing import sha256_hex
 from vp.moments import ASK as ASK_FOR_SCENES
 from vp.moments import GUARD as _GUARD
 from vp.moments import TAKES_BACK as _TAKES_BACK
-from vp.moments import add_scenes, shown_to_the_editor
+from vp.moments import add_scenes, with_numbers
 from vp.recipes import beat_starts, plan_passes, planned_share, possible_treatments, tokens
 from vp.visual_story import story_plan
 
@@ -104,13 +104,14 @@ def _phrases(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _question(phrases: list[dict[str, Any]], params: dict[str, Any]) -> str:
     lines = [f"Language: {params.get('language', 'en')}. Length: {params['total_duration_s']:g} s."]
+    texts, listed = with_numbers([phrase["text"] for phrase in phrases], params)
     lines += [
-        f"{n}. {phrase['text']} [pictures: {'; '.join(phrase['shows'])}]"
+        f"{n}. {text} [pictures: {'; '.join(phrase['shows'])}]"
         f" [can be: {', '.join(phrase['can_be'])}]"
-        for n, phrase in enumerate(phrases, 1)
+        for n, (phrase, text) in enumerate(zip(phrases, texts, strict=True), 1)
     ]
-    if said := shown_to_the_editor(params):
-        lines += ["The same words, sentence by sentence, for the drawn scenes:", said]
+    if listed:
+        lines += ["More sentences, for the drawn scenes:", listed]
     return "\n".join(lines)
 
 

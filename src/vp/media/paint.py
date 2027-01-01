@@ -528,7 +528,10 @@ def _stamp(s: _Scene, t: float) -> Picture:
     leaves = 1 - _part((t - s.length + 0.15) / 0.15)
     if t >= first:
         q = (t - first) / 0.2
-        s.put(img, "first", cx + sx, cy + sy, size * (2.1 - 1.1 * _ease(q)),
+        # Large letters may be wider than the stamp, but they never leave the screen.
+        fits = min(size, 1.15 * w * s.w / 1000)
+        inside = min(max(cx, 500 * fits + 24), s.w - 500 * fits - 24)
+        s.put(img, "first", inside + sx, cy + sy, fits * (2.1 - 1.1 * _ease(q)),
               _ease(q * 2) * (1 - _part((t - hits) / 0.12)))  # fmt: skip
     p = (t - hits) / 0.13
     s.put(img, "stamp", cx + sx, cy + sy, size * (2.6 - 1.6 * _ease(p)), _ease(p) * leaves, 7)

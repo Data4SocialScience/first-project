@@ -22,7 +22,8 @@ from vp.writing_marks import without_marks
 Span = tuple[float, float]
 
 ASK = """
-Also choose drawn scenes for the numbered sentences: "scenes": [{"s": 3, "kind": "...",
+Before each sentence stands its number, as in [s3]. The numbers are not spoken.
+Also choose drawn scenes for these sentences: "scenes": [{"s": 3, "kind": "...",
 "words": ["..."], "moods": [], "marked": "", "reason": "..."}], in the order of the film.
 Each scene must make its sentence clearer or stronger. Use them sparingly: many sentences stay with
 their plain picture, and two scenes of one kind never follow each other. Prefer a strong scene for
@@ -93,13 +94,15 @@ OPENED_S = 0.8  # a scene that comes later would leave the first second without 
 # Left out first when there is too much of it.
 _LEAST_NEEDED = ("notice", "circle", "pages", "share", "writing", "player", "count", "route",
                  "big_words", "stamp", "message")  # fmt: skip
-MOST_OF_THE_FILM = 0.6  # the rest belongs to the pictures alone
+MOST_OF_THE_FILM = 0.66  # of a short film; the rest belongs to the pictures alone
+MOST_OF_A_LONG_FILM = 0.35  # from five minutes on, where it would become tiring
+SHORT_FILM_S, LONG_FILM_S = 90.0, 300.0
 MOST_OF_A_KIND_PER_MIN = 2
 SHEET_S, SWING_S, LOOK_S = 1.6, 0.36, 0.3
 LEAST_OF_ITS_TIME = 0.7  # a scene between two others may be this much shorter than usual
 GAP_S = 0.8  # a picture that is seen for less between two scenes only flickers
 CUT_S = 0.4
-WORDS_SHOWN = 0.6  # of the words that are spoken meanwhile: then the captions would say it twice
+WORDS_SHOWN = 0.5  # of the words that are spoken meanwhile: then the captions would say it twice
 
 # A sentence with one of these says less than a piece of it would: a denial, a doubt
 # or condition, a source, a limit. Word lists are never complete, so numbers and
@@ -440,6 +443,12 @@ def _swings(wish: _Wish, sentence: Said, cuts: Sequence[Span]) -> list[_Wish]:
     return found
 
 
+def _most(total_s: float) -> float:
+    """The seconds of a film that may belong to drawn scenes."""
+    long = min(1.0, max(0.0, (total_s - SHORT_FILM_S) / (LONG_FILM_S - SHORT_FILM_S)))
+    return total_s * (MOST_OF_THE_FILM + (MOST_OF_A_LONG_FILM - MOST_OF_THE_FILM) * long)
+
+
 def _fitted(
     wishes: list[_Wish], total_s: float, blocked: Sequence[Span], cuts: Sequence[Span],
     notes: list[str],
@@ -499,15 +508,20 @@ def _fitted(
                 continue
         kept.append(wish)
         counted[wish.kind] = counted.get(wish.kind, 0) + 1
-    for kind in _LEAST_NEEDED:
-        while sum(
-            (w.ends - w.begins) * (0.5 if w.kind in ON_PICTURE else 1) for w in kept
-        ) > MOST_OF_THE_FILM * total_s:  # fmt: skip
-            extra = [w for w in kept[1:-1] if w.kind == kind]
-            if not extra:
-                break
-            leave(extra[-1], "the plain pictures need their time")
-            kept.remove(extra[-1])
+    while sum(
+        (w.ends - w.begins) * (0.5 if w.kind in ON_PICTURE else 1) for w in kept
+    ) > _most(total_s):  # fmt: skip
+        # Leave one out where they stand closest, so that no part of the film stays plain too long.
+        around = [
+            (max(0.0, b.begins - a.ends) + max(0.0, c.begins - b.ends), b)
+            for a, b, c in zip(kept, kept[1:], kept[2:], strict=False)
+            if b.kind in _LEAST_NEEDED
+        ]
+        if not around:
+            break
+        _, extra = min(around, key=lambda x: x[0] + 0.5 * _LEAST_NEEDED.index(x[1].kind))
+        leave(extra, "the plain pictures need their time")
+        kept.remove(extra)
     # A scene begins and ends where the picture changes anyway, or right beside the next scene.
     for n, wish in enumerate(kept):
         if wish.kind in ("swing", "preview"):
@@ -701,7 +715,20 @@ def add_scenes(
     return taken, notes
 
 
-def shown_to_the_editor(params: dict[str, Any]) -> str:
-    """The numbered sentences as they are spoken, for the question to the AI editor."""
+def with_numbers(texts: Sequence[str], params: dict[str, Any]) -> tuple[list[str], str]:
+    """These texts with the number of each spoken sentence before it, as in "[s3] And then". From a
+    sentence on that is not found there, the rest comes back as a numbered list."""
     sentences = spoken_sentences(params.get("word_timings", []))
-    return "\n".join(f"s{n} ({s.starts[0]:.1f} s): {s.text}" for n, s in enumerate(sentences, 1))
+    marked: list[str] = []
+    n = 0
+    for text in texts:
+        words, found = text.split(), list[str]()
+        for at, word in enumerate(words):
+            if n < len(sentences):
+                own = sentences[n].words
+                if tokens(" ".join(words[at : at + len(own)])) == tokens(" ".join(own)):
+                    n += 1
+                    found.append(f"[s{n}]")
+            found.append(word)
+        marked.append(" ".join(found))
+    return marked, "\n".join(f"[s{k}] {s.text}" for k, s in enumerate(sentences[n:], n + 1))

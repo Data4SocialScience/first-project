@@ -18,7 +18,7 @@ from vp.logo_files import with_logo_files
 from vp.media import paint
 from vp.media.cues import cue_sound
 from vp.media.graphics import _without_doubles
-from vp.moments import add_scenes, number_in, spoken_sentences
+from vp.moments import add_scenes, number_in, spoken_sentences, with_numbers
 from vp.places import spot_of
 
 FILM = (
@@ -166,7 +166,7 @@ def test_scenes_never_overlap_and_leave_room_for_the_pictures() -> None:
     taken, notes, _ = planned(rows)
     spans = [(t["from_s"], t["to_s"]) for t in taken]
     assert all(a[1] <= b[0] + 0.02 for a, b in pairwise(spans))
-    assert sum(b - a for a, b in spans) <= 0.62 * heard()[-1]["end_s"]
+    assert sum(b - a for a, b in spans) <= 0.7 * heard()[-1]["end_s"]
     assert notes
 
 
@@ -181,6 +181,14 @@ def test_a_strange_answer_changes_nothing(answer: Any) -> None:
     taken, _, plan = planned(answer)
     assert taken == []
     assert not any("graphics" in r for r in plan)
+
+
+def test_every_sentence_gets_its_number_once() -> None:
+    params = {"word_timings": heard("One thing. Two things! Three more things.")}
+    assert with_numbers(["One thing.", "Two things! Three more things."], params) == (
+        ["[s1] One thing.", "[s2] Two things! [s3] Three more things."], "",
+    )  # fmt: skip
+    assert with_numbers(["One thing."], params)[1] == "[s2] Two things!\n[s3] Three more things."
 
 
 def test_sentences_follow_the_marks() -> None:
