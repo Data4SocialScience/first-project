@@ -661,7 +661,7 @@ def go_on(
     """Continue the one stopped test video in this folder: the same job, never a new one.
 
     The keys, the network policy and the folder of the spend file come from the environment, as
-    for `vp resume`. Nothing is asked and nothing is approved here.
+    for `vp resume`. Nothing is asked and nothing is approved here. "refused": nothing was touched.
 
     `interrupted`: the computer went down in the middle, and the caller has made sure that no
     program works on this job any more. A paid request that was on its way then is still not
@@ -672,16 +672,21 @@ def go_on(
     files = sorted((work_dir / "run_approvals").glob("job_*.json"))
     database = (work_dir / "jobs.db").resolve()
     if len(files) != 1 or not database.is_file():
-        return SessionResult("failed", f"{work_dir} does not hold exactly one started video.")
+        return SessionResult("refused", f"{work_dir} does not hold exactly one started video.")
     spend_path, job_id = files[0], files[0].stem
     if not shared.is_test_run(job_id):
-        return SessionResult("failed", f"{job_id} is not a test video; only those go on here.")
+        return SessionResult("refused", f"{job_id} is not a test video; only those go on here.")
     with closing(sqlite3.connect(database)) as conn, conn:
-        running = "FROM jobs WHERE id = ? AND state = 'running'"
-        if conn.execute(f"SELECT 1 {running}", (job_id,)).fetchone():
+        row = conn.execute("SELECT state FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        state = str(row[0]) if row else ""
+        if state in ("delivered_dry_run", "publishing_blocked"):
+            return SessionResult(
+                "refused", f"{job_id} is finished. There is nothing to go on with."
+            )
+        if state == "running":
             if not interrupted:
                 return SessionResult(
-                    "failed",
+                    "refused",
                     f"{job_id} is still being made, or the computer went down in the middle. When "
                     "no program works on it any more, go on with --interrupted.",
                 )

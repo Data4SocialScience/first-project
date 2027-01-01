@@ -42,6 +42,9 @@ def _sentence(work: Path, prompt: str) -> str:
 
 def _end(work: Path, prompt: str, result: SessionResult) -> int:
     """Say how it ended, on the screen and on one page, and give the exit code."""
+    if result.status == "refused":  # the page of the video stays as it is
+        print(result.message, file=sys.stderr)
+        return 1
     page = write_result_page(
         work,
         sentence=_sentence(work, prompt),

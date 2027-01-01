@@ -175,6 +175,14 @@ def _state(folder: Path) -> str:
         return str(conn.execute("SELECT state FROM jobs").fetchone()[0])
 
 
+def test_a_finished_video_is_left_alone(tmp_path: Path) -> None:
+    folder = _stopped(tmp_path)
+    _jobs(folder, "delivered_dry_run")
+    vp = _Stops()
+    result = go_on(folder, interrupted=True, runner=vp, env={})
+    assert result.status == "refused" and "finished" in result.message and vp.calls == []
+
+
 def test_after_a_power_cut_it_goes_on_only_when_somebody_says_so(tmp_path: Path) -> None:
     folder = _stopped(tmp_path)
     _jobs(folder, "running")
@@ -285,6 +293,8 @@ def test_the_end_writes_the_page_and_keeps_the_exit_codes(tmp_path: Path) -> Non
     from vp.session_driver import SessionResult
 
     once = _once()
+    assert once._end(tmp_path, "", SessionResult("refused", "it is still being made")) == 1
+    assert not (tmp_path / going_on.PAGE).exists(), "the page of the video stays as it is"
     codes = {"delivered": 0, "failed": 1, "need_cap": 2, "evidence_stopped": 3, "waits": 4}
     for status, code in codes.items():
         assert once._end(tmp_path, "a topic", SessionResult(status, "m", job_id="job_x")) == code
