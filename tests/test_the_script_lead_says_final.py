@@ -19,7 +19,6 @@ from tests.test_one_thread import JUMP
 from tests.test_one_thread import _write as _threaded
 from tests.test_text_for_the_ear import LONG, _seen_late, _stop_at_the_voice, _urdu, _VoiceNext
 from tests.test_text_for_the_ear import _with_long as _long
-from typer.testing import CliRunner
 
 from vp.approvals import (
     LEAD_FINAL,
@@ -31,11 +30,11 @@ from vp.approvals import (
     owner_approved,
     require_owner_approvals_for_publish,
 )
-from vp.cli import app
 from vp.db.models import Approval
 from vp.db.session import make_engine, session_scope
 from vp.failures import PipelineFailure
 from vp.ledger import shared
+from vp.scripting.final import main
 from vp.scripting.ready import LEAD, READY, final_in, say_final, write_ready
 
 WISH = {"language": "ur", "seconds": 60}
@@ -228,19 +227,25 @@ def test_only_marks_about_the_sound_count_as_style() -> None:
     assert [m.item_id for m in lost.for_readers] == ["s03"] and lost.style_only == ()
 
 
-def test_the_command_shows_the_marks_and_only_the_script_lead_can_say_final(ready: Path) -> None:
-    run = CliRunner()
+def test_the_command_shows_the_marks_and_only_the_script_lead_can_say_final(
+    ready: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def run(*more: str) -> tuple[int, str]:
+        code = main([str(ready), *more])
+        return code, capsys.readouterr().out
+
     before = ready.read_bytes()
-    shown = run.invoke(app, ["script-final", str(ready)])
-    assert shown.exit_code == 0 and "[style only]" in shown.output and "NOT FINAL" in shown.output
-    with pytest.raises(PipelineFailure, match="only the Script lead"):
-        say_final(ready, "Platform lead")
-    assert run.invoke(app, ["script-final", str(ready), "--by", "the owner"]).exit_code != 0
+    code, shown = run()
+    assert code == 4 and "[style only]" in shown and "NOT FINAL" in shown
+    for other in ("the owner", "Platform lead"):
+        code, shown = run("--by", other)
+        assert code == 1 and "only the Script lead" in shown
     assert ready.read_bytes() == before, "nothing was written"
-    said = run.invoke(app, ["script-final", str(ready), "--by", "Script lead"])
-    assert said.exit_code == 0 and "FINAL: the Script lead called exactly this text" in said.output
+    code, shown = run("--by", "Script lead")
+    assert code == 0 and "FINAL: the Script lead called exactly this text" in shown
     script, final = final_in(ready)
     assert final is not None and not final.problem
     assert script == json.loads(before)["script"], "the text itself stays as it was"
     _change(ready, _another_reason)
-    assert "DOES NOT COUNT" in run.invoke(app, ["script-final", str(ready)]).output
+    code, shown = run()
+    assert code == 4 and "DOES NOT COUNT" in shown

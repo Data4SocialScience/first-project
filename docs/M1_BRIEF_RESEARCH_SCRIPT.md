@@ -136,7 +136,7 @@ script with its research and the text of every page. The job copies them, search
 file for another topic, language, style, region or length, or with a changed page. Step 3 and everything after it stay.
 
 **The Script lead's "final"** (owner, 1 January 2027: "Once a lead finalizes a response, there's no need to reassess
-it"). `vp script-final <file>` shows the marks and changes nothing; the Script lead adds `--by "Script lead"`. That is
+it"). `uv run python -m vp.scripting.final <file>` shows the marks and changes nothing; the Script lead adds `--by "Script lead"`. That is
 saved in the file for exactly this title, opening text, sentences and marks; after any change it does not count. With
 it a **test video** goes on at approval 1 although sentences are marked for their sound. The approval is then written
 down as the Script lead's (`lead_final`), never as the owner's, and the video can never be published. It does not count
