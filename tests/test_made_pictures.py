@@ -438,6 +438,7 @@ def _png(width: int = 1820, height: int = 1024) -> str:
     import numpy as np
 
     picture = np.full((height, width, 3), 90, np.uint8)
+    picture[height // 4 : height // 2, width // 4 : width // 2] = 200  # it shows something
     return base64.b64encode(cv2.imencode(".png", picture)[1].tobytes()).decode()
 
 
