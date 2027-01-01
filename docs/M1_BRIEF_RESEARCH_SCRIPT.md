@@ -117,7 +117,10 @@ It needs `VP_M1_PROVIDER=openai` or `gemini` and the keys of **both**: one compa
 2. `script_stage`: fact cards with exact quotes (a card whose quote is not on the page is dropped), three openings,
    the whole script as speech, a check of title, opening text and every sentence by the other company, at most two
    repair rounds, and a read-aloud edit; what fails the check in it goes back. In Urdu, code (`scripting/ear.py`) and
-   the checking model first mark sentences that sound written, and the edit says those anew, once.
+   the checking model first mark sentences that sound written, and the edit says those anew. What is still marked is said
+   anew up to two more times (only the marked sentences, with the reason, also when the fact check refused the new words),
+   and every round is fact-checked. Then a person is asked. A sentence nobody touched that the check refuses late no
+   longer costs the better sentences; it waits for a person as before.
 3. `script_stage_evidence`: no model. Every exact sentence needs its own verdict, and every quote must be on the saved
    page. Anything else stops the run.
 4. The editorial review and approval 1 stay as they are, with one exception: sentences that still sound written
@@ -125,7 +128,7 @@ It needs `VP_M1_PROVIDER=openai` or `gemini` and the keys of **both**: one compa
    In a test video with a ready script (below), the Script lead's "final" is enough when all marks are about the sound
    only (`style_only`).
 
-At most 22 model calls in Urdu, 19 in English, up to three of them for the thread (a second model reads the whole script, the writer writes it once more where a viewer gets lost, and the end is read again; what still jumps waits for a person at approval 1, whoever called the text final), one of them only when too few notes could be used and one only when a promised number of things is not complete (the last one notes who and what each sentence shows, for the picture search) and one search, plus one repeat for each reply that is not JSON.
+At most 33 model calls in Urdu, 28 in English, up to three of them for the thread (a second model reads the whole script, the writer writes it once more where a viewer gets lost, and the end is read again; what still jumps waits for a person at approval 1, whoever called the text final), one of them only when too few notes could be used and one only when a promised number of things is not complete (the last one notes who and what each sentence shows, for the picture search) and one search, plus one repeat for each reply that is not JSON.
 
 **Several promised things ("five ways to ...")** are told and not counted off (owner, 1 January 2027). The title says the number;
 the voice need not. Each thing begins with what somebody does, and what was just said leads to it only where it truly does.
@@ -134,7 +137,7 @@ question or with the same word, or three that each say "but". The marks go to th
 what is still marked waits for a person at approval 1. The thread reader says where a listener would not notice that another
 thing begins. A warning may frame the video only when the viewer hears right after the opening what the video gives. The writer gets a model text of its own for this (`examples.LIST_TEXTS`, not yet judged by an Urdu speaker).
 
-With the better research (every news and explainer job since 1 January 2027) it is at most 27 calls in Urdu, 24 in
+With the better research (every news and explainer job since 1 January 2027) it is at most 38 calls in Urdu, 33 in
 English (each once more when the reply is not JSON), and at most 12 searches: up to three calls read the first pages, one looks for gaps, up to two read the new
 pages; they take the place of the one or two calls that made the notes before.
 

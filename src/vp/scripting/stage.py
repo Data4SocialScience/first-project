@@ -62,6 +62,8 @@ from vp.source_gate import sourced_material_failure
 from vp.writing_marks import without_marks
 
 REPAIR_ROUNDS = 2
+# How often marked sentences are said anew before a person is asked. Each round is fact-checked.
+POLISHES = 3
 SHORT_NOTICE = 0.85
 REFUSED_LATE = "the fact check refused this when it read the script again: "
 
@@ -683,14 +685,13 @@ def _read_aloud(
     *,
     repair: Callable[[list[Refusal]], None] | None,
 ) -> list[Refusal]:
-    """Polish the sound once, first of all where a listener marked it. Returns what stays marked.
+    """Polish the sound, and again while a listener still marks it. Returns what stays marked.
 
-    The whole script is checked again. A new sentence that fails goes back to the one before. One
-    that nobody touched can fail now as well, because a checker does not see everything the first
-    time: it is repaired. If the mixture fails, too, the polish and that repair go.
+    The whole script is checked after every round. A new sentence that fails goes back to the one
+    before. One that nobody touched can fail now as well, because a checker does not see everything
+    the first time: it is repaired once. What the checker still has against it goes to a person, and
+    the better sentences stay (1 January 2027: in two of three real texts they were all lost).
     """
-    before = {s.sentence_id: s for s in draft.sentences}
-    extra, said = dict(draft.extra), draft.said
 
     def counted() -> list[Refusal]:
         stiff = written_for_readers(
@@ -708,34 +709,6 @@ def _read_aloud(
             return []
         return heard({s.sentence_id: s.text for s in draft.sentences}, checker, only)
 
-    first = listened()
-    by_ear = first or []
-    marked = together(counted(), by_ear)
-    data = ask_json(
-        writer,
-        "read_aloud",
-        _with_model(prompts.READ_ALOUD.format(language=language), model),
-        json.dumps({s.sentence_id: s.text for s in draft.sentences}, ensure_ascii=False)
-        + (
-            "\n\nMarked:\n" + "\n".join(f"[{m.item_id}] {m.reason}" for m in marked)
-            if marked
-            else ""
-        ),
-    )
-    changed = set()
-    for row in rows(data, "items"):
-        item_id, text = str(row.get("id") or ""), str(row.get("text") or "")
-        if item_id in before and text.strip() and text.strip() != before[item_id].text:
-            old = before[item_id]
-            if (
-                old.point
-                and counts_off(text, brief.language)
-                and not counts_off(old.text, brief.language)
-            ):
-                continue  # nobody asked for "third way: ..."
-            draft.replace(item_id, text)
-            changed.add(item_id)
-
     def check() -> list[Refusal]:
         """What fails. The verdicts stay with the draft only when nothing does."""
         number = draft.say_the_number()
@@ -744,49 +717,110 @@ def _read_aloud(
         )
         known = {r.item_id for r in failing}
         failing += [r for r in copied(draft.items(), model) if r.item_id not in known]
+        standing[:] = verdicts
         if not failing:
             draft.verdicts = verdicts
         return draft.look(failing)
 
-    failing = check() if changed else []
-    bad = {r.item_id for r in failing}
-    untouched = [r for r in failing if r.item_id not in changed]
-    if failing and ((marked and changed - bad) if not untouched else repair):
-        # One wrong sentence must not cost the others that now sound like speech.
-        draft.sentences = [
-            before[s.sentence_id] if s.sentence_id in bad else s for s in draft.sentences
-        ]
-        changed -= bad
-        if untouched and repair:
-            try:
-                repair(untouched)
-            except PipelineFailure as exc:  # an unusable reply: the check below decides
-                if exc.failure_type != FailureType.INTEGRITY_FAILED:
-                    raise
-            new = {s.sentence_id for s in draft.sentences if s.text != before[s.sentence_id].text}
-            changed |= new & {r.item_id for r in untouched}
-        failing = check() if draft.sentences else untouched
-        late = {r.item_id for r in failing}
-        if failing and changed - late and late <= changed:
-            # The others were read and stand; only these go back, and the whole is read once more.
-            draft.sentences = [
-                before[s.sentence_id] if s.sentence_id in late else s for s in draft.sentences
-            ]
-            changed -= late
-            failing = check()
-    if failing:
-        # The version before this edit was checked as a whole, so that is what we keep. What the
-        # last check has against a sentence of it is shown to a person.
-        draft.sentences = list(before.values())
-        draft.extra, draft.said = extra, said
+    standing: list[Verdict] = []
+    # New words that the fact check turned down in this round, and why: the next round is told.
+    turned_down: dict[str, str] = {}
+
+    def polish(marked: list[Refusal], again: bool) -> set[str]:
+        """One round. Returns the sentences that are new now and that the fact check let pass."""
+        nonlocal repair
+        before = {s.sentence_id: s for s in draft.sentences}
+        items, extra, said = draft.items(), dict(draft.extra), draft.said
+        verdicts = draft.verdicts
+        tried = dict(turned_down)
+        turned_down.clear()
+        ask = json.dumps({key: s.text for key, s in before.items()}, ensure_ascii=False)
+        if marked:
+            ask += "\n\nMarked:\n" + "\n".join(f"[{m.item_id}] {m.reason}" for m in marked)
+        if tried:
+            ask += "\n\nYour last words for these were refused by the fact check:\n"
+            ask += "\n".join(f"[{key}] {reason}" for key, reason in tried.items())
+        if again:
+            ask += f"\n\n{prompts.STILL_MARKED}"
+        system = _with_model(prompts.READ_ALOUD.format(language=language), model)
+        may = {m.item_id for m in marked} if again else set(before)
         changed = set()
-    # The listener hears everything that is new; what nobody changed is still marked.
-    left = {s.sentence_id for s in draft.sentences} - changed
-    same = [m for m in by_ear if m.item_id in left]
-    again = listened(changed if first is not None else None)
-    if again is None:
-        draft.unjudged.append("whether the text sounds spoken")
-    return together(counted(), same, again or [])
+        for row in rows(ask_json(writer, "read_aloud", system, ask), "items"):
+            item_id, text = str(row.get("id") or ""), str(row.get("text") or "")
+            if item_id in may and item_id in before and text.strip():
+                old = before[item_id]
+                if text.strip() == old.text or (
+                    old.point
+                    and counts_off(text, brief.language)
+                    and not counts_off(old.text, brief.language)
+                ):
+                    continue  # nobody asked for "third way: ..."
+                draft.replace(item_id, text)
+                changed.add(item_id)
+
+        def back(names: set[str]) -> None:
+            turned_down.update({r.item_id: r.reason for r in failing if r.item_id in names})
+            draft.sentences = [
+                before[s.sentence_id] if s.sentence_id in names else s for s in draft.sentences
+            ]
+
+        failing = check() if changed else []
+        bad = {r.item_id for r in failing} & changed
+        untouched = [r for r in failing if r.item_id not in changed]
+        if (bad and (untouched or (marked and changed - bad))) or (untouched and repair):
+            # One wrong sentence must not cost the others that now sound like speech.
+            back(bad)
+            changed -= bad
+            if untouched and repair:
+                try:
+                    repair(untouched)
+                except PipelineFailure as exc:  # an unusable reply: the check below decides
+                    if exc.failure_type != FailureType.INTEGRITY_FAILED:
+                        raise
+                repair = None  # so the number of calls stays bounded
+                new = {s.sentence_id for s in draft.sentences if s.text != before[s.sentence_id].text}
+                changed |= new & {r.item_id for r in untouched}
+            failing = check() if draft.sentences else untouched
+            late = {r.item_id for r in failing} & changed
+            if late and changed - late:
+                # The others were read and stand; only these go back, and all is read once more.
+                back(late)
+                changed -= late
+                failing = check()
+        if not failing:
+            return changed
+        now, passed = draft.items(), {(v.item_id, v.text): v for v in verdicts}
+        same = [(r.item_id, r.text) for r in failing if items.get(r.item_id) == now.get(r.item_id)]
+        if changed and len(same) == len(failing) and all(key in passed for key in same):
+            # Only words from before this round are refused, and the check before had passed them.
+            # Going back would not take them away, so a person sees them (`refused_and_kept`).
+            draft.verdicts = (*standing, *(passed[key] for key in same))
+            return changed
+        # The version before this round was checked as a whole, so that is what we keep.
+        back({r.item_id for r in failing} & changed)
+        draft.sentences = list(before.values())
+        draft.extra, draft.said, draft.verdicts = extra, said, verdicts
+        return set()
+
+    first = listened()
+    by_ear = first or []
+    marked = together(counted(), by_ear)
+    for number in range(POLISHES):
+        if number and not marked:
+            break
+        changed = polish(marked, again=number > 0)
+        # The listener hears everything that is new; what nobody changed is still marked.
+        left = {s.sentence_id for s in draft.sentences} - changed
+        same = [m for m in by_ear if m.item_id in left]
+        again = listened(changed if first is not None else None)
+        by_ear = [*same, *(again or [])]
+        marked = together(counted(), by_ear)
+        if again is None:
+            draft.unjudged.append("whether the text sounds spoken")
+        if again is None or not (changed or turned_down):
+            break
+        first = again
+    return marked
 
 
 def check_supplied_text(text: str, cards: Sequence[FactCard], checker: TextModel) -> list[Refusal]:
