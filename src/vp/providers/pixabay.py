@@ -141,12 +141,15 @@ def _layouts(text: str) -> list[str]:
 
 
 def _ink(png: bytes) -> tuple[float, float, float, float]:
-    """Left, top, right and bottom edge of what is drawn, measured from the middle."""
+    """Left, top, right and bottom edge of the yellow letters, measured from the middle.
+
+    Their dark outline does not count: it stays as thin when the letters grow.
+    """
     import cv2
     import numpy as np
 
-    picture = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR).astype(int)
-    drawn = np.abs(picture - picture[0, 0]).max(2) > 24
+    picture = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
+    drawn = picture[..., 2] > 128
     rows, columns = np.nonzero(drawn.any(1))[0], np.nonzero(drawn.any(0))[0]
     if not len(rows):
         return -1.0, -1.0, 1.0, 1.0
@@ -186,7 +189,7 @@ def render_figure_card(
     safe = " ".join(text.replace("{", "").replace("}", "").replace("\\", "").split())
 
     def draw(
-        texts: list[str], size: int, frame: tuple[int, int], band: str = "", cut: str = ""
+        texts: list[str], size: int, frame: tuple[int, int], band: str = "", place: str = ""
     ) -> tuple[list[bytes], str]:
         """One picture for each text, all in one call of the program that draws."""
         width, height = frame
@@ -216,6 +219,7 @@ def render_figure_card(
             ),
         )
         ass = build_ass(timeline, font_dir, font, size)
+        ass = re.sub(r"(?m)^(Dialogue: (?:[^,]*,){9})", lambda row: row[1] + place, ass)
         with tempfile.TemporaryDirectory(prefix="vp_card_") as directory:
             root = Path(directory)
             ass_path = root / "card.ass"
@@ -226,34 +230,36 @@ def render_figure_card(
             )
             run_ffmpeg(
                 ["-f", "lavfi", "-i", f"color=c=0x102030:s={width}x{height}:r=1:d={len(texts)}",
-                 "-vf", band + letters + cut, "-start_number", "0", str(root / "%d.png")]
+                 "-vf", band + letters, "-start_number", "0", str(root / "%d.png")]
             )  # fmt: skip
             return [(root / f"{n}.png").read_bytes() for n in range(len(texts))], ass
 
-    best = (0.0, safe, (0.0, 0.0, 0.0, 0.0))
-    layouts = _layouts(safe)
-    pictures, _ = draw(layouts, _CARD_MEASURED_AT, (1920, 1080))
-    for said, picture in zip(layouts, pictures, strict=True):
-        left, top, right, bottom = ink = _ink(picture)
-        larger = min(
+    def room_to_grow(ink: tuple[float, float, float, float]) -> float:
+        left, top, right, bottom = ink
+        return min(
             0.84 * canvas[0] / max(right - left, 1.0), 0.76 * canvas[1] / max(bottom - top, 1.0)
         )
-        if larger > best[0]:
-            best = (larger, said, ink)
-    larger, said, ink = best
-    left, top, right, bottom = (edge * larger for edge in ink)
-    # Letters do not stand exactly in the middle of their line: draw on a larger ground, then cut
-    # the frame around them.
-    aside, below = round((left + right) / 2), round((top + bottom) / 2)
-    ground = (canvas[0] + 2 * abs(aside), canvas[1] + 2 * abs(below))
+
+    layouts = _layouts(safe)
+    pictures, _ = draw(layouts, _CARD_MEASURED_AT, (1920, 1080))
+    larger, said = max(
+        (room_to_grow(_ink(picture)), text) for text, picture in zip(layouts, pictures, strict=True)
+    )
+    # Measured once more near its real size: in the small drawing one pixel is a lot.
+    half = max(1, int(_CARD_MEASURED_AT * larger / 2))
+    (picture,), _ = draw([said], half, canvas)
+    larger = room_to_grow(_ink(picture))
+    left, top, right, bottom = (edge * larger for edge in _ink(picture))
+    # Letters do not stand exactly in the middle of their line, so their line is moved.
+    middle = (canvas[0] - left - right) / 2, (canvas[1] - top - bottom) / 2
     room = 0.05 * canvas[1]
-    above, high = round(ground[1] / 2 + top - room), round(bottom - top + 2 * room)
+    above, high = round((canvas[1] - bottom + top) / 2 - room), round(bottom - top + 2 * room)
     (card,), ass = draw(
         [said],
-        max(1, int(_CARD_MEASURED_AT * larger)),
-        ground,
+        max(1, int(half * larger)),
+        canvas,
         f"drawbox=x=0:y={above}:w=iw:h={high}:color=0x1b4f5c:t=fill,",
-        f",crop={canvas[0]}:{canvas[1]}:{abs(aside) + aside}:{abs(below) + below}",
+        f"{{\\an5\\pos({middle[0]:.0f},{middle[1]:.0f})}}",
     )
     return card, ass
 
