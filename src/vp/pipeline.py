@@ -18,6 +18,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import func, select
@@ -133,6 +134,7 @@ from vp.scripting.adapters import (
     new_stage_is_on,
     refuse_another_way,
 )
+from vp.scripting.ready import ready_script
 from vp.stages import StageContext, StageRunner, _emit
 from vp.storage import ArtifactStore, ObjectStore
 from vp.unused_ideas import texts_left_out, unused_ideas
@@ -612,6 +614,11 @@ class OfflinePipeline:
         brief_ref = _as_ref(self.store.ref_dict(brief_res.artifacts[0].artifact_id))
         # The new script stage is off unless the operator sets VP_SCRIPT_STAGE=new.
         new_script = not supplied and new_stage_is_on()
+        # Written and read by the owner before this video: nothing of it is paid again.
+        ready = None
+        if not supplied:
+            steps = self._steps_so_far(job.id)
+            ready = ready_script(self.store, tenant_id, job.id, brief, steps, new_way=new_script)
         if brief.get("speaking_style") == "friend" and not new_script and not supplied:
             # Said before anything is paid: the old way knows one style and would ignore the choice.
             raise PipelineFailure(
@@ -641,7 +648,7 @@ class OfflinePipeline:
                 format_policy[key] = brief[key]
         questions: tuple[str, ...] = ()
         stage_params: dict[str, Any] = {}
-        if new_script:
+        if new_script and not ready:
             from vp.providers.ollama import chars_per_second_for
 
             stage_params = {
@@ -681,8 +688,10 @@ class OfflinePipeline:
             return ref
 
         # A plan from before has no searches; its job goes on as it began and pays nothing twice.
-        searches = tuple(plan.get("searches") or ()) if new_script else ()
-        if searches and str(brief.get("script_style") or "") != "marketing":
+        searches = tuple(plan.get("searches") or ()) if new_script and not ready else ()
+        if ready:
+            research_art = _as_ref(self.store.ref_dict(ready[0]))
+        elif searches and str(brief.get("script_style") or "") != "marketing":
             research_art = self._research_twice(
                 job, C("script_gaps"), brief_ref, _research, searches, stage_params
             )
@@ -785,7 +794,14 @@ class OfflinePipeline:
                 adapter_id="supplied_script" if supplied else None,
             )
 
-        if new_script:
+        script_res: Any
+        if ready:
+            written = json.loads(self.store.get_bytes(ready[1]).decode("utf-8"))
+            script_res = SimpleNamespace(
+                artifacts=[_as_ref(self.store.ref_dict(ready[1]))],
+                warnings=tuple(written.get("warnings") or ()),
+            )
+        elif new_script:
             script_res = self._run(
                 C("script_stage"),
                 request=ScriptWritingRequest(

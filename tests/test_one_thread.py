@@ -127,9 +127,10 @@ def test_an_unusable_second_text_leaves_the_first_one_for_a_person(again: Any) -
     assert [m.item_id for m in script.for_readers] == ["s03"]
 
 
-def test_an_unusable_judgement_marks_nothing_and_a_stop_for_money_still_stops() -> None:
+def test_an_unusable_judgement_is_known_as_none_and_a_stop_for_money_still_stops() -> None:
     parts = {"s01": "One.", "s02": "Two."}
-    assert jumps(parts, Recorded("beta", thread="not JSON")) == []
+    assert jumps(parts, Recorded("beta", thread="not JSON")) is None
+    assert jumps(parts, Recorded("beta", thread={"question": "Why?"})) is None
     strange = {"items": [{"id": "s09", "reason": "x"}, {"id": "s01", "reason": " "}, "?"]}
     assert jumps(parts, Recorded("beta", thread=strange)) == []
 
@@ -138,6 +139,25 @@ def test_an_unusable_judgement_marks_nothing_and_a_stop_for_money_still_stops() 
 
     with pytest.raises(PipelineFailure, match="stop"):
         jumps(parts, Recorded("beta", thread=no_money))
+
+
+def test_when_nobody_could_judge_the_thread_a_person_is_told() -> None:
+    script, _, checker = _write("I would rather chat")
+    assert _texts(script) == [s["text"] for s in GOOD], "it costs no script"
+    assert checker.steps().count("thread") == 2, "the end is looked at instead"
+    assert [m.item_id for m in script.for_readers] == ["title"]
+    assert "whether a viewer can follow the text" in script.for_readers[0].reason
+    # The second look counts when only the first one failed.
+    assert _write(["no JSON", CLEAN])[0].for_readers == ()
+
+
+def test_the_viewer_judges_the_title_as_well() -> None:
+    lost = {"items": [{"id": "title", "reason": "It promises prices and none is told"}]}
+    script, _, checker = _write(lost)
+    assert [m.item_id for m in script.for_readers] == ["title"]
+    first = next((system, user) for step, system, user in checker.asked if step == "thread")
+    assert f'"title": "{script.title}"' in first[1]
+    assert first[0].count("Shape:") == 1, "one shape for the reply"
 
 
 # --- Together with a promised number ------------------------------------------------------------

@@ -41,9 +41,11 @@ def names(value: Any) -> tuple[str, ...]:
     return tuple(str(item) for item in value if item) if isinstance(value, list) else ()
 
 
-def show_cards(cards: Sequence[FactCard]) -> str:
+def show_cards(cards: Sequence[FactCard], *, near: bool = False) -> str:
+    """`near`: with the words beside each quote, for the one who checks the facts."""
     return "\n".join(
         f"[{c.card_id}] ({c.kind}, {c.date or 'no date'}) {c.fact} | quote: {c.quote}"
+        + (f" | beside it: {c.near}" if near and c.near else "")
         for c in cards
     )
 
@@ -66,6 +68,21 @@ def show_points(cards: Sequence[FactCard]) -> str:
     )
 
 
+def _year_left_out(text: str, cited: Sequence[FactCard]) -> str:
+    """The year of an old page whose number the text tells like one of today, or nothing.
+
+    A newspaper of 2016 said what students earn, and the script said they earn it now.
+    """
+    said = numbers_in(text)
+    if any(len(n) == 4 and n[:2] in ("19", "20") for n in said):
+        return ""
+    fresh = {n for card in cited if not card.old for n in numbers_in(card.quote)}
+    for card in cited:
+        if card.old and (said & numbers_in(card.quote)) - fresh:
+            return (card.date or "")[:4]
+    return ""
+
+
 def refusal(
     row: Mapping[str, Any], text: str, by_id: Mapping[str, FactCard], call_to_action: str
 ) -> str | None:
@@ -84,6 +101,8 @@ def refusal(
     known = numbers_in(call_to_action) if verdict == "no_fact" else set()
     for card in allowed:
         known |= numbers_in(card.quote) | numbers_in(card.date or "")
+    if verdict == "supported" and (year := _year_left_out(text, cited)):
+        return f"The number is from a page of {year}: say the year with it, or leave the number out"
     extra = numbers_in(text) - known
     if extra:
         return f"Number not in the quote: {', '.join(sorted(extra))}"
@@ -121,7 +140,7 @@ def check_all(
     if not items:
         return [], ()
     listing = "\n".join(f"[{item_id}] {text}" for item_id, text in items.items())
-    user = f"Cards:\n{show_cards(cards)}\n\n"
+    user = f"Cards:\n{show_cards(cards, near=True)}\n\n"
     if call_to_action:
         user += f"The client's call to action (allowed as it stands): {call_to_action}\n\n"
     if counted:
