@@ -84,6 +84,24 @@ def test_what_nobody_says_is_never_shown(row: dict[str, Any], why: str) -> None:
     assert not any("graphics" in r for r in plan)
 
 
+@pytest.mark.parametrize(
+    ("text", "kind", "words", "word"),
+    [
+        ("According to reports, it is a scam.", "stamp", "scam", "according"),
+        ("He is a thief. That is false.", "stamp", "a thief", "false"),
+        ("Never pay a fee, whatever they write.", "message", "pay a fee", "never"),
+        ("If they ask you, it could be a trap.", "big_words", "a trap", "could"),
+        ("یہ مبینہ طور پر فراڈ ہے۔", "stamp", "فراڈ", "مبینہ"),
+        ("تقریباً دس لوگ آئے۔", "count", "دس لوگ", "تقریبا"),
+    ],
+)
+def test_a_doubt_or_a_denial_is_not_cut_off(text: str, kind: str, words: str, word: str) -> None:
+    filler = "This is the quiet beginning of our little film for today my friends. "
+    taken, notes, _ = planned([scene(2, kind, words)], filler + text + " Then it goes on.")
+    assert taken == []
+    assert word in notes[0]
+
+
 def test_a_number_is_worked_out_from_the_spoken_words() -> None:
     _, _, plan = planned([scene(4, "count", "two hundred students", value=900)])
     [graphic] = [g for r in plan for g in r.get("graphics", [])]

@@ -17,6 +17,8 @@ from typing import Any
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
 from vp.moments import ASK as ASK_FOR_SCENES
+from vp.moments import GUARD as _GUARD
+from vp.moments import TAKES_BACK as _TAKES_BACK
 from vp.moments import add_scenes, shown_to_the_editor
 from vp.recipes import beat_starts, plan_passes, planned_share, possible_treatments, tokens
 from vp.visual_story import story_plan
@@ -36,22 +38,6 @@ _AFTER_LAST_ITEM_S = 1.8
 _OWN_WORDS_GOAL, _WISH_MAY_COST = 0.9, 0.03
 ONE_SPLIT = "all but one split screen"
 
-# A sentence with one of these says less than a piece of it would: a denial, a doubt
-# or condition, a source, a limit. Word lists are never complete, so numbers and
-# statements stay off the screen until the fact check marks every sentence.
-_GUARD = frozenset(
-    """not no never none nor without cannot false wrong untrue deny denies denied reject rejected
-    refute refuted hoax rumour rumor may might could would should if unless whether perhaps possibly
-    probably likely unlikely alleged allegedly suspected expected planned claim claims claimed say
-    says said according report reports reported reportedly sources about around almost nearly
-    roughly over under least most than up until only
-    نہیں نہ بغیر غلط جھوٹ جھوٹی افواہ افواہیں تردید مسترد شاید ممکن ممکنہ مبینہ امکان خدشہ خدشات اگر
-    سکتا سکتی سکتے گا گی گے چاہیے متوقع مطابق دعویٰ دعوی بقول ذرائع اطلاعات تک تقریباً تقریبا قریب
-    زائد زیادہ کم تجاوز صرف""".split()
-)
-_TAKES_BACK = frozenset(
-    "false wrong untrue hoax rumour rumor denied غلط جھوٹ جھوٹی افواہ تردید".split()
-)
 _VERB_AT_END = frozenset(
     "ہے ہیں تھا تھی تھے گیا گئی گئے کیا کی دیا دی ہوا ہوئی ہوئے رہا رہی رہے چکا چکی چکے لیا لی".split()
 )

@@ -83,13 +83,29 @@ GAP_S = 0.8  # a picture that is seen for less between two scenes only flickers
 CUT_S = 0.4
 WORDS_SHOWN = 0.6  # of the words that are spoken meanwhile: then the captions would say it twice
 
-# Words that turn a sentence round or limit it. A piece without them would say something else.
-_BENDS = frozenset(
-    """not no never none nor without cannot false untrue hoax rumour rumor allegedly alleged
-    almost nearly roughly about around over under up least most than until perhaps maybe
-    نہیں نہ بغیر غلط جھوٹ جھوٹی افواہ تردید شاید مبینہ تقریباً تقریبا قریب زائد زیادہ کم تک تجاوز""".split()
+# A sentence with one of these says less than a piece of it would: a denial, a doubt
+# or condition, a source, a limit. Word lists are never complete, so numbers and
+# statements stay off the screen until the fact check marks every sentence.
+GUARD = frozenset(
+    """not no never none nor without cannot false wrong untrue deny denies denied reject rejected
+    refute refuted hoax rumour rumor may might could would should if unless whether perhaps possibly
+    probably likely unlikely alleged allegedly suspected expected planned claim claims claimed say
+    says said according report reports reported reportedly sources about around almost nearly
+    roughly over under least most than up until only
+    نہیں نہ بغیر غلط جھوٹ جھوٹی افواہ افواہیں تردید مسترد شاید ممکن ممکنہ مبینہ امکان خدشہ خدشات اگر
+    سکتا سکتی سکتے گا گی گے چاہیے متوقع مطابق دعویٰ دعوی بقول ذرائع اطلاعات تک تقریباً تقریبا قریب
+    زائد زیادہ کم تجاوز صرف""".split()
 )
-_STATES = frozenset({"stamp", "notice", "count", "share", "pages"})  # kinds that state something
+TAKES_BACK = frozenset(
+    "false wrong untrue hoax rumour rumor denied غلط جھوٹ جھوٹی افواہ تردید".split()
+)
+# These limit the whole sentence, the others only the words between two commas.
+_SOURCES = frozenset(
+    """alleged allegedly suspected claim claims claimed say says said according report reports
+    reported reportedly sources hoax rumour rumor perhaps possibly probably
+    افواہ افواہیں مبینہ مطابق دعویٰ دعوی بقول ذرائع اطلاعات شاید ممکنہ""".split()
+)
+_NAMES_ONLY = frozenset({"chapter", "route", "player"})  # the other kinds state something
 _MONEY = frozenset(
     """money earn earning earnings income salary paid pay cash profit rupees dollars
     پیسے پیسہ پیسوں کمانے کمائی کماتے آمدنی تنخواہ روپے منافع ڈالر""".split()
@@ -224,19 +240,27 @@ def _find(piece: str, words: Sequence[str], after: int, until: int) -> _Piece | 
     return None
 
 
-def _bent(pieces: Sequence[_Piece], words: Sequence[str], first: int, last: int) -> str:
-    """The word near these pieces that limits or denies them and is not shown with them."""
+def _bent(pieces: Sequence[_Piece], sentences: Sequence[Said], n: int) -> str:
+    """The word that limits or denies these pieces and is not shown with them."""
     shown = {t for p in pieces for t in tokens(p.text)}
-    for piece in pieces:
-        # Its own clause: up to the next comma or full stop on both sides.
-        a, b = piece.first, piece.last
-        while a > first and not re.search(r"[،,.!?؟۔;:]$", words[a - 1]):
-            a -= 1
-        while b < last and not re.search(r"[،,.!?؟۔;:]$", words[b]):
-            b += 1
-        for n in range(a, b + 1):
-            if bends := (_BENDS & set(tokens(words[n]))) - shown:
-                return sorted(bends)[0]
+    first = sum(len(s.words) for s in sentences[:n])
+    for sentence in sentences[n : n + 2]:
+        words, last = sentence.words, first + len(sentence.words) - 1
+        here = [p for p in pieces if first <= p.first <= last]
+        limits = _SOURCES & set(tokens(sentence.text)) if here else set()
+        for piece in here:
+            a, b = piece.first - first, min(piece.last - first, len(words) - 1)
+            while a > 0 and not re.search(r"[،,.!?؟۔;:]$", words[a - 1]):
+                a -= 1
+            while b < len(words) - 1 and not re.search(r"[،,.!?؟۔;:]$", words[b]):
+                b += 1
+            limits |= GUARD & set(tokens(" ".join(words[a : b + 1])))
+        if limits - shown:
+            return ", ".join(sorted(limits - shown))
+        first = last + 1
+    after = sentences[n + 1 : n + 2]
+    if after and not any(p.first >= first - len(after[0].words) for p in pieces):
+        return ", ".join(sorted(TAKES_BACK & set(tokens(after[0].text))))
     return ""
 
 
@@ -274,12 +298,15 @@ def _read(
         pieces.append(piece)
     if pieces and pieces[0].first >= starts[n - 1] + len(sentences[n - 1].words):
         n += 1  # miscounted by one: the words decide
-    if kind in _STATES and (bend := _bent(pieces, words, first, last)):
+    # A word that the editor marks as the bad side is shown crossed out, not as a statement.
+    moods = [str(m) for m in row.get("moods") or []]
+    crossed = kind == "big_words" and len(moods) == len(pieces)
+    states = [p for k, p in enumerate(pieces) if not (crossed and moods[k] == "bad")]
+    if kind not in _NAMES_ONLY and (bend := _bent(states, sentences, n - 1)):
         return f"its words alone would say something else ({bend})"
     lines = [p.text for p in pieces]
     said = [begins[p.first] for p in pieces]
     fields: dict[str, Any] = {}
-    moods = [str(m) for m in row.get("moods") or []]
     if kind in ("big_words", "player"):
         good = len(moods) == len(lines) and set(moods) <= {"good", "bad", "plain"}
         fields["moods"] = tuple(moods) if good else ("plain",) * len(lines)
