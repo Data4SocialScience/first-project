@@ -43,7 +43,7 @@ from vp.scripting.promise import (
     WORDS,
     counts_off,
     in_order,
-    numbers_named,
+    like_a_list,
     promised_by,
     told,
     with_number,
@@ -300,7 +300,7 @@ def _with_text(sentence: Sentence, text: str, cards: tuple[str, ...] | None = No
 def _with_model(system: str, model: ModelText | None) -> str:
     if model is None:
         return system
-    shown = prompts.MODEL_TEXT.format(
+    shown = (prompts.MODEL_LIST if model.several else prompts.MODEL_TEXT).format(
         notes="\n".join(f"- {note}" for note in model.notes), spoken="\n".join(model.spoken)
     )
     return f"{system}\n\n{shown}"
@@ -389,7 +389,13 @@ def write_script(
     cards = collect_cards(brief, plan, pages, reader, notes)
     opening = _opening(brief, plan, cards, writer, checker, notes)
     language = prompts.how_to_speak(brief.language, brief.speaking_style)
-    model = model_text(brief.language, brief.request, cards, brief.speaking_style)
+    model = model_text(
+        brief.language,
+        brief.request,
+        cards,
+        brief.speaking_style,
+        several=bool(plan.promised),
+    )
     material = f"Cards:\n{show_points(cards)}"
     if notes is not None and notes.things:
         material += (
@@ -604,6 +610,8 @@ def _one_thread(
     look = first_look(lines, checker, counted=plan.things)
     lost, dull = look or ([], [])
     followed = lines if look else {}
+    listed = like_a_list(sentences, brief.language)
+    dull = together(listed, dull)
     weak = unused_strengths(sentences, cards)
     size = {"target_seconds": brief.target_seconds, "chars_per_second": brief.chars_per_second}
     long = too_long(sentences, **size)
@@ -634,6 +642,8 @@ def _one_thread(
         # The first text still stands, and a person sees where it breaks.
         return sentences, {} if lost else followed
     worse = told(new) < min(told(sentences), plan.promised)
+    if not lost and len(like_a_list(new, brief.language)) > len(listed):
+        return sentences, followed
     still = len(unused_strengths(new, cards))
     gained = dull or (long and not too_long(new, **size))
     if not lost and (worse or still > len(weak) or (still == len(weak) and not gained)):
@@ -644,17 +654,9 @@ def _one_thread(
 def _unkept_promise(draft: _Draft, brief: ScriptBrief, plan: Plan) -> list[Refusal]:
     """The request promised a number and the script tells another. Nobody but a person decides."""
     count = told(draft.sentences)
-    if plan.promised and count == plan.promised:
-        if any(count in numbers_named(s.text) for s in draft.sentences if not s.point):
-            return []
-        return [
-            Refusal(
-                item_id=draft.sentences[0].sentence_id,
-                text=draft.sentences[0].text,
-                reason=f"the voice never says that {count} {plan.things} are coming",
-            )
-        ]
-    if not plan.promised:
+    if (
+        not plan.promised or count == plan.promised
+    ):  # the title says the number; the voice need not (1 January 2027)
         return []
     reason = (
         f"the request promises {plan.promised} {plan.things}, "
@@ -686,13 +688,14 @@ def _read_aloud(
     extra, said = dict(draft.extra), draft.said
 
     def counted() -> list[Refusal]:
-        return written_for_readers(
+        stiff = written_for_readers(
             {s.sentence_id: s.text for s in draft.sentences},
             language=brief.language,
             style=brief.speaking_style,
             # Told one by one, each thing has a name of its own, and the subject need not come back.
             subject="" if plan.promised else plan.subject,
         )
+        return together(stiff, like_a_list(draft.sentences, brief.language))
 
     def listened(only: set[str] | None = None) -> list[Refusal] | None:
         # English has no limits that the owner has judged, so nothing is marked there.
@@ -719,9 +722,12 @@ def _read_aloud(
         item_id, text = str(row.get("id") or ""), str(row.get("text") or "")
         if item_id in before and text.strip() and text.strip() != before[item_id].text:
             old = before[item_id]
-            promised = plan.promised and old.point and counts_off(old.text, brief.language)
-            if promised and not counts_off(text, brief.language):
-                continue  # by that word the listener hears that the next thing begins
+            if (
+                old.point
+                and counts_off(text, brief.language)
+                and not counts_off(old.text, brief.language)
+            ):
+                continue  # nobody asked for "third way: ..."
             draft.replace(item_id, text)
             changed.add(item_id)
 

@@ -170,7 +170,12 @@ def test_what_a_person_did_years_ago_is_not_told_as_today() -> None:
     [
         ("دوسرا راستہ، آن لائن تدریس۔", "ur", True),
         ("آخری راستہ، بلاگنگ۔", "ur", True),
+        ("نمبر تین، یوٹیوب۔", "ur", True),
+        ("اور پانچواں طریقہ ہے بلاگ۔", "ur", True),
+        ("And the third way is a blog.", "en", True),
         ("آن لائن پڑھانے کا کام۔", "ur", False),
+        ("کویت سے اُن کا پہلا کلائنٹ ملا۔", "ur", False),
+        ("He found his first client abroad.", "en", False),
         ("پہلے اپنے کام کے نمونے بنائیں۔", "ur", False),
         ("Second, teach online.", "en", True),
         ("It takes seconds.", "en", False),
@@ -182,9 +187,10 @@ def test_the_word_that_counts_off_is_known(text: str, language: str, heard: bool
 
 @pytest.mark.parametrize(
     ("better", "taken"),
-    [("After five hours: 9 degrees less.", False), ("Second: 9 degrees less in five hours.", True)],
+    [("After five hours: 9 degrees less.", True), ("Second way: 9 degrees less.", False)],
 )
-def test_the_polish_keeps_the_word_that_counts_off(better: str, taken: bool) -> None:
+def test_the_polish_puts_in_no_word_that_counts_off(better: str, taken: bool) -> None:
+    """Turned round on 1 January 2027: the owner refused the text that had kept these words."""
     from tests import test_a_promised_number as five
 
     def fine(user: str) -> dict[str, Any]:
@@ -197,14 +203,13 @@ def test_the_polish_keeps_the_word_that_counts_off(better: str, taken: bool) -> 
     assert (better in [s.text for s in script.sentences]) is taken
 
 
-def test_a_person_sees_when_the_voice_never_says_the_promised_number() -> None:
+def test_the_voice_need_not_say_the_promised_number() -> None:
     from tests import test_a_promised_number as five
 
-    script, _, _ = five._write(list(five.TOLD))
-    assert not [m for m in script.for_readers if "never says" in m.reason]
     silent = [("Here are some easy ways.", [], 0), *five.TOLD[1:]]
     script, _, _ = five._write(silent)
-    assert [m for m in script.for_readers if "never says" in m.reason]
+    assert script.title == "Three ways to keep water cool"
+    assert script.for_readers == ()
 
 
 # --- The third real run, only written anew ----------------------------------------------------
