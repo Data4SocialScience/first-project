@@ -1231,12 +1231,12 @@ def _with_sign(s: _Scene, img: Picture, t: float) -> Picture:
         return img
     shown = _ease((t - logo.at_s) / 0.25) * (1 - _part((t - logo.until_s + 0.2) / 0.2))
     if shown > 0:
-        w, h = (420, 225) if s.tall else (330, 176)
+        w, h = (370, 190) if s.tall else (330, 176)
         side = s.place is not None and s.place[0] < 0.5  # the scene itself stands on the left
         x = s.w / 2 if s.tall else (s.w - 40 - w / 2 if side or s.face == "ur" else 40 + w / 2)
         if not s.tall and s.place is not None and s.place[0] >= 0.5:
             x = 40 + w / 2
-        y = (s.top if s.tall else 30) + h / 2
+        y = (s.top - 40 if s.tall else 30) + h / 2
         s.put(img, _plate(s, w, h), x, y, 1, shown)
     return img
 
