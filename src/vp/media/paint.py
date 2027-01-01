@@ -53,6 +53,7 @@ ROOM_WIDE, ROOM_TALL = 770, 1150
 FULL_TALL = 1640  # below are the buttons and the title of the phone app
 
 # The kinds that need the clip itself, whole and wide, beside the picture of the film.
+SIGN_UPRIGHT = (370, 190)  # the plate of a logo inside an upright scene
 NEEDS_CLIP = frozenset({"chapter", "count", "player", "route"})
 # The kinds that lie on the picture and get a place without a face in `vp.framing`.
 ON_PICTURE = {  # width and height in pixels of a wide and of an upright screen
@@ -997,6 +998,8 @@ def _player(s: _Scene, t: float) -> Picture:
     come = _back(t / 0.4)
     size = 0.6 + 0.4 * come
     y = s.top + 30 + (room - h - (190 if answers else 0)) / 2 if s.tall else 30.0
+    if s.tall and m.logo is not None and s.sign is not None:
+        y = max(y, s.top - 40 + SIGN_UPRIGHT[1] + 24)  # the logo stands over the picture, not on it
     bw, bh = w * size, h * size
     bx, by = (s.w - bw) / 2, y + (h - bh) / 2
     s.window(img, _moved(s.clip, 1.02 + 0.03 * t), bx, by, bw, bh, 30)
@@ -1231,7 +1234,7 @@ def _with_sign(s: _Scene, img: Picture, t: float) -> Picture:
         return img
     shown = _ease((t - logo.at_s) / 0.25) * (1 - _part((t - logo.until_s + 0.2) / 0.2))
     if shown > 0:
-        w, h = (370, 190) if s.tall else (330, 176)
+        w, h = SIGN_UPRIGHT if s.tall else (330, 176)
         side = s.place is not None and s.place[0] < 0.5  # the scene itself stands on the left
         x = s.w / 2 if s.tall else (s.w - 40 - w / 2 if side or s.face == "ur" else 40 + w / 2)
         if not s.tall and s.place is not None and s.place[0] >= 0.5:
