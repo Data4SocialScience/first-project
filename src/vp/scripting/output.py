@@ -68,8 +68,10 @@ def script_payload(script: FinishedScript, brief: ScriptBrief) -> dict[str, Any]
         "verdicts": [verdict.model_dump(mode="json") for verdict in script.verdicts],
         "spoken_seconds": script.seconds,
         "speaking_style": brief.speaking_style,
-        # What still sounds written. Not empty: nobody but a person may pass approval 1.
+        # What still sounds written. Not empty: nobody but a person may pass approval 1, or in a test
+        # video the "final" of the Script lead, when every mark is about the sound (`style_only`).
         "for_readers": [mark.model_dump(mode="json") for mark in script.for_readers],
+        "style_only": list(script.style_only),
         "spoken_counts": spoken_counts([s.text for s in script.sentences], brief.language),
         "warnings": list(script.messages),
     }

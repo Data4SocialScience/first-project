@@ -137,3 +137,6 @@ class FinishedScript(_Frozen):
     verdicts: tuple[Verdict, ...] = ()
     # Sentences that still sound written after one rewriting. A person looks before the voice.
     for_readers: tuple[Refusal, ...] = ()
+    # Those of them that are marked for their sound and for nothing else. The others are about the
+    # facts, a promise or the thread, and only a person may let them pass.
+    style_only: tuple[str, ...] = ()

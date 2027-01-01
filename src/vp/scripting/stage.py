@@ -559,6 +559,11 @@ def write_script(
         removed=tuple(r for r in removed if r.text not in kept),
         verdicts=draft.verdicts,
         for_readers=tuple([*unkept, *together(doubted, for_readers, lost)]),
+        style_only=tuple(
+            m.item_id
+            for m in for_readers
+            if m.item_id not in {other.item_id for other in [*unkept, *doubted, *lost]}
+        ),
     )
 
 

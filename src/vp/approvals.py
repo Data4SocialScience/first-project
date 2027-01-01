@@ -11,6 +11,9 @@ Every decision also records whose it is (`approver_role`):
 - `developer_test`: any other named person. Marked TEST wherever it is shown;
   such a job can never be published.
 - `automatic_test`: `--auto-approve`, which only offline jobs may use.
+- `lead_final`: a test video whose marked sentences are about style only, in a
+  text that the Script lead called final (owner's rule, 1 Jan 2027). Never
+  the owner's; such a job can never be published.
 - `policy_check`: the automatic rejection when policy QC blocks publishing.
 - `unknown`: decided before 24 Dec 2026. Not the owner's.
 
@@ -50,9 +53,10 @@ class ApprovalError(Exception):
 OWNER = "owner"
 DEVELOPER_TEST = "developer_test"
 AUTOMATIC_TEST = "automatic_test"
+LEAD_FINAL = "lead_final"  # approval 1 of a test video only
 POLICY_CHECK = "policy_check"  # automatic rejection only
 UNKNOWN = "unknown"
-DECIDING_ROLES = frozenset({OWNER, DEVELOPER_TEST, AUTOMATIC_TEST, POLICY_CHECK})
+DECIDING_ROLES = frozenset({OWNER, DEVELOPER_TEST, AUTOMATIC_TEST, LEAD_FINAL, POLICY_CHECK})
 # Not "offline": a marked test video is a real, paid run that no person
 # approved. The name has to be true for both (owner, 28 Dec).
 AUTOMATIC_NAME = "automatic (test run)"
@@ -100,6 +104,7 @@ def role_label(role: str) -> str:
         OWNER: "OWNER",
         DEVELOPER_TEST: "DEVELOPER TEST: this job can never be published",
         AUTOMATIC_TEST: "AUTOMATIC TEST: nobody approved this; it can never be published",
+        LEAD_FINAL: "FINAL OF THE LEAD IN CHARGE, not the owner's: a test video, never published",
         POLICY_CHECK: "AUTOMATIC POLICY REJECTION",
     }.get(role, "UNKNOWN ROLE: recorded before 24 Dec 2026, not the owner's")
 
@@ -184,6 +189,8 @@ def decide(
             "bundle hash mismatch: the reviewed bundle changed; this approval "
             "attempt is stale and was not recorded"
         )
+    if approver_role == LEAD_FINAL and (row.kind, decision) != ("approval1", "approved"):
+        raise ApprovalError("the final of a lead counts for the script at approval 1 only")
     row.decision = decision
     row.decided_by = decided_by
     row.approver_role = approver_role

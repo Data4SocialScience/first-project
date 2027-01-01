@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from vp.adapters.registry import AdapterRegistry
 from vp.approvals import (
     AUTOMATIC_TEST,
+    LEAD_FINAL,
     POLICY_CHECK,
     ApprovalError,
     create_approval,
@@ -134,7 +135,7 @@ from vp.scripting.adapters import (
     new_stage_is_on,
     refuse_another_way,
 )
-from vp.scripting.ready import ready_script
+from vp.scripting.ready import LEAD, lead_final, ready_script
 from vp.stages import StageContext, StageRunner, _emit
 from vp.storage import ArtifactStore, ObjectStore
 from vp.unused_ideas import texts_left_out, unused_ideas
@@ -1657,9 +1658,35 @@ class OfflinePipeline:
             bundle=approval1_bundle,
         )
         # A text that still sounds written waits for a person, also in a test video: the voice is the
-        # next thing that costs money. Approved and resumed, the job goes on from here.
+        # next thing that costs money. Approved and resumed, the job goes on from here. In a test
+        # video the Script lead's "final" for exactly this text is enough when all marks are about
+        # the style. A mark about the facts, a promise or the thread waits as before.
         for_readers = approval1_bundle.get("for_readers") or []
-        if auto_approve and not for_readers:
+        final = None
+        if auto_approve and for_readers:
+            final = lead_final(self.store, tenant_id, job.id, script_data)
+            if final is not None and final.problem:
+                report.warnings.append(
+                    f"The {LEAD}'s final does not count here, a person decides: {final.problem}"
+                )
+                final = None
+        if final is not None:
+            _refuse_auto_approve_on_real_job(self.session, job)
+            said = (
+                f"the {LEAD} called exactly this text final at {final.at}; "
+                f"{len(for_readers)} sentence(s) marked for style only stay as they are"
+            )
+            decide(
+                self.session,
+                approval_id=apr1.id,
+                decision="approved",
+                decided_by=LEAD,
+                approver_role=LEAD_FINAL,
+                notes=f"{said} ({_automatic_note(self.session, job)})",
+                bundle_hash=apr1.required_config_hash,
+            )
+            report.warnings.append(f"Approval 1: {said}.")
+        elif auto_approve and not for_readers:
             _refuse_auto_approve_on_real_job(self.session, job)
             decide(
                 self.session,
@@ -1670,6 +1697,7 @@ class OfflinePipeline:
                 notes=f"approval1 approved automatically ({_automatic_note(self.session, job)})",
                 bundle_hash=apr1.required_config_hash,
             )
+        if final is not None or (auto_approve and not for_readers):
             require_approved(
                 self.session,
                 job_id=job.id,

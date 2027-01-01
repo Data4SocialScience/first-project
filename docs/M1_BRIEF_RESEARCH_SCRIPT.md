@@ -122,8 +122,10 @@ It needs `VP_M1_PROVIDER=openai` or `gemini` and the keys of **both**: one compa
    page. Anything else stops the run.
 4. The editorial review and approval 1 stay as they are, with one exception: sentences that still sound written
    (`for_readers`) wait at approval 1 for a person, also in a test video. `vp approve` and `vp resume` go on from there.
+   In a test video with a ready script (below), the Script lead's "final" is enough when all marks are about the sound
+   only (`style_only`).
 
-At most 22 model calls in Urdu, 19 in English, up to three of them for the thread (a second model reads the whole script, the writer writes it once more where a viewer gets lost, and the end is read again; what still jumps waits for a person at approval 1), one of them only when too few notes could be used and one only when a promised number of things is not complete (the last one notes who and what each sentence shows, for the picture search) and one search, plus one repeat for each reply that is not JSON.
+At most 22 model calls in Urdu, 19 in English, up to three of them for the thread (a second model reads the whole script, the writer writes it once more where a viewer gets lost, and the end is read again; what still jumps waits for a person at approval 1, whoever called the text final), one of them only when too few notes could be used and one only when a promised number of things is not complete (the last one notes who and what each sentence shows, for the picture search) and one search, plus one repeat for each reply that is not JSON.
 
 **Several promised things ("five ways to ...")** are told and not counted off (owner, 1 January 2027). The title says the number;
 the voice need not. Each thing begins with what somebody does, and what was just said leads to it only where it truly does.
@@ -139,6 +141,15 @@ pages; they take the place of the one or two calls that made the notes before.
 A script can be read before its video starts: `VP_READY_SCRIPT=<file>` (`scripting/ready.py`) hands in a finished
 script with its research and the text of every page. The job copies them, searches and writes nothing, and refuses a
 file for another topic, language, style, region or length, or with a changed page. Step 3 and everything after it stay.
+
+**The Script lead's "final"** (owner, 1 January 2027: "Once a lead finalizes a response, there's no need to reassess
+it"). `uv run python -m vp.scripting.final <file>` shows the marks and changes nothing; the Script lead adds `--by "Script lead"`. That is
+saved in the file for exactly this title, opening text, sentences and marks; after any change it does not count. With
+it a **test video** goes on at approval 1 although sentences are marked for their sound. The approval is then written
+down as the Script lead's (`lead_final`), never as the owner's, and the video can never be published. It does not count
+for a mark about anything else (a sentence the fact check refused late, a promised number, one publisher for every
+fact, a thread that jumps, a question nobody answered), and not for a client's video. A file from before this change
+does not say what its marks are about, so it waits. A sentence without a fitting source still stops the run in step 3.
 
 At most 40 notes go to the writer, taken in turns from every page, so that one long page cannot push out the only
 warning. A quote must hold whole numbers: "5 percent" is no quote from "3.5 percent" or "-5 percent". The checker also
