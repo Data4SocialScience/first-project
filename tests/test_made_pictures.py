@@ -54,12 +54,15 @@ class Workshop(Studio):
         self.order_text = "A woman pours tea at a kitchen table."
         self.broken: set[int] = set()
         self.misused: set[int] = set()
+        self.faulty: dict[str, set[int]] = {}  # gloomy, artificial, face
+        self.found_is_better = False
+        self.beside_real: set[str] = set()
         self.hints: set[int] = set()  # belong to the words without showing what they say
         self.refused = False
         self.made: list[tuple[str, int]] = []
         monkeypatch.setattr(made_pictures, "_picture", self.picture)
 
-    def picture(self, ctx, order, attempt, *, model, aspect_ratio, voice_chars):
+    def picture(self, ctx, order, attempt, *, model, aspect_ratio, voice_chars, lost, again):
         assert (model, aspect_ratio) == (MODEL, "16:9")
         assert voice_chars == sum(map(len, SAID[: self.shots]))  # the voice still has to be paid
         if self.refused:
@@ -72,7 +75,17 @@ class Workshop(Studio):
             self.calls.append(("order", prompt))
             rows = [json.loads(x)["id"] for x in prompt.splitlines() if x.startswith('{"id"')]
             return 200, json.dumps({"shots": [
-                {"id": r, "real": r in self.real, "order": self.order_text} for r in rows]})  # fmt: skip
+                {"id": r, "real": r in self.real, "beside_real": r in self.beside_real,
+                 "order": self.order_text} for r in rows]})  # fmt: skip
+        if prompt.startswith("You choose the opening pictures"):
+            self.calls.append(("hook", prompt))
+            ids = [json.loads(x)["id"] for x in prompt.splitlines() if x.startswith('{"id"')]
+            address = [base64.b64decode(i).decode() for i in images]
+            seen = [int(re.search(r"video-(\d+)", a).group(1)) for a in address]
+            first_is_made = [number >= 300 for number in seen[::2]]
+            return 200, json.dumps({"pairs": [
+                {"id": i, "better": "B" if made_one == self.found_is_better else "A"}
+                for i, made_one in zip(ids, first_is_made, strict=True)]})  # fmt: skip
         if prompt.startswith("These photographs were made"):
             self.calls.append(("faults", prompt))
             ids = json.loads(prompt.rsplit("Ids in picture order: ", 1)[1])
@@ -80,6 +93,7 @@ class Workshop(Studio):
             return 200, json.dumps({"pictures": [
                 {"id": i, "broken": n in self.broken, "wrong_use": n in self.misused,
                  "real_one": False, "what": "six fingers"}
+                | {name: n in self.faulty.get(name, ()) for name in ("gloomy", "artificial", "face")}
                 for i, n in zip(ids, seen, strict=True)]})  # fmt: skip
         status, text = super().answer(prompt, images)
         if status == 200 and self.calls[-1][0] == "judge":
@@ -426,6 +440,59 @@ def test_an_order_with_a_name_is_written_once_more(monkeypatch, second: str, tak
     assert [kind for kind, _ in shop.calls].count("order") == 2
 
 
+# --- the owner on test video 3: weak, gloomy, AI-ish, not about the subject ---
+
+
+@pytest.mark.parametrize("fault", ["gloomy", "artificial"])
+def test_a_dull_or_artificial_picture_never_opens_a_film(monkeypatch, fault: str) -> None:
+    shop = Workshop(monkeypatch)
+    shop.faulty = {fault: {310, 311, 321}}
+    assert _clips(shop.film())[:3] == ["made", "101", "made"]
+    second = [prompt for name, prompt in shop.calls if name == "order"][1]
+    assert made._LOOKS[fault] in second  # the next order hears what was wrong
+
+
+def test_later_a_dull_picture_is_better_than_none_after_the_second_try(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.weak, shop.faulty = {104}, {"gloomy": {314, 324}}
+    assert _clips(shop.film())[4] == "made"
+    assert ("scene_4", 2) in shop.made
+
+
+def test_the_stronger_picture_opens_the_film_also_when_it_was_found(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.found_is_better = True
+    result = shop.film()
+    assert _clips(result) == ["100", "101", "102", "103", "104"]
+    (prompt,) = [prompt for name, prompt in shop.calls if name == "hook"]
+    assert SAID[0] in prompt and SAID[3] not in prompt
+    assert "found" not in prompt and "computer made" not in prompt  # nobody says which is which
+
+
+def test_no_answer_about_the_opening_keeps_the_made_pictures() -> None:
+    pairs = {"a": ("words", b"1", b"2")}
+    assert made.better_openings(pairs, "t", lambda *_: "") == set()
+
+
+def test_no_face_beside_words_about_a_real_person(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.beside_real, shop.faulty = {"scene_1"}, {"face": {310, 311}}
+    assert _clips(shop.film())[:3] == ["made"] * 3
+    assert shop.made.count(("scene_0", 2)) == 0 and ("scene_1", 2) in shop.made
+    order = made.Order("s", "A man writes.", "w", no_face=True)
+    assert "No face is visible" in order.prompt
+    assert "No face is visible" not in made.Order("s", "A man writes.", "w").prompt
+
+
+def test_the_order_knows_the_world_of_the_subject_and_keeps_it_before_a_comparison() -> None:
+    asked: list[str] = []
+    made.orders([_scene(1, SAID[1], "x")], "w", lambda prompt, *_: asked.append(prompt) or "{}",
+                motifs=("smoke over a hive",))  # fmt: skip
+    assert '"world_of_the_subject": ["smoke over a hive"]' in asked[0]
+    assert "the subject is the main thing in the picture" in asked[0]
+    assert "photograph that everyday moment" not in asked[0]
+
+
 def test_the_look_itself_names_nobody() -> None:
     assert made.allowed(made._LOOK.replace("35 mm", "normal"))
 
@@ -509,6 +576,19 @@ def test_one_lost_order_does_not_cost_the_other_pictures(desk) -> None:  # noqa:
     desk.replies += [httpx.ReadTimeout("late"), *[_image_reply() for _ in range(3)]]
     orders = [_order(shot=f"shot_{n}") for n in range(4)]
     assert _make(desk, orders) == {"shot_1", "shot_2", "shot_3"}
+
+
+def test_a_lost_order_is_sent_once_more_as_a_new_one(desk) -> None:  # noqa: F811
+    """Two answers of test video 3 were HTTP 503; one cost the film its last picture."""
+    busy = httpx.Response(503, json={"error": {"message": "busy"}})
+    desk.replies += [busy, _image_reply()]
+    assert _make(desk, [_order()]) == {"scene_1"}
+    assert len(desk.sent) == 2
+    assert _make(desk, [_order("garden")]) == {"scene_1"}  # the video goes on: nothing is sent
+    assert len(desk.sent) == 2
+    desk.replies += [busy, busy]
+    assert _make(desk, [_order(shot="shot_2"), _order(shot="shot_3")]) == set()
+    assert len(desk.sent) == 5 or desk.replies == []
 
 
 def test_a_refusal_is_not_repeated_for_all(desk) -> None:  # noqa: F811

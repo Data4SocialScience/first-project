@@ -121,6 +121,8 @@ _VISIBLE = (
     "action that somebody does in them, or the thing they are about. "
     '"no" if one sees only the place, the right kind of person, a tool, a symbol or something '
     "related, and has to imagine the rest: somebody who stands in a kitchen is not cooking. "
+    "Where the words speak of the subject of the video by way of a comparison or a joke from "
+    'another field of life, "yes" needs the subject in the picture: the comparison alone is "no". '
     '"nothing" if these words name no action and no thing that a camera could film. It changes '
     "none of the other answers.\n"
     '- "keep_from", "keep_to": an upright film shows only a strip of a wide picture. Between which '
@@ -242,6 +244,12 @@ def decide(
     if visible and answers.get("words_visible") not in ("yes", "nothing"):
         return Judgement(Verdict.HINT, f"{ONLY_A_HINT}; {reason}", answers)
     return Judgement(Verdict.FITS, reason, answers)
+
+
+def only_different(judged: Judgement | None) -> bool:
+    """Wrong for nothing but this: it shows another thing or action than the words."""
+    answers = judged.answers if judged and not judged.reason.startswith(people.REASON) else {}
+    return [answers.get(name) for name in _FLAGS] == [True, False, False, False]
 
 
 def keep(judged: Judgement | None) -> tuple[float, float] | None:

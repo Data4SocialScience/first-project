@@ -14,7 +14,7 @@ from vp.failures import FailureType, PipelineFailure
 SIZES = ("wide", "medium", "close")
 SHOTS_PER_BEAT = 3
 # How many pictures to look for: about one beat of three per this many seconds.
-PICTURE_BEAT_S = 9.0
+PICTURE_BEAT_S = 8.0
 OPENING_BEAT = 0.75  # the first beat says this much of a usual one, so its pictures change sooner
 TORN_PART = 0.5  # as bad as one beat with twice as much to say as usual
 PERSON_COSTS = (0.0, 4.0)  # for the planner: what a second with the person costs

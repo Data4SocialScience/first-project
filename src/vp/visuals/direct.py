@@ -80,10 +80,13 @@ _WHOLE = (
 
 # The owner, 1 January 2027: the film must hold the attention of its viewers.
 _OPENING = (
-    "\nThe first three shots are the opening: there the viewer decides whether to stay. Show in them "
-    "the most telling moment of their words, near and in the middle of the action, each one "
-    "clearly different from the others; never only an empty room, a desk or a device. They must "
-    "still show what the words say, and nothing that the film does not tell."
+    "\nThe first three shots are the opening: there the viewer decides whether to stay. The very "
+    "first picture is the hook: at one glance, without sound, it shows what this video is about, "
+    "with its most striking thing, its reward or its danger, near, bright and in the middle of the "
+    "action. Never merely somebody holding or watching a device, a worried person, an empty room or "
+    "a desk: that could open any video. The other two show the most telling moment of their words, "
+    "each one clearly different. They must still show what the words say, and nothing that the "
+    "film does not tell."
 )
 
 _RETHINK = (
@@ -142,11 +145,11 @@ def _spoken(scene: dict[str, Any]) -> dict[str, Any]:
     return {"words": own} | ({"whole": sentence} if own != sentence else {})
 
 
-def _about(scene: dict[str, Any], *, again: bool = False) -> str:
+def _about(scene: dict[str, Any], *, again: bool = False, motifs: Sequence[str] = ()) -> str:
     """What the video is about and for whom, when the brief says it."""
     text = ""
     if topic := known(scene, "topic"):
-        text += subject.for_a_new_idea(topic) if again else subject.for_the_editor(topic)
+        text += subject.for_a_new_idea(topic, motifs) if again else subject.for_the_editor(topic)
     if audience := known(scene, "audience"):
         text += (
             f"\nThe viewers live in: {json.dumps(audience, ensure_ascii=False)}. For every shot with "
@@ -236,7 +239,19 @@ def _subject(raw: Any, spoken: str) -> Subject:
         " ".join(see.split())[:300] if isinstance(see, str) else "",
         _searches(row.get("searches"), spoken, subject.SEARCHES),
         _searches(row.get("symbols"), spoken),
+        _motifs(row.get("motifs"), spoken),
     )
+
+
+def _motifs(raw: Any, spoken: str) -> tuple[str, ...]:
+    """Short plain things and moments. They only go into questions, never into a search."""
+    found = []
+    for item in raw if isinstance(raw, list) else []:
+        text = " ".join(str(item).split())
+        plain = re.fullmatch(r"[A-Za-z][A-Za-z ,'-]*", text) and len(text.split()) <= 8
+        if plain and not proper_noun_tokens(text, spoken):
+            found.append(text.lower())
+    return tuple(dict.fromkeys(found))[: subject.MOTIFS]
 
 
 def _ideas(payload: dict[str, Any], scenes: Sequence[dict[str, Any]]) -> dict[str, Idea]:
@@ -302,12 +317,17 @@ def from_data(data: dict[str, Any]) -> Direction:
             str(about.get("see") or ""),
             tuple(about.get("searches") or ()),
             tuple(about.get("symbols") or ()),
+            tuple(about.get("motifs") or ()),
         ),
     )
 
 
 def rethink(
-    scenes: Sequence[dict[str, Any]], tried: dict[str, tuple[str, str]], world: str, ask: Ask
+    scenes: Sequence[dict[str, Any]],
+    tried: dict[str, tuple[str, str]],
+    world: str,
+    ask: Ask,
+    motifs: Sequence[str] = (),
 ) -> dict[str, Idea]:
     """New ideas for the open shots: `tried` holds the old idea and why its clip failed."""
     rows = []
@@ -317,7 +337,7 @@ def rethink(
                     | {"tried": old, "why_not": why} | _meant(scene))  # fmt: skip
     note = _WHOLE if any("whole" in row for row in rows) else ""
     note += people.EDITOR_NOTE if any(map(_meant, scenes)) else ""
-    prompt = f"{_DIRECT}{_about(scenes[0], again=True)}{note}{_RETHINK}\nWorld: {world}\nShots:\n"
+    prompt = f"{_DIRECT}{_about(scenes[0], again=True, motifs=motifs)}{note}{_RETHINK}\nWorld: {world}\nShots:\n"
     prompt += "\n".join(json.dumps(row, ensure_ascii=False) for row in rows)
     return _ideas(_payload(ask(prompt, (), "rethink")), scenes)
 

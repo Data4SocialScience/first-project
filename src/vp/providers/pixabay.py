@@ -25,6 +25,7 @@ import math
 import os
 import re
 import tempfile
+import textwrap
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -67,6 +68,7 @@ from vp.visuals.settle import (
     Settled,
     directed_scene,
     film_of,
+    picture_ending,
     settle,
     show_subject,
     too_doubtful,
@@ -124,6 +126,22 @@ def card_typeface(language: str) -> tuple[str, str, str, int]:
     return "ur", "rtl", "bundled/NotoNastaliqUrdu-VF.ttf", 100
 
 
+def _filling_the_card(
+    text: str, width: int, height: int, size: int, *, urdu: bool
+) -> tuple[str, int]:
+    """Whole words go over several lines and fill the frame; a figure stays as it is."""
+    if len(text) <= 16:
+        return text, size
+    # Of a letter and a line, in font sizes. Nastaliq is drawn three times smaller than its size.
+    wide, tall = (0.12, 1.05) if urdu else (0.56, 1.4)
+    size = size * 3 if urdu else size * 5 // 4
+    while True:
+        lines = textwrap.wrap(text, max(8, int(width * 0.86 / (size * wide))))
+        if len(lines) * size * tall <= height * 0.72:
+            return "\\N".join(lines), size
+        size = int(size * 0.9)
+
+
 def render_figure_card(
     *,
     text: str,
@@ -140,6 +158,7 @@ def render_figure_card(
     width, height = card_canvas(aspect_ratio)
     card_language, direction, font, size = card_typeface(language)
     safe = text.replace("{", "").replace("}", "").replace("\\", "")
+    safe, size = _filling_the_card(safe, width, height, size, urdu=card_language == "ur")
     timeline = Timeline(
         timeline_id="card",
         job_id=job_id,
@@ -184,6 +203,22 @@ def render_figure_card(
             ]
         )
         return output.read_bytes(), ass
+
+
+def _in_another_shot(clip: StockCandidate, scene: dict[str, Any]) -> StockCandidate:
+    """The clip for the words of another shot. Its grade was given for other words, and the check
+    looks at it anew. The edit finds a clip by the planned query of its shot, so it takes those."""
+    return clip.model_copy(
+        update={
+            "scene_id": str(scene["scene_id"]),
+            "grade": "good",
+            "query": str(scene.get("visual_query") or clip.query),
+            "subject": str(scene.get("main_subject") or ""),
+            "context": str(scene.get("context") or ""),
+            "sentence": str(scene.get("sentence") or ""),
+            "requested_shot_size": str(scene.get("shot_size") or ""),
+        }
+    )
 
 
 def excluded_clip_ids(request: Any) -> set[str]:
@@ -2451,6 +2486,23 @@ class PixabayStock:
                 floor_hold.extend(collect_floor(ranked, by_id))
             if selected is None and scene.get("see"):
                 selected = select_good(scene, seen_ranked, seen_by_id, accept_fn=accept, used=used)
+            if selected is None and scene.get("stand_in"):
+                # Only a text card is left for this shot. What the video is about beats that.
+                for clip_id, review in sorted(
+                    seen_ranked, key=lambda row: row[1]["score"], reverse=True
+                ):
+                    calm = review["mood_ok"] and review["setting_ok"]
+                    if review["against_words"] or review.get("other_people") or not calm:
+                        continue
+                    if clip_id not in seen_by_id or not picture_direct.real_subject(review):
+                        continue
+                    hit, kind = seen_by_id[clip_id]
+                    if (kind, clip_id) in used:
+                        continue
+                    chosen = accept(hit, kind, review, scene)
+                    if chosen is not None:
+                        used.add((kind, clip_id))
+                        return chosen  # the check of the film says what it is worth here
             if scene.get("must_show"):
                 return selected  # a clip that only comes near is no reason for an exchange
             if scene.get("see"):
@@ -2670,7 +2722,7 @@ class PixabayStock:
                         selected = chosen.model_copy(update={"grade": "weak"})
                         break
             if not selected:
-                # Last rung: a plain title card from the scene subject.
+                # Last rung: the words themselves, large. `settle` looks further for this shot.
                 selected = self._title_card(request, ctx, scene)
             if selected is None:
                 return None
@@ -2854,13 +2906,23 @@ class PixabayStock:
                 order, settled, scenes, frames=frames, note=note, promise=promise, **parts
             )
         by_id = {str(scene["scene_id"]): scene for scene in scenes}
+        names = ("lines", "direction", "ask", "ask_ahead")
+        picture_ending(
+            [shot for shot in order if shot in settled] if order[-1] in settled else [],
+            settled,
+            by_id,
+            frames=frames,
+            note=note,
+            **{name: parts[name] for name in names},
+        )
         for shot, found in settled.items():
             clip = found.clip
-            if found.rank is Rank.WRONG:  # a picture against the words is never shown
+            if not found.may_be_shown:  # a picture against the words is never shown
                 clip = self._title_card(request, ctx, by_id[shot])
-            grade = {Rank.FITS: "good", Rank.WRONG: "card", Rank.CARD: "card"}.get(
-                found.rank, "weak"
-            )
+            elif found.rung == "ending":
+                clip = _in_another_shot(clip, by_id[shot])
+            grade = {Rank.FITS: "good", Rank.CARD: "card"}.get(found.rank, "weak")
+            grade = grade if found.may_be_shown else "card"
             picked[shot] = clip.model_copy(update={"grade": grade, "keep": _keep(found, request)})
         if too_doubtful(list(settled.values()), shots):
             doubtful = {s: f.reason for s, f in settled.items() if f.rank < Rank.FITS}
@@ -2975,7 +3037,11 @@ class PixabayStock:
         ]
         if not named:
             return
-        cards = [shot for shot in named if settled[shot].rank in (Rank.WRONG, Rank.CARD)]
+        cards = [
+            shot
+            for shot in named
+            if settled[shot].rank is Rank.CARD or not settled[shot].may_be_shown
+        ]
         away = [shot for shot in named if settled[shot].other_people]
         row = {"of": len(named), "turned_away": away, "only_a_card": cards}
         ctx.extra.setdefault("stock_subject", []).append(
@@ -3027,20 +3093,7 @@ class PixabayStock:
             short = float(clip.duration_s or 0) < shots[shot]["length_s"]
             if clip.clip is None or (short and clip.media_kind != "photo"):
                 return None
-            # Its grade was given for other words; the check looks at it anew.
-            # The edit finds a clip by the planned query of its shot, so it takes over those words.
-            scene = by_id[shot]
-            return clip.model_copy(
-                update={
-                    "scene_id": shot,
-                    "grade": "good",
-                    "query": str(scene.get("visual_query") or clip.query),
-                    "subject": str(scene.get("main_subject") or ""),
-                    "context": str(scene.get("context") or ""),
-                    "sentence": str(scene.get("sentence") or ""),
-                    "requested_shot_size": str(scene.get("shot_size") or ""),
-                }
-            )
+            return _in_another_shot(clip, by_id[shot])
 
         settled = settle(
             scenes, picked, frames=frames, note=note, only_wrong=True, fits_in=fits_in, **parts
@@ -3053,12 +3106,18 @@ class PixabayStock:
             self._show_subject(
                 order, settled, scenes, frames=frames, note=note, promise=promise, **parts
             )
+        if settled[order[-1]].worth <= Rank.CARD:
+            names = ("lines", "direction", "ask", "ask_ahead")
+            picture_ending(
+                order, settled, by_id, frames=frames, note=note, fits_in=fits_in,
+                **{name: parts[name] for name in names},
+            )  # fmt: skip
         self._report_subject(ctx, scenes, order, settled)
         self._report_people(ctx, scenes, settled)
         better: list[StockCandidate] = []
         for shot, found in settled.items():
             clip = found.clip
-            if found.rank is Rank.WRONG:
+            if not found.may_be_shown:
                 clip = self._title_card(request, ctx, by_id[shot])
             if clip is None or clip.clip is None or clip.clip == picked[shot].clip:
                 continue
@@ -3090,12 +3149,14 @@ class PixabayStock:
     def _title_card(
         self, request: Any, ctx: AdapterRunContext, scene: dict[str, Any]
     ) -> StockCandidate | None:
-        """Render a plain title card from the scene subject, or None if it has no text.
+        """Render the words that are heard, or None if the scene has no text.
 
-        English uses the bundled Latin face through card_typeface, so the text
-        stays readable. The card is a local render: no provider call, no spend.
+        Never the planned subject: that is an English search word, and in an Urdu film it stood
+        tiny on an empty screen (owner, 1 January 2027). A local render: no provider call, no spend.
         """
-        text = str(scene.get("main_subject") or scene.get("card_text") or "").strip()
+        heard = (scene.get("own_words") or {}).get("words") or scene.get("sentence")
+        words = heard or scene.get("card_text") or scene.get("main_subject")  # a film has words
+        text = " ".join(str(words or "").split())
         if not text:
             return None
         font_dir = Path(__file__).resolve().parents[3] / "config/fonts"
