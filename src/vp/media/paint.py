@@ -901,29 +901,30 @@ def _count(s: _Scene, t: float) -> Picture:
     p = _both((t - starts) / takes)
     img = s.stripes(t)
     chips = len(m.lines) - 1
-    lift = 90 * _both((t - s.time(1) + 0.35) / 0.4) if chips else 0.0
-    mid = s.mid + (40 if chips else 0)
+    rows = chips if s.tall else min(chips, 1)
+    # Figure, words, bar and what else is needed, one under the other, as large as the room allows.
+    k = min(1.0, (s.room - s.top - 60) / (760 + 190 * rows))
+    joined = _both((t - s.time(1) + 0.35) / 0.4) if chips else 0.0
+    top = s.mid - k * (380 + 95 * rows * joined)
     ended = t - starts - takes
-    pop = 1 + (0.2 * math.exp(-6 * ended) if ended > 0 else 0)
+    pop = 1 + (0.15 * math.exp(-6 * ended) if ended > 0 else 0)
     text = _shown_figure(goal * p, goal) + ("%" if m.look == "percent" else "")
-    size = min(1.25 if s.tall else 1.15, (s.w - 120) / (190.0 * max(1, len(text))))
-    s.figure(img, text, s.w / 2, mid - 150 - lift, size * pop * (0.8 + 0.2 * _ease(t / 0.3)))
-    s.put(img, "line0", s.w / 2, mid + 120 - lift, 1, _ease((t - s.time(0)) / 0.25))
-    a, b, y = s.w / 2 - 0.26 * s.w, s.w / 2 + 0.26 * s.w, mid + 260 - lift
-    s.line(img, (a, y), (b, y), (80, 74, 14), 30)
+    size = min(1.2 * k, (s.w - 120) / (190.0 * max(1, len(text))))
+    s.figure(img, text, s.w / 2, top + 190 * k, size * pop * (0.8 + 0.2 * _ease(t / 0.3)))
+    s.put(img, "line0", s.w / 2, top + 500 * k, k, _ease((t - s.time(0)) / 0.25))
+    a, b, y = s.w / 2 - 0.26 * s.w, s.w / 2 + 0.26 * s.w, top + 690 * k
+    s.line(img, (a, y), (b, y), (80, 74, 14), 26)
     full = p if m.look != "percent" else p * min(1.0, goal / 100)
     if full > 0:
         ends = (b, b - (b - a) * full) if s.face == "ur" else (a, a + (b - a) * full)
-        s.line(img, (ends[0], y), (ends[1], y), YELLOW, 30)
+        s.line(img, (ends[0], y), (ends[1], y), YELLOW, 26)
     for n in range(1, chips + 1):
         if s.tall:
-            x, y2 = 540.0, y + 20 + 200 * n
+            x, y2 = 540.0, y + (190 * n - 50) * k
         else:
             side = (n - 1) - (chips - 1) / 2
-            x, y2 = s.w / 2 + (-side if s.face == "ur" else side) * 640, y + 140
-        s.put(
-            img, f"line{n}", x, y2, _back((t - s.time(n) + 0.05) / 0.28) * (1 if s.tall else 0.95)
-        )
+            x, y2 = s.w / 2 + (-side if s.face == "ur" else side) * 660, y + 140 * k
+        s.put(img, f"line{n}", x, y2, k * _back((t - s.time(n) + 0.05) / 0.28))
     return img
 
 
@@ -934,7 +935,7 @@ def _times(s: _Scene, t: float, goal: int, starts: float, takes: float) -> Pictu
     full = 1 - _both((t - 0.15) / 0.4)
     columns = min(goal, 3 if s.tall else 5)
     rows = math.ceil(goal / columns)
-    head = s.top + (480 if s.tall else 270)
+    head = s.top + (600 if s.tall else 300)
     gap = 22.0
     w = (s.w - 2 * 50 - gap * (columns - 1)) / columns
     h = min(w * 9 / 16 * 1.2, (s.room - head - 20 - gap * (rows - 1)) / rows)
@@ -953,7 +954,7 @@ def _times(s: _Scene, t: float, goal: int, starts: float, takes: float) -> Pictu
     if seen:
         far = s.face == "ur"
         nx, tx = (540.0, 540.0) if s.tall else (1500.0, 660.0) if far else (420.0, 1260.0)
-        ny, ty = (s.top + 150, s.top + 360) if s.tall else (150, 140)
+        ny, ty = (s.top + 150, s.top + 400) if s.tall else (140, 125)
         s.put(img, "line0", tx, ty, 1, seen)
         s.figure(img, f"{shown}×", nx, ny, 0.85 * seen)  # noqa: RUF001
     return img
@@ -1030,7 +1031,7 @@ def _writing_needs(s: _Scene) -> dict[str, _Drawing]:
             needs["line1"] = _Drawing(720, 250, _text(line, 140, "#20252e"))
         else:
             code = _box(
-                "width:620px;height:170px;background:#f2c14e;border-radius:20px;padding:0 20px",
+                "width:620px;height:150px;background:#f2c14e;border-radius:20px;padding:0 20px",
                 _text(line, 76, "#20252e"),
             )
             needs[f"line{n}"] = _Drawing(640, 190, code)
@@ -1066,7 +1067,7 @@ def _writing(s: _Scene, t: float) -> Picture:
     if len(m.lines) > 1:
         s.put(page, "line1", 410, 150, _back((t - s.time(1)) / 0.28))
     for n in range(2, len(m.lines)):
-        s.put(page, f"line{n}", 410, 640 + 185 * (n - 2), _back((t - s.time(n)) / 0.28))
+        s.put(page, f"line{n}", 410, 620 + 168 * (n - 2), _back((t - s.time(n)) / 0.28))
     size = min(1.0, (s.room - s.top - 40) / 920)
     if s.tall:
         small = cv2.resize(s.film, (s.px(s.w) // 8, s.px(s.h) // 8), interpolation=cv2.INTER_AREA)
@@ -1108,17 +1109,17 @@ def _share(s: _Scene, t: float) -> Picture:
     from_ = 322 - turn / 2
     cv2.ellipse(wedge, middle, (wide, wide), 0, from_, from_ + turn, 255, -1, cv2.LINE_AA)
     apart = _ease((t - s.time(0) - 0.05) / 0.35)
-    size = min(1.0, (s.room - s.top - 120) / 800)
+    size = min(1.0, (s.room - s.top - (420 if s.tall else 120)) / 800)
     cx, cy = (540.0, s.top + 620.0 * size) if s.tall else (
-        (780.0, s.mid + 20) if s.face == "ur" else (1140.0, s.mid + 20))  # fmt: skip
+        (600.0, s.mid + 20) if s.face == "ur" else (1180.0, s.mid + 20))  # fmt: skip
     rest, piece = big.copy(), big.copy()
     if apart > 0:
         rest[..., 3] = np.minimum(rest[..., 3], 255 - wedge)
         piece[..., 3] = np.minimum(piece[..., 3], wedge)
         s.put(img, piece, cx + 120 * apart * size, cy - 95 * apart * size, size)
     s.put(img, rest, cx, cy, size * _back(t / 0.3))
-    lx = 540.0 if s.tall else 1460.0 if s.face == "ur" else 440.0
-    ly = min(s.room - 130, cy + 400 * size + 190) if s.tall else s.mid - 190
+    lx = 540.0 if s.tall else 1470.0 if s.face == "ur" else 440.0
+    ly = min(s.room - 130, cy + 400 * size + 170) if s.tall else s.mid - 190
     s.put(img, "line0", lx, ly, _back((t - s.time(0) - 0.1) / 0.28) * (1 if s.tall else 0.95))
     return img
 

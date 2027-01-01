@@ -54,6 +54,7 @@ WIDE = 16 / 9
 _logger = get_logger("vp.framing")
 
 NO_FACE = "No face found in"  # begins a note that is only for information
+TEXT_CARD = "local_card"  # the provider of a picture that is only a drawn text
 CIRCLE_LEAST_S = 1.2  # shorter, nobody sees where it points
 MOST_COVERED = 0.02  # of a face, by the box around a text; the text itself is smaller
 CLOSER_FROM = 1.15
@@ -518,6 +519,11 @@ def _scene_placed(
             for half, move in (((0.58, 0.0, 0.42, 1.0), 0.16), ((0.0, 0.0, 0.42, 1.0), -0.16))
         )
         place = (0.0, 0.0, 0.42, 1.0) if left < right else (0.58, 0.0, 0.42, 1.0)
+    elif moment.kind == "route" and moment.pictures_at_s:
+        at = scene.timeline_start_s + moment.pictures_at_s[0]
+        over = [c for c in clips if c.timeline_start_s <= at and _under(scene, c)]
+        if over and over[-1].visual_intent.get("provider") == TEXT_CARD:
+            moment = moment.model_copy(update={"pictures_at_s": ()})  # writing is no photo
     spec = spec.model_copy(update={"place": place, "moment": moment})
     return scene.model_copy(update={"spec": spec})
 
