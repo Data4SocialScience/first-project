@@ -25,6 +25,10 @@ class FailureType(StrEnum):
     UNKNOWN_OUTCOME = "UNKNOWN_OUTCOME"
 
 
+# In the detail of a failure: the request never left this computer, so nothing was charged.
+NOT_SENT = "not_sent"
+
+
 class PipelineFailure(Exception):
     """Typed, serializable failure crossing workflow/activity boundaries."""
 
