@@ -27,8 +27,9 @@ def too_long(
 def _worth(kept: Sequence[Sentence], part: Sequence[int]) -> tuple[bool, int, int]:
     """What the script loses with these sentences. The smallest goes first."""
     points = [s.point for s in kept]
-    own = [points[i] for i in part]
-    only = any(p and own.count(p) == points.count(p) for p in own)
+    # The first sentence about a promised thing names it: without it "1,000 subscribers" stood there
+    # and nobody heard that YouTube was the third way.
+    only = any(points[i] and points.index(points[i]) == i for i in part)
     return only, max(kept[i].importance for i in part), -part[0]
 
 
