@@ -103,7 +103,10 @@ _JUDGE = (
     "weather, time of day, temperature, number of people, or action.\n"
     '- "text_card": true if the clip is only text on a plain background.\n'
     '- "brand": true if a brand name, a company sign, logo or emblem catches the eye, or if there '
-    "is an advertisement, and the words are not about that company. It counts on a wall, a flag, a "
+    "is an advertisement, and WORDS_ON_SCREEN do not name that company or platform. Named in "
+    "another script or spelling is named: its page, app or sign is then right, and no brand. Named "
+    "only in the words before or after is not named, and one that nobody names beside it still "
+    "counts. It counts on a wall, a flag, a "
     "screen or a product, also blurred, without a readable name, or from a company you do not "
     "know. False for a small mark that one has to search for, for the plain price of goods in a "
     "shop or at a pump, and for the small name of a program on a screen that somebody is using.\n"
