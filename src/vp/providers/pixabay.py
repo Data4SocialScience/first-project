@@ -186,7 +186,7 @@ def render_figure_card(
     safe = " ".join(text.replace("{", "").replace("}", "").replace("\\", "").split())
 
     def draw(
-        texts: list[str], size: int, frame: tuple[int, int], band: str = ""
+        texts: list[str], size: int, frame: tuple[int, int], band: str = "", cut: str = ""
     ) -> tuple[list[bytes], str]:
         """One picture for each text, all in one call of the program that draws."""
         width, height = frame
@@ -226,27 +226,35 @@ def render_figure_card(
             )
             run_ffmpeg(
                 ["-f", "lavfi", "-i", f"color=c=0x102030:s={width}x{height}:r=1:d={len(texts)}",
-                 "-vf", band + letters, "-start_number", "0", str(root / "%d.png")]
+                 "-vf", band + letters + cut, "-start_number", "0", str(root / "%d.png")]
             )  # fmt: skip
             return [(root / f"{n}.png").read_bytes() for n in range(len(texts))], ass
 
-    best = (0.0, safe, 0.0, 0.0)
+    best = (0.0, safe, (0.0, 0.0, 0.0, 0.0))
     layouts = _layouts(safe)
     pictures, _ = draw(layouts, _CARD_MEASURED_AT, (1920, 1080))
     for said, picture in zip(layouts, pictures, strict=True):
-        left, top, right, bottom = _ink(picture)
-        # The letters stand in the middle of the frame, but not exactly.
+        left, top, right, bottom = ink = _ink(picture)
         larger = min(
-            0.42 * canvas[0] / max(-left, right, 1.0), 0.38 * canvas[1] / max(-top, bottom, 1.0)
+            0.84 * canvas[0] / max(right - left, 1.0), 0.76 * canvas[1] / max(bottom - top, 1.0)
         )
         if larger > best[0]:
-            best = (larger, said, top, bottom)
-    larger, said, top, bottom = best
+            best = (larger, said, ink)
+    larger, said, ink = best
+    left, top, right, bottom = (edge * larger for edge in ink)
+    # Letters do not stand exactly in the middle of their line: draw on a larger ground, then cut
+    # the frame around them.
+    aside, below = round((left + right) / 2), round((top + bottom) / 2)
+    ground = (canvas[0] + 2 * abs(aside), canvas[1] + 2 * abs(below))
     room = 0.05 * canvas[1]
-    above = round(canvas[1] / 2 + top * larger - room)
-    high = round((bottom - top) * larger + 2 * room)
-    band = f"drawbox=x=0:y={above}:w=iw:h={high}:color=0x1b4f5c:t=fill,"
-    (card,), ass = draw([said], max(1, int(_CARD_MEASURED_AT * larger)), canvas, band)
+    above, high = round(ground[1] / 2 + top - room), round(bottom - top + 2 * room)
+    (card,), ass = draw(
+        [said],
+        max(1, int(_CARD_MEASURED_AT * larger)),
+        ground,
+        f"drawbox=x=0:y={above}:w=iw:h={high}:color=0x1b4f5c:t=fill,",
+        f",crop={canvas[0]}:{canvas[1]}:{abs(aside) + aside}:{abs(below) + below}",
+    )
     return card, ass
 
 
