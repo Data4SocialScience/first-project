@@ -55,6 +55,7 @@ class Workshop(Studio):
         self.broken: set[int] = set()
         self.misused: set[int] = set()
         self.faulty: dict[str, set[int]] = {}  # gloomy, artificial, face
+        self.gives_away = "the cheek on the left is smooth like wax"
         self.found_is_better = False
         self.wish = ""
         self.beside_real: set[str] = set()
@@ -87,13 +88,13 @@ class Workshop(Studio):
             return 200, json.dumps({"pairs": [
                 {"id": i, "better": "B" if made_one == self.found_is_better else "A"}
                 for i, made_one in zip(ids, first_is_made, strict=True)]})  # fmt: skip
-        if prompt.startswith("These photographs were made"):
+        if prompt.startswith("These are the photographs for a film"):
             self.calls.append(("faults", prompt))
             ids = json.loads(prompt.rsplit("Ids in picture order: ", 1)[1])
             seen = [int(base64.b64decode(i).decode().split("video-")[1]) for i in images]
             return 200, json.dumps({"pictures": [
                 {"id": i, "broken": n in self.broken, "wrong_use": n in self.misused,
-                 "real_one": False, "what": "six fingers"}
+                 "real_one": False, "gives_away": self.gives_away, "what": "six fingers"}
                 | {name: n in self.faulty.get(name, ()) for name in ("gloomy", "artificial", "face")}
                 for i, n in zip(ids, seen, strict=True)]})  # fmt: skip
         status, text = super().answer(prompt, images)
@@ -471,6 +472,39 @@ def test_later_a_dull_picture_is_better_than_none_after_the_second_try(monkeypat
     shop.weak, shop.faulty = {104}, {"gloomy": {314, 324}}
     assert _clips(shop.film())[4] == "made"
     assert ("scene_4", 2) in shop.made
+
+
+def test_a_fitting_picture_that_only_looks_plain_is_kept_when_the_second_try_fails(
+    monkeypatch,
+) -> None:
+    """2 January 2027: the picture of a lesson fitted its words, looked artificial to the check,
+    and no money was left for its second try. The shot stayed empty."""
+    shop = Workshop(monkeypatch)
+    shop.weak, shop.faulty, shop.wrong = {104}, {"artificial": {314}}, {324}
+    assert _clips(shop.film())[4] == "made"
+    worse = Workshop(monkeypatch)  # broken is never kept, nor is a plain picture in the opening
+    worse.weak, worse.broken, worse.wrong = {104}, {314}, {324}
+    worse.faulty = {"artificial": {311, 321}}
+    assert [_clips(worse.film())[n] for n in (1, 4)] == ["101", "104"]
+
+
+def test_artificial_counts_only_with_the_place_that_shows_it(monkeypatch) -> None:
+    """The question said that a computer made them all; so the answer was yes to all, without a
+    reason. Now it does not tell, and asks for the place."""
+    assert "made by a computer" not in made._FAULTS.split("\n")[0]
+    shop = Workshop(monkeypatch)
+    shop.faulty, shop.gives_away = {"artificial": {310}}, "none"
+    shop.film()
+    assert ("scene_0", 2) not in shop.made
+    row = {"id": "a", "broken": False, "wrong_use": False, "real_one": False, "gloomy": False}
+    answer = json.dumps({"pictures": [row]})
+    assert made.faults({"a": b"1"}, lambda *_: answer, {"a"})["a"]  # no answer is still a fault
+
+
+def test_money_is_seen_as_money_and_the_wish_of_the_writer_is_the_picture() -> None:
+    assert "paper notes in a hand" in made._ORDER and "Never a closed envelope" in made._ORDER
+    assert "that very event is the photograph" in made._FIRST
+    assert "uneven" not in made._LOOK  # it gave people stained faces
 
 
 def test_the_stronger_picture_opens_the_film_also_when_it_was_found(monkeypatch) -> None:
