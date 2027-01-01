@@ -32,6 +32,7 @@ from vp.framing import NO_FACE
 from vp.ledger import shared
 from vp.media.ffmpeg import ffprobe, growing_limit_s, run_ffmpeg
 from vp.media.graphics import GraphicsError, draw_text_layers
+from vp.media.paint import paint_scenes
 from vp.media.people import FaceFinderError, share_in_use
 from vp.media.renderer import (
     RenderPlanError,
@@ -136,9 +137,14 @@ class FFmpegRenderer:
             )
             size = RenderPreset.for_timeline(timeline, request.preset)
             try:
-                text_layers = draw_text_layers(
-                    timeline, width=size.width, height=size.height, fonts=font_dir, work=work
-                )
+                text_layers = [
+                    *paint_scenes(
+                        timeline, media_paths, preset=request.preset, fonts=font_dir, work=work
+                    ),
+                    *draw_text_layers(
+                        timeline, width=size.width, height=size.height, fonts=font_dir, work=work
+                    ),
+                ]
                 plan = build_render_plan(
                     timeline,
                     media_paths,

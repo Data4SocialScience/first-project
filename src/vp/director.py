@@ -16,6 +16,8 @@ from typing import Any
 
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
+from vp.moments import ASK as ASK_FOR_SCENES
+from vp.moments import add_scenes, shown_to_the_editor
 from vp.recipes import beat_starts, plan_passes, planned_share, possible_treatments, tokens
 from vp.visual_story import story_plan
 
@@ -66,7 +68,8 @@ what stands behind "can be" for that phrase. Where windows can be and the phrase
 several things, use them at least once in the video. The others are "full".
 list: only when the phrase names 2 to 4 people, places or things one after the other. Copy each name
 exactly as it stands in the phrase, at most 5 words. No numbers, no statements. Else null.
-reason: at most 12 words."""
+reason: at most 12 words.
+""" + ASK_FOR_SCENES.strip()
 
 
 def quote_problem(quote: str, text: str, language: str) -> str:
@@ -120,7 +123,14 @@ def _question(phrases: list[dict[str, Any]], params: dict[str, Any]) -> str:
         f" [can be: {', '.join(phrase['can_be'])}]"
         for n, phrase in enumerate(phrases, 1)
     ]
+    if said := shown_to_the_editor(params):
+        lines += ["The same words, sentence by sentence, for the drawn scenes:", said]
     return "\n".join(lines)
+
+
+def _scenes_of(answer: str) -> Any:
+    """The drawn scenes of an answer whose phrases were usable."""
+    return json.loads(answer[answer.find("{") : answer.rfind("}") + 1]).get("scenes")
 
 
 def _read(answer: str, phrases: list[dict[str, Any]], language: str) -> tuple[list[Any], list[str]]:
@@ -286,7 +296,8 @@ def direct(
     reason = ""
     for attempt in range(TRIES):
         try:
-            choices, notes = _read(ask(SYSTEM, question, attempt), phrases, language)
+            answer = ask(SYSTEM, question, attempt)
+            choices, notes = _read(answer, phrases, language)
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             reason = f"the answer was not usable: {exc}"
             continue
@@ -341,7 +352,11 @@ def direct(
                 notes.append(f"phrase {choice['n']}: there was no room for {choice['treatment']}")
                 choice["treatment"] = "full"
         notes += _add_lists(plan, scenes, phrases, choices, params)
-        return plan, {"used": True, "choices": choices, "notes": notes}
+        drawn, left_out = add_scenes(
+            plan, _scenes_of(answer), params, lambda row: row.get("visual_source") == "avatar"
+        )
+        record = {"used": True, "choices": choices, "notes": notes + left_out}
+        return plan, {**record, "scenes": drawn} if drawn else record
 
     automatic = _planned(scenes, params)
     if automatic is None:

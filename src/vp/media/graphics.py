@@ -220,6 +220,22 @@ def _caption_states(clip: CaptionClip, tall: bool) -> list[tuple[float, str]]:
     return states
 
 
+def _without_doubles(
+    states: list[tuple[float, str]], timeline: Timeline
+) -> list[tuple[float, str]]:
+    """No captions while a drawn scene already shows the same words large."""
+    for graphic in timeline.graphics_clips:
+        if not (graphic.spec and graphic.spec.moment and graphic.spec.moment.hides_captions):
+            continue
+        begins, ends = graphic.timeline_start_s, graphic.timeline_end_s
+        before = [s for s in states if s[0] < begins - 1e-6]
+        meanwhile = [s for s in states if begins - 1e-6 <= s[0] <= ends]
+        after = [s for s in states if s[0] > ends]
+        back = (meanwhile or before)[-1:]  # the caption that stands there when the scene ends
+        states = [*before, (begins, ""), *((ends, s[1]) for s in back), *after]
+    return states
+
+
 # --- openings, numbers, lists, chapters ---------------------------------------
 
 
@@ -615,8 +631,8 @@ def draw_text_layers(
     ) as folder:
         scratch = Path(folder)
         for n, graphic in enumerate(timeline.graphics_clips):
-            if graphic.spec is None:
-                continue
+            if graphic.spec is None or graphic.spec.moment is not None:
+                continue  # `vp.media.paint` paints the scenes
             box = _TEXT_TALL if tall else _TEXT_WIDE
             if graphic.spec.template == "chapter":
                 box = _Box(0, 304, 1080, 160) if tall else _Box(0, 96, 1200, 160)
@@ -640,6 +656,7 @@ def draw_text_layers(
                 states += _caption_states(clip, tall)
                 if following is None or following.timeline_start_s > clip.timeline_end_s + 0.02:
                     states.append((clip.timeline_end_s, ""))
+            states = _without_doubles(states, timeline)
             layers.append(
                 _film(
                     states, captions[-1].timeline_end_s, box, scale, timeline.fps, browser,

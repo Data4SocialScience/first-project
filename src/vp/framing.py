@@ -33,7 +33,15 @@ from vp.domain.timeline import (
     Transition,
     VideoClip,
 )
-from vp.media.people import Face, FaceFinderError, Light, check_ready, faces_shown
+from vp.media.paint import ON_PICTURE, SIDE
+from vp.media.people import (
+    Face,
+    FaceFinderError,
+    Light,
+    busiest_part,
+    check_ready,
+    faces_shown,
+)
 from vp.media.renderer import window_rects
 from vp.observability import get_logger
 
@@ -46,6 +54,7 @@ WIDE = 16 / 9
 _logger = get_logger("vp.framing")
 
 NO_FACE = "No face found in"  # begins a note that is only for information
+CIRCLE_LEAST_S = 1.2  # shorter, nobody sees where it points
 MOST_COVERED = 0.02  # of a face, by the box around a text; the text itself is smaller
 CLOSER_FROM = 1.15
 FASTEST_MOVE = 0.09  # of the picture in a second, for a still picture
@@ -435,6 +444,92 @@ def place_for(spec: GraphicSpec, heads: Sequence[Rect], tall: bool) -> tuple[Rec
                 if best is None or cost < best[0] - 1e-9:
                     best = cost, place, size
     return (best[1], best[2]) if best else None
+
+
+def _free_place(kind: str, heads: Sequence[Rect], tall: bool) -> Rect | None:
+    """Room for a scene that lies on the picture: as large as possible and beside every face."""
+    screen_w, screen_h = (1080, 1920) if tall else (1920, 1080)
+    first, last = TEXT_ROWS_TALL if tall else TEXT_ROWS_WIDE
+    wide, high = ON_PICTURE[kind][tall]
+    # A stamp falls low on the picture, news comes from above, a calendar hangs at the side.
+    usual_x, usual_y = {"stamp": (0.5, 1.0), "notice": (1.0, 0.0), "pages": (0.0, 0.3)}[kind]
+    best: tuple[float, Rect] | None = None
+    for size in (1.0, 0.85, 0.7, 0.6):
+        w, h = wide * size / screen_w, high * size / screen_h
+        if w > 0.94 or h > last - first:
+            continue
+        for across, down in product(range(7), range(7)):
+            x = 0.03 + (0.94 - w) * across / 6
+            y = first + (last - first - h) * down / 6
+            place = (round(x, 4), round(y, 4), round(w, 4), round(h, 4))
+            if any(covered(place, head) > MOST_COVERED for head in heads):
+                continue
+            far = abs(across / 6 - usual_x) + abs(down / 6 - usual_y)
+            cost = 1.2 * (1 - size) + 0.2 * far
+            if best is None or cost < best[0] - 1e-9:
+                best = cost, place
+    return best[1] if best else None
+
+
+def _scene_placed(
+    scene: GraphicsClip,
+    clips: Sequence[Clip],
+    seen: dict[str, Seen],
+    timeline: Timeline,
+    detail: Callable[[Clip, float], Rect | None],
+) -> GraphicsClip | None:
+    """A drawn scene where it covers no face; None if there is no such place."""
+    spec = scene.spec
+    assert spec is not None and spec.moment is not None
+    moment, tall = spec.moment, timeline.height > timeline.width
+    place: Rect | None = None
+    if moment.kind == "circle":
+        # Only round one thing in one picture, and never round a person: it would accuse them.
+        at = scene.timeline_start_s
+        clip = next((c for c in clips if _under(scene, c) and c.timeline_start_s <= at + 0.05), None)
+        known = seen.get(clip.clip_id) if clip else None
+        if clip is None or known is None or known.faces or clip.window is not None:
+            return None
+        ends = min(scene.timeline_end_s, clip.timeline_start_s + clip.timeline_duration_s)
+        part = detail(clip, at - clip.timeline_start_s) if ends - at >= CIRCLE_LEAST_S else None
+        if part is None:
+            return None
+        shown = on_screen(
+            clip,
+            replace(known, faces=(Face((ends + at) / 2 - clip.timeline_start_s, *part, 1.0),)),
+            timeline,
+            hair=False,
+        )
+        low = TEXT_ROWS_TALL[1] if tall else TEXT_ROWS_WIDE[1]
+        if not shown or shown[0][1][1] + shown[0][1][3] > low:
+            return None  # cut off in this format, or under the captions
+        place = shown[0][1]
+        moment = moment.model_copy(update={"region": place})
+        scene = scene.model_copy(update={"timeline_end_s": round(ends, 3)})
+    elif moment.kind in ON_PICTURE:
+        place = _free_place(moment.kind, _heads_under(scene, clips, seen, timeline), tall)
+        if place is None:
+            return None
+    elif moment.kind in SIDE:
+        # The telephone or the page stands on one half; the picture moves away to the other side.
+        heads = _heads_under(scene, clips, seen, timeline)
+        right, left = (
+            sum(covered(half, (x - move, y, w, h)) for x, y, w, h in heads)
+            for half, move in (((0.58, 0.0, 0.42, 1.0), 0.16), ((0.0, 0.0, 0.42, 1.0), -0.16))
+        )
+        place = (0.0, 0.0, 0.42, 1.0) if left < right else (0.58, 0.0, 0.42, 1.0)
+    spec = spec.model_copy(update={"place": place, "moment": moment})
+    return scene.model_copy(update={"spec": spec})
+
+
+def _without_circles(timeline: Timeline) -> Timeline:
+    """Nobody looked at the pictures, so nobody knows what a circle would go round."""
+    kept = tuple(
+        g
+        for g in timeline.graphics_clips
+        if not (g.spec and g.spec.moment and g.spec.moment.kind == "circle")
+    )
+    return timeline.model_copy(update={"graphics_clips": kept})
 
 
 def _tone(place: Rect, under: Sequence[tuple[Clip, Seen]], timeline: Timeline) -> Tone | None:
@@ -933,7 +1028,7 @@ def with_people_in_view(
     except FaceFinderError as exc:
         _logger.warning("framing.no_face_finder", reason=str(exc))
         notes.append(f"{exc}. Texts and pictures stand in the middle, so look for covered faces.")
-        timeline = _without_bad_splits(timeline, {})
+        timeline = _without_circles(_without_bad_splits(timeline, {}))
         return timeline.model_copy(update={"notes": "\n".join(notes)})
     texts = [g for g in timeline.graphics_clips if g.spec is not None]
 
@@ -970,9 +1065,26 @@ def with_people_in_view(
                 clip = clip.model_copy(update={"transforms": aimed})
             clip = _follows(clip, known, timeline, own)
         clips.append(clip)
+
+    def detail(clip: Clip, at_s: float) -> Rect | None:
+        known = seen[clip.clip_id]
+        name = f"clip{suffix(clip.artifact.media_type)}"
+        with tempfile.TemporaryDirectory(prefix="vp_people_", ignore_cleanup_errors=True) as folder:
+            media = Path(folder) / name
+            media.write_bytes(read(clip.artifact.artifact_id))
+            return busiest_part(media, clip.source_in_s + at_s * clip.speed, known.keep)
+
     placed: list[GraphicsClip] = []
     for text in timeline.graphics_clips:
-        if text.spec is not None:
+        if text.spec is not None and text.spec.moment is not None:
+            scene = _scene_placed(text, clips, seen, timeline, detail)
+            if scene is None:
+                kind = text.spec.moment.kind
+                notes.append(f"The scene {kind!r} is left out: it has no good place here.")
+                _logger.warning("framing.scene_left_out", clip_id=text.clip_id, kind=kind)
+                continue
+            text = scene
+        elif text.spec is not None:
             found = place_for(text.spec, _heads_under(text, clips, seen, timeline), tall)
             large = text.spec.template not in ("list", "chapter")
             if tall and (found is None or (large and found[0][2] < 0.9)):
