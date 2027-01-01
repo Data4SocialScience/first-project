@@ -9,13 +9,14 @@ import wave
 from itertools import pairwise
 from typing import Any
 
+import cv2
 import numpy as np
 import pytest
 
 from vp.domain.timeline import MOMENT_KINDS, GraphicsClip, GraphicSpec, Logo, Moment
 from vp.failures import FailureType, PipelineFailure
 from vp.framing import MOST_COVERED, _free_place, covered
-from vp.logo_files import with_logo_files
+from vp.logo_files import _plate, with_logo_files
 from vp.media import paint
 from vp.media.cues import cue_sound
 from vp.media.graphics import _without_doubles
@@ -269,7 +270,7 @@ def test_a_chapter_about_a_company_carries_its_logo() -> None:
 
 
 class Found:
-    png, width, height, has_ground, is_dark = b"png", 10, 5, False, False
+    png = cv2.imencode(".png", np.zeros((5, 10, 4), np.uint8))[1].tobytes()
     name, source_url, source = "YouTube", "https://example.org/logo", "wikidata"
     also_called = ("یوٹیوب",)
 
@@ -301,6 +302,13 @@ def test_only_the_genuine_logo_of_the_named_company(spoken: str, find: Any, show
     assert [r["shown"] for r in record["logos"]] == [shown, shown if genuine else "nothing"]
     assert ("artifact" in alone["moment"]["logo"]) == genuine  # type: ignore[operator]
     assert ("logo" in inside["moment"]) == genuine
+
+
+@pytest.mark.parametrize(("colour", "plate"), [(250, "dark"), (20, "light"), (128, "light")])
+def test_a_white_logo_gets_a_dark_plate(colour: int, plate: str) -> None:
+    sign = np.zeros((40, 80, 4), np.uint8)
+    sign[10:30, 10:70] = (colour, colour, colour, 255)
+    assert _plate(cv2.imencode(".png", sign)[1].tobytes()) == plate
 
 
 def test_the_kill_switch_also_stops_the_search_for_logos() -> None:
