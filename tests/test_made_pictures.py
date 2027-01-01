@@ -27,7 +27,7 @@ from vp.gate_view import stock_source_provider
 from vp.ledger.made_pictures import MOST_ORDERS, PRICES_USD
 from vp.profiles.stack_profile import load_stack_profile
 from vp.providers import PROVIDER_ADAPTERS, made_pictures, pixabay
-from vp.visuals import made, picture_questions
+from vp.visuals import direct, made, picture_questions
 from vp.visuals.direct import Direction
 from vp.visuals.judge import Line
 from vp.visuals.settle import Rank, Settled, with_made_pictures
@@ -258,7 +258,7 @@ def test_the_order_knows_who_the_words_around_it_mean(monkeypatch) -> None:
 
 def test_the_opening_is_ordered_as_the_moment_where_the_viewer_stays(monkeypatch) -> None:
     shop = Workshop(monkeypatch)
-    shop.hints = {103}
+    shop.weak = {103}
     shop.film()
     order = next(prompt for name, prompt in shop.calls if name == "order")
     rows = [json.loads(x) for x in order.splitlines() if x.startswith('{"id"')]
@@ -292,6 +292,117 @@ def test_an_order_with_a_name_or_a_number_is_not_sent(monkeypatch, text: str) ->
 )
 def test_a_large_part_of_the_world_is_no_name(text: str) -> None:
     assert made.allowed(text)
+
+
+def test_marks_from_a_printed_book_are_no_reason_to_refuse() -> None:
+    """Four good orders of test video 3 were refused for the mark in "customer\u2019s" (1 January 2027)."""
+    text = "A seller packs a customer\u2019s order \u2013 the \u201clast\u201d one\u2026"
+    reply = json.dumps({"shots": [{"id": "scene_1", "real": False, "order": text}]})
+    found = made.orders([_scene(1, SAID[1], "x")], "w", lambda *_: reply)
+    assert found["scene_1"].text == 'A seller packs a customer\'s order - the "last" one...'
+    assert made.allowed(found["scene_1"].text)
+
+
+@pytest.mark.parametrize(
+    "audience, region, text, sent",
+    [
+        ("Pakistan", "South Asian", "A Pakistani woman closes a parcel.",
+         "A South Asian woman closes a parcel."),
+        ("Mexico", "Latin American", "A Mexican baker.", "A Latin American baker."),
+        ("Pakistan", "South Asian", "A man walks through Karachi.", None),
+        ("Pakistan", "South Asian", "An Indian farmer.", None),
+        ("Pakistan", "Punjabi", "A Pakistani woman.", None),
+        ("Pakistan", "", "A Pakistani woman.", None),
+        ("", "South Asian", "A Pakistani woman.", None),
+    ],
+)  # fmt: skip
+def test_the_viewers_nationality_becomes_their_part_of_the_world(
+    audience: str, region: str, text: str, sent: str | None
+) -> None:
+    """All eight orders of the paid check of 1 January 2027 said "Pakistani" and were refused."""
+    row = {"id": "scene_1", "real": False, "order": text}
+    reply = json.dumps({"region": region, "shots": [row]})
+    scene = _scene(1, SAID[1], "x") | {"audience": audience}
+    found = made.orders([scene], "w", lambda *_: reply)
+    assert (found["scene_1"].text if found else None) == sent
+
+
+@pytest.mark.parametrize(
+    "region, text, sent",
+    [
+        ("South Asian", "A man lays a phone away.",
+         "A man lays a phone away. Any person in it is South Asian."),
+        ("South Asian", "An East African nurse.", "An East African nurse."),
+        ("Lahore", "A man lays a phone away.", "A man lays a phone away."),
+    ],
+)  # fmt: skip
+def test_every_order_says_where_its_people_are_from(region: str, text: str, sent: str) -> None:
+    """Without it the picture model made people from everywhere (1 January 2027)."""
+    row = {"id": "scene_1", "real": False, "order": text}
+    reply = json.dumps({"region": region, "shots": [row]})
+    assert made.orders([_scene(1, SAID[1], "x")], "w", lambda *_: reply)["scene_1"].text == sent
+
+
+@pytest.mark.parametrize(
+    "answer, kept",
+    [("after", False), ("before", True), ("here", True), ("nowhere", True), (None, True)],
+)
+def test_a_note_about_another_part_of_the_sentence_is_left_out(answer, kept: bool) -> None:
+    """Only when its people are named later: "he" after "a poor farmer" still is the farmer."""
+    note = {"who": "teacher", "people": "man", "country": "Pakistan", "does": "Teaches"}
+    part = _scene(1, "Somebody asks. Two men teach.", "x") | {"picture_notes": (note,)}
+    part["own_words"] = {"words": "Somebody asks.", "before": "", "after": "Two men teach."}
+    whole = part | {
+        "scene_id": "scene_2",
+        "own_words": {**part["own_words"], "words": part["sentence"]},
+    }
+    row = {"see": "x", "searches": ["x"]} | ({} if answer is None else {"named": answer})
+    shots = {"world": "w", "shots": [{"id": s["scene_id"], **row} for s in (part, whole)]}
+    found = direct.direct([part, whole], lambda *_: json.dumps(shots))
+    assert direct.from_data(direct.as_data(found)) == found
+    lines = direct.lines_of(direct.with_their_notes([part, whole], found))
+    assert bool(lines["scene_1"].people and lines["scene_1"].does) is kept
+    assert lines["scene_2"].people and lines["scene_2"].does
+
+
+def test_a_holy_book_is_never_ordered() -> None:
+    """The picture model would fill it with false writing."""
+    assert not made.allowed("A tutor points to an open Quran.")
+    assert "No holy book" in made._ORDER
+
+
+def test_an_order_does_not_say_what_a_screen_says(monkeypatch) -> None:
+    """The picture model wrote the words of the order on the phone: "UPFRONT FEE"."""
+    shop = Workshop(monkeypatch)
+    shop.film()
+    order = next(prompt for name, prompt in shop.calls if name == "order")
+    assert "never say what a message, a page, a button or a label says" in order
+    assert "At most one in three photographs has a screen" in order
+    assert "never describe anything else on it" in order
+    assert "turned away from the camera" in made.Order("s", "A man.", "w").prompt
+
+
+def test_a_note_for_a_whole_sentence_does_not_speak_for_a_part_of_it(monkeypatch) -> None:
+    """ "Somebody asks how you did it" got a lesson, because the note named only that."""
+    note = {"does": "Teaches drawing online", "text": "Somebody asks. So teach them."}
+    scene = _scene(1, "Somebody asks. So teach them.", "x") | {"picture_notes": [note]}
+    scene["own_words"] = {"words": "Somebody asks.", "before": "", "after": "So teach them."}
+    asked: list[str] = []
+    made.orders([scene], "w", lambda prompt, *_: asked.append(prompt) or "{}")
+    row = json.loads(next(x for x in asked[0].splitlines() if x.startswith('{"id"')))
+    assert row["words"] == "Somebody asks." and row["whole"] == note["text"] and row["meant"]
+    assert 'Take from the note only what "words" themselves say' in asked[0]
+    assert 'take from it only what "words" themselves say' in direct._WHOLE
+
+
+def test_pictures_that_stop_no_film_wait_for_both_tries_of_the_others(monkeypatch) -> None:
+    """In test video 3 the twelve orders were used up before the open shots had their second try."""
+    shop = Workshop(monkeypatch)
+    shop.weak, shop.hints, shop.wrong = {104}, {103}, {314}
+    assert _clips(shop.film()) == ["made"] * 5
+    assert shop.made.index(("scene_4", 2)) < shop.made.index(("scene_3", 1))
+    last = [prompt for name, prompt in shop.calls if name == "order"][-1]
+    assert "The film already has these photographs" in last and shop.order_text in last
 
 
 @pytest.mark.parametrize(
