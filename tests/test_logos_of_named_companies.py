@@ -140,16 +140,27 @@ def test_a_logo_is_kept_and_not_asked_for_again(tmp_path: Path) -> None:
     assert len(web.asked) == asked
 
 
-def test_a_silent_source_gives_no_logo_but_the_kill_switch_still_stops() -> None:
-    def fails(kind: FailureType) -> logos.Fetch:
-        def fetch(url: str) -> bytes:
-            raise PipelineFailure(kind, "x")
+@pytest.mark.parametrize(
+    "error",
+    [PipelineFailure(FailureType.POLICY_BLOCKED, "kill switch"), OSError("no network"),
+     TimeoutError(), RuntimeError("anything")],
+)  # fmt: skip
+def test_nothing_that_goes_wrong_ever_stops_a_film(error: Exception) -> None:
+    def fetch(url: str) -> bytes:
+        raise error
 
-        return fetch
+    assert logos.find_logo("Vidtube", fetch=fetch) is None
+    assert logos.find_logo("Vidtube", fetch=lambda url: b"<html>") is None
 
-    assert logos.find_logo("Vidtube", fetch=fails(FailureType.UNKNOWN_OUTCOME)) is None
-    with pytest.raises(PipelineFailure):
-        logos.find_logo("Vidtube", fetch=fails(FailureType.POLICY_BLOCKED))
+
+def test_the_logo_knows_the_names_that_may_be_spoken(tmp_path: Path) -> None:
+    entry = _entry(9, "x", [_logo("a.svg")])
+    entry["labels"] = {"mul": {"value": "Vidtube"}, "ur": {"value": "وڈ ٹیوب"}}
+    entry["aliases"] = {"en": [{"value": "VT"}]}
+    web = Web({"Q1": ("Vidtube", entry)})
+    for _ in range(2):  # fresh, then from the kept copy
+        logo = logos.find_logo("Vidtube", fetch=web, kept_in=tmp_path)
+        assert logo and logo.also_called == ("Vidtube", "وڈ ٹیوب", "VT")
 
 
 def test_the_check_knows_that_a_named_platform_may_be_seen() -> None:
@@ -177,6 +188,9 @@ def test_the_way_out_is_free_and_an_error_page_is_no_logo(monkeypatch: pytest.Mo
             sent.append({"method": method, **k})
             return SimpleNamespace(status=429, body=b"slow down")
 
+    waited: list[float] = []
+    monkeypatch.setattr(logos.time, "sleep", waited.append)
     monkeypatch.setattr(logos, "ProviderHTTPClient", Client)
     assert logos.find_logo("Vidtube", fetch=logos.web("job")) is None
-    assert sent == [{"method": "GET", "estimated_minor": 0, "provider_id": "logos"}]
+    assert sent == [{"method": "GET", "estimated_minor": 0, "provider_id": "logos"}] * 3
+    assert waited == list(logos.PAUSES_S)
