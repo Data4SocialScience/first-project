@@ -122,6 +122,7 @@ def test_the_idea_serves_what_the_client_wants_to_say() -> None:
     assert prompts.CLIENTS_POINT in asked["openings"] and prompts.CLIENTS_POINT in asked["pick"]
     assert "what the client wanted them to" in asked["livelier"]
     assert "no stronger" in prompts.CLIENTS_POINT, "the facts still come first"
+    assert all(prompts.BY_PAGE in asked[step] for step in ("openings", "tell"))
 
 
 def test_a_technical_topic_is_explained_and_not_only_told_amusingly() -> None:

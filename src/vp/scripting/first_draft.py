@@ -56,6 +56,8 @@ OPENINGS = (
     "says where the client is heading; do not go through its parts. But when the client asked for a "
     "number of things, or named the things, every one of them belongs: then the surprise is about "
     "all of them together, never about a single one.\n"
+    "Some cards say what kind of page they come from. " + prompts.BY_PAGE + " So no idea may "
+    "stand on such a figure or success.\n"
     "Say nothing that the cards do not hold.\n{language}\n" + prompts.DATA_RULE + "\n"
     'Shape: {{"openings": [{{"belief": "", "truth": "", "line": "", "needs": [""], "title": "", "spoken_line": "", '
     '"first_picture": "", "screen_text": "", "shape": ""}}]}}'
@@ -102,8 +104,7 @@ TELL = (
     "what the notes do not say, you do not know. A moment you imagine is told with 'when' or 'if' or "
     "as what the viewer does, never as something that happened to somebody. What the client asked "
     "gets its answer on the way.\n"
-    "Some notes say what kind of page they come from. From a blog or from trade, which earns when the "
-    "viewer follows it, take only plain practical things, never a figure, a success or a promise. "
+    "Some notes say what kind of page they come from. " + prompts.BY_PAGE + " "
     "What somebody says about themselves is what they say, and what somebody earned or reached is "
     "their case and no promise to the viewer. A sum or a deed from a note that is years old is told "
     "with its year, or not at all. When a real person in the notes fits, tell of that one properly: who, "

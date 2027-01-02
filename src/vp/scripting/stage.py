@@ -500,7 +500,12 @@ def write_script(
             shortened.extend(s.text for s in whole if s.sentence_id not in left)
         counted = draft.say_the_number()
         found, draft.verdicts = check_all(
-            draft.items(), cards, checker, call_to_action=brief.call_to_action, counted=counted
+            draft.items(),
+            cards,
+            checker,
+            call_to_action=brief.call_to_action,
+            counted=counted,
+            subject=_subject(brief, plan),
         )
         known = {refusal.item_id for refusal in found}
         return draft.look(
@@ -748,6 +753,11 @@ def _missing_things(
     return [s.model_copy(update={"sentence_id": f"s{n:02d}"}) for n, s in enumerate(every, start=1)]
 
 
+def _subject(brief: ScriptBrief, plan: Plan) -> str:
+    """What the checker must not take for the client. An advertisement is about the client."""
+    return "" if brief.style == "marketing" else plan.subject or brief.request
+
+
 def _titled(title: str, sentences: Sequence[Sentence]) -> dict[str, str]:
     return {"title": title, **{s.sentence_id: s.text for s in sentences}}
 
@@ -896,7 +906,12 @@ def _read_aloud(
         """What fails. The verdicts stay with the draft only when nothing does."""
         number = draft.say_the_number()
         failing, verdicts = check_all(
-            draft.items(), cards, checker, call_to_action=brief.call_to_action, counted=number
+            draft.items(),
+            cards,
+            checker,
+            call_to_action=brief.call_to_action,
+            counted=number,
+            subject=_subject(brief, plan),
         )
         known = {r.item_id for r in failing}
         failing += [r for r in copied(draft.items(), model, liked) if r.item_id not in known]

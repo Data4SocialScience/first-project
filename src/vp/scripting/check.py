@@ -148,8 +148,13 @@ def check_all(
     *,
     call_to_action: str = "",
     counted: str = "",
+    subject: str = "",
 ) -> tuple[list[Refusal], tuple[Verdict, ...]]:
-    """What failed, and the verdicts that stand. An item the checker forgot has failed, too."""
+    """What failed, and the verdicts that stand. An item the checker forgot has failed, too.
+
+    `subject`: what the video is about. When the client gave no facts, the checker hears that this is
+    not the client. What `refusal` does with a claim about the client stays as it is.
+    """
     if not items:
         return [], ()
     listing = "\n".join(f"[{item_id}] {text}" for item_id, text in items.items())
@@ -158,6 +163,8 @@ def check_all(
         user += f"The client's call to action (allowed as it stands): {call_to_action}\n\n"
     if counted:
         user += f"{counted}\n\n"
+    if subject and not any(card.kind == "client" for card in cards):
+        user += f"{prompts.NOT_THE_CLIENT.format(subject=subject)}\n\n"
     user += f"Script items:\n{listing}"
     verdicts: dict[str, Mapping[str, Any]] = {}
     doubled: set[str] = set()

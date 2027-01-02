@@ -156,6 +156,9 @@ and are still marked give way to the told ones, which are checked again. The mar
 a model of the checker's company; one without a price stops before anything is paid. At most 9 calls of the storyteller and 47 in all, 52 with the
 better research. In the first real run one call of the storyteller cost about 2 cents.
 
+**The subject is not the client.** When the client gave no facts about themselves, the checker is told so, for every subject
+(`NOT_THE_CLIENT`). A statement about the client without a fact from the client is refused as before.
+
 **Several promised things ("five ways to ...")** are told and not counted off (owner, 1 January 2027). The title says the number;
 the voice need not. Each thing begins with what somebody does, and what was just said leads to it only where it truly does.
 `promise.like_a_list` marks what code can tell is a list: two things that begin with "third way", or three that begin with a

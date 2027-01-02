@@ -272,6 +272,10 @@ CLIENTS_POINT = (
     "idea of the video unless the client asked for it. Where the cards do not carry the client's "
     "claim, or only a part of it, say what they do carry, no stronger. It never sounds like an advertisement."
 )
+BY_PAGE = (
+    "From a blog or from trade, which earns when the viewer follows it, take only plain practical "
+    "things, never a figure, a success or a promise."
+)
 HOW_IT_WORKS = (
     "When the client asks how or why something works, or the topic is a technical one, the viewer "
     "must understand it afterwards and be able to explain it at home. Then the way it works is the "
@@ -568,6 +572,18 @@ CHECK = (
     "what is wrong.\n" + DATA_RULE + "\n"
     'Shape: {{"items": [{{"id": "", "verdict": "", "cards": [""], "about_client": false, '
     '"one_person": false, "reason": ""}}]}}'
+)
+
+# In a text about Claude the checker took what was said about Claude for words about the client's own
+# product, and three good parts were rewritten (2 January 2027). Only for a video whose client gave
+# no facts: in an advertisement the subject is the client's product.
+NOT_THE_CLIENT = (
+    "The client of this video gave no facts about themselves. The subject of the video, {subject}, "
+    "is not the client, and neither is any other person, company or product that a card tells of: what the "
+    "script says about them is compared with the quotes like everything else, and about_client is false. "
+    "about_client stays true for every item in which the one who made or ordered the video says something "
+    "about themselves, their own product, price, results, customers or company, such as 'our shop' or "
+    "'we have helped'."
 )
 
 REPAIR = (
