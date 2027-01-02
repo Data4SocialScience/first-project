@@ -50,6 +50,9 @@ OPENROUTER_RATES: dict[str, dict[str, float]] = {
     "openai/gpt-6-luna": {"input_per_million": 0.10, "output_per_million": 0.50},
     "openai/gpt-6.1-terra": {"input_per_million": 1.00, "output_per_million": 5.00},
     "openai/gpt-6.2-sol": {"input_per_million": 2.00, "output_per_million": 10.00},
+    # Stronger writers, for the comparison of first drafts. Read at the same place on 2 January 2027.
+    "anthropic/claude-opus-5.6": {"input_per_million": 4.00, "output_per_million": 20.00},
+    "google/gemini-4-carbon": {"input_per_million": 4.00, "output_per_million": 20.00},
     # They check what an OpenAI model wrote (new script stage).
     "anthropic/claude-haiku-5.5": {"input_per_million": 0.10, "output_per_million": 0.50},
     "google/gemini-3.5-flash-lite": {"input_per_million": 0.30, "output_per_million": 2.50},

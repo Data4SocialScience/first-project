@@ -92,6 +92,9 @@ class Opening(_Frozen):
     shape: str = ""
     # Where it goes from here: the one idea that carries the video to its end.
     line: str = ""
+    # What the viewer thinks before the video, and what is so instead.
+    belief: str = ""
+    truth: str = ""
 
 
 class Sentence(_Frozen):
