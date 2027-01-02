@@ -354,12 +354,31 @@ def test_an_order_names_the_people_of_the_viewers_and_nobody_else(
     assert (found["scene_1"].text if found else None) == sent
 
 
+@pytest.mark.parametrize(
+    "text, sent",
+    [
+        ("A woman in her early 30s and a man in his late 40's.",
+         "A woman in her early thirties and a man in his late forties."),
+        ("A shop sign from the 1980s.", None), ("A crowd of 30 people.", None),
+        ("A man of 35.", None),
+    ],
+)  # fmt: skip
+def test_an_age_is_said_in_words_and_every_other_number_is_refused(
+    text: str, sent: str | None
+) -> None:
+    """Three of four orders of the paid test of 2 January 2027 said "in her early 30s"."""
+    reply = json.dumps({"shots": [{"id": "scene_1", "real": False, "order": text}]})
+    found = made.orders([_scene(1, SAID[1], "x")], "w", lambda *_: reply)
+    assert (found["scene_1"].text if found else None) == sent
+
+
 def test_the_people_of_a_film_are_of_the_viewers_country_and_not_all_alike() -> None:
     asked: list[str] = []
     scene = _scene(1, SAID[1], "x") | {"audience": "Pakistan"}
     made.orders([scene], "w", lambda prompt, *_: asked.append(prompt) or "{}")
     assert '"people_of_the_viewers": "Pakistani"' in asked[0]
     assert "never one type or one complexion for the whole film" in asked[0]
+    assert "a man or a woman, the age in words without a figure" in asked[0]
     made.orders([scene | {"audience": "Punjabi homes"}], "w", lambda p, *_: asked.append(p) or "{}")
     assert '"people_of_the_viewers": "' not in asked[1]
 

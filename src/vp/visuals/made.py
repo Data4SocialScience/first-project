@@ -89,7 +89,8 @@ _ORDER = (
     "words are about them, are named only as a large region, for example South Asian; so are all "
     'people if "people_of_the_viewers" is missing. Write the viewers\' region once in "region".\n'
     "A picture model left to itself makes the people of a region all alike. So say for everybody "
-    "whose face is seen the age, the hair, for a man whether he has a beard, a moustache or "
+    "whose face is seen whether it is a man or a woman, the age in words without a figure, young, middle-aged and "
+    "old people through the film, the hair, for a man whether he has a beard, a moustache or "
     "neither, and the complexion, as one meets them side by side in a city of that country: "
     "choose from the whole natural range there, in every photograph another person, and never one "
     "type or one complexion for the whole film. Clothes, "
@@ -225,6 +226,15 @@ _PRINTED_MARKS = str.maketrans(
 )  # fmt: skip
 
 
+# "In her early 30s" is an age and no number that somebody could read in the picture.
+_AGES = {"10": "teens", "20": "twenties", "30": "thirties", "40": "forties", "50": "fifties",
+         "60": "sixties", "70": "seventies", "80": "eighties"}  # fmt: skip
+
+
+def _ages_in_words(text: str) -> str:
+    return re.sub(r"\b([1-8]0)'?s\b", lambda found: _AGES[found[1]], text)
+
+
 def allowed(text: str, own: Collection[str] = ()) -> bool:
     """No name of anybody or anything, no number, nothing but plain English.
 
@@ -317,7 +327,7 @@ def orders(
     region = _region(reply)
     for row in _rows(reply, "shots"):
         shot, text = str(row.get("id")), " ".join(str(row.get("order") or "").split())
-        text = text.translate(_PRINTED_MARKS)
+        text = _ages_in_words(text.translate(_PRINTED_MARKS))
         if not nation:
             text = _without_nationality(text, str(about.get("audience") or ""), region)
         if shot not in said or row.get("real") is not False or not text:
