@@ -68,6 +68,31 @@ def same_picture(one: bytes, other: bytes) -> bool:
     return float((first * second).mean()) >= _ONE_FILMING
 
 
+def close_look(picture: bytes) -> tuple[bytes, ...]:
+    """A picture whole and large, then its left and its right part enlarged, for a look at hands.
+
+    The parts overlap, so that a hand in the middle is whole in one of them. The sizes are those of
+    the trial of 2 January 2027. Nothing for what cannot be read.
+    """
+    import cv2
+    import numpy as np
+
+    whole = cv2.imdecode(np.frombuffer(picture, np.uint8), cv2.IMREAD_COLOR) if picture else None
+    if whole is None:
+        return ()
+    width = whole.shape[1]
+    left, right = whole[:, : round(width * 0.6)], whole[:, round(width * 0.4) :]
+    views = []
+    for part, wide in ((whole, 1024), (left, 768), (right, 768)):
+        size = (wide, round(wide * part.shape[0] / part.shape[1]))
+        small = cv2.resize(part, size, interpolation=cv2.INTER_AREA)
+        done, jpeg = cv2.imencode(".jpg", small, [cv2.IMWRITE_JPEG_QUALITY, 92])
+        if not done:
+            return ()
+        views.append(jpeg.tobytes())
+    return tuple(views)
+
+
 @lru_cache(maxsize=512)
 def _coarse(picture: bytes) -> Any:
     """Only the light and dark parts, without brightness and contrast. None for a plain picture."""

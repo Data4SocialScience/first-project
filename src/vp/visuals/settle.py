@@ -218,6 +218,7 @@ def with_made_pictures(
     note: Callable[[dict[str, Any]], None],
     ask_ahead: AskAhead = lambda jobs, each: None,
     opening: bool = True,
+    close: Callable[[Any], Sequence[bytes]] | None = None,
 ) -> dict[str, Settled]:
     """The shots that get a picture made for their words; see `vp.visuals.made`.
 
@@ -262,7 +263,7 @@ def with_made_pictures(
         wanted, lines, direction.world, ask, make, look,
         good, frame, note, direction.subject.see,
         {shot for shot, one in settled.items() if shot not in first and one.rank is Rank.HINT},
-        direction.subject.motifs, looks_made,
+        direction.subject.motifs, looks_made, close,
     )  # fmt: skip
     # In the opening a found picture that fits is set beside the made one; the stronger one stays.
     # One that looks made is set beside every found one, and has to win. It is taken without a

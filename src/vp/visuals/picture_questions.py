@@ -1,8 +1,12 @@
 """Every picture question of a video, asked through OpenRouter and booked before it is sent.
 
-One model answers all of them: `PICTURE_MODEL`, the same as `stock_broll.model` in the profile.
+One model answers nearly all of them: `PICTURE_MODEL`, the same as `stock_broll.model` in the profile.
 Luna was measured in Test A (28 December 2026): no mistake in eight Urdu items, the lowest cost.
 It may not approve a clip alone; `vp.visuals.settle` decides what an answer is worth.
+
+Luna does not see a wrong hand: three paid trials on 2 January 2027. `HAND_MODEL` looks at the hands
+in the made openings. It noticed ten of ten wrong pictures and let all six good ones in, for 0.4
+cents a picture.
 
 A call is booked in whole cents, so the questions of several shots go together in one call. All
 questions of one video share `MOST_FOR_A_VIDEO`. When that is used up, or an answer is lost, the
@@ -27,6 +31,9 @@ from vp.providers.secrets import resolve_secret
 
 PICTURE_MODEL = "openai/gpt-6-luna"
 MAX_OUTPUT_TOKENS = 8000  # thinking counts here too
+HANDS = "hands"  # the name of the one question that goes to another model
+HAND_MODEL = "openai/gpt-6.1-terra"
+_HAND_OUTPUT_TOKENS = 3000  # as in the trial
 MOST_FOR_A_VIDEO = 60  # cents
 KEPT_FOR_THE_LAST_LOOK = 12  # of them; the search before the voice may not use these
 
@@ -125,20 +132,24 @@ def ask(
     client = ProviderHTTPClient(
         allowed_hosts=cfg.allowed_hosts, redirect_policy="deny", run_id=run_id, transport=transport
     )
-    # The model is part of the key: another one never meets this answer, or an old refusal.
     name = idempotency_key.split(":", 1)[0].removeprefix("picture_")[:12]
-    key = f"{_KEY}{name}:{sha256_hex(f'{PICTURE_MODEL}:{idempotency_key}'.encode())[:40]}"
+    hands = name == HANDS
+    model, output = (
+        (HAND_MODEL, _HAND_OUTPUT_TOKENS) if hands else (PICTURE_MODEL, MAX_OUTPUT_TOKENS)
+    )
+    # The model is part of the key: another one never meets this answer, or an old refusal.
+    key = f"{_KEY}{name}:{sha256_hex(f'{model}:{idempotency_key}'.encode())[:40]}"
     reserve = openrouter_picture_reserve_minor(
-        model=PICTURE_MODEL,
+        model=model,
         input_chars=len(prompt),
         pictures=len(images),
-        output_tokens=MAX_OUTPUT_TOKENS,
+        output_tokens=output,
     )
     most = _limit(last_look)
     body = {
-        "model": PICTURE_MODEL,
-        "provider": openrouter._routing(PICTURE_MODEL),
-        "max_tokens": MAX_OUTPUT_TOKENS,
+        "model": model,
+        "provider": openrouter._routing(model),
+        "max_tokens": output,
         "reasoning": {"effort": "low", "exclude": True},
         "response_format": {"type": "json_object"},
         "messages": [{"role": "user", "content": _content(prompt, images)}],
@@ -153,7 +164,7 @@ def ask(
             call = openrouter._send(client, url, secret, body, key, reserve)
         if call.status >= 400:
             return call.status, ""
-        payload = openrouter.checked_answer(call, PICTURE_MODEL)
+        payload = openrouter.checked_answer(call, model)
     except PipelineFailure as exc:
         if exc.failure_type not in (FailureType.UNKNOWN_OUTCOME, FailureType.FATAL):
             raise
