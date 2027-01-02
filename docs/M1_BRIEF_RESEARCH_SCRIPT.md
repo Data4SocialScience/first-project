@@ -148,11 +148,11 @@ wide request becomes one idea, and the title names that idea. `STORY_REPAIRS` (a
 also names the images, jokes and turns (`Sentence.keep`). A question at the beginning of a part is its bridge and is kept like a joke. The fact check is the same and as strict. What it refuses
 the storyteller mends itself (`MEND`): only the refused words, the rest letter by letter. Where a part goes, or
 the image in it, the storyteller tells the whole once more; that text passes the same check or is not taken. A text that is too long is told
-shorter (twice before the check, once after the whole); what has to be cut all the same is named in the messages. When the finished script does not keep its title,
+shorter (once before the check, once after the whole); what has to be cut all the same is named in the messages. When the finished script does not keep its title,
 it gets another one, which passes the fact check and the thread reader or is not taken. The polish touches
 only what is marked, may not lose what is in `keep`, and may not put "a special part" where a name stood. Words that were said anew in all rounds
 and are still marked give way to the told ones, which are checked again. The marks are the same, and a person still sees them. Never
-a model of the checker's company; one without a price stops before anything is paid. At most 10 calls of the storyteller and 49 in all, 54 with the
+a model of the checker's company; one without a price stops before anything is paid. At most 9 calls of the storyteller and 47 in all, 52 with the
 better research. In the first real run one call of the storyteller cost about 2 cents.
 
 **Several promised things ("five ways to ...")** are told and not counted off (owner, 1 January 2027). The title says the number;

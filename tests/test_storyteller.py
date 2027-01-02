@@ -479,9 +479,9 @@ def test_the_number_of_paid_calls_with_a_storyteller_has_a_fixed_upper_limit(
         seen.append(system)
         data = _storyteller_reply(system, user)
         if system.startswith("People love"):
-            # Too long in both tellings and once more after that, and again when told as a whole.
+            # Too long in both tellings, and again when told as a whole.
             turn = sum(s.startswith("People love") for s in seen)
-            more = {1: 30, 2: 30, 3: 20, 5: 20}.get(turn, 0)
+            more = {1: 30, 2: 30, 4: 20}.get(turn, 0)
             data["told"] += f" {lie}" + " On it goes, this old story of a pot." * more
         if system.startswith("The script of a video is finished, and its title"):
             data = {"title": "Another title"}
@@ -503,13 +503,13 @@ def test_the_number_of_paid_calls_with_a_storyteller_has_a_fixed_upper_limit(
     brief = {"title": "x", "language": "ur", "script_style": "explainer", "target_duration_s": 30}
     connected._write(ctx, brief)
     by_model = {m: sum(model == m for _, model in used) for _, m in used}
-    # The dear one: one for the openings, two tellings, two that are shorter, one without the holes
+    # The dear one: one for the openings, two tellings, one that is shorter, one without the holes
     # and that one shorter; three times it mends its own parts.
     # The writer: the plan, a cut after each telling, three rounds of polish, one title. The
     # checker: the two choices, the fact checks, the thread and the listener.
     assert by_model == {
-        TELLER: 10,
-        "openai/gpt-6.2-sol": 10,
+        TELLER: 9,
+        "openai/gpt-6.2-sol": 9,
         "anthropic/claude-haiku-5.5": 22,
         "openai/gpt-6-luna": 2,
     }

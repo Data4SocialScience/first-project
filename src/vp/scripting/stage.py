@@ -473,7 +473,7 @@ def write_script(
     if teller:
         # Two tellings were compared already. The thread is looked at after the fact check, which
         # is what breaks it, and only a text that does not fit is told again before.
-        sentences = _that_fits(sentences, brief, plan, rewrite, opening.title, tries=2)
+        sentences = _that_fits(sentences, brief, plan, rewrite, opening.title)
     else:
         sentences, followed = _one_thread(
             sentences, brief, plan, cards, rewrite, checker, opening.title
@@ -757,25 +757,20 @@ def _that_fits(
     plan: Plan,
     rewrite: Callable[[str, str], list[Sentence]],
     title: str,
-    tries: int = 1,
 ) -> list[Sentence]:
     """Told once more when it is too long, so that no part is cut out of the middle of a thought."""
     size = {"target_seconds": brief.target_seconds, "chars_per_second": brief.chars_per_second}
-    for _ in range(tries):
-        if not too_long(sentences, **size):
-            break
-        script = json.dumps(_titled(title, sentences), ensure_ascii=False)
-        try:
-            new = rewrite("write_again", f"{_shorter(sentences, brief)}\nScript:\n{script}")
-        except PipelineFailure as exc:
-            if exc.failure_type != FailureType.INTEGRITY_FAILED:
-                raise
-            break
-        shorter = sum(len(s.text) for s in new) < sum(len(s.text) for s in sentences)
-        if not shorter or told(new) < min(told(sentences), plan.promised):
-            break
-        sentences = new
-    return sentences
+    if not too_long(sentences, **size):
+        return sentences
+    script = json.dumps(_titled(title, sentences), ensure_ascii=False)
+    try:
+        new = rewrite("write_again", f"{_shorter(sentences, brief)}\nScript:\n{script}")
+    except PipelineFailure as exc:
+        if exc.failure_type != FailureType.INTEGRITY_FAILED:
+            raise
+        return sentences
+    shorter = sum(len(s.text) for s in new) < sum(len(s.text) for s in sentences)
+    return new if shorter and told(new) >= min(told(sentences), plan.promised) else sentences
 
 
 def _one_thread(
