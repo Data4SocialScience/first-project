@@ -25,6 +25,7 @@ import math
 import os
 import re
 import tempfile
+import textwrap
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -67,9 +68,11 @@ from vp.visuals.settle import (
     Settled,
     directed_scene,
     film_of,
+    picture_ending,
     settle,
     show_subject,
     too_doubtful,
+    use_the_released,
     with_made_pictures,
 )
 
@@ -124,6 +127,45 @@ def card_typeface(language: str) -> tuple[str, str, str, int]:
     return "ur", "rtl", "bundled/NotoNastaliqUrdu-VF.ttf", 100
 
 
+def _layouts(text: str) -> list[str]:
+    """The text on one line, on two, and so on; whole words, about equal lines."""
+    found: dict[str, None] = {}
+    for count in range(1, 8):
+        for letters in range(max(1, len(text) // count), len(text) + 1):
+            lines = textwrap.wrap(text, letters, break_long_words=False, break_on_hyphens=False)
+            if len(lines) <= count:
+                break
+        if max(map(len, lines), default=0) <= _CARD_LINE:
+            found["\\N".join(lines)] = None
+    return list(found) or ["\\N".join(textwrap.wrap(text, _CARD_LINE))]
+
+
+def _ink(png: bytes) -> tuple[float, float, float, float]:
+    """Left, top, right and bottom edge of the yellow letters, measured from the middle.
+
+    Their dark outline does not count: it stays as thin when the letters grow.
+    """
+    import cv2
+    import numpy as np
+
+    picture = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
+    drawn = picture[..., 2] > 128
+    rows, columns = np.nonzero(drawn.any(1))[0], np.nonzero(drawn.any(0))[0]
+    if not len(rows):
+        return -1.0, -1.0, 1.0, 1.0
+    high, wide = drawn.shape
+    return (
+        float(columns[0]) - wide / 2,
+        float(rows[0]) - high / 2,
+        float(columns[-1]) - wide / 2,
+        float(rows[-1]) - high / 2,
+    )
+
+
+_CARD_LINE = 60  # letters that surely fit on one line of the large frame for measuring
+_CARD_MEASURED_AT = 50
+
+
 def render_figure_card(
     *,
     text: str,
@@ -133,57 +175,109 @@ def render_figure_card(
     job_id: str,
     tenant_id: str,
 ) -> tuple[bytes, str]:
-    """Draw a sourced figure on a plain frame. Returns the PNG and the ASS used."""
+    """Draw words or a sourced figure so that they fill the frame. Returns the PNG and the ASS.
+
+    Letters differ much in width, above all in Nastaliq, so every layout is drawn once and
+    measured, and the one that can stand largest is taken. A card with small letters looks like
+    an empty screen (owner, 1 January 2027).
+    """
     from vp.domain.timeline import CaptionClip, Timeline, Track, TrackKind
     from vp.media.captions import ass_escape_path, build_ass
 
-    width, height = card_canvas(aspect_ratio)
-    card_language, direction, font, size = card_typeface(language)
-    safe = text.replace("{", "").replace("}", "").replace("\\", "")
-    timeline = Timeline(
-        timeline_id="card",
-        job_id=job_id,
-        tenant_id=tenant_id,
-        duration_s=1,
-        width=width,
-        height=height,
-        aspect_ratio="9:16" if (width, height) == (1080, 1920) else "16:9",
-        tracks=(Track(track_id="C1", kind=TrackKind.CAPTION),),
-        caption_clips=(
-            CaptionClip(
-                clip_id="number",
-                track_id="C1",
-                language=card_language,
-                direction=direction,
-                text=safe,
-                position="center",
-                font_asset_id=font,
-                font_size_px=size,
-                timeline_start_s=0,
-                timeline_end_s=1,
+    canvas = card_canvas(aspect_ratio)
+    card_language, direction, font, _ = card_typeface(language)
+    safe = " ".join(text.replace("{", "").replace("}", "").replace("\\", "").split())
+
+    def draw(
+        texts: list[str], size: int, frame: tuple[int, int], band: str = "", place: str = ""
+    ) -> tuple[list[bytes], str]:
+        """One picture for each text, all in one call of the program that draws."""
+        width, height = frame
+        timeline = Timeline(
+            timeline_id="card",
+            job_id=job_id,
+            tenant_id=tenant_id,
+            duration_s=len(texts),
+            width=width,
+            height=height,
+            aspect_ratio="9:16" if height > width else "16:9",
+            tracks=(Track(track_id="C1", kind=TrackKind.CAPTION),),
+            caption_clips=tuple(
+                CaptionClip(
+                    clip_id=f"text{second}",
+                    track_id="C1",
+                    language=card_language,
+                    direction=direction,
+                    text=said,
+                    position="center",
+                    font_asset_id=font,
+                    font_size_px=size,
+                    timeline_start_s=second,
+                    timeline_end_s=second + 1,
+                )
+                for second, said in enumerate(texts)
             ),
-        ),
-    )
-    ass = build_ass(timeline, font_dir, font, size)
-    with tempfile.TemporaryDirectory(prefix="vp_card_") as directory:
-        root = Path(directory)
-        ass_path = root / "card.ass"
-        ass_path.write_text(ass, encoding="utf-8")
-        output = root / "card.png"
-        run_ffmpeg(
-            [
-                "-f",
-                "lavfi",
-                "-i",
-                f"color=c=0x102030:s={width}x{height}:d=1",
-                "-vf",
-                f"subtitles=filename='{ass_escape_path(ass_path)}':fontsdir='{ass_escape_path(font_dir)}'",
-                "-frames:v",
-                "1",
-                str(output),
-            ]
         )
-        return output.read_bytes(), ass
+        ass = build_ass(timeline, font_dir, font, size)
+        ass = re.sub(r"(?m)^(Dialogue: (?:[^,]*,){9})", lambda row: row[1] + place, ass)
+        with tempfile.TemporaryDirectory(prefix="vp_card_") as directory:
+            root = Path(directory)
+            ass_path = root / "card.ass"
+            ass_path.write_text(ass, encoding="utf-8")
+            letters = (
+                f"subtitles=filename='{ass_escape_path(ass_path)}'"
+                f":fontsdir='{ass_escape_path(font_dir)}'"
+            )
+            run_ffmpeg(
+                ["-f", "lavfi", "-i", f"color=c=0x102030:s={width}x{height}:r=1:d={len(texts)}",
+                 "-vf", band + letters, "-start_number", "0", str(root / "%d.png")]
+            )  # fmt: skip
+            return [(root / f"{n}.png").read_bytes() for n in range(len(texts))], ass
+
+    def room_to_grow(ink: tuple[float, float, float, float]) -> float:
+        left, top, right, bottom = ink
+        return min(
+            0.84 * canvas[0] / max(right - left, 1.0), 0.76 * canvas[1] / max(bottom - top, 1.0)
+        )
+
+    layouts = _layouts(safe)
+    pictures, _ = draw(layouts, _CARD_MEASURED_AT, (1920, 1080))
+    larger, said = max(
+        (room_to_grow(_ink(picture)), text) for text, picture in zip(layouts, pictures, strict=True)
+    )
+    # Measured once more near its real size: in the small drawing one pixel is a lot.
+    half = max(1, int(_CARD_MEASURED_AT * larger / 2))
+    (picture,), _ = draw([said], half, canvas)
+    larger = room_to_grow(_ink(picture))
+    left, top, right, bottom = (edge * larger for edge in _ink(picture))
+    # Letters do not stand exactly in the middle of their line, so their line is moved.
+    middle = (canvas[0] - left - right) / 2, (canvas[1] - top - bottom) / 2
+    room = 0.05 * canvas[1]
+    above, high = round((canvas[1] - bottom + top) / 2 - room), round(bottom - top + 2 * room)
+    (card,), ass = draw(
+        [said],
+        max(1, int(half * larger)),
+        canvas,
+        f"drawbox=x=0:y={above}:w=iw:h={high}:color=0x1b4f5c:t=fill,",
+        f"{{\\an5\\pos({middle[0]:.0f},{middle[1]:.0f})}}",
+    )
+    return card, ass
+
+
+def _in_another_shot(clip: StockCandidate, scene: dict[str, Any]) -> StockCandidate:
+    """The clip for the words of another shot. Its grade was given for other words, and the check
+    looks at it anew. The edit finds a clip by the planned query of its shot, so it takes those."""
+    return clip.model_copy(
+        update={
+            "scene_id": str(scene["scene_id"]),
+            "grade": "good",
+            "query": str(scene.get("visual_query") or clip.query),
+            "subject": str(scene.get("main_subject") or ""),
+            "context": str(scene.get("context") or ""),
+            "sentence": str(scene.get("sentence") or ""),
+            "requested_shot_size": str(scene.get("shot_size") or ""),
+        }
+    )
 
 
 def excluded_clip_ids(request: Any) -> set[str]:
@@ -1419,6 +1513,9 @@ class PixabayStock:
         if directed and about:
             wanted = {name: about.get(name) or "" for name in ("topic", "audience")}
             scenes = [{**scene, **wanted} for scene in scenes]
+        wish = str((request.params or {}).get("first_picture") or "")
+        if directed and wish and scenes:
+            scenes = [{**scenes[0], "writers_wish": wish}, *scenes[1:]]
         # The last look at a finished edit: the clips are there, and the words are known exactly.
         last_look = (request.params or {}).get("last_look")
         if last_look:
@@ -2451,6 +2548,23 @@ class PixabayStock:
                 floor_hold.extend(collect_floor(ranked, by_id))
             if selected is None and scene.get("see"):
                 selected = select_good(scene, seen_ranked, seen_by_id, accept_fn=accept, used=used)
+            if selected is None and scene.get("stand_in"):
+                # Only a text card is left for this shot. What the video is about beats that.
+                for clip_id, review in sorted(
+                    seen_ranked, key=lambda row: row[1]["score"], reverse=True
+                ):
+                    calm = review["mood_ok"] and review["setting_ok"]
+                    if review["against_words"] or review.get("other_people") or not calm:
+                        continue
+                    if clip_id not in seen_by_id or not picture_direct.real_subject(review):
+                        continue
+                    hit, kind = seen_by_id[clip_id]
+                    if (kind, clip_id) in used:
+                        continue
+                    chosen = accept(hit, kind, review, scene)
+                    if chosen is not None:
+                        used.add((kind, clip_id))
+                        return chosen  # the check of the film says what it is worth here
             if scene.get("must_show"):
                 return selected  # a clip that only comes near is no reason for an exchange
             if scene.get("see"):
@@ -2670,7 +2784,7 @@ class PixabayStock:
                         selected = chosen.model_copy(update={"grade": "weak"})
                         break
             if not selected:
-                # Last rung: a plain title card from the scene subject.
+                # Last rung: the words themselves, large. `settle` looks further for this shot.
                 selected = self._title_card(request, ctx, scene)
             if selected is None:
                 return None
@@ -2846,7 +2960,14 @@ class PixabayStock:
 
         shots = len(order)
         settled = settle(scenes, picked, frames=frames, note=note, seen_before=seen_before, **parts)
+        found_before = dict(settled)
         self._make_pictures(request, ctx, scenes, settled, order, frames, note, parts)
+        names = ("lines", "direction", "ask", "ask_ahead")
+        use_the_released(
+            found_before, settled, order, frames=frames, note=note,
+            topic=picture_subject.known(scenes[0], "topic") if scenes else "",
+            **{name: parts[name] for name in names},
+        )  # fmt: skip
         for shot in other_people & settled.keys():
             settled[shot] = replace(settled[shot], other_people=True)
         if not too_doubtful(list(settled.values()), shots):
@@ -2854,13 +2975,22 @@ class PixabayStock:
                 order, settled, scenes, frames=frames, note=note, promise=promise, **parts
             )
         by_id = {str(scene["scene_id"]): scene for scene in scenes}
+        picture_ending(
+            [shot for shot in order if shot in settled] if order[-1] in settled else [],
+            settled,
+            by_id,
+            frames=frames,
+            note=note,
+            **{name: parts[name] for name in names},
+        )
         for shot, found in settled.items():
             clip = found.clip
-            if found.rank is Rank.WRONG:  # a picture against the words is never shown
+            if not found.may_be_shown:  # a picture against the words is never shown
                 clip = self._title_card(request, ctx, by_id[shot])
-            grade = {Rank.FITS: "good", Rank.WRONG: "card", Rank.CARD: "card"}.get(
-                found.rank, "weak"
-            )
+            elif found.rung in ("ending", "released"):
+                clip = _in_another_shot(clip, by_id[shot])
+            grade = {Rank.FITS: "good", Rank.CARD: "card"}.get(found.rank, "weak")
+            grade = grade if found.may_be_shown else "card"
             picked[shot] = clip.model_copy(update={"grade": grade, "keep": _keep(found, request)})
         if too_doubtful(list(settled.values()), shots):
             doubtful = {s: f.reason for s, f in settled.items() if f.rank < Rank.FITS}
@@ -2975,7 +3105,11 @@ class PixabayStock:
         ]
         if not named:
             return
-        cards = [shot for shot in named if settled[shot].rank in (Rank.WRONG, Rank.CARD)]
+        cards = [
+            shot
+            for shot in named
+            if settled[shot].rank is Rank.CARD or not settled[shot].may_be_shown
+        ]
         away = [shot for shot in named if settled[shot].other_people]
         row = {"of": len(named), "turned_away": away, "only_a_card": cards}
         ctx.extra.setdefault("stock_subject", []).append(
@@ -3027,20 +3161,7 @@ class PixabayStock:
             short = float(clip.duration_s or 0) < shots[shot]["length_s"]
             if clip.clip is None or (short and clip.media_kind != "photo"):
                 return None
-            # Its grade was given for other words; the check looks at it anew.
-            # The edit finds a clip by the planned query of its shot, so it takes over those words.
-            scene = by_id[shot]
-            return clip.model_copy(
-                update={
-                    "scene_id": shot,
-                    "grade": "good",
-                    "query": str(scene.get("visual_query") or clip.query),
-                    "subject": str(scene.get("main_subject") or ""),
-                    "context": str(scene.get("context") or ""),
-                    "sentence": str(scene.get("sentence") or ""),
-                    "requested_shot_size": str(scene.get("shot_size") or ""),
-                }
-            )
+            return _in_another_shot(clip, by_id[shot])
 
         settled = settle(
             scenes, picked, frames=frames, note=note, only_wrong=True, fits_in=fits_in, **parts
@@ -3053,12 +3174,18 @@ class PixabayStock:
             self._show_subject(
                 order, settled, scenes, frames=frames, note=note, promise=promise, **parts
             )
+        if settled[order[-1]].worth <= Rank.CARD:
+            names = ("lines", "direction", "ask", "ask_ahead")
+            picture_ending(
+                order, settled, by_id, frames=frames, note=note, fits_in=fits_in,
+                **{name: parts[name] for name in names},
+            )  # fmt: skip
         self._report_subject(ctx, scenes, order, settled)
         self._report_people(ctx, scenes, settled)
         better: list[StockCandidate] = []
         for shot, found in settled.items():
             clip = found.clip
-            if found.rank is Rank.WRONG:
+            if not found.may_be_shown:
                 clip = self._title_card(request, ctx, by_id[shot])
             if clip is None or clip.clip is None or clip.clip == picked[shot].clip:
                 continue
@@ -3090,12 +3217,14 @@ class PixabayStock:
     def _title_card(
         self, request: Any, ctx: AdapterRunContext, scene: dict[str, Any]
     ) -> StockCandidate | None:
-        """Render a plain title card from the scene subject, or None if it has no text.
+        """Render the words that are heard, or None if the scene has no text.
 
-        English uses the bundled Latin face through card_typeface, so the text
-        stays readable. The card is a local render: no provider call, no spend.
+        Never the planned subject: that is an English search word, and in an Urdu film it stood
+        tiny on an empty screen (owner, 1 January 2027). A local render: no provider call, no spend.
         """
-        text = str(scene.get("main_subject") or scene.get("card_text") or "").strip()
+        heard = (scene.get("own_words") or {}).get("words") or scene.get("sentence")
+        words = heard or scene.get("card_text") or scene.get("main_subject")  # a film has words
+        text = " ".join(str(words or "").split())
         if not text:
             return None
         font_dir = Path(__file__).resolve().parents[3] / "config/fonts"

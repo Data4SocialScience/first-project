@@ -90,9 +90,13 @@ def _fit_filters(mode: str, w: int, h: int, middle: float = 0.5) -> list[str]:
             "format=yuv420p",
         ]
     if mode == "blur_fill":
+        # So soft and a little darker that nobody sees a second head above the person. Blurred
+        # small: that is quick, also for a 20-minute film.
+        sw, sh = max(2, w // 16) * 2, max(2, h // 16) * 2
         return [
             f"split[bg{w}][fg{w}]",
-            f"[bg{w}]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},gblur=sigma=24,format=yuv420p[bgb{w}]",
+            f"[bg{w}]scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={sw}:{sh},"
+            f"gblur=sigma=14,eq=brightness=-0.07:saturation=0.85,scale={w}:{h}:flags=bicubic,setsar=1,format=yuv420p[bgb{w}]",
             f"[fg{w}]scale={w}:{h}:force_original_aspect_ratio=decrease[fgb{w}]",
             f"[bgb{w}][fgb{w}]overlay=(W-w)/2:'min(max(H*{middle:.4f}-h/2,0),H-h)'",
             "format=yuv420p",
