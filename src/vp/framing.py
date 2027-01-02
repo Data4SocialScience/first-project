@@ -499,8 +499,9 @@ def _scene_placed(
     person = clip_at(film, scene.timeline_start_s + 0.05)
     if moment.kind in SIDE and tall and person is not None and speaks(person):
         # There the telephone covers everything, and the person would speak unseen: only its words.
+        most = 3 if moment.hides_captions else 2  # more would be small above the captions
         words = Moment(
-            kind="beside", look="right", lines=moment.lines, times_s=moment.times_s,
+            kind="beside", look="right", lines=moment.lines[-most:], times_s=moment.times_s[-most:],
             marked=(moment.look,) if moment.look else moment.marked,
             hides_captions=moment.hides_captions,
         )  # fmt: skip

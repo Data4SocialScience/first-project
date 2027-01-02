@@ -258,7 +258,10 @@ def test_nothing_ever_lies_over_the_face(tall: bool, look: str, framed: bool, wo
 def test_upright_the_person_stays_to_be_seen_beside_a_message() -> None:
     """The telephone would cover the whole upright screen, so its words stand below the person."""
     message = Moment(
-        kind="message", lines=("pay first", "now"), marked=("pay",), times_s=(0.2, 1.0)
+        kind="message",
+        lines=("hello", "pay first", "now"),
+        marked=("pay",),
+        times_s=(0.1, 0.2, 1.0),
     )
     wide, upright = placed(message), placed(message, tall=True)
     assert wide is not None
