@@ -47,9 +47,12 @@ OPENROUTER_READER = "openai/gpt-6-luna"
 OPENROUTER_CHECKER = "anthropic/claude-haiku-5.5"
 # Who tells the script. Change only this line. Empty: text_model writes everything, as before.
 # A name from the price list in estimate.py, such as google/gemini-4-carbon or openai/gpt-6.2-sol:
-# that one tells the whole text, and text_model cuts, repairs and polishes it. Never a model of the
-# checker's company. VP_STORYTELLER sets it for one run.
+# that one tells the whole text, and STORY_REPAIRS plans, cuts, repairs and polishes it. Neither is
+# ever a model of the checker's company. VP_STORYTELLER sets it for one run.
 STORYTELLER = ""
+# Counts only with a storyteller. Not text_model: that one also drives the shot list, the editor and
+# the title, and a dear one there would hold money back until the very end of a video.
+STORY_REPAIRS = "openai/gpt-6.2-sol"
 _PRESENTER = {"footage": "video", "photo": "photo"}
 
 
@@ -165,16 +168,17 @@ def _models(ctx: AdapterRunContext) -> dict[str, CountedModel]:
         if teller:
             from vp.ledger.estimate import openrouter_rate
 
-            if teller.split("/", 1)[0] == OPENROUTER_CHECKER.split("/", 1)[0]:
-                raise PipelineFailure(
-                    FailureType.POLICY_BLOCKED,
-                    "The storyteller must come from another company than the checker",
-                    {"storyteller": teller, "checker": OPENROUTER_CHECKER},
-                )
-            openrouter_rate(teller)  # a model without a price stops here, before anything is paid
+            for model in (teller, STORY_REPAIRS):
+                if model.split("/", 1)[0] == OPENROUTER_CHECKER.split("/", 1)[0]:
+                    raise PipelineFailure(
+                        FailureType.POLICY_BLOCKED,
+                        "The storyteller must come from another company than the checker",
+                        {"storyteller": model, "checker": OPENROUTER_CHECKER},
+                    )
+                openrouter_rate(model)  # one without a price stops here, before anything is paid
         return ({"teller": CountedModel(ctx, route, teller)} if teller else {}) | {
             "reader": CountedModel(ctx, route, OPENROUTER_READER),
-            "writer": CountedModel(ctx, route, named),
+            "writer": CountedModel(ctx, route, STORY_REPAIRS if teller else named),
             "checker": CountedModel(ctx, route, OPENROUTER_CHECKER),
         }
     if named:

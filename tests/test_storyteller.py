@@ -328,7 +328,7 @@ def _paid(
     ctx = make_ctx(tmp_path, "run_stage", httpx.MockTransport(handler), monkeypatch)
     monkeypatch.setenv("VP_M1_PROVIDER", "openrouter")
     monkeypatch.setenv("OPENROUTER_API_KEY", "or-test")
-    monkeypatch.setenv("VP_M1_MODEL", "openai/gpt-6.2-sol")
+    monkeypatch.setenv("VP_M1_MODEL", "openai/gpt-6-luna")
     monkeypatch.setenv("VP_STORYTELLER", teller)
     return ctx, used
 
@@ -352,6 +352,8 @@ def test_the_storyteller_gets_its_own_model_and_the_last_look_passes(
     tellers = [system for system, model in used if model == TELLER]
     assert len(tellers) == 3 and all(s.startswith(("A short", "People")) for s in tellers)
     assert {m for s, m in used if s.startswith("A script has been")} == {"openai/gpt-6.2-sol"}
+    # text_model stays the cheap one: shot list, editor and title use it too.
+    assert adapters.STORY_REPAIRS == "openai/gpt-6.2-sol"
     verdicts = connected._evidence(ctx, script["artifacts"][0], research)
     assert verdicts and not any(v.startswith("unsupported") for v in verdicts.values())
 
