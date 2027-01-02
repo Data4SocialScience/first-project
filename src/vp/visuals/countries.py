@@ -68,5 +68,10 @@ def people_of(audience: str) -> str:
 
 def own_names(people: str) -> frozenset[str]:
     """The words that may stand in an order for these people: their name and their country's."""
-    names = {people, *(country for country, name in _PEOPLE_OF.items() if name == people)}
+    names = {people, *countries_of(people)}
     return frozenset(word for name in names if people for word in name.split())
+
+
+def countries_of(people: str) -> tuple[str, ...]:
+    """Every name of the country of these people: UK, Britain, United Kingdom for British."""
+    return tuple(country for country, name in _PEOPLE_OF.items() if name == people)
