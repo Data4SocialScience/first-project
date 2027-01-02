@@ -90,6 +90,20 @@ def test_an_empty_answer_stops_plainly(openings: Any, told: Any) -> None:
         first_draft(BRIEF, "", CARDS, writer, checker)
 
 
+@pytest.mark.parametrize("bad", ["no json", {"told": ""}])
+@pytest.mark.parametrize("first", [True, False])
+def test_one_usable_telling_is_enough_to_go_on(bad: Any, first: bool) -> None:
+    good = {"told": "It sweats like you do."}
+    writer = Recorded(
+        "alpha", openings={"openings": THREE}, tell=[bad, good] if first else [good, bad]
+    )
+    checker = Recorded("beta", pick={"choice": 1, "second": 2})
+    draft = first_draft(BRIEF, "", CARDS, writer, checker)
+    assert draft.best.text == good["told"] and draft.other is None
+    assert draft.best.opening.title == ("Title 2" if first else "Title 1")
+    assert checker.steps() == ["pick"], "one text needs no comparison"
+
+
 def test_the_facts_stay_bound_to_the_notes() -> None:
     assert "Facts come from the notes alone" in TELL and "never as something that happened" in TELL
     assert "Say nothing that the cards do not hold" in OPENINGS
