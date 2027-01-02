@@ -65,6 +65,8 @@ NEARLY_ALL = 0.9  # of a clip: a window that shows so much loses nothing importa
 # The rows where a text may stand: above the captions, below the edge (and the phone's bars).
 TEXT_ROWS_WIDE = (0.04, 0.69)
 TEXT_ROWS_TALL = (0.1, 0.58)
+ON_THE_CHEST = 0.65  # how far down a text may go under the face of the speaking person
+READ_S, READ_WORD_S = 1.8, 0.35  # a text stays at least so long, and so long for each word
 CAPTIONS_TALL: Rect = (0.08, 0.67, 0.84, 0.14)  # where two lines of captions stand
 CLOSER_VIEWS = (0.92, 0.86, 0.8)  # a little closer lifts a low face above the captions
 # Parts of a wide picture that stand on a blurred ground in an upright video, as shares of the
@@ -411,10 +413,15 @@ def _needs(spec: GraphicSpec, tall: bool, column: float = 0.94) -> tuple[float, 
     return column * screen, lines * line + (110 if spec.template == "hook_rise" else 80)
 
 
-def place_for(spec: GraphicSpec, heads: Sequence[Rect], tall: bool) -> tuple[Rect, float] | None:
-    """The best place without a face: as large as possible, and near the usual place."""
+def place_for(
+    spec: GraphicSpec, heads: Sequence[Rect], tall: bool, low: float | None = None
+) -> tuple[Rect, float] | None:
+    """The best place without a face: as large as possible, and near the usual place.
+
+    `low`: how far down it may go, if not as usual."""
     screen_w, screen_h = (1080, 1920) if tall else (1920, 1080)
     first, last = TEXT_ROWS_TALL if tall else TEXT_ROWS_WIDE
+    last = low or last
     ur = spec.language.lower().startswith("ur")
     best: tuple[float, Rect, float] | None = None
     for size in (1.0,) if spec.template == "chapter" else (1.0, 0.85, 0.72, 0.6):
@@ -1090,6 +1097,31 @@ def _with_left_out_texts(timeline: Timeline) -> Timeline:
     )
 
 
+def _under_the_face(
+    text: GraphicsClip, clips: Sequence[Clip], seen: dict[str, Seen], timeline: Timeline
+) -> tuple[GraphicsClip, tuple[Rect, float]] | None:
+    """A text for the speaking person of an upright film, who stays as large as they are: on the
+    chest, above the captions. It may end with their shot when it has been read by then, because
+    the next picture often has a face just there."""
+    assert text.spec is not None
+    film = timeline.model_copy(update={"video_clips": tuple(clips)})
+    person = clip_at(film, text.timeline_start_s + 0.05)
+    if person is None or not speaks(person):
+        return None
+    cut = round(person.timeline_start_s + person.timeline_duration_s, 3)
+    read = max(READ_S, READ_WORD_S * len(text.spec.text.split()))
+    ends = [text.timeline_end_s]
+    if text.timeline_start_s + read <= cut < text.timeline_end_s:
+        ends.append(cut)
+    for end in ends:
+        shown = text.model_copy(update={"timeline_end_s": end})
+        heads = _heads_under(shown, clips, seen, timeline)
+        found = place_for(text.spec, heads, True, ON_THE_CHEST)
+        if found and found[0][2] >= 0.9:
+            return shown, found
+    return None
+
+
 def _with_room(
     text: GraphicsClip, clips: Sequence[Clip], timeline: Timeline, seen: dict[str, Seen]
 ) -> list[Clip]:
@@ -1181,13 +1213,16 @@ def with_people_in_view(
                 _logger.warning("framing.scene_left_out", clip_id=text.clip_id, kind=kind)
                 continue
             text = scene
-        elif text.spec is not None:
-            found = place_for(text.spec, _heads_under(text, clips, seen, timeline), tall)
-            large = text.spec.template not in ("list", "chapter")
-            if tall and (found is None or (large and found[0][2] < 0.9)):
+        elif (spec := text.spec) is not None:
+            found = place_for(spec, _heads_under(text, clips, seen, timeline), tall)
+            large = spec.template not in ("list", "chapter")
+            narrow = tall and (found is None or (large and found[0][2] < 0.9))
+            if narrow and large and (under_face := _under_the_face(text, clips, seen, timeline)):
+                text, found = under_face
+            elif narrow:
                 # Nowhere, or squeezed into half of the narrow screen.
                 roomy = _with_room(text, clips, timeline, seen)
-                better = place_for(text.spec, _heads_under(text, roomy, seen, timeline), tall)
+                better = place_for(spec, _heads_under(text, roomy, seen, timeline), tall)
                 if better and (found is None or better[0][2] > found[0][2]):
                     found, clips = better, roomy
             if found is None and (room := _room_by_rest(text, clips, seen, timeline)):
@@ -1195,13 +1230,13 @@ def with_people_in_view(
             if found is None:
                 if not tall:
                     clips = _for_the_upright(text, clips)
-                said = text.spec.text or ", ".join(text.spec.items) or text.spec.value
+                said = spec.text or ", ".join(spec.items) or spec.value
                 notes.append(f"The text {said!r} is left out: every place would cover a face.")
                 _logger.warning("framing.text_left_out", clip_id=text.clip_id, text=said)
                 continue
             under = [(c, seen[c.clip_id]) for c in clips if _under(text, c) and c.clip_id in seen]
             tone = _tone(found[0], under, timeline)
-            spec = text.spec.model_copy(update={"place": found[0], "size": found[1], "tone": tone})
+            spec = spec.model_copy(update={"place": found[0], "size": found[1], "tone": tone})
             text = text.model_copy(update={"spec": spec})
         placed.append(text)
     return timeline.model_copy(

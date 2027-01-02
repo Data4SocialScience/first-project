@@ -251,6 +251,85 @@ def test_a_text_that_would_cover_a_face_everywhere_is_left_out_and_noted(tmp_pat
     assert "left out" in done.notes and "of all office jobs" in done.notes
 
 
+OPENING = "یہ مشین کس کی ہے؟"
+
+
+def _opening(tmp_path: Path, *, cut: float = 2.18, speaks: bool = True) -> Timeline:
+    """An upright film opens with a person and a text; the next clip has a face where the chest was."""
+    films = {
+        "person": _film(tmp_path / "person.mp4", x=480, y=150, r=110),
+        "next": _film(tmp_path / "next.mp4", x=480, y=330, r=110),
+    }
+    spec = GraphicSpec(template="hook_pop", language="ur", text=OPENING)
+    timeline = _timeline(
+        1080, 1920, spec=spec, source_out_s=cut, artifact=_ref("person", "video/mp4"),
+        visual_intent={"narration_aligned": speaks},
+    )  # fmt: skip
+    following = timeline.video_clips[0].model_copy(
+        update={
+            "clip_id": "b", "artifact": _ref("next", "video/mp4"), "timeline_start_s": cut,
+            "visual_intent": {},
+        }
+    )  # fmt: skip
+    hook = timeline.graphics_clips[0].model_copy(
+        update={"timeline_start_s": 0.0, "timeline_end_s": 2.6}
+    )
+    timeline = timeline.model_copy(
+        update={
+            "video_clips": (timeline.video_clips[0], following), "graphics_clips": (hook,),
+            "duration_s": 2 * cut,
+        }
+    )  # fmt: skip
+    return with_people_in_view(timeline, lambda name: films[name], lambda _: ".mp4")
+
+
+def test_the_speaking_person_fills_an_upright_opening_and_the_text_is_on_the_chest(
+    tmp_path: Path,
+) -> None:
+    film = _opening(tmp_path)
+    assert all(clip.crop_fit.mode == "cover" for clip in film.video_clips)
+    [hook] = film.graphics_clips
+    assert hook.spec and hook.spec.place
+    _, y, across, down = hook.spec.place
+    assert across >= 0.9 and y > 0.45 and y + down <= CAPTIONS_TALL[1]
+    assert hook.timeline_end_s == pytest.approx(2.18)  # before the face of the next picture
+
+
+def test_an_opening_text_is_not_shortened_before_it_has_been_read(tmp_path: Path) -> None:
+    [hook] = _opening(tmp_path, cut=1.7).graphics_clips
+    assert hook.timeline_end_s == 2.6
+
+
+def test_only_the_speaking_person_keeps_the_whole_upright_picture(tmp_path: Path) -> None:
+    film = _opening(tmp_path, speaks=False)
+    assert film.video_clips[0].crop_fit.mode == "blur_fill"
+    assert film.graphics_clips[0].timeline_end_s == 2.6
+
+
+@needs_chrome
+def test_a_text_on_the_chest_is_drawn_whole(tmp_path: Path) -> None:
+    def height_of_the_plate(y: float) -> int:
+        spec = GraphicSpec(
+            template="hook_pop",
+            language="ur",
+            text=OPENING,
+            place=(0.03, y, 0.94, 0.1163),
+            size=0.6,
+        )
+        work = tmp_path / str(y)
+        work.mkdir()
+        timeline = _timeline(1080, 1920, spec=spec)
+        [layer] = draw_text_layers(timeline, width=540, height=960, fonts=FONTS, work=work)
+        still = work / "still.png"
+        run_ffmpeg(["-ss", "1", "-i", str(layer.path), "-frames:v", "1", str(still)])
+        picture = cv2.imdecode(np.frombuffer(still.read_bytes(), np.uint8), cv2.IMREAD_UNCHANGED)
+        rows = np.nonzero(picture[:, :, 3] > 200)[0]
+        assert (layer.y + rows.min()) / 960 == pytest.approx(y, abs=0.02)
+        return int(rows.max() - rows.min())
+
+    assert height_of_the_plate(0.5337) == pytest.approx(height_of_the_plate(0.3), abs=2)
+
+
 def test_a_clip_that_cannot_be_read_changes_nothing() -> None:
     def missing(_: str) -> bytes:
         raise KeyError("film")
