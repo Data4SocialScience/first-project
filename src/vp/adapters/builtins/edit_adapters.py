@@ -45,6 +45,7 @@ from vp.domain.timeline import (
 )
 from vp.failures import FailureType, PipelineFailure
 from vp.framing import FASTEST_MOVE, with_people_in_view
+from vp.logo_files import with_logo_files
 from vp.recipes import OWN_WORDS_LEAST, beside_a_face, planned_share
 from vp.writing_marks import without_marks
 
@@ -130,6 +131,7 @@ class FakeEditPlanner:
                 script = json.loads(ctx.read_bytes(request.script_ref.artifact_id).decode("utf-8"))
                 known = {"language": language, "opening_text": script.get("opening_text")}
                 scenes_in, direction = direct(scenes_in, {**params, **known}, ask)
+                with_logo_files(scenes_in, direction, ctx, self)
             else:
                 scenes_in = story_plan(scenes_in, params)
             # The edit check would stop this film, but only after the person's lips are paid.
@@ -305,6 +307,7 @@ _FIT_MODES: dict[str, Literal["cover", "blur_fill", "reframe"]] = {
 
 MIN_FILL_SPEED = 0.75
 GRAPHIC_HOLD_S = 2.6
+CUE = "cue_"
 
 
 def _jump_closer(
@@ -422,6 +425,16 @@ def _graphics_clips(
                 )
             except ValueError as exc:
                 conflicts.append(f"{clip_id}: {exc} (blocked for human review)")
+    # A drawn scene that opens the film is its opening text.
+    opens = [c for c in clips if c.spec and c.spec.moment and c.timeline_start_s < GRAPHIC_HOLD_S]
+    clips = [
+        c
+        for c in clips
+        if not (c.graphic_kind.startswith("hook_") and any(
+            o.timeline_start_s < c.timeline_end_s and o.timeline_end_s > c.timeline_start_s
+            for o in opens
+        ))
+    ]  # fmt: skip
     clips.sort(key=lambda c: c.timeline_start_s)
     for a, b in pairwise(clips):
         if b.timeline_start_s < a.timeline_end_s - 1e-6:
@@ -432,6 +445,49 @@ def _graphics_clips(
 
 
 PRESENTER_FPS = 25.0  # what every lip-sync clip has
+
+
+def _with_cues(timeline: Timeline, ctx: AdapterRunContext, parent: str) -> Timeline:
+    """Each drawn scene gets its soft sounds."""
+    sounds = []
+    for clip in timeline.graphics_clips:
+        if clip.spec is None or clip.spec.moment is None:
+            continue
+        from vp.media.cues import AFTER_S, BEFORE_S, cue_sound
+
+        length = clip.timeline_end_s - clip.timeline_start_s
+        art = ctx.write_artifact(
+            cue_sound(clip.spec.moment, length),
+            media_type="audio/wav",
+            parent_ids=(parent,),
+            adapter_id=EditPlanCompiler.adapter_id,
+            adapter_version=EditPlanCompiler.version,
+        )
+        early = min(BEFORE_S, clip.timeline_start_s)
+        start = clip.timeline_start_s - early
+        sounds.append(
+            AudioClip(
+                clip_id=CUE + clip.clip_id,
+                track_id="A3",
+                artifact=ArtifactRef.model_validate(art),
+                source_in_s=BEFORE_S - early,
+                source_out_s=min(
+                    BEFORE_S + length + AFTER_S, BEFORE_S - early + timeline.duration_s - start
+                ),
+                timeline_start_s=start,
+                kind="sfx",
+            )
+        )
+    return timeline.model_copy(update={"audio_clips": (*timeline.audio_clips, *sounds)})
+
+
+def _without_lost_cues(timeline: Timeline) -> Timeline:
+    """No sound of a scene that this format has no room for."""
+    shown = {CUE + g.clip_id for g in timeline.graphics_clips}
+    audio = tuple(
+        a for a in timeline.audio_clips if not a.clip_id.startswith(CUE) or a.clip_id in shown
+    )
+    return timeline.model_copy(update={"audio_clips": audio})
 
 
 def _fit_mode(fit: str) -> Literal["cover", "blur_fill", "reframe"]:
@@ -906,6 +962,7 @@ class EditPlanCompiler:
             duration_s=round(float(total), 3),
         )
         timeline = with_people_in_view(timeline, ctx.read_bytes, _ext_for)
+        timeline = _with_cues(timeline, ctx, request.edit_plan_ref.artifact_id)
         art = ctx.write_artifact(
             json.dumps(timeline.model_dump(mode="json"), indent=2).encode("utf-8"),
             media_type="application/json",
@@ -1003,7 +1060,7 @@ class FakeReframing:
                 parents.append(presenter.artifact_id)
             except ValueError as exc:
                 raise PipelineFailure(FailureType.USER_INPUT, str(exc)) from exc
-        derived = with_people_in_view(derived, ctx.read_bytes, _ext_for)
+        derived = _without_lost_cues(with_people_in_view(derived, ctx.read_bytes, _ext_for))
         art = ctx.write_artifact(
             json.dumps(derived.model_dump(mode="json"), indent=2).encode("utf-8"),
             media_type="application/json",

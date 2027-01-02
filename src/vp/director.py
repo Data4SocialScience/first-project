@@ -16,6 +16,10 @@ from typing import Any
 
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
+from vp.moments import ASK as ASK_FOR_SCENES
+from vp.moments import GUARD as _GUARD
+from vp.moments import TAKES_BACK as _TAKES_BACK
+from vp.moments import add_scenes, with_numbers
 from vp.recipes import beat_starts, plan_passes, planned_share, possible_treatments, tokens
 from vp.visual_story import story_plan
 
@@ -34,22 +38,6 @@ _AFTER_LAST_ITEM_S = 1.8
 _OWN_WORDS_GOAL, _WISH_MAY_COST = 0.9, 0.03
 ONE_SPLIT = "all but one split screen"
 
-# A sentence with one of these says less than a piece of it would: a denial, a doubt
-# or condition, a source, a limit. Word lists are never complete, so numbers and
-# statements stay off the screen until the fact check marks every sentence.
-_GUARD = frozenset(
-    """not no never none nor without cannot false wrong untrue deny denies denied reject rejected
-    refute refuted hoax rumour rumor may might could would should if unless whether perhaps possibly
-    probably likely unlikely alleged allegedly suspected expected planned claim claims claimed say
-    says said according report reports reported reportedly sources about around almost nearly
-    roughly over under least most than up until only
-    نہیں نہ بغیر غلط جھوٹ جھوٹی افواہ افواہیں تردید مسترد شاید ممکن ممکنہ مبینہ امکان خدشہ خدشات اگر
-    سکتا سکتی سکتے گا گی گے چاہیے متوقع مطابق دعویٰ دعوی بقول ذرائع اطلاعات تک تقریباً تقریبا قریب
-    زائد زیادہ کم تجاوز صرف""".split()
-)
-_TAKES_BACK = frozenset(
-    "false wrong untrue hoax rumour rumor denied غلط جھوٹ جھوٹی افواہ تردید".split()
-)
 _VERB_AT_END = frozenset(
     "ہے ہیں تھا تھی تھے گیا گئی گئے کیا کی دیا دی ہوا ہوئی ہوئے رہا رہی رہے چکا چکی چکے لیا لی".split()
 )
@@ -66,7 +54,8 @@ what stands behind "can be" for that phrase. Where windows can be and the phrase
 several things, use them at least once in the video. The others are "full".
 list: only when the phrase names 2 to 4 people, places or things one after the other. Copy each name
 exactly as it stands in the phrase, at most 5 words. No numbers, no statements. Else null.
-reason: at most 12 words."""
+reason: at most 12 words.
+""" + ASK_FOR_SCENES.strip()
 
 
 def quote_problem(quote: str, text: str, language: str) -> str:
@@ -115,12 +104,21 @@ def _phrases(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def _question(phrases: list[dict[str, Any]], params: dict[str, Any]) -> str:
     lines = [f"Language: {params.get('language', 'en')}. Length: {params['total_duration_s']:g} s."]
+    texts, listed = with_numbers([phrase["text"] for phrase in phrases], params)
     lines += [
-        f"{n}. {phrase['text']} [pictures: {'; '.join(phrase['shows'])}]"
+        f"{n}. {text} [pictures: {'; '.join(phrase['shows'])}]"
         f" [can be: {', '.join(phrase['can_be'])}]"
-        for n, phrase in enumerate(phrases, 1)
+        for n, (phrase, text) in enumerate(zip(phrases, texts, strict=True), 1)
     ]
+    if listed:
+        lines += ["More sentences, for the drawn scenes:", listed]
     return "\n".join(lines)
+
+
+def _drawn(answer: str) -> dict[str, Any]:
+    """The part for the drawn scenes of an answer whose phrases were usable."""
+    said = json.loads(answer[answer.find("{") : answer.rfind("}") + 1])
+    return {k: said.get(k) for k in ("scenes", "brands", "warn")}
 
 
 def _read(answer: str, phrases: list[dict[str, Any]], language: str) -> tuple[list[Any], list[str]]:
@@ -286,7 +284,8 @@ def direct(
     reason = ""
     for attempt in range(TRIES):
         try:
-            choices, notes = _read(ask(SYSTEM, question, attempt), phrases, language)
+            answer = ask(SYSTEM, question, attempt)
+            choices, notes = _read(answer, phrases, language)
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             reason = f"the answer was not usable: {exc}"
             continue
@@ -341,7 +340,13 @@ def direct(
                 notes.append(f"phrase {choice['n']}: there was no room for {choice['treatment']}")
                 choice["treatment"] = "full"
         notes += _add_lists(plan, scenes, phrases, choices, params)
-        return plan, {"used": True, "choices": choices, "notes": notes}
+        wanted = _drawn(answer)
+        drawn, left_out = add_scenes(
+            plan, wanted["scenes"], params, lambda row: row.get("visual_source") == "avatar",
+            wanted["brands"], wanted["warn"],
+        )  # fmt: skip
+        record = {"used": True, "choices": choices, "notes": notes + left_out}
+        return plan, {**record, "scenes": drawn} if drawn else record
 
     automatic = _planned(scenes, params)
     if automatic is None:

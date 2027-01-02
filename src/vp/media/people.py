@@ -189,6 +189,30 @@ def _in_use(picture: Any) -> float:
     return float((np.abs(small - ground).max(axis=2) > PLAIN).mean())
 
 
+def busiest_part(
+    media: Path, at_s: float | None, keep: tuple[float, float] | None
+) -> tuple[float, float, float, float] | None:
+    """The one place with the most detail, as shares (x, y, width, height). None if the detail is
+    spread over the picture: then nobody would know why a circle is drawn there."""
+    cv2, np, *_ = _tools()
+    picture = _picture(media, None if media.suffix.lower() in STILLS else at_s)
+    if picture is None:
+        return None
+    grey = cv2.cvtColor(cv2.resize(picture, (320, 180)), cv2.COLOR_BGR2GRAY)
+    detail = cv2.GaussianBlur(np.abs(cv2.Laplacian(grey, cv2.CV_32F)), (0, 0), 9)
+    if keep is not None:
+        detail[:, : int(keep[0] * 320)] = 0
+        detail[:, int(keep[1] * 320) :] = 0
+    dense = (detail > 0.55 * detail.max()).astype(np.uint8)
+    count, _, boxes, _ = cv2.connectedComponentsWithStats(dense)
+    if count < 2:
+        return None
+    x, y, w, h, area = max(boxes[1:].tolist(), key=lambda b: b[4])
+    if area < 0.6 * int(dense.sum()) or w * h > 0.25 * 320 * 180 or w < 16 or h < 9:
+        return None
+    return x / 320, y / 180, w / 320, h / 180
+
+
 def _light(picture: Any) -> Light:
     cv2, np, *_ = _tools()
     small = cv2.resize(picture, (32, 18), interpolation=cv2.INTER_AREA)

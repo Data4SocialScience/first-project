@@ -176,14 +176,81 @@ class CaptionClip(BaseModel):
 MAX_SCREEN_WORDS = {"en": 6, "ur": 5}
 
 
+MOMENT_KINDS = (
+    "message", "stamp", "big_words", "preview", "chapter", "swing", "route", "count", "player",
+    "writing", "circle", "share", "pages", "notice", "logo",
+)  # fmt: skip
+
+
+class Logo(BaseModel):
+    """The sign of a company that the voice names. Without a genuine file its name in letters."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(min_length=1, max_length=40)  # as it is spoken
+    company: str = Field(default="", max_length=60)  # as the AI editor looked for it
+    about: str = Field(default="", max_length=120)  # against namesakes
+    artifact: ArtifactRef | None = None  # the genuine file, never drawn and never changed
+    plate: Literal["light", "dark"] = "light"  # the ground on which it can be seen
+    at_s: float = 0.0  # after the start of the scene
+    until_s: float = 1e9
+
+
+class Moment(BaseModel):
+    """A drawn scene that works with the picture of the film (`vp.media.paint` draws it).
+
+    Every word in `lines` is spoken in the film. Numbers, places and the count of chapters are
+    worked out by the program from those words, never by the AI editor."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: Literal[
+        "message", "stamp", "big_words", "preview", "chapter", "swing", "route", "count", "player",
+        "writing", "circle", "share", "pages", "notice", "logo",
+    ]  # fmt: skip
+    lines: tuple[str, ...] = Field(default=(), max_length=4)
+    times_s: tuple[float, ...] = ()  # when the voice says each line, after the start of the scene
+    moods: tuple[Literal["good", "bad", "plain"], ...] = ()  # one for each line
+    marked: tuple[str, ...] = ()  # words in red
+    look: str = ""
+    value: float | None = None  # a figure, or the number of a chapter
+    of: int = Field(default=0, ge=0, le=9)  # how many chapters there are
+    spots: tuple[tuple[float, float], ...] = ()  # east and north of each place in `lines`
+    pictures_at_s: tuple[float, ...] = Field(default=(), max_length=9)  # seconds of the film
+    region: tuple[float, float, float, float] | None = None  # what the circle goes round
+    logo: Logo | None = None
+    hides_captions: bool = False  # the same words already stand large on the screen
+
+    @model_validator(mode="after")
+    def _complete(self) -> Moment:
+        for name in ("times_s", "moods"):
+            if len(getattr(self, name)) not in (0, len(self.lines)):
+                raise ValueError(f"a {self.kind} scene needs one of {name} for each line")
+        if self.kind == "route" and not 1 <= len(self.spots) == len(self.lines):
+            raise ValueError("a route needs the place of each name")
+        if self.kind == "count" and self.value is None:
+            raise ValueError("a count needs its figure")
+        if self.kind == "logo" and self.logo is None:
+            raise ValueError("a logo scene needs a company")
+        if self.kind in ("preview", "swing"):
+            if not self.pictures_at_s:
+                raise ValueError(f"a {self.kind} needs moments of the film")
+        elif self.kind not in ("circle", "player", "logo") and not any(
+            x.strip() for x in self.lines
+        ):
+            raise ValueError(f"a {self.kind} scene needs spoken words")
+        return self
+
+
 class GraphicSpec(BaseModel):
     """Text the renderer draws itself. `accent` names words to colour."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     template: Literal[
-        "hook_pop", "hook_slam", "hook_band", "hook_rise", "number", "list", "chapter"
+        "hook_pop", "hook_slam", "hook_band", "hook_rise", "number", "list", "chapter", "moment"
     ]
+    moment: Moment | None = None  # only with the template "moment"
     language: str = "en"
     text: str = ""
     accent: tuple[str, ...] = ()
@@ -200,6 +267,10 @@ class GraphicSpec(BaseModel):
 
     @model_validator(mode="after")
     def _readable(self) -> GraphicSpec:
+        if (self.template == "moment") != (self.moment is not None):
+            raise ValueError("the template `moment` and its scene belong together")
+        if self.moment is not None:
+            return self
         limit = MAX_SCREEN_WORDS["ur" if self.language.lower().startswith("ur") else "en"]
         for line in (self.text, *self.items):
             if len(line.split()) > limit:
