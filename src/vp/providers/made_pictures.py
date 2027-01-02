@@ -3,7 +3,8 @@
 The price is fixed for each picture, whatever its size. Each order is one booked call. Its answer
 is saved like every paid answer, so a video that stopped and goes on gets the same picture again
 without paying. It belongs to its shot and the spoken words: after a stop the search may end a
-little differently, and then the same picture is ordered in other words. Prices and the limits
+little differently, and then the same picture is ordered in other words. An order whose answer was
+lost is never sent again; once, a new one takes its place. Prices and the limits
 for a video stand in `vp.ledger.made_pictures`.
 
 The file is kept as it arrives: makers forbid removing the marks in it that say it is made by AI.
@@ -124,10 +125,13 @@ def make(
     if not orders:
         return {}
 
-    def one(order: Order) -> tuple[bytes, str] | None:
+    lost: set[str] = set()  # a server error or no answer
+
+    def one(order: Order, again: bool = False) -> tuple[bytes, str] | None:
         return _picture(
-            ctx, order, attempt, model=model, aspect_ratio=aspect_ratio, voice_chars=voice_chars
-        )
+            ctx, order, attempt, model=model, aspect_ratio=aspect_ratio, voice_chars=voice_chars,
+            lost=lost, again=again,
+        )  # fmt: skip
 
     # What is paid comes first and always: no limit and no refusal of a new one keeps it away.
     paid = [o for o in orders if _is_paid(ctx, _key(ctx, o, attempt, model, aspect_ratio))]
@@ -142,6 +146,11 @@ def make(
         with ThreadPoolExecutor(min(AT_ONCE, len(others))) as pool:
             waiting = {o.shot: pool.submit(copy_context().run, one, o) for o in others}
             data |= {shot: job.result() for shot, job in waiting.items()}
+    for order in orders:
+        if order.shot in lost and data.get(order.shot) is None:
+            data[order.shot] = one(order, again=True)
+            if data[order.shot] is None:
+                break  # the server is still not well
     found: dict[str, StockCandidate] = {}
     for order in orders:
         if got := data.get(order.shot):
@@ -180,11 +189,14 @@ def make(
     return found
 
 
-def _key(ctx: Any, order: Order, attempt: int, model: str, aspect_ratio: str) -> str:
+def _key(
+    ctx: Any, order: Order, attempt: int, model: str, aspect_ratio: str, again: bool = False
+) -> str:
     """The name of an order in the record. How it is worded is no part of it."""
     after_the_voice = bool(ctx.extra.get("last_look"))
     video = ctx.extra.get("run_id") or ctx.job_id
     named = [video, model, aspect_ratio, order.shot, order.words, attempt, after_the_voice]
+    named += ["in place of a lost one"] if again else []
     return f"{KEY}:{sha256_hex(repr(named).encode())[:40]}"
 
 
@@ -212,7 +224,15 @@ def _is_paid(ctx: Any, key: str) -> bool:
 
 
 def _picture(
-    ctx: Any, order: Order, attempt: int, *, model: str, aspect_ratio: str, voice_chars: int = 0
+    ctx: Any,
+    order: Order,
+    attempt: int,
+    *,
+    model: str,
+    aspect_ratio: str,
+    voice_chars: int = 0,
+    lost: set[str] | None = None,
+    again: bool = False,
 ) -> tuple[bytes, str] | None:
     maker = MAKERS[model]
     run_id = ctx.extra.get("run_id") or ctx.job_id
@@ -230,7 +250,7 @@ def _picture(
             "data_collection": "deny",
         },
     }
-    key = _key(ctx, order, attempt, model, aspect_ratio)
+    key = _key(ctx, order, attempt, model, aspect_ratio, again)
     try:
         with booking.held():  # nobody takes the place or the money in between
             left = orders_left(
@@ -252,6 +272,8 @@ def _picture(
         if exc.failure_type not in (FailureType.UNKNOWN_OUTCOME, FailureType.RETRYABLE):
             raise
         _logger.warning("made.lost", shot=order.shot, error=exc.message)
+        if lost is not None:
+            lost.add(order.shot)
         return None
     if call.status != 200:
         _logger.warning("made.refused", shot=order.shot, status=call.status)
