@@ -662,6 +662,7 @@ def _through_openrouter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writer:
     monkeypatch.setenv("VP_M1_PROVIDER", "openrouter")
     monkeypatch.setenv("OPENROUTER_API_KEY", "or-test")
     monkeypatch.setenv("VP_M1_MODEL", writer)
+    monkeypatch.setenv("VP_STORYTELLER", "")  # the way in which text_model writes everything
     return ctx, used
 
 

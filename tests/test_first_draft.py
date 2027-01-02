@@ -114,6 +114,17 @@ def test_a_wide_request_becomes_one_idea_and_the_title_names_it() -> None:
     assert "A, title: Title 1" in user and "B, title: Title 2" in user
 
 
+def test_a_technical_topic_is_explained_and_not_only_told_amusingly() -> None:
+    """The owner, 2 January 2027: "so that their information increase"."""
+    writer, checker = _models({"choice": 1, "second": 2}, {"choice": "A"})
+    first_draft(BRIEF, "", CARDS, writer, checker)
+    assert all(prompts.HOW_IT_WORKS in s for step, s, _ in writer.asked if step == "tell")
+    assert "'needs' holds every card that explains them" in OPENINGS
+    assert "only amusing and leaves that out loses" in checker.asked[-1][1]
+    for _, _, user in [*writer.asked, *checker.asked]:
+        assert f"Request: {BRIEF.request}" in user, "who judges by the request has to see it"
+
+
 def test_the_first_picture_is_one_moment_in_both_ways_of_writing() -> None:
     for asked in (OPENINGS, prompts.OPENINGS):
         assert prompts.ONE_MOMENT in asked

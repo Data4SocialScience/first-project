@@ -140,8 +140,9 @@ viewer gets lost, or most sentences say the words of the one before (`ear.repeat
 the new one is taken only when all its facts pass and it is no worse to follow. That is at most six calls. Repetition, a missing
 scene or a missing turn help the writer and never stop a video; the marks that stop one are as strict as before.
 
-**A storyteller** (since 2 January 2027; off until the owner chooses one). `STORYTELLER` in `scripting/adapters.py` is one line with
-the name of a stronger model, or empty: then everything above holds. `VP_STORYTELLER` sets it for one run. With it, that model
+**A storyteller** (since 2 January 2027). `STORYTELLER` in `scripting/adapters.py` is one line with
+the name of a stronger model, `google/gemini-4-carbon` since the owner chose it that day from two texts about solar panels, or empty: then everything above holds.
+A technical topic is explained so that the viewer can explain it afterwards (`HOW_IT_WORKS`); humour serves that and never takes its place. `VP_STORYTELLER` sets it for one run. With it, that model
 writes three openings, each from a surprise and with the cards that its one idea needs (`Idea.needs`), tells two of them to the end from
 those cards only (`first_draft.py`; the fact check still reads every card), and the checker's company picks the livelier one that keeps its title. A
 wide request becomes one idea, and the title names that idea. `STORY_REPAIRS` (a line of its own, because `text_model` also drives the shot list, the editor and the title) then only cuts: it answers with sentence numbers and code puts the words in, so nothing is changed. It

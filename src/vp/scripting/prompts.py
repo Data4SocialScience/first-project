@@ -257,6 +257,19 @@ _WHAT_WAS_ASKED = (
 
 # Visuals, 2 January 2027: a picture of somebody who counts, hands over, snatches or turns away was
 # refused every time, because one still picture cannot show a movement.
+# The owner, 2 January 2027, on two texts about a solar panel: the one that only entertained "has
+# moved into too humor and less technical details". "Because the topic is technical, we have to also
+# give some information to the people so that their information increase. Meanwhile, we keep our like
+# this humoristic, popular folk styled languages and a very good explainer power."
+HOW_IT_WORKS = (
+    "When the client asks how or why something works, or the topic is a technical one, the viewer "
+    "must understand it afterwards and be able to explain it at home. Then the way it works is the "
+    "story itself: what happens inside, each thing because of the one before, from the "
+    "beginning to what the viewer gets out of it. Leave out no step without which it cannot be "
+    "understood. Call the important parts by their names, each with a few plain words about what "
+    "it does, and give one or two figures when the notes hold them. The closeness, the everyday words "
+    "and the smile stay, but they carry the explanation and never take its place."
+)
 ONE_MOMENT = (
     "one single moment that one photo can show completely: who is there, where, with what in "
     "their hands or before them, and what one sees at once. Nothing that needs a movement or a "

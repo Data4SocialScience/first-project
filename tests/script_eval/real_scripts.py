@@ -147,6 +147,8 @@ def material(ctx: _MemoryContext, brief: dict[str, Any]) -> dict[str, Any]:
 
 def write_new(ctx: _MemoryContext, found: dict[str, Any], model: str) -> dict[str, Any]:
     os.environ["VP_M1_MODEL"] = model
+    # The comparison names who writes. A storyteller tells here only when somebody sets one.
+    os.environ.setdefault("VP_STORYTELLER", "")
     made = ScriptStage(ctx).execute(  # type: ignore[arg-type]
         ScriptWritingRequest(
             brief_ref=found["brief"],

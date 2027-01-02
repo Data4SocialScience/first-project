@@ -45,11 +45,12 @@ _OTHER = {"openai": "gemini", "gemini": "openai"}
 # Through OpenRouter one key serves both companies. The profile's text_model writes.
 OPENROUTER_READER = "openai/gpt-6-luna"
 OPENROUTER_CHECKER = "anthropic/claude-haiku-5.5"
-# Who tells the script. Change only this line. Empty: text_model writes everything, as before.
+# Who tells the script: the owner's choice between two texts, 2 January 2027 ("I prefer T1 script").
+# Change only this line. Empty: text_model writes everything, as before.
 # A name from the price list in estimate.py, such as google/gemini-4-carbon or openai/gpt-6.2-sol:
 # that one tells the whole text, and STORY_REPAIRS plans, cuts, repairs and polishes it. Neither is
 # ever a model of the checker's company. VP_STORYTELLER sets it for one run.
-STORYTELLER = ""
+STORYTELLER = "google/gemini-4-carbon"
 # Counts only with a storyteller. Not text_model: that one also drives the shot list, the editor and
 # the title, and a dear one there would hold money back until the very end of a video.
 STORY_REPAIRS = "openai/gpt-6.2-sol"

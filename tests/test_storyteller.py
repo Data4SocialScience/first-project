@@ -371,14 +371,14 @@ def test_the_storyteller_is_never_of_the_checkers_company() -> None:
     assert writer.asked == []
 
 
-def test_the_setting_is_one_line_and_empty_until_the_owner_chooses(
+def test_the_setting_is_one_line_and_holds_the_choice_of_the_owner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("VP_STORYTELLER", raising=False)
     monkeypatch.setenv("VP_M1_PROVIDER", "openrouter")
-    assert adapters.STORYTELLER == "" and adapters.storyteller() == ""
-    monkeypatch.setattr(adapters, "STORYTELLER", "google/gemini-4-carbon")
-    assert adapters.storyteller() == "google/gemini-4-carbon"
+    assert adapters.STORYTELLER == adapters.storyteller() == "google/gemini-4-carbon"
+    monkeypatch.setattr(adapters, "STORYTELLER", "")
+    assert adapters.storyteller() == "", "empty: text_model writes everything"
     monkeypatch.setenv("VP_STORYTELLER", "openai/gpt-6.2-sol")
     assert adapters.storyteller() == "openai/gpt-6.2-sol"
     monkeypatch.setenv("VP_M1_PROVIDER", "openai")

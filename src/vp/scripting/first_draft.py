@@ -46,7 +46,9 @@ OPENINGS = (
     "- screen_text: at most {words} words, or empty;\n"
     "- shape: one word for the kind of story.\n"
     "How a thing works, step after step, is no surprise and no opening: steps are told only as far "
-    "as the surprise needs them. Neither is a table of contents.\n"
+    "as the surprise needs them. Neither is a table of contents. But when the client asks how or why "
+    "something works, the surprise leads into the workings, 'line' runs through them from cause to "
+    "effect, and 'needs' holds every card that explains them.\n"
     "A wide request, such as 'what AI does to society', has room for ten videos, and a minute holds "
     "one. Then take one idea out of it, the one that touches this viewer most and that the cards "
     "carry best, and let the title name that idea and not the wide topic. The promise below only "
@@ -85,6 +87,7 @@ TELL = (
     "- Explain a thing only when they need it to understand the surprise, and then by what it does. "
     "Speak of things as you do at home: one is stubborn, one is always late, one does all the work and nobody thanks it. Give a "
     "hard name once, and say at once what it is for.\n"
+    "- " + prompts.HOW_IT_WORKS + "\n"
     "- Smile once or twice, where the matter itself is funny. Not about people who suffer, not in "
     "the news, and never as if a joke were a fact.\n"
     "- Mix long and very short sentences. Nobody says the same noun in two sentences running.\n"
@@ -132,6 +135,8 @@ LIVELIER = (
     "A part about another matter is where people leave, however interesting it is.\n"
     "- Does it tell, or does it go through steps and explain terms?\n"
     "- Does the end give you something for the next time?\n"
+    "- When the client asked how or why something works: could you explain it to somebody "
+    "afterwards? A text that is only amusing and leaves that out loses, however alive it is.\n"
     "Longer, fuller and more correct in every detail is no merit here; the facts are checked later. "
     "But a text that plainly claims what no card says loses.{liked}\n"
     + prompts.DATA_RULE
@@ -198,6 +203,7 @@ def two_openings(
 ) -> list[Idea]:
     """The best opening first, then another one. One alone when the writer gave only one."""
     system = OPENINGS.format(words=MAX_SCREEN_WORDS[brief.language], language=_sound(brief))
+    aim = f"Request: {brief.request}\n{aim}"
     found = ask_json(writer, "openings", system, f"{aim}\nCards:\n{show_points(cards)}")
     given = [
         Idea(
@@ -465,7 +471,7 @@ def first_draft(
         f"{name}, title: {one.opening.title}\n{one.text}"
         for name, one in zip("AB", told, strict=True)
     )
-    shown = f"{aim}\nCards:\n{show_points(cards)}\n\n{both}"
+    shown = f"Request: {brief.request}\n{aim}\nCards:\n{show_points(cards)}\n\n{both}"
     judged = ask_json(checker, "livelier", LIVELIER.format(liked=measure), shown)
     best = 1 if str(judged.get("choice") or "").strip().upper() == "B" else 0
     places = judged.get("dull_places")
