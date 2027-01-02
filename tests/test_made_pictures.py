@@ -354,6 +354,16 @@ def test_an_order_names_the_people_of_the_viewers_and_nobody_else(
     assert (found["scene_1"].text if found else None) == sent
 
 
+def test_only_the_device_turns_its_back_to_the_camera() -> None:
+    """ "Seen from behind" was said of the phone and written of the woman: her phone then showed its
+    screen to the camera, and she held a phone and money and refused with a third hand."""
+    rules = made._ORDER + made._FIRST
+    assert "its back is towards the camera and its screen towards the person" in rules
+    assert "Its back or its edge is towards the camera" in rules
+    assert "seen from behind or from the side while" not in rules
+    assert "Nobody has more than two hands" in rules and "One photograph holds one action" in rules
+
+
 @pytest.mark.parametrize(
     "text, sent",
     [
