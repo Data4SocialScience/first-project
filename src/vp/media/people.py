@@ -34,6 +34,8 @@ CERTAIN = 0.7
 LONG_SIDE = 960
 PICTURES_AT_ONCE = 3
 _NET = 128
+STILLS = (".jpg", ".jpeg", ".png", ".webp")
+PLAIN = 12  # of 255: a smaller difference from the ground is not seen as something
 
 
 class FaceFinderError(Exception):
@@ -146,7 +148,7 @@ def faces_shown(
 ) -> tuple[float, list[Face], tuple[Light, ...]]:
     """Width / height of the source; its faces near the start, middle and end of the shot; and how
     bright it is there."""
-    still = media.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
+    still = media.suffix.lower() in STILLS
     # Something that enters late is seen by the last one. A long shot is looked at more often.
     count = 1 if still else max(3, math.ceil(length_s / 2.5) + 1)
     times = [0.0 if still else length_s * (0.06 + 0.88 * n / (count - 1)) for n in range(count)]
@@ -163,6 +165,28 @@ def faces_shown(
     if not shape:
         raise FaceFinderError(f"no picture in {media.name}")
     return shape, found, tuple(light)
+
+
+def share_in_use(media: Path, start_s: float, length_s: float) -> float:
+    """How much of the picture is something else than one plain colour, 0 to 1.
+
+    A card with one small word has next to nothing. A film counts by its fuller moment."""
+    still = media.suffix.lower() in STILLS
+    shares = []
+    for at in (None,) if still else (start_s + 0.25 * length_s, start_s + 0.75 * length_s):
+        picture = _picture(media, at)
+        if picture is not None:
+            shares.append(_in_use(picture))
+    if not shares:
+        raise FaceFinderError(f"no picture in {media.name}")
+    return max(shares)
+
+
+def _in_use(picture: Any) -> float:
+    cv2, np, *_ = _tools()
+    small = cv2.resize(picture, (160, 90), interpolation=cv2.INTER_AREA).astype(np.int16)
+    ground = np.median(small.reshape(-1, 3), axis=0)
+    return float((np.abs(small - ground).max(axis=2) > PLAIN).mean())
 
 
 def _light(picture: Any) -> Light:
