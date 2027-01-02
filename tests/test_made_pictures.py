@@ -27,7 +27,7 @@ from vp.gate_view import stock_source_provider
 from vp.ledger.made_pictures import MOST_ORDERS, PRICES_USD
 from vp.profiles.stack_profile import load_stack_profile
 from vp.providers import PROVIDER_ADAPTERS, made_pictures, pixabay
-from vp.visuals import direct, made, picture_questions
+from vp.visuals import countries, direct, made, picture_questions
 from vp.visuals.direct import Direction
 from vp.visuals.judge import Line
 from vp.visuals.settle import Rank, Settled, with_made_pictures
@@ -326,24 +326,90 @@ def test_marks_from_a_printed_book_are_no_reason_to_refuse() -> None:
     "audience, region, text, sent",
     [
         ("Pakistan", "South Asian", "A Pakistani woman closes a parcel.",
-         "A South Asian woman closes a parcel."),
-        ("Mexico", "Latin American", "A Mexican baker.", "A Latin American baker."),
+         "A Pakistani woman closes a parcel."),
+        ("Mexico", "Latin American", "The baker is a Mexican.", "The baker is a Mexican."),
+        ("Pakistan", "South Asian", "A man lays a phone away.",
+         "A man lays a phone away. Any person in it is Pakistani."),
+        ("Pakistan", "South Asian", "An East African nurse.", "An East African nurse."),
+        ("Pakistan and India", "South Asian", "See a Pakistani woman.",
+         "See a South Asian woman."),
         ("Pakistan", "South Asian", "A man walks through Karachi.", None),
         ("Pakistan", "South Asian", "An Indian farmer.", None),
-        ("Pakistan", "Punjabi", "A Pakistani woman.", None),
-        ("Pakistan", "", "A Pakistani woman.", None),
+        ("Pakistan", "South Asian", "A Pakistani singer, Madonna.", None),
+        ("Pakistan", "Punjabi", "A Pakistani woman.", "A Pakistani woman."),
+        ("Pakistan", "", "A Pakistani woman.", "A Pakistani woman."),
         ("", "South Asian", "A Pakistani woman.", None),
     ],
 )  # fmt: skip
-def test_the_viewers_nationality_becomes_their_part_of_the_world(
+def test_an_order_names_the_people_of_the_viewers_and_nobody_else(
     audience: str, region: str, text: str, sent: str | None
 ) -> None:
-    """All eight orders of the paid check of 1 January 2027 said "Pakistani" and were refused."""
+    """All eight orders of the paid check of 1 January 2027 said "Pakistani" and were refused, so
+    the large region stood there. The owner did not take those people for Pakistanis and allowed
+    the country (2 January 2027). Every other name is refused as before."""
     row = {"id": "scene_1", "real": False, "order": text}
     reply = json.dumps({"region": region, "shots": [row]})
     scene = _scene(1, SAID[1], "x") | {"audience": audience}
     found = made.orders([scene], "w", lambda *_: reply)
     assert (found["scene_1"].text if found else None) == sent
+
+
+def test_only_the_device_turns_its_back_to_the_camera() -> None:
+    """ "Seen from behind" was said of the phone and written of the woman: her phone then showed its
+    screen to the camera, and she held a phone and money and refused with a third hand."""
+    rules = made._ORDER + made._FIRST
+    assert "its back is towards the camera and its screen towards the person" in rules
+    assert "Its back or its edge is towards the camera" in rules
+    assert "seen from behind or from the side while" not in rules
+    assert "Nobody has more than two hands" in rules and "One photograph holds one action" in rules
+
+
+@pytest.mark.parametrize(
+    "text, sent",
+    [
+        ("A woman in her early 30s and a man in his late 40's.",
+         "A woman in her early thirties and a man in his late forties."),
+        ("A shop sign from the 1980s.", None), ("A crowd of 30 people.", None),
+        ("A man of 35.", None),
+    ],
+)  # fmt: skip
+def test_an_age_is_said_in_words_and_every_other_number_is_refused(
+    text: str, sent: str | None
+) -> None:
+    """Three of four orders of the paid test of 2 January 2027 said "in her early 30s"."""
+    reply = json.dumps({"shots": [{"id": "scene_1", "real": False, "order": text}]})
+    found = made.orders([_scene(1, SAID[1], "x")], "w", lambda *_: reply)
+    assert (found["scene_1"].text if found else None) == sent
+
+
+def test_the_people_of_a_film_are_of_the_viewers_country_and_not_all_alike() -> None:
+    asked: list[str] = []
+    scene = _scene(1, SAID[1], "x") | {"audience": "Pakistan"}
+    made.orders([scene], "w", lambda prompt, *_: asked.append(prompt) or "{}")
+    assert '"people_of_the_viewers": "Pakistani"' in asked[0]
+    assert "never one type or one complexion for the whole film" in asked[0]
+    assert "a man or a woman, the age in words without a figure" in asked[0]
+    made.orders([scene | {"audience": "Punjabi homes"}], "w", lambda p, *_: asked.append(p) or "{}")
+    assert '"people_of_the_viewers": "' not in asked[1]
+
+
+@pytest.mark.parametrize(
+    "audience, called",
+    [
+        ("Pakistan", "Pakistani"), ("Karachi, Pakistan", "Pakistani"), ("Pakistani women", "Pakistani"),
+        ("United Kingdom", "British"), ("UK", "British"), ("France", "French"),
+        ("Nigeria", "Nigerian"), ("Sri Lanka", "Sri Lankan"), ("South Sudan", ""),
+        ("Pakistan and India", ""), ("South Asia", ""), ("everybody", ""), ("", ""),
+    ],
+)  # fmt: skip
+def test_what_the_people_of_a_country_are_called(audience: str, called: str) -> None:
+    assert countries.people_of(audience) == called
+    if called:
+        assert made.allowed(f"Here a {called} person waits.", countries.own_names(called))
+        assert not made.allowed(
+            f"Here a {called} person waits in Karachi.", countries.own_names(called)
+        )
+        assert not made.allowed(f"Here a {called} person waits.") or called == "American"
 
 
 @pytest.mark.parametrize(
