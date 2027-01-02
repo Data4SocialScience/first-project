@@ -30,7 +30,7 @@ from vp.db.models import LedgerEntry
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
 from vp.ledger import booking
-from vp.ledger.made_pictures import KEY, orders_left, reserve_minor
+from vp.ledger.made_pictures import KEY, opening_model, orders_left, reserve_minor
 from vp.observability import get_logger
 from vp.providers import openrouter
 from vp.providers.config import get_provider_config
@@ -61,6 +61,7 @@ MAKERS = {
     "black-forest-labs/flux-3-image-klein": Maker(
         "black-forest-labs", {"resolution": "2K", "output_format": "jpeg"}
     ),
+    "google/gemini-nano-banana-3": Maker("google-vertex", {"resolution": "1K"}),
 }
 
 
@@ -120,43 +121,34 @@ def make(
     adapter_version: str,
     voice_chars: int = 0,
 ) -> dict[str, StockCandidate]:
-    """The pictures that could be made. What is missing was refused, lost or over the limit."""
+    """The pictures that could be made. What is missing was refused, lost or over the limit.
+
+    The openings come from a better model, `opening_model`. What it does not make, `model` makes.
+    """
     maker_of(model)
     if not orders:
         return {}
-
-    lost: set[str] = set()  # a server error or no answer
-
-    def one(order: Order, again: bool = False) -> tuple[bytes, str] | None:
-        return _picture(
-            ctx, order, attempt, model=model, aspect_ratio=aspect_ratio, voice_chars=voice_chars,
-            lost=lost, again=again,
-        )  # fmt: skip
-
-    # What is paid comes first and always: no limit and no refusal of a new one keeps it away.
-    paid = [o for o in orders if _is_paid(ctx, _key(ctx, o, attempt, model, aspect_ratio))]
-    data = {order.shot: one(order) for order in paid}
-    new = [order for order in orders if order.shot not in data]
-    for order in new[:_REFUSED]:  # a refusal is not repeated for all
-        data[order.shot] = one(order)
-        if data[order.shot] is not None:
-            break
-    others = [order for order in new if order.shot not in data]
-    if others and any(data.get(order.shot) for order in new):
-        with ThreadPoolExecutor(min(AT_ONCE, len(others))) as pool:
-            waiting = {o.shot: pool.submit(copy_context().run, one, o) for o in others}
-            data |= {shot: job.result() for shot, job in waiting.items()}
-    for order in orders:
-        if order.shot in lost and data.get(order.shot) is None:
-            data[order.shot] = one(order, again=True)
-            if data[order.shot] is None:
-                break  # the server is still not well
+    better = opening_model(model, aspect_ratio)
+    maker_of(better)
+    openings = [
+        order
+        for order in orders
+        if order.opening
+        and better != model
+        and not _is_paid(ctx, _key(ctx, order, attempt, model, aspect_ratio))
+    ]
+    ways: dict[str, Any] = {"aspect_ratio": aspect_ratio, "voice_chars": voice_chars}
+    # An order on its way holds more than it costs. Near the limit, two at once would refuse one.
+    first = _ordered(ctx, openings, attempt, better, at_once=AT_ONCE if attempt == 1 else 1, **ways)
+    others = [order for order in orders if order.shot not in first]
+    data = first | _ordered(ctx, others, attempt, model, at_once=AT_ONCE, **ways)
     found: dict[str, StockCandidate] = {}
     for order in orders:
         if got := data.get(order.shot):
             picture, kind = got
             scene = scenes[order.shot]
-            params = {"model": model, "scene_id": order.shot, "order": order.prompt}
+            by = better if order.shot in first else model
+            params = {"model": by, "scene_id": order.shot, "order": order.prompt}
             art = ctx.write_artifact(
                 picture,
                 media_type=kind,
@@ -187,6 +179,48 @@ def make(
                 grade="good",
             )
     return found
+
+
+def _ordered(
+    ctx: Any,
+    orders: Sequence[Order],
+    attempt: int,
+    model: str,
+    *,
+    aspect_ratio: str,
+    voice_chars: int,
+    at_once: int,
+) -> dict[str, tuple[bytes, str]]:
+    """The pictures that this one model made, by shot."""
+    if not orders:
+        return {}
+    lost: set[str] = set()  # a server error or no answer
+
+    def one(order: Order, again: bool = False) -> tuple[bytes, str] | None:
+        return _picture(
+            ctx, order, attempt, model=model, aspect_ratio=aspect_ratio, voice_chars=voice_chars,
+            lost=lost, again=again,
+        )  # fmt: skip
+
+    # What is paid comes first and always: no limit and no refusal of a new one keeps it away.
+    paid = [o for o in orders if _is_paid(ctx, _key(ctx, o, attempt, model, aspect_ratio))]
+    data: dict[str, tuple[bytes, str] | None] = {order.shot: one(order) for order in paid}
+    new = [order for order in orders if order.shot not in data]
+    for order in new[:_REFUSED]:  # a refusal is not repeated for all
+        data[order.shot] = one(order)
+        if data[order.shot] is not None:
+            break
+    others = [order for order in new if order.shot not in data]
+    if others and any(data.get(order.shot) for order in new):
+        with ThreadPoolExecutor(min(at_once, len(others))) as pool:
+            waiting = {o.shot: pool.submit(copy_context().run, one, o) for o in others}
+            data |= {shot: job.result() for shot, job in waiting.items()}
+    for order in orders:
+        if order.shot in lost and data.get(order.shot) is None:
+            data[order.shot] = one(order, again=True)
+            if data[order.shot] is None:
+                break  # the server is still not well
+    return {shot: picture for shot, picture in data.items() if picture is not None}
 
 
 def _key(

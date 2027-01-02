@@ -240,6 +240,7 @@ class Order:
     text: str  # what is to be seen, without the look
     words: str  # what is spoken meanwhile; with the shot it names a picture that is paid
     no_face: bool = False  # a real person is spoken of right before or after these words
+    opening: bool = False  # one of the first pictures of the film
 
     @property
     def prompt(self) -> str:
@@ -349,6 +350,7 @@ def orders(
         prompt += json.dumps(list(there), ensure_ascii=False)
     prompt += f"\nIts look: {json.dumps(world, ensure_ascii=False)}\nShots:\n"
     prompt += "\n".join(json.dumps(row, ensure_ascii=False) for row in rows)
+    openings = {str(row["id"]) for row in rows if "opening" in row}
     found: dict[str, Order] = {}
     reply = ask(prompt, (), "order")
     region = _region(reply)
@@ -365,7 +367,7 @@ def orders(
         if allowed(text, own):
             # No clear answer counts as yes: a face less harms no film.
             no_face = row.get("beside_real") is not False or shot in bold
-            found[shot] = Order(shot, text, said[shot], no_face)
+            found[shot] = Order(shot, text, said[shot], no_face, shot in openings)
         elif refused is not None:
             refused[shot] = (text[:300], _NAMES)
     return found

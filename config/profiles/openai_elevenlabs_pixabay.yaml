@@ -38,7 +38,8 @@ bindings:
   stock_broll: { adapter: pixabay_stock, version: "*", model: openai/gpt-6-luna }
   video_generation: { adapter: fake_video_gen, version: "*" }
   # Still pictures made for the exact words: the opening, and wherever no found picture shows them.
-  # Chosen by the owner on 31 December 2026. Limits and prices: src/vp/ledger/made_pictures.py.
+  # Chosen by the owner on 31 December 2026. Limits, prices and the better model that makes the
+  # first three pictures since 2 January 2027: src/vp/ledger/made_pictures.py.
   image_generation: { adapter: openrouter_pictures, version: "*", model: black-forest-labs/flux-3-image-klein }
   owner_media_analysis: { adapter: fake_owner_media_analysis, version: "*" }
   asset_matching: { adapter: fake_asset_matching, version: "*" }

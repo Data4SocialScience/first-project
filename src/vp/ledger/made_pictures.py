@@ -30,15 +30,30 @@ KEY = "picture-made"  # how the key of every order begins
 PRICES_USD = {
     "recraft/recraft-v4.1-flash-v2": 0.007,
     "black-forest-labs/flux-3-image-klein": 0.014,  # at 2K
+    # Paid by the token, and it thinks first: 0.044 to 0.053 in nine orders of 2 January 2027.
+    "google/gemini-nano-banana-3": 0.056,  # at 1K
 }
+# The owner's answers of 2 January 2027: it led on the opening pages, klein on the later one.
+FOR_THE_OPENING = "google/gemini-nano-banana-3"
 MOST_ORDERS = 12
-# Cents. An order holds whole cents until its exact cost is booked: 12 times 2 for the dearer
-# model, though it really costs less than 18 in all. Less would refuse the last orders by chance.
-MOST_MINOR = 24
+# Cents, decided by the coordinator on 2 January 2027. Three openings with both tries and six other
+# pictures really cost about 39. A film with a speaking person is then calculated at $2.98 at most,
+# and no video may pass $3.00. What an order holds until its cost is booked counts too, so the last
+# second try of an opening may be refused; the model of the other pictures then makes it.
+MOST_MINOR = 40
 
 _VOICE_TRIES = 2  # the voice may be read a second time after its check
 _KEPT_FOR_THE_LAST_LOOK = 12  # as in `vp.visuals.picture_questions`
 _KEPT_FOR_TEXTS = 20  # edit plan, title and description, and the check of the made pictures
+
+
+def opening_model(model: str, aspect_ratio: str) -> str:
+    """Who makes the first pictures of a film in which `model` makes the others.
+
+    An upright film keeps its model: the better one would be 756 wide there, too small for a film.
+    """
+    wide, high = (int(n) for n in (aspect_ratio or "16:9").split(":"))
+    return FOR_THE_OPENING if wide > high else model
 
 
 def reserve_minor(model: str) -> int:
