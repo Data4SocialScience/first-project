@@ -30,6 +30,7 @@ from vp.scripting.first_draft import (
     cut,
     first_draft,
     how_to_tell,
+    notes_for,
     still_there,
     tell,
     what_it_lost,
@@ -426,9 +427,16 @@ def write_script(
     several = prompts.PROMISED.format(count=plan.promised, things=plan.things)
     if teller:
         system = how_to_tell(brief, liked, model, several if plan.promised else "")
-        best = first_draft(brief, aim, cards, teller, checker, liked, system, editor).best
+        # What the editor suggests is several points. They belong only where several were asked for.
+        several_asked = bool(plan.promised)
+        more = editor if several_asked else ""
+        best = first_draft(
+            brief, aim, cards, teller, checker, liked, system, more, several=several_asked
+        ).best
         opening = best.opening
-        task = what_to_tell(brief, aim, opening, cards, editor)
+        own = notes_for(opening, cards, several=several_asked)
+        task = what_to_tell(brief, aim, opening, own, more)
+        material = f"Request: {brief.request}\nCards:\n{show_points(own)}{more}"
         sentences = cut(best.text, brief, cards, writer, several=bool(plan.promised))
     else:
         opening = _opening(brief, plan, cards, writer, checker, notes)
@@ -465,26 +473,30 @@ def write_script(
     if teller:
         # Two tellings were compared already. The thread is looked at after the fact check, which
         # is what breaks it, and only a text that does not fit is told again before.
-        sentences = _that_fits(sentences, brief, plan, rewrite, opening.title)
+        sentences = _that_fits(sentences, brief, plan, rewrite, opening.title, tries=2)
     else:
         sentences, followed = _one_thread(
             sentences, brief, plan, cards, rewrite, checker, opening.title
         )
     draft = _Draft(opening, sentences, plan, brief.language)
-    repairing = prompts.REPAIR.format(language=language)
+    repairing = (prompts.MEND if teller else prompts.REPAIR).format(language=language)
     if plan.promised:
         repairing += "\n" + prompts.REPAIR_PROMISED.format(count=plan.promised, things=plan.things)
-    if teller:
-        repairing += "\n" + prompts.REPAIR_ALIVE
+    # What had to go because the script was too long. Nobody cuts a told text without saying so.
+    shortened: list[str] = []
 
     def refused() -> list[Refusal]:
         # Cut first, so the text that was checked is exactly the text that is kept.
+        whole = list(draft.sentences)
         draft.sentences = cut_to_length(
             draft.sentences,
             target_seconds=brief.target_seconds,
             chars_per_second=brief.chars_per_second,
             stories=stories(draft.sentences, cards),
         )
+        if teller:
+            left = {s.sentence_id for s in draft.sentences}
+            shortened.extend(s.text for s in whole if s.sentence_id not in left)
         counted = draft.say_the_number()
         found, draft.verdicts = check_all(
             draft.items(), cards, checker, call_to_action=brief.call_to_action, counted=counted
@@ -500,7 +512,7 @@ def write_script(
 
     def repair(failing: list[Refusal]) -> None:
         fixes = ask_json(
-            writer,
+            teller or writer,  # the one who told it mends it; a smaller writer flattened the part
             "repair",
             repairing,
             f"{material}\n\nScript:\n{json.dumps(draft.items(), ensure_ascii=False)}\n\n"
@@ -555,11 +567,17 @@ def write_script(
             return seen, lost
         marked = "\n".join(f"[{m.item_id}] {m.reason}" for m in together(lost or [], again))
         kept = (list(draft.sentences), dict(draft.extra), draft.said, draft.verdicts, len(removed))
+        cuts = len(shortened)
         ask = f"{prompts.WHOLE}\nScript:\n{json.dumps(seen, ensure_ascii=False)}\nMarked:\n{marked}"
+        if teller:
+            room = round(brief.target_seconds * brief.chars_per_second)
+            ask += f"\n{prompts.WHOLE_ALIVE.format(most=room)}"
         if holes:
             ask += f"\n{prompts.HOLES}\n" + "\n".join(f"- {h.text} ({h.reason})" for h in holes)
         try:
             new = rewrite("whole", ask)
+            if teller:
+                new = _that_fits(new, brief, plan, rewrite, draft.extra["title"])
             if told(new) >= min(told(draft.sentences), plan.promised):
                 draft.sentences = new
                 failing = refused()
@@ -574,6 +592,8 @@ def write_script(
                     closed = bool(holes) and len(gaps) == len(holes)
                     better = closed or len(still or []) < len(lost or []) or len(left) < len(again)
                     no_worse = still is not None and len(still) <= len(lost or [])
+                    # A part that was cut out of the new text is a new hole, not a closed one.
+                    no_worse = no_worse and len(shortened) == cuts
                     if better and no_worse:
                         return now, still
         except PipelineFailure as exc:  # an unusable reply: the checked script stands
@@ -582,7 +602,34 @@ def write_script(
         failing = []
         draft.sentences, draft.extra, draft.said, draft.verdicts, known = kept
         del removed[known:]
+        del shortened[cuts:]
         return seen, lost
+
+    def fitting_title(lost: list[Refusal]) -> list[Refusal]:
+        """Another title when the finished script does not give what this one promises.
+
+        It counts only when every check passes again and a viewer then gets lost at fewer places.
+        """
+        kept = (list(draft.sentences), dict(draft.extra), draft.said, draft.verdicts)
+        cuts = len(shortened)
+        why = "\n".join(m.reason for m in lost if m.item_id == "title")
+        script = json.dumps(_titled(draft.extra["title"], draft.sentences), ensure_ascii=False)
+        try:
+            asked = f"Request: {brief.request}\nScript:\n{script}\nThe title: {why}"
+            system = prompts.FITTING_TITLE.format(language=language)
+            new = _spoken(str(ask_json(writer, "title", system, asked).get("title") or ""))
+            if new and new != draft.extra["title"]:
+                draft.extra["title"] = new
+                if not refused() and draft.sentences == kept[0]:
+                    still = jumping()[1]
+                    if still is not None and len(still) < len(lost):
+                        return still
+        except PipelineFailure as exc:  # an unusable reply: the title before stands, and is marked
+            if exc.failure_type != FailureType.INTEGRITY_FAILED:
+                raise
+        draft.sentences, draft.extra, draft.said, draft.verdicts = kept
+        del shortened[cuts:]
+        return lost
 
     looked, jumped = as_one_piece()
     for_readers = _read_aloud(
@@ -599,13 +646,15 @@ def write_script(
         repair=repair if rounds < REPAIR_ROUNDS else None,
         alive=teller is not None,
     )
-    doubted = draft.refused_and_kept()
     lines = _titled(draft.extra["title"], draft.sentences)
     # The fact check and the polish change and take out sentences, so the end is looked at as well.
     lost = jumped if lines == looked else jumping()[1]
     if lost is None:
         lost = []
         draft.unjudged.append("whether a viewer can follow the text")
+    if teller and not plan.promised and any(m.item_id == "title" for m in lost):
+        lost = fitting_title(lost)
+    doubted = draft.refused_and_kept()
     unkept = _unkept_promise(draft, brief, plan)
     unkept += [
         Refusal(
@@ -640,6 +689,7 @@ def write_script(
             f"There is good material for about {seconds:.0f} seconds, "
             f"not {brief.target_seconds:.0f}. The video is shorter instead of padded."
         )
+    messages += [f"Left out because the script was too long: {text}" for text in shortened]
     messages += [
         f"Still sounds written, not spoken: {mark.text} ({mark.reason})" for mark in for_readers
     ]
@@ -707,20 +757,25 @@ def _that_fits(
     plan: Plan,
     rewrite: Callable[[str, str], list[Sentence]],
     title: str,
+    tries: int = 1,
 ) -> list[Sentence]:
     """Told once more when it is too long, so that no part is cut out of the middle of a thought."""
     size = {"target_seconds": brief.target_seconds, "chars_per_second": brief.chars_per_second}
-    if not too_long(sentences, **size):
-        return sentences
-    script = json.dumps(_titled(title, sentences), ensure_ascii=False)
-    try:
-        new = rewrite("write_again", f"{_shorter(sentences, brief)}\nScript:\n{script}")
-    except PipelineFailure as exc:
-        if exc.failure_type != FailureType.INTEGRITY_FAILED:
-            raise
-        return sentences
-    shorter = sum(len(s.text) for s in new) < sum(len(s.text) for s in sentences)
-    return new if shorter and told(new) >= min(told(sentences), plan.promised) else sentences
+    for _ in range(tries):
+        if not too_long(sentences, **size):
+            break
+        script = json.dumps(_titled(title, sentences), ensure_ascii=False)
+        try:
+            new = rewrite("write_again", f"{_shorter(sentences, brief)}\nScript:\n{script}")
+        except PipelineFailure as exc:
+            if exc.failure_type != FailureType.INTEGRITY_FAILED:
+                raise
+            break
+        shorter = sum(len(s.text) for s in new) < sum(len(s.text) for s in sentences)
+        if not shorter or told(new) < min(told(sentences), plan.promised):
+            break
+        sentences = new
+    return sentences
 
 
 def _one_thread(

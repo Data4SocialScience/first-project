@@ -36,18 +36,25 @@ OPENINGS = (
     "really think so;\n"
     "- truth: what the cards say instead, or why it is so, in one sentence;\n"
     "- line: how one idea runs from the first words over the truth to the end, in one sentence;\n"
-    "- title: promises something the cards keep and answers to what the client asked for;\n"
+    "- needs: the ids of the cards that this one idea needs, usually three to six. They belong "
+    "together: each is a reason for the truth, an example of it, or what it changes for the viewer. "
+    "An interesting card about another matter stays out;\n"
+    "- title: names this one idea and promises what its cards keep, no more;\n"
     "- spoken_line: the first words, at most 15. They put the viewer into a moment of their own day, "
     "where the belief is at work. No greeting, no 'in this video', no question out of a textbook;\n"
-    "- first_picture, in English: one thing that really happens in that moment and that a camera "
-    "can film. Nobody has to read anything in it;\n"
+    "- first_picture, in English: " + prompts.ONE_MOMENT + ";\n"
     "- screen_text: at most {words} words, or empty;\n"
     "- shape: one word for the kind of story.\n"
     "How a thing works, step after step, is no surprise and no opening: steps are told only as far "
-    "as the surprise needs them. Neither is a table of contents. When the client asked for several "
-    "things, the surprise is about all of them together, never about a single one.\n"
+    "as the surprise needs them. Neither is a table of contents.\n"
+    "A wide request, such as 'what AI does to society', has room for ten videos, and a minute holds "
+    "one. Then take one idea out of it, the one that touches this viewer most and that the cards "
+    "carry best, and let the title name that idea and not the wide topic. The promise below only "
+    "says where the client is heading; do not go through its parts. But when the client asked for a "
+    "number of things, or named the things, every one of them belongs: then the surprise is about "
+    "all of them together, never about a single one.\n"
     "Say nothing that the cards do not hold.\n{language}\n" + prompts.DATA_RULE + "\n"
-    'Shape: {{"openings": [{{"belief": "", "truth": "", "line": "", "title": "", "spoken_line": "", '
+    'Shape: {{"openings": [{{"belief": "", "truth": "", "line": "", "needs": [""], "title": "", "spoken_line": "", '
     '"first_picture": "", "screen_text": "", "shape": ""}}]}}'
 )
 
@@ -55,8 +62,11 @@ PICK = (
     "Somebody's thumb is ready to swipe. Which of these openings makes them stay, and which is the "
     "second best? Look for the surprise: does this audience really think what 'belief' says, and do "
     "the cards prove what 'truth' says? An opening is no better because it covers more of the topic. "
-    "One that can only be followed by steps or by a list is the worst. The title must still answer "
-    "to what the client asked for. Take two that lead to two different videos.\n"
+    "One that can only be followed by steps or by a list is the worst. So is one whose title "
+    "promises more than its 'line' tells: a wide title over one small story. Look at the cards under "
+    "'needs' too: do they belong to this one idea, and are they enough for a minute? The client must "
+    "find their request in it, but one idea out of a wide request is right, and no fault. "
+    "Take two that lead to two different videos.\n"
     + prompts.DATA_RULE
     + '\nShape: {"choice": 1, "second": 2, "why": ""}'
 )
@@ -65,7 +75,8 @@ TELL = (
     "People love to listen to you. You have found something out, and one person sits in front of "
     "you who has about {seconds} seconds. Tell it to them, in one go.\n"
     "You have one opening, the one idea behind it, and notes. The notes are only what you know; "
-    "nobody wants to hear them read out. Use the few that the idea needs and leave the rest.\n"
+    "nobody wants to hear them read out. Use the few that the idea needs and leave the rest: a good "
+    "note about another matter stays out, and nobody misses it.\n"
     "- Begin in the moment of the opening and stay in that world. What the thing does, it does there: "
     "to this viewer, in this house, on this phone.\n"
     "- The viewer believes something. Let them believe it for a moment, then turn it round.\n"
@@ -117,6 +128,8 @@ LIVELIER = (
     "- Is there a moment that you know from your own day, and does the text stay with it?\n"
     "- Does something turn out otherwise than you thought?\n"
     "- Does each thing come out of the one before, or could parts change places?\n"
+    "- Does it stay with the one idea of its title to the end, and give what the title promises? "
+    "A part about another matter is where people leave, however interesting it is.\n"
     "- Does it tell, or does it go through steps and explain terms?\n"
     "- Does the end give you something for the next time?\n"
     "Longer, fuller and more correct in every detail is no merit here; the facts are checked later. "
@@ -135,6 +148,29 @@ class Told(_Frozen):
 
     opening: Opening
     text: str
+
+
+class Idea(Opening):
+    """An opening with the ids of the cards that its one idea needs."""
+
+    needs: tuple[str, ...] = ()
+
+
+FEWEST_NOTES = 3
+
+
+def notes_for(
+    opening: Opening, cards: Sequence[FactCard], *, several: bool = False
+) -> Sequence[FactCard]:
+    """The cards of the one idea. Whoever gets them all tells of them all (2 January 2027).
+
+    All of them when the client asked for a number of things, or when too few were named. What the
+    client says about themselves is never left away. The fact check always reads every card.
+    """
+    named = set(getattr(opening, "needs", ()))
+    if several or sum(c.card_id in named for c in cards) < FEWEST_NOTES:
+        return cards
+    return [c for c in cards if c.card_id in named or c.kind != "world"]
 
 
 class FirstDraft(_Frozen):
@@ -159,12 +195,15 @@ def two_openings(
     cards: Sequence[FactCard],
     writer: TextModel,
     checker: TextModel,
-) -> list[Opening]:
+) -> list[Idea]:
     """The best opening first, then another one. One alone when the writer gave only one."""
     system = OPENINGS.format(words=MAX_SCREEN_WORDS[brief.language], language=_sound(brief))
     found = ask_json(writer, "openings", system, f"{aim}\nCards:\n{show_points(cards)}")
     given = [
-        Opening(**{key: without_marks(str(row.get(key) or "")) for key in Opening.model_fields})
+        Idea(
+            **{key: without_marks(str(row.get(key) or "")) for key in Opening.model_fields},
+            needs=names(row.get("needs")),
+        )
         for row in rows(found, "openings")
         if row.get("title") and row.get("spoken_line")
     ]
@@ -209,7 +248,7 @@ def how_to_tell(
 def what_to_tell(
     brief: ScriptBrief, aim: str, opening: Opening, cards: Sequence[FactCard], more: str = ""
 ) -> str:
-    idea = opening.model_dump_json(exclude={"screen_text", "shape"})
+    idea = opening.model_dump_json(exclude={"screen_text", "shape", "needs"})
     end = f"\nAt the end ask for this: {brief.call_to_action}" if brief.call_to_action else ""
     return (
         f"Request: {brief.request}\n{aim}\nOpening: {idea}{end}\nNotes:\n{show_points(cards)}{more}"
@@ -254,8 +293,9 @@ CUT = (
     "For each part give: the first and the last sentence; the cards that prove what it states, none when "
     "it states nothing; an importance from 1 (can go) to 5 (the video fails without it, or the next "
     "part cannot be understood without it); a short tone word; the words to stress; and under 'keep' the "
-    "few words, copied letter by letter, that hold an image, a joke, a reaction or the turn of the "
-    "story. Most parts have one at most, many have none.\n{presenter}\n{points}\n"
+    "few words, copied letter by letter, that hold an image, a joke, a reaction, the turn of the "
+    "story or the bridge from the part before. Most parts have one at most, many have none."
+    "\n{presenter}\n{points}\n"
     + prompts.DATA_RULE
     + '\nShape: {{"parts": [{{"first": 1, "last": 2, "cards": [""], "importance": 3, "tone": "", '
     '"stress": [""], "keep": [""], "on_camera": false, "point": 0}}]}}'
@@ -282,6 +322,13 @@ def _ranges(given: Sequence[Mapping[str, Any]], count: int) -> list[tuple[int, i
     if at < count:
         add(at, count - 1, None)
     return out
+
+
+def _bridge(part: str) -> tuple[str, ...]:
+    """A question at the beginning of a part is what the viewer asks there. Without it the part
+    begins out of nothing, and the polish had taken such a question away (2 January 2027)."""
+    first = in_sentences(part)[:1]
+    return tuple(s for s in first if s != part and s.endswith(("؟", "?")))
 
 
 def cut(
@@ -323,7 +370,7 @@ def cut(
                 importance=min(max(importance, 1), 5) if isinstance(importance, int) else 4,
                 tone=str(row.get("tone") or ""),
                 stress=those("stress"),
-                keep=those("keep"),
+                keep=tuple(dict.fromkeys([*those("keep"), *_bridge(part)])),
                 on_camera=bool(row.get("on_camera")),
                 point=point
                 if isinstance(point, int) and not isinstance(point, bool) and point > 0
@@ -386,6 +433,8 @@ def first_draft(
     liked: ModelText | None = None,
     system: str = "",
     more: str = "",
+    *,
+    several: bool = False,
 ) -> FirstDraft:
     """Two openings, both told to the end, and a model of another company takes the livelier one."""
     if writer.company.strip().lower() == checker.company.strip().lower():
@@ -399,7 +448,8 @@ def first_draft(
     unusable: PipelineFailure | None = None
     for opening in two_openings(brief, aim, cards, writer, checker):
         try:
-            text = tell(writer, how, what_to_tell(brief, aim, opening, cards, more))
+            notes = notes_for(opening, cards, several=several)
+            text = tell(writer, how, what_to_tell(brief, aim, opening, notes, more))
         except PipelineFailure as exc:  # one good telling is enough to go on with
             if exc.failure_type != FailureType.INTEGRITY_FAILED:
                 raise
@@ -411,7 +461,10 @@ def first_draft(
     if len(told) == 1:
         return FirstDraft(best=told[0])
     measure = _MEASURE.format(spoken="\n".join(liked.spoken)) if liked else ""
-    both = "\n\n".join(f"{name}:\n{one.text}" for name, one in zip("AB", told, strict=True))
+    both = "\n\n".join(
+        f"{name}, title: {one.opening.title}\n{one.text}"
+        for name, one in zip("AB", told, strict=True)
+    )
     shown = f"{aim}\nCards:\n{show_points(cards)}\n\n{both}"
     judged = ask_json(checker, "livelier", LIVELIER.format(liked=measure), shown)
     best = 1 if str(judged.get("choice") or "").strip().upper() == "B" else 0

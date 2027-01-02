@@ -9,6 +9,7 @@ from tests.test_scripting_stage import BRIEF, PAGES, PLAN, Recorded
 from tests.test_scripting_stage import CARDS as ROWS
 
 from vp.failures import PipelineFailure
+from vp.scripting import prompts
 from vp.scripting.cards import world_cards
 from vp.scripting.examples import LIKED_TEXT
 from vp.scripting.first_draft import OPENINGS, TELL, first_draft
@@ -102,6 +103,21 @@ def test_one_usable_telling_is_enough_to_go_on(bad: Any, first: bool) -> None:
     assert draft.best.text == good["told"] and draft.other is None
     assert draft.best.opening.title == ("Title 2" if first else "Title 1")
     assert checker.steps() == ["pick"], "one text needs no comparison"
+
+
+def test_a_wide_request_becomes_one_idea_and_the_title_names_it() -> None:
+    assert "take one idea out of it" in OPENINGS and "not the wide topic" in OPENINGS
+    writer, checker = _models({"choice": 1, "second": 2}, {"choice": "A"})
+    first_draft(BRIEF, "", CARDS, writer, checker)
+    step, system, user = checker.asked[-1]
+    assert step == "livelier" and "give what the title promises" in system
+    assert "A, title: Title 1" in user and "B, title: Title 2" in user
+
+
+def test_the_first_picture_is_one_moment_in_both_ways_of_writing() -> None:
+    for asked in (OPENINGS, prompts.OPENINGS):
+        assert prompts.ONE_MOMENT in asked
+    assert "counts out banknotes" not in prompts.OPENINGS, "one photo cannot show that"
 
 
 def test_the_facts_stay_bound_to_the_notes() -> None:

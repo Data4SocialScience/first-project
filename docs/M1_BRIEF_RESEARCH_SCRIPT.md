@@ -142,14 +142,18 @@ scene or a missing turn help the writer and never stop a video; the marks that s
 
 **A storyteller** (since 2 January 2027; off until the owner chooses one). `STORYTELLER` in `scripting/adapters.py` is one line with
 the name of a stronger model, or empty: then everything above holds. `VP_STORYTELLER` sets it for one run. With it, that model
-writes three openings, each from a surprise, tells two of them to the end (`first_draft.py`), and the checker's company picks the
-livelier one. `STORY_REPAIRS` (a line of its own, because `text_model` also drives the shot list, the editor and the title) then only cuts: it answers with sentence numbers and code puts the words in, so nothing is changed. It
-also names the images, jokes and turns (`Sentence.keep`). The fact check is the same and as strict. Where it takes a part out, or
-the image in it, the storyteller tells the whole once more; that text passes the same check or is not taken. The polish touches
+writes three openings, each from a surprise and with the cards that its one idea needs (`Idea.needs`), tells two of them to the end from
+those cards only (`first_draft.py`; the fact check still reads every card), and the checker's company picks the livelier one that keeps its title. A
+wide request becomes one idea, and the title names that idea. `STORY_REPAIRS` (a line of its own, because `text_model` also drives the shot list, the editor and the title) then only cuts: it answers with sentence numbers and code puts the words in, so nothing is changed. It
+also names the images, jokes and turns (`Sentence.keep`). A question at the beginning of a part is its bridge and is kept like a joke. The fact check is the same and as strict. What it refuses
+the storyteller mends itself (`MEND`): only the refused words, the rest letter by letter. Where a part goes, or
+the image in it, the storyteller tells the whole once more; that text passes the same check or is not taken. A text that is too long is told
+shorter (twice before the check, once after the whole); what has to be cut all the same is named in the messages. When the finished script does not keep its title,
+it gets another one, which passes the fact check and the thread reader or is not taken. The polish touches
 only what is marked, may not lose what is in `keep`, and may not put "a special part" where a name stood. Words that were said anew in all rounds
 and are still marked give way to the told ones, which are checked again. The marks are the same, and a person still sees them. Never
-a model of the checker's company; one without a price stops before anything is paid. At most 5 calls of the storyteller and 42 in all, 47 with the
-better research.
+a model of the checker's company; one without a price stops before anything is paid. At most 10 calls of the storyteller and 49 in all, 54 with the
+better research. In the first real run one call of the storyteller cost about 2 cents.
 
 **Several promised things ("five ways to ...")** are told and not counted off (owner, 1 January 2027). The title says the number;
 the voice need not. Each thing begins with what somebody does, and what was just said leads to it only where it truly does.

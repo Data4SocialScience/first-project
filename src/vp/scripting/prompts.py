@@ -255,6 +255,15 @@ _WHAT_WAS_ASKED = (
     "talk, not like a page of conditions.\n"
 )
 
+# Visuals, 2 January 2027: a picture of somebody who counts, hands over, snatches or turns away was
+# refused every time, because one still picture cannot show a movement.
+ONE_MOMENT = (
+    "one single moment that one photo can show completely: who is there, where, with what in "
+    "their hands or before them, and what one sees at once. Nothing that needs a movement or a "
+    "before and after, such as counting, handing over, snatching or turning away, and nobody has to read "
+    "anything in it"
+)
+
 OPENINGS = (
     "Write three clearly different openings for this video. Each has a title that promises "
     "something the cards keep, the first spoken line, the first picture, and at most {words} words of "
@@ -268,11 +277,13 @@ OPENINGS = (
     "everybody can picture and on which all the rest can hang. Write it down as 'line', in one sentence: "
     "what the video is really about, where it turns, and where it ends. The three have different lines.\n"
     + _WHAT_WAS_ASKED
-    + "The first picture, in English, is one striking thing that really happens in the matter of "
-    "this video: somebody does something, or something goes wrong, and the viewer sees at once what "
-    "the video is about. A camera can film it and nobody has to read: no message, no writing on a "
-    "screen or on paper, and nobody who only looks at a phone. A warning about a false job is a hand "
-    "that counts out banknotes to a stranger, not the message that asks for them.\n"
+    + "The first picture, in English, is something striking out of the matter of this video, so "
+    "that the viewer sees at once what the video is about. It is "
+    + ONE_MOMENT
+    + ": no message, no "
+    "writing on a screen or on paper, and nobody who only looks at a phone. A warning about a false "
+    "job is a worried young man at a table with a few banknotes in his hand and an empty wallet "
+    "beside them, not the message that asks for the money.\n"
     "The first spoken line has at most 15 words and decides whether anybody stays. Begin in the "
     "middle: with a person and what happened to them, a sum that surprises, or a mistake that this "
     "viewer could make today. No greeting, no 'in this video', no general remark about our times, "
@@ -444,7 +455,7 @@ THREAD_OF_A_LIST = (
 TOO_LONG = (
     "The script has {have} characters and only {most} fit. What is too much is cut away without "
     "looking at the sense. So say less about the weaker things and keep the story of the person "
-    "whole. The new script has at most {most} characters."
+    "whole. Rather leave a whole side matter out than make every part shorter. The new script has at most {most} characters."
 )
 
 STRONGER = (
@@ -596,11 +607,38 @@ KEEP_ALIVE = (
     "'a thing' or 'this form' where a name stood: a name that is hard gets a few plain words beside it. "
     "No explanation that was not there."
 )
-REPAIR_ALIVE = (
-    "Take out only what the cards do not say, often a few words, and leave the rest of that part as "
-    "it stands. An image or a joke goes only when it is itself what was refused. Then look at the "
-    "part before and the one after: what is left must still lead from one to the other. Give null only "
-    "when nothing of the part can stay."
+# The storyteller mends its own text. On 2 January 2027 the small writer put a sentence out of a
+# textbook where one or two words had been too strong, and with them went the bridges. The first
+# words are those of REPAIR on purpose.
+MEND = (
+    "A checker refused some items of your script. You told it, so you mend it, in your own voice, "
+    "and only those items.\n"
+    "- Mostly a word or half a sentence is too strong. Change just that, and leave the rest of the "
+    "item letter by letter: its question at the beginning, its image, its joke.\n"
+    "- What a card only plans, claims or holds possible stays a plan, a claim or a 'may', and who "
+    "says it stays with it. Two things that stand side by side in the cards are not each other's "
+    "reason: no 'because' and no 'that is why' without a card.\n"
+    "- When the whole statement has no card, say there what a card does hold and the same idea "
+    "needs, or something that claims nothing, such as what the viewer now asks. Give null only when "
+    "nobody would miss the item.\n"
+    "- Then read it aloud with the part before and the one after: it must still lead from one to the "
+    "other. Never an explanation out of a textbook, and not longer than it was.\n{language}\n"
+    + DATA_RULE
+    + "\n"
+    'Shape: {{"items": [{{"id": "", "text": "", "cards": [""]}}]}}'
+)
+WHOLE_ALIVE = (
+    "What is not marked was good: keep it, word for word where you can, with its images and jokes. "
+    "A part that has nothing to do with the opening goes out as a whole. Do not tie it on with a "
+    "reason that no card gives. At most {most} characters."
+)
+FITTING_TITLE = (
+    "The script of a video is finished, and its title promises something that the script does not "
+    "give. Write the title that fits this script: it names the one idea that the script really "
+    "tells, makes the viewer curious about it, and promises nothing else. Short, in the words people "
+    "say. It states nothing that the script does not state.\n{language}\n"
+    + DATA_RULE
+    + '\nShape: {{"title": ""}}'
 )
 HOLES = (
     "These parts, or pieces of them, were taken out because no card says it. Do not bring it back in "

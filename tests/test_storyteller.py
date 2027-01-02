@@ -19,7 +19,15 @@ from vp.failures import PipelineFailure
 from vp.ledger.estimate import UnknownPrice
 from vp.scripting import adapters, prompts
 from vp.scripting.cards import world_cards
-from vp.scripting.first_draft import blurs, cut, how_to_tell, in_sentences, still_there
+from vp.scripting.first_draft import (
+    Idea,
+    blurs,
+    cut,
+    how_to_tell,
+    in_sentences,
+    notes_for,
+    still_there,
+)
 from vp.scripting.models import FinishedScript
 from vp.scripting.stage import write_script
 
@@ -68,14 +76,16 @@ def _write(
         openings={"openings": OPENINGS},
         tell={"told": told},
         whole={"told": more.pop("whole", TOLD)},
-        write_again={"told": TOLD},
+        write_again=more.pop("again", {"told": TOLD}),
+        repair=more.pop("repair", {"items": []}),
     )
+    teller.replies["openings"] = {"openings": more.pop("openings", OPENINGS)}
     nothing: dict[str, Any] = {"items": []}
     writer = Recorded(
         "alpha",
         cards={"cards": ROWS},
         cut=parts if isinstance(parts, list) else {"parts": PARTS},
-        repair=more.pop("repair", nothing),
+        title=more.pop("title", {"title": ""}),
         read_aloud=more.pop("read_aloud", nothing),
         missing={"sentences": []},
     )
@@ -112,7 +122,7 @@ def test_without_a_storyteller_everything_is_as_before() -> None:
     assert not any(
         new in system
         for _, system, _ in writer.asked
-        for new in (prompts.KEEP_ALIVE, prompts.REPAIR_ALIVE)
+        for new in (prompts.KEEP_ALIVE, prompts.MEND.format(language=""))
     )
 
 
@@ -125,7 +135,8 @@ def test_what_the_fact_check_takes_out_leaves_no_hole() -> None:
     asked = teller.asked[-1][2]
     assert prompts.HOLES in asked and LIE in asked.split(prompts.HOLES)[1]
     assert " ".join(s.text for s in script.sentences) == TOLD
-    assert prompts.REPAIR_ALIVE in next(s for step, s, _ in writer.asked if step == "repair")
+    assert "repair" not in writer.steps(), "the small writer flattened what it repaired"
+    assert "in your own voice" in next(s for step, s, _ in teller.asked if step == "repair")
 
 
 def test_an_image_that_went_with_the_repair_is_a_hole_as_well() -> None:
@@ -143,9 +154,98 @@ def test_the_whole_told_again_must_pass_the_same_fact_check() -> None:
     gone = {"items": [{"id": "s03", "text": None}]}
     cuts = [{"parts": LIE_PARTS}, {"parts": LIE_PARTS}]
     script, teller, _, _ = _write(WITH_A_LIE, cuts, repair=gone, brief=ROOM, whole=WITH_A_LIE)
-    assert teller.steps()[-1] == "whole"
+    assert teller.steps()[-2:] == ["whole", "repair"]
     # The teller repeats the lie: it is taken out once more.
     assert "Harvard" not in " ".join(s.text for s in script.sentences)
+
+
+# --- One idea, nothing cut in silence, and a title that fits (2 January 2027) -----------------------
+
+
+def test_the_storyteller_gets_only_the_notes_of_its_one_idea() -> None:
+    notes = [
+        *CARDS,
+        CARDS[0].model_copy(update={"card_id": "w4", "fact": "Pots are sold in Sindh"}),
+    ]
+    idea = Idea(title="t", spoken_line="l", first_picture="p", needs=("w1", "w2", "w3", "w9"))
+    assert [c.card_id for c in notes_for(idea, notes)] == ["w1", "w2", "w3"]
+    assert notes_for(idea, notes, several=True) == notes, "every promised thing needs its notes"
+    assert notes_for(idea.model_copy(update={"needs": ("w1", "w9")}), notes) == notes
+    own = notes[3].model_copy(update={"kind": "client"})
+    assert own in notes_for(idea, [*notes[:3], own]), "the client's own facts are never left away"
+
+
+def test_the_check_still_reads_every_card() -> None:
+    quote = "A little water moves through the wall and dries outside."
+    rows = [*ROWS, {"fact": "Water dries on the outside", "quote": quote, "source_id": "p1"}]
+    want = len(world_cards(rows, PAGES))
+    assert want > 3
+    needs = [{**OPENINGS[0], "needs": ["w1", "w2", "w3"]}, *OPENINGS[1:]]
+    teller = Recorded("gamma", openings={"openings": needs}, tell={"told": TOLD})
+    writer = Recorded("alpha", cards={"cards": rows}, cut={"parts": PARTS})
+    checker = Recorded(
+        "beta", pick={"choice": 1, "second": 2}, livelier={"choice": "A"}, check=honest
+    )
+    write_script(BRIEF, PLAN, PAGES, reader=writer, writer=writer, checker=checker, teller=teller)
+    told = [user for step, _, user in teller.asked if step == "tell"]
+    assert "[w4]" not in told[0] and "[w4]" in told[1], "the second opening named no cards"
+    assert all("[w4]" in user for step, _, user in checker.asked if step == "check")
+
+
+def test_a_mended_part_keeps_what_was_not_refused() -> None:
+    mended = {"items": [{"id": "s03", "text": "Maybe so, and the pot giggles.", "cards": []}]}
+    script, teller, _, _ = _write(WITH_A_LIE, [{"parts": LIE_PARTS}], repair=mended, brief=ROOM)
+    assert teller.steps() == ["openings", "tell", "tell", "repair"]
+    assert " ".join(_texts(script).values()) == WITH_A_LIE.replace(
+        LIE, "Maybe so, and the pot giggles."
+    )
+
+
+def test_a_question_at_the_beginning_of_a_part_is_its_bridge() -> None:
+    text = "یہ گھڑا ہے۔ تو کیا اس سے دور رہیں؟ نہیں۔ پانی ٹھنڈا رہتا ہے۔"
+    rows = [{"first": 1, "last": 1}, {"first": 2, "last": 3}, {"first": 4, "last": 4}]
+    out = cut(text, UR, CARDS, Recorded("alpha", cut={"parts": rows}))
+    assert [s.keep for s in out] == [(), ("تو کیا اس سے دور رہیں؟",), ()]
+
+
+LONG = TOLD + " And so on it goes, the old pot on its shelf." * 3
+LONG_PARTS = [*PARTS, {"first": 7, "last": 9, "importance": 1}]
+
+
+def test_what_is_told_again_is_never_cut_in_silence() -> None:
+    gone = {"items": [{"id": "s03", "text": None}]}
+    small = ROOM.model_copy(update={"target_seconds": 14})
+    cuts = [{"parts": LIE_PARTS}, {"parts": LONG_PARTS}, {"parts": PARTS}]
+    script, teller, _, _ = _write(WITH_A_LIE, cuts, repair=gone, brief=small, whole=LONG)
+    assert teller.steps()[-2:] == ["whole", "write_again"], "too long: told shorter, not cut"
+    assert " ".join(_texts(script).values()) == TOLD
+    assert not any("too long" in m for m in script.messages)
+
+
+def test_what_had_to_be_cut_all_the_same_is_named() -> None:
+    long = LONG + " Look at yours."
+    parts = [*LONG_PARTS, {"first": 10, "last": 10, "importance": 5}]
+    script, _, _, _ = _write(long, [{"parts": parts}, {"parts": parts}], again={"told": long})
+    assert "And so on" not in " ".join(_texts(script).values())
+    assert any("Left out because the script was too long: And so on" in m for m in script.messages)
+
+
+def _title_lost(user: str) -> dict[str, Any]:
+    lost = '"title": "Why an old pot sweats"' not in user
+    return {"items": [{"id": "title", "reason": "no ice in it"}] if lost else []}
+
+
+@pytest.mark.parametrize(
+    ("title", "wins"),
+    [("Why an old pot sweats", True), ("The pot that Harvard loves", False), ("", False)],
+)
+def test_a_title_that_the_text_does_not_keep_is_replaced(title: str, wins: bool) -> None:
+    script, _, writer, _ = _write(title={"title": title}, thread=_title_lost)
+    assert writer.steps().count("title") == 1
+    assert (script.title == title) is wins
+    marked = [m.item_id for m in script.for_readers]
+    assert ("title" in marked) is not wins, "one that nobody can mend goes to a person"
+    assert {v.item_id: v.text for v in script.verdicts}["title"] == script.title
 
 
 def test_a_text_that_does_not_fit_is_told_again_before_anything_is_cut_out() -> None:
@@ -379,10 +479,12 @@ def test_the_number_of_paid_calls_with_a_storyteller_has_a_fixed_upper_limit(
         seen.append(system)
         data = _storyteller_reply(system, user)
         if system.startswith("People love"):
-            first = sum(s.startswith("People love") for s in seen) <= 2
-            data["told"] += f" {lie}" + " On it goes, this old story of a pot." * (
-                30 if first else 0
-            )
+            # Too long in both tellings and once more after that, and again when told as a whole.
+            turn = sum(s.startswith("People love") for s in seen)
+            more = {1: 30, 2: 30, 3: 20, 5: 20}.get(turn, 0)
+            data["told"] += f" {lie}" + " On it goes, this old story of a pot." * more
+        if system.startswith("The script of a video is finished, and its title"):
+            data = {"title": "Another title"}
         if system.startswith("Read this script aloud"):
             tries = sum(s.startswith("Read this script") for s in seen)
             more = {
@@ -391,7 +493,7 @@ def test_the_number_of_paid_calls_with_a_storyteller_has_a_fixed_upper_limit(
             }
             data = _said(**more)
         if system.startswith(("You listen", "You watch a video once")):
-            data = _marks("s01", "s02")
+            data = _marks("s01", "s02", "title")
         for item in data["items"] if system.startswith("You are a strict") else []:
             if "Harvard" in user.split(f"[{item['id']}] ", 1)[1].splitlines()[0]:
                 item.update(verdict="unsupported", cards=[])
@@ -401,13 +503,16 @@ def test_the_number_of_paid_calls_with_a_storyteller_has_a_fixed_upper_limit(
     brief = {"title": "x", "language": "ur", "script_style": "explainer", "target_duration_s": 30}
     connected._write(ctx, brief)
     by_model = {m: sum(model == m for _, model in used) for _, m in used}
-    # The dear one: one for the openings, two tellings, one that fits, one without the holes.
-    assert by_model[TELLER] == 5
-    # The writer: the plan, three cuts, three repairs, three rounds of polish. The checker: the two
-    # choices, the fact checks, the thread and the listener.
-    assert by_model["openai/gpt-6.2-sol"] == 10
-    assert by_model["anthropic/claude-haiku-5.5"] == 20
-    assert len(used) == 37
+    # The dear one: one for the openings, two tellings, two that are shorter, one without the holes
+    # and that one shorter; three times it mends its own parts.
+    # The writer: the plan, a cut after each telling, three rounds of polish, one title. The
+    # checker: the two choices, the fact checks, the thread and the listener.
+    assert by_model == {
+        TELLER: 10,
+        "openai/gpt-6.2-sol": 10,
+        "anthropic/claude-haiku-5.5": 22,
+        "openai/gpt-6-luna": 2,
+    }
 
 
 def test_another_storyteller_is_another_script(
