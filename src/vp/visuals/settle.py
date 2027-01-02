@@ -257,19 +257,26 @@ def with_made_pictures(
             return there < Rank.HINT or (shot in first and there is Rank.HINT)
         return one.rank is Rank.FITS
 
+    looks_made: set[str] = set()
     found = made.fill(
         wanted, lines, direction.world, ask, make, look,
         good, frame, note, direction.subject.see,
         {shot for shot, one in settled.items() if shot not in first and one.rank is Rank.HINT},
-        direction.subject.motifs,
+        direction.subject.motifs, looks_made,
     )  # fmt: skip
     # In the opening a found picture that fits is set beside the made one; the stronger one stays.
+    # One that looks made is set beside every found one, and has to win. It is taken without a
+    # comparison only where nothing was found at all: an empty screen opens no film.
     pairs = {
         shot: (lines[shot].words, frame(settled[shot].clip), frame(found[shot].clip))
         for shot in order[: made.OPENING]
-        if shot in found and settled[shot].rank is Rank.FITS
+        if shot in found
+        and (
+            settled[shot].rank is Rank.FITS
+            or (shot in looks_made and settled[shot].rank > Rank.CARD)
+        )
     }
-    for shot in made.better_openings(pairs, topic, ask):
+    for shot in made.better_openings(pairs, topic, ask, looks_made):
         note({"scene_id": shot, "rung": "made", "verdict": "found one is stronger",
               "taken": False, "reason": "the found picture is the better opening"})  # fmt: skip
         del found[shot]

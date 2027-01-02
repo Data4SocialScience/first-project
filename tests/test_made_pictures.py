@@ -57,6 +57,7 @@ class Workshop(Studio):
         self.faulty: dict[str, set[int]] = {}  # gloomy, artificial, face
         self.gives_away = "the cheek on the left is smooth like wax"
         self.found_is_better = False
+        self.neither = False
         self.wish = ""
         self.beside_real: set[str] = set()
         self.hints: set[int] = set()  # belong to the words without showing what they say
@@ -86,7 +87,8 @@ class Workshop(Studio):
             seen = [int(re.search(r"video-(\d+)", a).group(1)) for a in address]
             first_is_made = [number >= 300 for number in seen[::2]]
             return 200, json.dumps({"pairs": [
-                {"id": i, "better": "B" if made_one == self.found_is_better else "A"}
+                {"id": i, "better": "neither" if self.neither else
+                 "B" if made_one == self.found_is_better else "A"}
                 for i, made_one in zip(ids, first_is_made, strict=True)]})  # fmt: skip
         if prompt.startswith("These are the photographs for a film"):
             self.calls.append(("faults", prompt))
@@ -514,13 +516,57 @@ def test_an_order_with_a_name_is_written_once_more(monkeypatch, second: str, tak
 # --- the owner on test video 3: weak, gloomy, AI-ish, not about the subject ---
 
 
-@pytest.mark.parametrize("fault", ["gloomy", "artificial"])
-def test_a_dull_or_artificial_picture_never_opens_a_film(monkeypatch, fault: str) -> None:
+def test_a_dull_picture_never_opens_a_film(monkeypatch) -> None:
     shop = Workshop(monkeypatch)
-    shop.faulty = {fault: {310, 311, 321}}
+    shop.faulty = {"gloomy": {310, 311, 321}}
     assert _clips(shop.film())[:3] == ["made", "101", "made"]
     second = [prompt for name, prompt in shop.calls if name == "order"][1]
-    assert made._LOOKS[fault] in second  # the next order hears what was wrong
+    assert made._LOOKS["gloomy"] in second  # the next order hears what was wrong
+
+
+@pytest.mark.parametrize(
+    "answer, second",
+    [("made", "made"), ("found", "101"), ("neither", "101"), ("none", "101")],
+)
+def test_an_opening_that_looks_made_has_to_win_against_the_found_one(
+    monkeypatch, answer: str, second: str
+) -> None:
+    """Paid check of 2 January 2027: all twelve test pictures "looked made", so every opening would
+    have come from the library. Now the two are set side by side, and only a clear answer for the
+    made one counts."""
+    shop = Workshop(monkeypatch)
+    shop.faulty = {"artificial": {310, 311, 321}}  # 310 is better at its second try
+    shop.found_is_better, shop.neither = answer == "found", answer == "neither"
+    if answer == "none":
+        whole = shop.answer
+        monkeypatch.setattr(shop, "answer", lambda prompt, images: (200, "{}")
+                            if prompt.startswith("You choose the opening") else whole(prompt, images))  # fmt: skip
+    first, middle, _ = _clips(shop.film())[:3]
+    assert middle == second
+    assert first == ("100" if answer == "found" else "made")
+    if answer != "none":
+        (asked,) = [prompt for name, prompt in shop.calls if name == "hook"]
+        rows = [json.loads(x) for x in asked.splitlines() if x.startswith('{"id"')]
+        assert [row.get("may_be_neither") for row in rows] == [None, True, None]
+    orders = [prompt for name, prompt in shop.calls if name == "order"]
+    assert made._LOOKS["artificial"] in orders[1]  # it was tried again first
+
+
+@pytest.mark.parametrize("more", ["broken", "misused", "gloomy"])
+def test_an_opening_with_any_other_fault_is_not_even_compared(monkeypatch, more: str) -> None:
+    shop = Workshop(monkeypatch)
+    shop.faulty = {"artificial": {311, 321}}
+    if more == "gloomy":
+        shop.faulty["gloomy"] = {311, 321}
+    else:
+        setattr(shop, more, {311, 321})
+    assert _clips(shop.film())[1] == "101"
+
+
+def test_an_opening_that_looks_made_is_compared_with_a_weak_found_one_too(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.weak, shop.faulty, shop.neither = {101}, {"artificial": {311, 321}}, True
+    assert _clips(shop.film())[1] != "made"  # both bad: nothing is forced in
 
 
 def test_a_found_picture_that_made_way_fills_the_empty_shot_beside_it(monkeypatch) -> None:
@@ -552,7 +598,7 @@ def test_a_fitting_picture_that_only_looks_plain_is_kept_when_the_second_try_fai
     assert _clips(shop.film())[4] == "made"
     worse = Workshop(monkeypatch)  # broken is never kept, nor is a plain picture in the opening
     worse.weak, worse.broken, worse.wrong = {104}, {314}, {324}
-    worse.faulty = {"artificial": {311, 321}}
+    worse.faulty = {"gloomy": {311, 321}}
     assert [_clips(worse.film())[n] for n in (1, 4)] == ["101", "104"]
 
 
@@ -647,6 +693,18 @@ def test_the_wish_of_the_writer_reaches_the_first_picture(monkeypatch) -> None:
     assert any(f'"FIRST_PICTURE": "{shop.wish}"' in prompt for prompt in judged)
     assert all(prompt.count('"FIRST_PICTURE"') <= 1 for prompt in judged)
     assert all(("One item carries" in p) == ('"FIRST_PICTURE"' in p) for p in judged)
+
+
+def test_one_moment_of_the_event_is_enough_but_its_main_action_must_be_seen() -> None:
+    from vp.visuals import judge
+
+    rule = judge._FIRST_PICTURE
+    assert "a photograph shows one moment" in rule
+    assert "a step before or after that moment may be missing" in rule
+    assert "must be happening in the picture, done by the right one to the right one" in rule
+    assert "If that action is missing or another one is seen" in rule
+    assert "one moment in which its main action is just happening" in made._FIRST
+    assert "An opening is caught, never arranged" in made._FIRST
 
 
 def test_only_the_very_first_words_carry_the_wish_of_the_writer() -> None:
