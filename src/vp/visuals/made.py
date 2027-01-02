@@ -23,7 +23,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from vp.visuals import people
+from vp.visuals import countries, people
 from vp.visuals.direct import Ask, _payload, _spoken
 from vp.visuals.judge import Line
 
@@ -83,9 +83,16 @@ _ORDER = (
     "The photographs of one film must not repeat each other. Where the words count several ways, "
     "things or steps, show in each one what is made, sold, taught or done there, with other "
     "people and another place.\n"
-    "The people belong to the words. If the words leave it open, they are ordinary people from the "
-    "viewers' part of the world, named only as a large region, for example South Asian, never by "
-    'their country or nationality. Write this region once in "region". Clothes, '
+    "The people belong to the words. If the words leave it open, they are ordinary people of the "
+    'viewers\' own country. "people_of_the_viewers" says what they are called: write that word in '
+    "every order with a person in it, and no other nationality. People of another country, if the "
+    "words are about them, are named only as a large region, for example South Asian; so are all "
+    'people if "people_of_the_viewers" is missing. Write the viewers\' region once in "region".\n'
+    "A picture model left to itself makes the people of a region all alike. So say for everybody "
+    "whose face is seen the age, the hair, for a man whether he has a beard, a moustache or "
+    "neither, and the complexion, as one meets them side by side in a city of that country: "
+    "choose from the whole natural range there, in every photograph another person, and never one "
+    "type or one complexion for the whole film. Clothes, "
     "homes and work are everyday ones, neither poor nor rich unless the words say so: well kept, "
     "of today, the people rested and well groomed, as the viewers would like to see themselves. "
     "Say for every person which garments they wear and in which colour: what people in the "
@@ -99,7 +106,7 @@ _ORDER = (
     'about that whole sentence. Take from the note only what "words" themselves say; the rest is '
     "shown by other photographs.\n"
     "Never name or describe a person who exists, an event that happened, a company, or a town, "
-    "country or building by name.\n"
+    "building or country by name, apart from the people of the viewers' country.\n"
     '"real": true if the words tell of a real person, a case or event that is reported as having '
     "happened, or one particular town, building or landmark. Also true if only the words around "
     "them tell it: 'she now earns more' after a sentence about a woman with a name is about that "
@@ -218,13 +225,19 @@ _PRINTED_MARKS = str.maketrans(
 )  # fmt: skip
 
 
-def allowed(text: str) -> bool:
-    """No name of anybody or anything, no number, nothing but plain English."""
+def allowed(text: str, own: Collection[str] = ()) -> bool:
+    """No name of anybody or anything, no number, nothing but plain English.
+
+    `own` are the words for the viewers' own country and its people: the one name that may stand
+    here. The owner allowed it on 2 January 2027, because "South Asian" people did not look like
+    the viewers.
+    """
     if not text or not text.isascii() or len(text) > 900 or re.search(r"\d", text):
         return False
     for sentence in re.split(r"(?<=[.!?:])\s+", text):
         for word in re.findall(r"[A-Za-z][A-Za-z']*", sentence)[1:]:
             plain = word in _THINGS_IN_CAPITALS or word.lower() in _PARTS_OF_THE_WORLD
+            plain = plain or word.removesuffix("'s") in own
             if word[0].isupper() and not plain:
                 return False
     return True
@@ -233,6 +246,7 @@ def allowed(text: str) -> bool:
 def _without_nationality(text: str, audience: str, region: str) -> str:
     """The viewers' country, and its people, become their large part of the world.
 
+    Only for viewers whose country `countries.people_of` does not know, or who live in several.
     The model was told so and still wrote the nationality in eight of eight orders for test
     video 3. Another country, or a region that is none, stays and is refused by `allowed`.
     """
@@ -282,6 +296,10 @@ def orders(
             row["failed"] = dict(zip(("order", "wrong"), failed[shot], strict=True))
         rows.append(row)
     about = {name: scenes[0][name] for name in ("topic", "audience") if scenes[0].get(name)}
+    nation = countries.people_of(str(about.get("audience") or ""))
+    own = countries.own_names(nation)
+    if nation:
+        about["people_of_the_viewers"] = nation
     if subject_seen:  # how the picture editor would show what the film is about
         about["shown_as"] = subject_seen
     if motifs:
@@ -300,12 +318,14 @@ def orders(
     for row in _rows(reply, "shots"):
         shot, text = str(row.get("id")), " ".join(str(row.get("order") or "").split())
         text = text.translate(_PRINTED_MARKS)
-        text = _without_nationality(text, str(about.get("audience") or ""), region)
+        if not nation:
+            text = _without_nationality(text, str(about.get("audience") or ""), region)
         if shot not in said or row.get("real") is not False or not text:
             continue
-        if region and allowed(text) and not _REGION.search(text):
-            text += f" Any person in it is {region}."
-        if allowed(text):
+        said_who = _REGION.search(text) or (nation and re.search(rf"\b{nation}\b", text))
+        if (who := nation or region) and allowed(text, own) and not said_who:
+            text += f" Any person in it is {who}."
+        if allowed(text, own):
             # No clear answer counts as yes: a face less harms no film.
             no_face = row.get("beside_real") is not False or shot in bold
             found[shot] = Order(shot, text, said[shot], no_face)
