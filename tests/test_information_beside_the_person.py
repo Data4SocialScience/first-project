@@ -185,8 +185,9 @@ def test_words_that_could_not_be_read_there_are_left_out() -> None:
 
 
 def placed(
-    moment: Moment, face_x: float = 0.45, tall: bool = False, keep: Any = None, **intent: Any
-) -> GraphicsClip | None:
+    moment: Moment, middle: float = 0.5, tall: bool = False, keep: Any = None,
+    width: float = 0.1, **intent: Any
+) -> GraphicsClip | None:  # fmt: skip
     size = (1080, 1920) if tall else (1920, 1080)
     timeline = _timeline(*size, source_out_s=4.0)
     person = timeline.video_clips[0].model_copy(
@@ -200,7 +201,7 @@ def placed(
         timeline_start_s=1.5, timeline_end_s=4.0,
     )  # fmt: skip
     seen = {
-        "p": Seen(16 / 9, (Face(0.5, face_x, 0.1, 0.1, 0.3, 0.9),)),
+        "p": Seen(16 / 9, (Face(0.5, middle - width / 2, 0.1, width, 0.3, 0.9),)),
         "n": Seen(16 / 9, (), keep),
     }
     return _scene_placed(shown, [person, after], seen, timeline, lambda *_: None)
@@ -216,7 +217,7 @@ def test_the_face_comes_to_the_middle_of_its_half(tall: bool) -> None:
     assert there.spec is not None
     assert there.spec.moment is not None
     assert there.spec.moment.middles[0] == pytest.approx(0.5)
-    assert placed(PICTURE, 0.85, tall) is None, "nobody would stand in that half"
+    assert placed(PICTURE, 0.9, tall) is None, "nobody would stand in that half"
 
 
 def test_a_wide_thing_stands_there_whole_and_a_written_card_does_not() -> None:
@@ -275,6 +276,51 @@ def test_nothing_ever_lies_over_the_face(tall: bool, look: str, framed: bool, wo
     last = paint._beside(s, lasts)
     assert red(last) == 0
     assert np.abs(last.astype(int) - (200, 90, 20)).mean() < 3
+
+
+HEADS = [(0.53, 0.17), (0.5, 0.36), (0.34, 0.25), (0.68, 0.3)]  # middle and width of other faces
+
+
+@pytest.mark.parametrize("stays", [False, True])
+@pytest.mark.parametrize(("middle", "wide"), HEADS)
+@pytest.mark.parametrize("kind", ["message", "stamped", "writing"])
+def test_telephone_and_page_cover_no_head_whoever_speaks(
+    kind: str, middle: float, wide: float, stays: bool
+) -> None:
+    """In every single picture of the scene, also while the person moves and the stamp falls."""
+    wish = Moment(
+        kind="writing" if kind == "writing" else "message", lines=("one", "two"),
+        look="two" if kind == "stamped" else "", times_s=(0.35, 1.5),
+    )  # fmt: skip
+    there = placed(wish, middle, width=wide)
+    assert there is not None
+    assert there.spec is not None
+    moment = there.spec.moment
+    assert moment is not None
+    assert moment.kind == wish.kind
+    s = paint._Scene(moment, there.spec.place, False, 0.25, "ur", 3.0)
+    s.person, s.returns = True, not stays
+    film = np.full((270, 480, 3), 60, np.uint8)
+    left, right = (round(480 * (middle + side * 0.65 * wide)) for side in (-1, 1))  # with the hair
+    film[40:250, left : left + 5], film[40:250, right - 5 : right] = (250, 0, 0), (0, 0, 250)
+    s.film = film
+    needs, draw = paint._SCENES[wish.kind]
+    s.drawn = {
+        name: np.full((round(d.h * 0.25), round(d.w * 0.25), 4), 255, np.uint8)
+        for name, d in needs(s).items()
+    }
+    for t in np.arange(0.0, 3.0, 0.04):
+        picture = draw(s, float(t)).astype(int)
+        for ear in (0, 2):  # the left edge of the head is blue, the right one is red
+            others = picture[..., [c for c in range(3) if c != ear]].max(axis=2)
+            rows = ((picture[..., ear] > 190) & (others < 60)).any(axis=1).sum()
+            assert rows >= 205, (ear, t)
+
+
+def test_a_head_wider_than_its_half_gets_nothing_beside_it() -> None:
+    message = Moment(kind="message", lines=("hello",))
+    assert placed(message, 0.5, width=0.45) is None
+    assert placed(PICTURE, 0.5, width=0.45) is None
 
 
 def test_upright_the_person_stays_to_be_seen_beside_a_message() -> None:

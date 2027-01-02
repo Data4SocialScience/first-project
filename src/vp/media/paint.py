@@ -449,7 +449,11 @@ def _message_needs(s: _Scene) -> dict[str, _Drawing]:
     return needs
 
 
-def _message(s: _Scene, t: float) -> Picture:
+def _message(s: _Scene, t: float, ground: Picture | None = None) -> Picture:
+    """A telephone with the message. `ground`: the half beside the speaking person, drawn in the
+    middle of the screen."""
+    if s.person and not s.tall and ground is None:
+        return _beside(s, t)
     m = s.moment
     stamped = s.time(len(m.lines) - 1) if m.look else math.inf
     lines = list(range(len(m.lines) - (1 if m.look else 0)))
@@ -478,6 +482,8 @@ def _message(s: _Scene, t: float) -> Picture:
         img = cv2.resize(cv2.GaussianBlur(small, (0, 0), 7), (s.px(s.w), s.px(s.h)))
         img, size, cx, tilt = _dim(img, 0.4), size * 1.25 if s.room > 1200 else size, 540.0, 0.0
         cy = s.mid
+    elif ground is not None:
+        img, cx, cy, tilt = ground, s.w / 2, s.mid, 3.0
     else:
         way = -1 if right else 1
         img = _moved(s.film, 1.16 + 0.02 * t, s.px(way * 300) + s.px(sx), s.px(sy))
@@ -486,8 +492,8 @@ def _message(s: _Scene, t: float) -> Picture:
     # Once everything is said, the picture goes closer and a line is drawn round the last message.
     last = max((s.time(n) for n in lines), default=0.0)
     closer = _both((t - last - 1.3) / 0.45) if m.marked and not m.look and not s.tall else 0.0
-    closer = 0.0 if s.person else closer  # it would slide over the face
-    come = _ease((t + 0.12) / 0.3)
+    closer = 0.0 if s.person else closer  # it has a half of its own there
+    come = 1.0 if ground is not None and not s.at_once else _ease((t + 0.12) / 0.3)
     size *= 1 + 0.45 * closer
     cx += (960 - cx) * 0.35 * closer
     tilt *= 1 - closer
@@ -504,7 +510,15 @@ def _message(s: _Scene, t: float) -> Picture:
     if m.look:
         hit = _ease((t - stamped) / 0.13)
         wide = 1.0 if not s.tall else 1.15
-        s.put(img, "stamp", x - 40, y2 + 20, wide * (2.6 - 1.6 * hit), hit, 9)
+        s.put(
+            img,
+            "stamp",
+            x - (0 if ground is not None else 40),
+            y2 + 20,
+            wide * (2.6 - 1.6 * hit),
+            hit,
+            9,
+        )
     return img
 
 
@@ -1052,8 +1066,10 @@ def _writing_needs(s: _Scene) -> dict[str, _Drawing]:
     return needs
 
 
-def _writing(s: _Scene, t: float) -> Picture:
-    """The words write themselves on a page beside the picture."""
+def _writing(s: _Scene, t: float, ground: Picture | None = None) -> Picture:
+    """The words write themselves on a page beside the picture. `ground`: as in `_message`."""
+    if s.person and not s.tall and ground is None:
+        return _beside(s, t)
     m, ur = s.moment, s.face == "ur"
     come = _ease(t / 0.35)
     page = s.drawn["page"].copy()
@@ -1069,7 +1085,7 @@ def _writing(s: _Scene, t: float) -> Picture:
     title = _both((t - s.time(1) + 0.1) / 0.3) if len(m.lines) > 1 else 0.0
     y = 200 + 210 * title
     s.put(page, words, 410, y)
-    if 0 < wrote < 1:
+    if 0 < wrote < 1 or (ground is not None and wrote <= 0):  # it waits there for the first word
         x = 50 + hidden / s.scale if ur else 770 - hidden / s.scale
         s.line(page, (x, y - 60), (x, y + 60), (200, 110, 30, 255), 7)
     for k in range(3):  # the rest of the text, as grey lines
@@ -1088,6 +1104,9 @@ def _writing(s: _Scene, t: float) -> Picture:
         img = _dim(cv2.resize(cv2.GaussianBlur(small, (0, 0), 6), (s.px(s.w), s.px(s.h))), 0.25)
         s.put(img, page, 540, s.mid + 700 * (1 - come), size * 1.08, come)
         return img
+    if ground is not None:
+        s.put(ground, page, s.w / 2, s.mid, size)
+        return ground
     way = -1 if s.place is None or s.place[0] >= 0.5 else 1
     img = _moved(s.film, 1.12, s.px(way * 330 * _both(t / 0.4)))
     s.put(img, page, 960 - way * (460 + 500 * (1 - come)), s.mid, size, come)
@@ -1279,6 +1298,8 @@ def _spoken(s: _Scene, t: float) -> Picture:
     """A half of the screen for the words: each one comes up when it is said."""
     m = s.moment
     img = s.stripes(t)
+    if m.kind in SIDE:
+        return (_message if m.kind == "message" else _writing)(s, t, img)
     left, wide = (0.0, 1080.0) if s.tall else (480.0, 960.0)  # drawn in the middle, moved later
     low = 1700 if m.hides_captions else 1290  # the captions stand below that
     top, low = (PERSON_TALL + 30, low) if s.tall else (50, s.room)
@@ -1570,7 +1591,7 @@ def scene_pictures(
     )
     under = clip_at(timeline, clip.timeline_start_s + 0.05)
     scene.person = speaks(under)
-    if moment.kind == "beside":
+    if moment.kind == "beside" or (moment.kind in SIDE and scene.person):
         assert under is not None
         scene.at_once = clip.timeline_start_s - under.timeline_start_s < 0.06
         shown_until = under.timeline_start_s + under.timeline_duration_s
