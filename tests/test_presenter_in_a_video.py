@@ -1080,3 +1080,29 @@ def test_a_person_who_did_not_sign_stops_before_the_script(
     monkeypatch.setattr(pipe, "_run", lambda *a, **k: pytest.fail("something was made"))
     with pytest.raises(PipelineFailure, match="permission"):
         start(set_up(tmp_path, status="DRAFT"))
+
+
+def test_a_photo_needs_the_licence_of_the_model_that_made_it_move(
+    tmp_path: Path, allowed: Path, session: Any
+) -> None:
+    faces = [{"kind": "face", "sha256": x * 64} for x in "cd"]
+    lipsync = set_up(tmp_path, route="photo", **material(files=faces))
+    person = Person.of({"lipsync": lipsync, "test_run": True})
+    person.check("photo", VOICE)  # a record from before January 2027 does not name its model
+    record = {**person.presenter.read(), "photo_model": "wan-animate-2"}
+    person.presenter.path.write_text(json.dumps(record))
+    with pytest.raises(PipelineFailure, match="photo_model_licence"):
+        person.check("photo", VOICE)
+    file = Path(lipsync["settings"])
+    licence = {"photo_model_licence": {"licence": "Apache-2.0", "evidence": "model page"}}
+    file.write_text(json.dumps({**json.loads(file.read_text()), **licence}))
+    person = Person.of({"lipsync": lipsync, "test_run": True})
+    assert person.check("photo", VOICE)["photo_model"] == "wan-animate-2"
+    person.carry_over_rights(session, "t", VOICE)
+    made_by = {
+        row.subject: row.evidence_ref
+        for row in session.query(RightsRecordRow).all()
+        if row.kind == "ai_output"
+    }
+    assert made_by["Wan-AI/Wan2.2-Animate-2"].endswith("no person has checked it)")
+    assert set(made_by) == {"TaoLiveAIGC/TBDub", "Wan-AI/Wan2.2-Animate-2"}
