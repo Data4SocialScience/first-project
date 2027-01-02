@@ -16,15 +16,39 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any, get_args
 
-from vp.contracts.capabilities import People, PictureNote, PictureNumber, WayOfLife
+from vp.contracts.capabilities import (
+    People,
+    PictureNote,
+    PictureNumber,
+    ThoughtPicture,
+    WayOfLife,
+)
 from vp.failures import FailureType, PipelineFailure
 from vp.scripting import prompts
 from vp.scripting.check import ask_json, rows, show_points
-from vp.scripting.models import FactCard, FinishedScript, TextModel
+from vp.scripting.models import FactCard, FinishedScript, Sentence, TextModel
 from vp.source_gate import numbers_in
 
 THINGS = 2
 _LONGEST = 80
+
+
+# Shorter than this, a sentence is no thought of its own ("Why?"), and belongs to the next one.
+_THOUGHT_WORDS = 2
+
+
+def thoughts(text: str) -> list[str]:
+    """The sentences that are spoken in one line. Joined by single spaces they are the line again."""
+    out: list[str] = []
+    waiting = ""
+    for part in re.split(r"(?<=[۔.!؟?])\s+", " ".join(text.split())):  # noqa: RUF001
+        waiting = f"{waiting} {part}".strip()
+        if len(part.split()) >= _THOUGHT_WORDS:
+            out.append(waiting)
+            waiting = ""
+    if waiting and out:
+        out[-1] = f"{out[-1]} {waiting}"
+    return out or [waiting]
 
 
 def _short(value: Any) -> str:
@@ -106,10 +130,16 @@ def with_picture_notes(script: FinishedScript, topic: str, reader: TextModel) ->
         s.sentence_id: [by_id[c] for c in checked.get(s.sentence_id) or s.cards if c in by_id]
         for s in script.sentences
     }
-    listing = "\n\n".join(
-        f"[{s.sentence_id}] {s.text}\n{show_points(proof[s.sentence_id])}".rstrip()
-        for s in script.sentences
-    )
+    parts = {s.sentence_id: thoughts(s.text) for s in script.sentences}
+
+    def shown(s: Sentence) -> str:
+        own = parts[s.sentence_id]
+        lines = [f"[{s.sentence_id}] {s.text}"]
+        if len(own) > 1:
+            lines += [f"[{s.sentence_id}.{n}] {text}" for n, text in enumerate(own, start=1)]
+        return "\n".join([*lines, show_points(proof[s.sentence_id])]).rstrip()
+
+    listing = "\n\n".join(shown(s) for s in script.sentences)
     try:
         data = ask_json(
             reader,
@@ -125,16 +155,24 @@ def with_picture_notes(script: FinishedScript, topic: str, reader: TextModel) ->
     found: dict[str, Mapping[str, Any]] = {}
     for row in rows(data, "sentences"):
         found.setdefault(str(row.get("id") or ""), row)
+
+    def note(item: str, s: Sentence) -> PictureNote | None:
+        return _note(found[item], s.text, proof[s.sentence_id]) if item in found else None
+
+    def each(s: Sentence) -> tuple[ThoughtPicture, ...]:
+        own = parts[s.sentence_id]
+        notes = [note(f"{s.sentence_id}.{n}", s) for n in range(1, len(own) + 1)]
+        if len(own) < 2 or not any(notes):
+            return ()
+        return tuple(
+            ThoughtPicture(text=text, **dict(given or PictureNote()))
+            for text, given in zip(own, notes, strict=True)
+        )
+
     return script.model_copy(
         update={
             "sentences": tuple(
-                s.model_copy(
-                    update={
-                        "picture": _note(found[s.sentence_id], s.text, proof[s.sentence_id])
-                        if s.sentence_id in found
-                        else None
-                    }
-                )
+                s.model_copy(update={"picture": note(s.sentence_id, s), "pictures": each(s)})
                 for s in script.sentences
             )
         }
