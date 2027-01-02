@@ -9,6 +9,8 @@ from __future__ import annotations
 import base64
 import json
 import re
+import subprocess
+import sys
 import tomllib
 from importlib import import_module
 from pathlib import Path
@@ -631,6 +633,22 @@ def test_only_openings_without_another_fault_are_asked_about_hands(monkeypatch) 
     pictures = [310, 311, 312, 320, 321, 322]  # shot and try of the three openings
     assert shop.hands_seen and set(shop.hands_seen) <= set(pictures) - {311}
     assert len(shop.hands_seen) == len(set(shop.hands_seen)) <= 3
+
+
+def test_the_order_hides_the_print_of_money_and_calls_it_by_the_viewers_country() -> None:
+    assert "folded once in the fist" in made._ORDER
+    assert 'put the word from "people_of_the_viewers" before it' in made._ORDER
+    own = countries.own_names("Pakistani")
+    assert made.allowed("A man holds folded Pakistani rupee banknotes in his fist.", own)
+
+
+@pytest.mark.parametrize("part", ["made", "settle", "picture_questions"])
+def test_each_part_can_be_loaded_first(part: str) -> None:
+    """On 2 January 2027 these three loaded each other in a circle."""
+    done = subprocess.run(
+        [sys.executable, "-c", f"import vp.visuals.{part}"], capture_output=True, text=True
+    )
+    assert done.returncode == 0, done.stderr[-500:]
 
 
 def test_the_question_about_hands_goes_to_the_model_that_passed(desk) -> None:  # noqa: F811

@@ -26,7 +26,6 @@ from typing import Any
 from vp.visuals import countries, people
 from vp.visuals.direct import Ask, _payload, _spoken
 from vp.visuals.judge import Line
-from vp.visuals.picture_questions import HANDS
 
 OPENING = 3  # the first pictures of a film are always made
 TRIES = 2
@@ -61,12 +60,13 @@ _ORDER = (
     "play around it in the same scene, but never stands there alone. Show one clear moment "
     "with few people and large main things; no split picture, no arrows, no writing, no numbers, "
     "no screen that must be read. Where the words are about paying or earning, one must see at once "
-    "that it is money: several banknotes in a hand, with their coloured pattern, held out, "
-    "counted, taken or kept "
-    "back, so far away or so folded that their print cannot be read. Say who gives and who takes, "
+    "that it is money: several banknotes in a hand, held out, counted, taken or kept back. They "
+    "are folded once in the fist, so that one sees their coloured edges and a corner, never a "
+    "whole note lying open and never a fan of them: the model invents what is printed on it. Say who gives and who takes, "
     "exactly as the words mean it: whoever is asked to pay has the money, whoever demands it "
     "stretches out an empty hand. Always write banknotes, never only notes or paper: the model "
-    "makes blank sheets of that. Never a closed envelope in their place: nobody knows what is in "
+    'makes blank sheets of that, and put the word from "people_of_the_viewers" before it, for '
+    "viewers know foreign money at first sight. Never a closed envelope in their place: nobody knows what is in "
     "it. No coins and no bank cards. No holy book, no scripture and no prayer. Where the words refuse, stop or end something, both are in the "
     "picture: what is refused, still held out by somebody, and the hand that turns it down.\n"
     "The picture model cannot write: it fills a screen or a sheet with nonsense, or with the very "
@@ -415,7 +415,8 @@ def wrong_hands(views: Sequence[bytes], ask: Ask) -> str:
     """
     if not views:
         return _HANDS_UNKNOWN
-    reply = ask(_HANDS, tuple(views), HANDS)
+    # This name picks the model: `picture_questions.HANDS`.
+    reply = ask(_HANDS, tuple(views), "hands")
     try:
         answer = json.loads(reply[reply.index("{") : reply.rindex("}") + 1])
         hands, devices = list(answer["hands"]), list(answer["devices"])
