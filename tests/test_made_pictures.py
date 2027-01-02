@@ -578,7 +578,18 @@ def test_the_wish_of_the_writer_reaches_the_first_picture(monkeypatch) -> None:
     assert [row.get("writers_wish") for row in rows] == [shop.wish, None, None]
     # The check must know it too: it called the picture wrong that showed just this.
     judged = [prompt for name, prompt in shop.calls if name == "judge"]
-    assert any(f'MEANT_BY_THE_WRITER: "{shop.wish}"' in prompt for prompt in judged)
+    assert any(f'"FIRST_PICTURE": "{shop.wish}"' in prompt for prompt in judged)
+    assert all(prompt.count('"FIRST_PICTURE"') <= 1 for prompt in judged)
+    assert all(("One item carries" in p) == ('"FIRST_PICTURE"' in p) for p in judged)
+
+
+def test_only_the_very_first_words_carry_the_wish_of_the_writer() -> None:
+    """The last look can begin later in the film; another shot must not be judged by the wish."""
+    words = {"words": "It boils.", "before": "", "after": ""}
+    scene = {"scene_id": "s", "writers_wish": " A  kettle ", "own_words": words}
+    assert direct.lines_of([scene])["s"].first_picture == "A kettle"
+    later = scene | {"own_words": words | {"before": "We wait."}}
+    assert direct.lines_of([later])["s"].first_picture == ""
 
 
 def test_the_look_itself_names_nobody() -> None:

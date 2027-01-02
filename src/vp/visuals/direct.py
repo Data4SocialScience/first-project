@@ -132,13 +132,22 @@ class Direction:
     subject: Subject = _NO_SUBJECT
 
 
+def _wish(scene: dict[str, Any]) -> str:
+    """The writer's event for the first picture; never for a shot with words before it."""
+    begins = not (scene.get("own_words") or {}).get("before")
+    return " ".join(str(scene.get("writers_wish") or "").split()) if begins else ""
+
+
 def lines_of(scenes: Sequence[dict[str, Any]]) -> dict[str, Line]:
     """The words of every shot, and what is said before and after them. See `vp.visuals.parts`."""
     if not all("own_words" in scene for scene in scenes):
         scenes = parts.give_own_words(scenes)
     return {
         str(scene["scene_id"]): Line(
-            **scene["own_words"], people=people.meant(scene), does=people.does(scene)
+            **scene["own_words"],
+            people=people.meant(scene),
+            does=people.does(scene),
+            first_picture=_wish(scene),
         )
         for scene in scenes
     }
