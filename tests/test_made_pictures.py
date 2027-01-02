@@ -67,8 +67,6 @@ class Workshop(Studio):
         self.gives_away = "the cheek on the left is smooth like wax"
         self.found_is_better = False
         self.neither = False
-        self.foreign: dict[int, str] = {}
-        self.audience = ""
         self.bad_hands: set[int] = set()
         self.hands_seen: list[int] = []
         self.wish = ""
@@ -104,14 +102,6 @@ class Workshop(Studio):
                 {"id": i, "better": "neither" if self.neither else
                  "B" if made_one == self.found_is_better else "A"}
                 for i, made_one in zip(ids, first_is_made, strict=True)]})  # fmt: skip
-        if prompt.startswith(made._FOREIGN):
-            self.calls.append(("foreign", prompt))
-            ids = json.loads(prompt.removeprefix(made._FOREIGN))
-            seen = [int(base64.b64decode(i).decode().split("video-")[1]) for i in images]
-            return 200, json.dumps({"pictures": [
-                {"id": i, "things": [{"what": "banknotes", "shows": "green", "country": land}]
-                 if (land := self.foreign.get(n)) else []}
-                for i, n in zip(ids, seen, strict=True)]})  # fmt: skip
         if prompt == made._HANDS:
             self.calls.append(("hands", prompt))
             (number,) = {int(base64.b64decode(i).decode().split("video-")[1]) for i in images}
@@ -139,10 +129,7 @@ class Workshop(Studio):
         return status, text
 
     def film(self, *, model: str = MODEL) -> StockSearchResult:
-        scenes = [
-            _scene(n, SAID[n], "x") | ({"audience": self.audience} if self.audience else {})
-            for n in range(self.shots)
-        ]
+        scenes = [_scene(n, SAID[n], "x") for n in range(self.shots)]
         params = {"made_pictures": {"model": model}} if model else {}
         params |= {"first_picture": self.wish} if self.wish else {}
         return StockSearchResult.model_validate(
@@ -646,56 +633,6 @@ def test_only_openings_without_another_fault_are_asked_about_hands(monkeypatch) 
     pictures = [310, 311, 312, 320, 321, 322]  # shot and try of the three openings
     assert shop.hands_seen and set(shop.hands_seen) <= set(pictures) - {311}
     assert len(shop.hands_seen) == len(set(shop.hands_seen)) <= 3
-
-
-@pytest.mark.parametrize(
-    "things, people, fault",
-    [
-        ([], "Pakistani", ""),
-        ([{"what": "banknotes", "country": "Pakistan"}], "Pakistani", ""),
-        ([{"what": "banknotes", "country": "pakistani."}], "Pakistani", ""),
-        ([{"what": "banknotes", "country": "hidden"}], "Pakistani", ""),
-        ([{"what": "a euro note", "country": "shared"}], "German", ""),
-        ([{"what": "a bus", "country": "United Kingdom"}], "British", ""),
-        ([{"what": "banknotes", "country": "India"}], "Pakistani", "banknotes is not what"),
-        ([{"what": "banknotes", "country": "invented"}], "Pakistani", "banknotes is not what"),
-        ([{"what": "banknotes", "country": "Pakistan"}, {"what": "a flag", "country": "India"}],
-         "Pakistani", "a flag is not what"),
-        ([{"what": "banknotes"}], "Pakistani", "banknotes is not what"),
-        (None, "Pakistani", "no answer"),
-        (["banknotes"], "Pakistani", "no answer"),
-    ],
-)  # fmt: skip
-def test_money_of_another_country_is_a_fault(things, people: str, fault: str) -> None:
-    """The owner, 2 January 2027: "currency notes are not pakistani. probably Indian"."""
-    asked: list[str] = []
-    reply = json.dumps({"pictures": [{"id": "p", "things": things}]})
-    found = made.foreign_things({"p": b"1"}, people, lambda p, *_: asked.append(p) or reply)
-    assert found["p"].startswith(fault) if fault else found == {"p": ""}
-    assert people not in asked[0]  # the answer is not talked into the model
-
-
-def test_no_answer_about_foreign_things_is_a_fault_and_no_picture_no_question() -> None:
-    assert made.foreign_things({"p": b"1"}, "Pakistani", lambda *_: "")["p"].startswith("no answer")
-    assert made.foreign_things({}, "Pakistani", lambda *_: pytest.fail("asked")) == {}
-
-
-def test_foreign_money_opens_no_film_but_is_better_than_an_empty_shot(monkeypatch) -> None:
-    shop = Workshop(monkeypatch)
-    shop.audience, shop.weak = "Young people in Pakistan", {104}
-    # The first shot fails once, the third and the last one twice.
-    shop.foreign = {310: "India", 312: "invented", 322: "India", 314: "India", 324: "India"}
-    assert _clips(shop.film()) == ["made", "made", "102", "103", "made"]
-    orders = [prompt for name, prompt in shop.calls if name == "order"]
-    assert "hide its print or leave it out" in orders[1]  # the second order hears it
-    assert set(shop.hands_seen) == {320, 311}  # the dearer question is not asked then
-
-
-def test_without_one_known_country_nobody_asks_what_is_foreign(monkeypatch) -> None:
-    shop = Workshop(monkeypatch)
-    shop.audience, shop.foreign = "Viewers in Pakistan and India", {310: "India"}
-    assert _clips(shop.film())[:3] == ["made"] * 3
-    assert "foreign" not in [name for name, _ in shop.calls]
 
 
 def test_the_order_hides_the_print_of_money_and_calls_it_by_the_viewers_country() -> None:
