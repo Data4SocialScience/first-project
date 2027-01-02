@@ -12,10 +12,11 @@ from typing import Any
 import cv2
 import numpy as np
 import pytest
+from tests.test_people_stay_in_view import _timeline
 
 from vp.domain.timeline import MOMENT_KINDS, GraphicsClip, GraphicSpec, Logo, Moment
 from vp.failures import FailureType, PipelineFailure
-from vp.framing import MOST_COVERED, _free_place, covered
+from vp.framing import CARD_SEEN_S, MOST_COVERED, TEXT_CARD, _free_place, _scene_placed, covered
 from vp.logo_files import _plate, with_logo_files
 from vp.media import paint
 from vp.media.cues import cue_sound
@@ -344,6 +345,29 @@ def test_a_scene_on_the_picture_stays_beside_a_face(kind: str, tall: bool) -> No
     assert place is not None
     assert covered(place, head) <= MOST_COVERED
     assert _free_place(kind, [(0.0, 0.0, 1.0, 1.0)], tall) is None
+
+
+@pytest.mark.parametrize("kind", ["stamp", "pages", "notice", "logo", "message", "writing"])
+def test_no_scene_lies_on_a_card_that_is_full_of_words(kind: str) -> None:
+    def placed(provider: str, ends: float) -> GraphicsClip | None:
+        film = _timeline(1920, 1080, source_out_s=4.0)
+        first = film.video_clips[0]
+        card = first.model_copy(
+            update={
+                "clip_id": "b",
+                "timeline_start_s": 4.0,
+                "visual_intent": {"provider": provider},
+            }
+        )
+        shown = GraphicsClip(
+            clip_id="m", track_id="G1", graphic_kind="moment", spec=spec(example(kind)),
+            timeline_start_s=2.0, timeline_end_s=ends,
+        )  # fmt: skip
+        return _scene_placed(shown, [first, card], {}, film, lambda *_: None)
+
+    assert placed(TEXT_CARD, 6.0) is None
+    assert placed("pexels", 6.0) is not None
+    assert placed(TEXT_CARD, 4.0 + CARD_SEEN_S / 2) is not None
 
 
 def example(kind: str, look: str = "") -> Moment:

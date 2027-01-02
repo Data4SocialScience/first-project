@@ -55,6 +55,7 @@ _logger = get_logger("vp.framing")
 
 NO_FACE = "No face found in"  # begins a note that is only for information
 TEXT_CARD = "local_card"  # the provider of a picture that is only a drawn text
+CARD_SEEN_S = 0.2  # a shorter look at it, as the scene comes or goes, disturbs nobody
 CIRCLE_LEAST_S = 1.2  # shorter, nobody sees where it points
 MOST_COVERED = 0.02  # of a face, by the box around a text; the text itself is smaller
 CLOSER_FROM = 1.15
@@ -484,11 +485,13 @@ def _scene_placed(
     timeline: Timeline,
     detail: Callable[[Clip, float], Rect | None],
 ) -> GraphicsClip | None:
-    """A drawn scene where it covers no face; None if there is no such place."""
+    """A drawn scene where it covers no face and no written card; None if there is no such place."""
     spec = scene.spec
     assert spec is not None and spec.moment is not None
     moment, tall = spec.moment, timeline.height > timeline.width
     place: Rect | None = None
+    if moment.kind in {"circle", *ON_PICTURE, *SIDE} and _over_writing(scene, clips):
+        return None
     if moment.kind == "circle":
         # Only round one thing in one picture, and never round a person: it would accuse them.
         at = scene.timeline_start_s
@@ -533,6 +536,17 @@ def _scene_placed(
             moment = moment.model_copy(update={"pictures_at_s": ()})  # writing is no photo
     spec = spec.model_copy(update={"place": place, "moment": moment})
     return scene.model_copy(update={"spec": spec})
+
+
+def _over_writing(scene: GraphicsClip, clips: Sequence[Clip]) -> bool:
+    """A card fills the screen with its own words: nothing can be read on top of them."""
+    return any(
+        min(scene.timeline_end_s, c.timeline_start_s + c.timeline_duration_s)
+        - max(scene.timeline_start_s, c.timeline_start_s)
+        > CARD_SEEN_S
+        for c in clips
+        if c.visual_intent.get("provider") == TEXT_CARD
+    )
 
 
 def _without_circles(timeline: Timeline) -> Timeline:
