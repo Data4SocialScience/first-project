@@ -3,7 +3,7 @@
 Both routes end in the same thing, a base clip of the person at 25 pictures a
 second, and are the same from there on:
   video: the client's own video -> checked base clip
-  photo: one photo + a recorded head movement -> one paid job -> checked base clip
+  photo: one photo + a recorded movement -> one paid job -> checked base clip
 
 A person looks at the base clip once. After their yes, each new video takes
 its stretches from it and all appearances of a video go into one paid job.
@@ -34,6 +34,22 @@ MAX_PART = 60 * FPS  # the engine holds a whole part in memory
 MAX_JOB = 180 * FPS
 EXTRA = 12  # pictures before and after each appearance, so Editing can move a cut (0.5 s)
 SCHEMA = "presenter-1"
+# What makes a photo move. The owner about the first film of Wan-Animate-2, 1 January 2027: "the
+# overall look is far better than the old model". LivePortrait only when the settings name it.
+PHOTO_MODELS = {
+    "wan-animate-2": "Wan-AI/Wan2.2-Animate-2",
+    "liveportrait": "KlingTeam/LivePortrait",
+}
+STANDARD_PHOTO_MODEL = "wan-animate-2"
+PHOTO_PRICES = {"wan-animate-2": 2.75, "liveportrait": 2.5}  # dollars an hour of its computer
+PIECE = 80  # Wan-Animate-2 works in pieces of 81 pictures that share one
+PHOTO_PICTURES = 8 * PIECE + 1  # 25.6 s: as long as a person is on screen in a film of a minute
+# The model reads a few words about the photo, in Chinese like its makers' examples. These fit
+# every photo: "person: exactly as in the picture; background: the same, still, even light".
+PHOTO_WORDS = (
+    "人物外观描述：与参考图片中的人物完全一致，包括脸、发型和服装。"  # noqa: RUF001
+    "背景描述：与参考图片中的背景一致，静止不动，光线柔和均匀，无其他物品。"  # noqa: RUF001
+)
 # Checking a recording is free work on this PC. 33 s took 8.4 minutes on a very busy one, so the
 # longest recording (180 s) could take 46; a slow PC is no reason to refuse a good recording.
 CHECK_SECONDS = 3 * 3600
@@ -92,7 +108,13 @@ class Presenter:
         return data
 
     def set_up(
-        self, engine: Engine, video: Path | str, *, route: str, made_from: Sequence[str] = ()
+        self,
+        engine: Engine,
+        video: Path | str,
+        *,
+        route: str,
+        made_from: Sequence[str] = (),
+        photo_model: str | None = None,
     ) -> dict[str, Any]:
         """Check the person's video (or the moving photo) and keep the base clip.
 
@@ -122,6 +144,7 @@ class Presenter:
             "base": {**base, "canvas": made["canvas"]},
             "source_sha256": source,
             "made_from": [x.lower() for x in made_from],
+            "photo_model": photo_model,
             "face_area": made["face_area"],
             "problems": made["problems"],
             "warnings": made["warnings"],
@@ -219,17 +242,21 @@ def orders(
     The base clip runs on from one appearance to the next, so neighbours join
     without a jump and movement comes back as late as possible. Every video
     starts at another place, but always at the same place for the same video.
+    When the clip is long enough it only runs forwards: a hand that gestures
+    backwards looks wrong.
     """
     if not appearances:
         raise _stop("the video has no presenter appearance")
     if len({a.id for a in appearances}) != len(appearances):
         raise _stop("appearances need different names")
     appearances = sorted(appearances, key=lambda a: a.start_s)
-    place = int(hashlib.sha256(video_id.encode()).hexdigest(), 16) % int(base["frames"])
+    pictures = _pictures(appearances, voice_s)
+    length = int(base["frames"])
+    spare = length - sum(after + last - first + before for first, last, before, after in pictures)
+    number_of_places = spare + 1 if spare >= 0 else length
+    place = int(hashlib.sha256(video_id.encode()).hexdigest(), 16) % number_of_places
     jobs: list[list[dict[str, Any]]] = [[]]
-    for appearance, (first, last, before, after) in zip(
-        appearances, _pictures(appearances, voice_s), strict=True
-    ):
+    for appearance, (first, last, before, after) in zip(appearances, pictures, strict=True):
         parts = _split(appearance, first - before, last + after)
         for number, (start, end) in enumerate(parts, 1):
             frames = end - start
@@ -245,7 +272,7 @@ def orders(
                     "extra_after": after if number == len(parts) else 0,
                 }
             )
-            place = (place + frames) % (2 * int(base["frames"]))
+            place = (place + frames) % (2 * length)
     return [{"base": base, "voice": str(Path(voice).resolve()), "appearances": j} for j in jobs]
 
 
@@ -323,8 +350,13 @@ def plan_photo(
     *,
     canvas: str = "1920x1080",
     hourly_usd: float,
+    model: str = "liveportrait",
+    words: str = "",
 ) -> dict[str, Any]:
-    """Free: check a photo and a recorded head movement; plan the one job that joins them.
+    """Free: check a photo and a recorded movement; plan the one job that joins them.
+
+    Wan-Animate-2 sees the whole recording, so the recording is first cut to the framing of
+    the photo; `words` say what the photo shows (without them: the same as in the picture).
 
     The finished clip then goes through `Presenter.set_up(..., route="photo")`.
     Both people, in the photo and in the movement, need a record: for a private test what
@@ -336,14 +368,30 @@ def plan_photo(
     problems = [*picture["problems"], *motion["problems"]]
     if problems:
         raise _stop("the photo route cannot start: " + " ".join(problems))
+    frames, moved = min(motion["frames"], MAX_PART), motion["base"]
+    warnings = [*picture["warnings"], *motion["warnings"]]
+    more: dict[str, Any] = {}
+    if model == "wan-animate-2":
+        frames = (min(frames, PHOTO_PICTURES) - 1) // PIECE * PIECE + 1
+        target = folder / f"movement-{frames}.mp4"
+        cut = _check_recording(
+            engine, "same-place", moved, picture["photo"], target, "--frames", str(frames)
+        )
+        moved, more = cut["clip"], {"prompt": words.strip() or PHOTO_WORDS}
+        if not 0.8 <= float(cut["face_size_against_photo"]) <= 1.25:
+            warnings.append(
+                "The face in the recording cannot be made as big as in the photo; the head may "
+                "change its size at the start."
+            )
     items = {
         "items": [
             {
                 "id": "photo",
-                "frames": min(motion["frames"], MAX_PART),
+                "frames": frames,
                 "photo": picture["photo"],
-                "motion": motion["base"],
+                "motion": moved,
                 "canvas": picture["canvas"],
+                **more,
             }
         ]
     }
@@ -351,7 +399,7 @@ def plan_photo(
     limits = engine.need(
         "plan",
         folder / "plan.json",
-        "liveportrait",
+        model,
         folder / "items.json",
         "--hourly",
         str(hourly_usd),
@@ -360,7 +408,8 @@ def plan_photo(
         "plan": str(folder / "plan.json"),
         "highest_cost_cents": limits["highest_cost_cents"],
         "made_from": [sha256_hex(Path(p).read_bytes()) for p in (photo, movement)],
-        "warnings": [*picture["warnings"], *motion["warnings"]],
+        "seconds": round(frames / FPS, 1),
+        "warnings": warnings,
     }
 
 
@@ -384,6 +433,9 @@ def main(argv: list[str] | None = None) -> int:
     video = commands.add_parser("video", help="prepare a person from their own recording")
     video.add_argument("--video", required=True)
     photo = commands.add_parser("photo", help="check a photo and plan the job that moves it")
+    photo.add_argument(
+        "--words", default="", help="what the photo shows, for the model that reads it (Chinese)"
+    )
     photo.add_argument(
         "--tall", action="store_true", help="for an upright video: an upright photo fills it"
     )
@@ -413,8 +465,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         engine = Engine(settings["engine"], settings["python"])
         engine.check()
+        photo_model = str(settings.get("photo_model", STANDARD_PHOTO_MODEL))
+        if photo_model not in PHOTO_MODELS:
+            raise _stop(f"the photo model is one of {sorted(PHOTO_MODELS)}")
         if a.command == "photo":
-            hourly = float(settings.get("hourly_usd", 2.5))
+            hourly = float(settings.get("photo_hourly_usd", PHOTO_PRICES[photo_model]))
             answer = plan_photo(
                 engine,
                 a.photo,
@@ -422,14 +477,21 @@ def main(argv: list[str] | None = None) -> int:
                 presenter.folder / "photo",
                 canvas="1080x1920" if a.tall else "1920x1080",
                 hourly_usd=hourly,
+                model=photo_model,
+                words=a.words,
             )
             print(json.dumps(answer, indent=2))
             return 0
         if a.command == "photo-result":
             files = [sha256_hex(Path(p).read_bytes()) for p in (a.photo, a.movement)]
-            body = still_body(engine, a.photo, a.clip, presenter.folder)
+            if photo_model == "liveportrait":
+                body = still_body(engine, a.photo, a.clip, presenter.folder)
+            else:  # this model moves shoulders and hands on purpose
+                body = {"still": False, "why": f"{photo_model} moves the whole body"}
             clip = body["clip"] if body["still"] else a.clip
-            record = presenter.set_up(engine, clip, route="photo", made_from=files)
+            record = presenter.set_up(
+                engine, clip, route="photo", made_from=files, photo_model=photo_model
+            )
         else:
             record = presenter.set_up(engine, a.video, route="video")
     except (PipelineFailure, OSError, KeyError, ValueError) as exc:
