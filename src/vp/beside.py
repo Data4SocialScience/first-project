@@ -19,8 +19,8 @@ from vp.recipes import plan_passes, planned_share
 Row = dict[str, Any]
 
 # What may be bought: the seconds on screen and half a second before and after each appearance.
-# The moving picture of a person is made for a film of a minute and lasts 25.6 s.
-BOUGHT_SHARE, BOUGHT_AROUND_S = 0.41, 1.0
+# The moving picture of a person lasts 25.6 s, however long the film is; after that it runs backwards.
+BOUGHT_SHARE, BOUGHT_AROUND_S, MOVING_S = 0.41, 1.0, 25.6
 FEWEST_TIMES = 3
 WANTED_TIMES = 2  # shots in which the person also stands at the side
 WANTED_S, LEAST_S, MOST_S = 4.8, 3.9, 5.8  # a shot in which the person also stands at the side
@@ -107,7 +107,8 @@ def with_time_beside(plan: list[Row], params: dict[str, Any]) -> list[Row]:
     """
     if not _times(plan) or params.get("owner_inserts"):
         return plan
-    most = min(BOUGHT_SHARE * float(params["total_duration_s"]), bought_s(plan)) + 0.001
+    share = BOUGHT_SHARE * float(params["total_duration_s"])
+    most = min(share, MOVING_S, bought_s(plan)) + 0.001
     while bought_s(plan) > most and _times(plan) > FEWEST_TIMES:
         plan = _one_less(plan)
     longer = _stretched(plan, params, most)

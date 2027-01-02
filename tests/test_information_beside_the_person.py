@@ -10,7 +10,15 @@ import pytest
 from tests.test_drawn_scenes import heard, scene, spec
 from tests.test_people_stay_in_view import _timeline
 
-from vp.beside import BOUGHT_SHARE, LEAST_S, beside_scenes, bought_s, is_person, with_time_beside
+from vp.beside import (
+    BOUGHT_SHARE,
+    LEAST_S,
+    MOVING_S,
+    beside_scenes,
+    bought_s,
+    is_person,
+    with_time_beside,
+)
 from vp.domain.timeline import GraphicsClip, Moment
 from vp.framing import TEXT_CARD, Seen, _scene_placed
 from vp.media import paint
@@ -77,6 +85,20 @@ def test_too_much_of_the_person_gives_way_to_the_found_pictures() -> None:
     assert bought_s(plan) > BOUGHT_SHARE * 60.0
     shorter = with_time_beside(plan, params)
     assert bought_s(shorter) <= BOUGHT_SHARE * 60.0
+    assert is_person(shorter[0])
+    assert is_person(shorter[-1])
+
+
+def test_a_longer_film_has_no_more_of_the_person_than_the_moving_picture_lasts() -> None:
+    plan, params = film((0, 3, 6, 9, 12, 15, 17), 3.4)
+    slower = [
+        r | {k: round(r[k] * 1.5, 3) for k in ("timeline_start_s", "target_duration_s")}
+        for r in plan
+    ]
+    params |= {"total_duration_s": 90.0, "word_timings": heard(TEXT, 0.6)}
+    assert BOUGHT_SHARE * 90.0 > MOVING_S
+    shorter = with_time_beside(slower, params)
+    assert bought_s(shorter) <= MOVING_S + 0.01
     assert is_person(shorter[0])
     assert is_person(shorter[-1])
 
