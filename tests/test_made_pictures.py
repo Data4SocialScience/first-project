@@ -19,7 +19,11 @@ import pytest
 
 from test_last_look import studio  # noqa: F401  the whole program with stand-ins
 from test_picture_direction import Studio, _hit, _idea, _scene
-from test_picture_questions import JOB, desk  # noqa: F401  the fixture with a real spend record
+from test_picture_questions import (  # noqa: F401  the fixture with a real spend record
+    JOB,
+    _reply,
+    desk,
+)
 from vp.adapters.builtins.render_adapters import _stock_licence_allowed
 from vp.contracts.capabilities import StockSearchRequest, StockSearchResult
 from vp.failures import PipelineFailure
@@ -37,6 +41,9 @@ ROOT = Path(__file__).resolve().parents[1]
 MODEL = "black-forest-labs/flux-3-image-klein"
 SAID = ["She pours the tea.", "He cuts the bread.", "They open the shop.", "A child reads aloud.",
         "The rain stops."]  # fmt: skip
+
+
+HAND = {"whose": "the man", "digits": [], "thumbs": 1, "fingers": 4, "impossible": "none"}
 
 
 class Workshop(Studio):
@@ -58,12 +65,15 @@ class Workshop(Studio):
         self.gives_away = "the cheek on the left is smooth like wax"
         self.found_is_better = False
         self.neither = False
+        self.bad_hands: set[int] = set()
+        self.hands_seen: list[int] = []
         self.wish = ""
         self.beside_real: set[str] = set()
         self.hints: set[int] = set()  # belong to the words without showing what they say
         self.refused = False
         self.made: list[tuple[str, int]] = []
         monkeypatch.setattr(made_pictures, "_picture", self.picture)
+        monkeypatch.setattr(pixabay, "close_look", lambda data: (data,) * 3)
 
     def picture(self, ctx, order, attempt, *, model, aspect_ratio, voice_chars, lost, again):
         assert (model, aspect_ratio) == (MODEL, "16:9")
@@ -90,6 +100,13 @@ class Workshop(Studio):
                 {"id": i, "better": "neither" if self.neither else
                  "B" if made_one == self.found_is_better else "A"}
                 for i, made_one in zip(ids, first_is_made, strict=True)]})  # fmt: skip
+        if prompt == made._HANDS:
+            self.calls.append(("hands", prompt))
+            (number,) = {int(base64.b64decode(i).decode().split("video-")[1]) for i in images}
+            assert len(images) == 3
+            self.hands_seen.append(number)
+            thumbs = 2 if number in self.bad_hands else 1
+            return 200, json.dumps({"hands": [HAND | {"thumbs": thumbs}], "devices": []})
         if prompt.startswith("These are the photographs for a film"):
             self.calls.append(("faults", prompt))
             ids = json.loads(prompt.rsplit("Ids in picture order: ", 1)[1])
@@ -561,6 +578,95 @@ def test_an_opening_with_any_other_fault_is_not_even_compared(monkeypatch, more:
     else:
         setattr(shop, more, {311, 321})
     assert _clips(shop.film())[1] == "101"
+
+
+PHONE = {"what": "phone", "screen_points_to": "user"}
+
+
+@pytest.mark.parametrize(
+    "answer, fault",
+    [
+        ({"hands": [HAND, HAND], "devices": [PHONE]}, ""),
+        ({"hands": [], "devices": []}, ""),
+        ({"hands": [HAND], "devices": [PHONE | {"screen_points_to": "unclear"}]}, ""),
+        ({"hands": [HAND, HAND | {"thumbs": 2}], "devices": []}, "a hand that cannot be"),
+        ({"hands": [HAND | {"fingers": 5}], "devices": []}, "a hand that cannot be"),
+        ({"hands": [HAND | {"impossible": "no wrist"}], "devices": []}, "a hand that cannot be"),
+        ({"hands": [HAND], "devices": [PHONE | {"screen_points_to": "camera"}]}, "a device held"),
+        ({"hands": [HAND], "devices": [PHONE | {"screen_points_to": "other"}]}, "a device held"),
+        ({"hands": [HAND], "devices": [{"what": "phone"}]}, "no answer"),
+        ({"hands": [HAND | {"thumbs": "one"}], "devices": []}, "no answer"),
+        ({"hands": [HAND | {"thumbs": True}], "devices": []}, "no answer"),
+        ({"hands": ["x"], "devices": []}, "no answer"),
+        ({"hands": None, "devices": []}, "no answer"),
+        ({"hands": [HAND]}, "no answer"),
+        ({}, "no answer"),
+    ],
+)
+def test_the_model_counts_the_hands_and_the_program_judges(answer, fault: str) -> None:
+    """Trials of 2 January 2027: a hand with two thumbs was let in every time."""
+    found = made.wrong_hands((b"whole", b"left", b"right"), lambda *_: json.dumps(answer))
+    assert found.startswith(fault) if fault else found == ""
+
+
+def test_hands_that_nobody_could_look_at_are_no_good_hands() -> None:
+    assert made.wrong_hands((b"1", b"2", b"3"), lambda *_: "") == "no answer about its hands"
+    assert made.wrong_hands((), lambda *_: pytest.fail("asked")) == "no answer about its hands"
+
+
+def test_an_opening_with_a_wrong_hand_is_made_again_and_then_left_out(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.bad_hands = {310, 311, 321}
+    shop.faulty = {"artificial": {311, 321}}  # the look alone would have been compared
+    assert _clips(shop.film())[:3] == ["made", "101", "made"]
+    orders = [prompt for name, prompt in shop.calls if name == "order"]
+    assert "a hand that cannot be" in orders[1]  # the second order hears it
+
+
+def test_only_openings_without_another_fault_are_asked_about_hands(monkeypatch) -> None:
+    """The model for hands costs more, and only the openings were promised."""
+    shop = Workshop(monkeypatch)
+    shop.broken = {311}
+    shop.film()
+    pictures = [310, 311, 312, 320, 321, 322]  # shot and try of the three openings
+    assert shop.hands_seen and set(shop.hands_seen) <= set(pictures) - {311}
+    assert len(shop.hands_seen) == len(set(shop.hands_seen)) <= 3
+
+
+def test_the_question_about_hands_goes_to_the_model_that_passed(desk) -> None:  # noqa: F811
+    desk.replies.append(_reply("{}", model=f"{picture_questions.HAND_MODEL}-20261026"))
+    for name in ("hands", "faults"):
+        pixabay.stock_vision_text(
+            desk.ctx, prompt=made._HANDS, images=["YQ=="] * 3, idempotency_key=f"picture_{name}:1"
+        )
+    hands, other = (json.loads(request.content) for request in desk.sent)
+    assert hands["model"] == "openai/gpt-6.1-terra" and hands["max_tokens"] == 3000
+    assert hands["provider"]["max_price"] == {"prompt": 1.0, "completion": 5.0}
+    assert other["model"] == picture_questions.PICTURE_MODEL
+    assert sorted(entry.estimated_minor for entry in desk.entries()) == [1, 3]
+    assert (
+        picture_questions.booked_minor(
+            pixabay.ProviderHTTPClient(allowed_hosts=("openrouter.ai",), run_id=JOB), JOB
+        )
+        == 1
+    )  # two small costs, added up under the limit of the picture questions
+
+
+def test_the_close_look_shows_the_picture_whole_and_its_middle_twice() -> None:
+    import cv2
+    import numpy as np
+
+    from vp.visuals.frames import close_look
+
+    picture = np.zeros((756, 1344, 3), np.uint8)
+    picture[:, 640:704] = 255  # a white pole in the middle
+    views = close_look(cv2.imencode(".png", picture)[1].tobytes())
+    assert close_look(b"") == () == close_look(b"no picture")
+    seen = [cv2.imdecode(np.frombuffer(v, np.uint8), cv2.IMREAD_GRAYSCALE) for v in views]
+    assert [one.shape[1] for one in seen] == [1024, 768, 768]
+    for one, width in zip(seen, (49, 61, 61), strict=True):
+        white = np.flatnonzero(one[one.shape[0] // 2] > 128)
+        assert abs(len(white) - width) < 4 and white[0] > 0 and white[-1] < one.shape[1] - 1
 
 
 def test_an_opening_that_looks_made_is_compared_with_a_weak_found_one_too(monkeypatch) -> None:
