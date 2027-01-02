@@ -534,6 +534,14 @@ READ_ALOUD = (
     'Shape: {{"items": [{{"id": "", "text": ""}}]}}'
 )
 
+# Until 1 January 2027 there was one try, and what it did not solve waited for a person.
+STILL_MARKED = (
+    "These were said anew already, and a listener still marks them. Change only the marked ones, the "
+    "others are settled. Another word in the same sentence does not help: think of what it is about, "
+    "then tell that from the start in your own way, so that it goes on from the sentence before. "
+    "Simpler, but not vaguer: words such as اکثر and ہو سکتا ہے stay, and no fact changes."
+)
+
 EAR = (
     "You listen to a video in Urdu, once, on a phone. You are a young person in Pakistan who did "
     "not study the topic. You see the script that a voice will read. Mark only the parts that sound "

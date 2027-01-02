@@ -221,7 +221,8 @@ def test_the_final_counts_for_the_script_and_nothing_else(
 def test_only_marks_about_the_sound_count_as_style() -> None:
     sound, _, _ = _urdu({"id": "s02", "text": f"{LONG} جی ہاں۔"})
     assert sound.style_only == ("s02",) == tuple(m.item_id for m in sound.for_readers)
-    late, _, _ = _seen_late({"items": []})  # one too long, one that the last fact check refused
+    # One is still too long, and the last fact check refused another.
+    late, _, _ = _seen_late({"items": []}, new=f"{LONG} جی ہاں۔")
     assert {m.item_id for m in late.for_readers} == {"s02", "s03"} and late.style_only == ("s02",)
     lost, _, _ = _threaded(JUMP)
     assert [m.item_id for m in lost.for_readers] == ["s03"] and lost.style_only == ()
