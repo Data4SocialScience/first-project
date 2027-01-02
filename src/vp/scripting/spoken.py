@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Iterable
+from itertools import pairwise
 from typing import Any
 
 # Words that people write but hardly say. A draft by an AI model, not measured and not approved
@@ -111,6 +112,33 @@ def _names_viewer(words: list[str], language: str) -> bool:
         return any(word.lower().split("'")[0] in ("you", "your", "yours") for word in words)
     own = ("اپنے", "اپنا", "اپنی")  # "apne aap" means oneself
     return any(w == "آپ" and (not at or words[at - 1] not in own) for at, w in enumerate(words))
+
+
+# Words that any two sentences may share. Together with all words of one or two letters.
+_COMMON = set(
+    """
+    ہیں میں پاس تھا تھی تھے یہ وہ اور بھی نہیں جو اس ان آپ اپنے اپنی اپنا ایک کر کریں کرتا کرتے کرتی کرنا کرنے
+    سکتے سکتا سکتی سکیں اب پھر مگر لیکن کیا کوئی کسی کچھ دیں لیں جب تب لیے ساتھ بعد پہلے رہا رہے رہی ہوتا
+    ہوتی ہوتے جاتا جاتے جاتی جائے کتنا اگر والا والے والی ہوں ہوئے دو اسی یہی وہی انہیں انہوں اسے اسکے
+    کیسے کیوں کہاں یعنی بلکہ ہاں گیا گئی گئے دیا دی لیا بہت کم زیادہ
+    """.split()
+)
+
+
+def says_again(texts: Iterable[str]) -> tuple[float, list[int]]:
+    """How many spoken sentences repeat a content word of the one before, and the parts they are in.
+
+    Urdu only. In the text the owner liked best no sentence does. In the writer test of 2 January
+    2027 it was 4 to 8 of 10 in three texts whose sentences were all right, and which were flat.
+    """
+    sentences = [
+        (part, {w for w in plain_words(line) if len(w) > 2 and w not in _COMMON})
+        for part, text in enumerate(texts)
+        for line in spoken_sentences(text)
+    ]
+    pairs = list(pairwise(sentences))
+    again = [now[0] for before, now in pairs if before[1] & now[1]]
+    return (len(again) / len(pairs) if pairs else 0.0), list(dict.fromkeys(again))
 
 
 def spoken_counts(texts: Iterable[str], language: str) -> dict[str, Any]:

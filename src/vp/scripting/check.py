@@ -138,6 +138,9 @@ def check_items(
     return check_all(items, cards, checker, call_to_action=call_to_action)[0]
 
 
+NO_VERDICT = "The checker gave no single verdict for this item"
+
+
 def check_all(
     items: Mapping[str, str],
     cards: Sequence[FactCard],
@@ -145,8 +148,13 @@ def check_all(
     *,
     call_to_action: str = "",
     counted: str = "",
+    subject: str = "",
 ) -> tuple[list[Refusal], tuple[Verdict, ...]]:
-    """What failed, and the verdicts that stand. An item the checker forgot has failed, too."""
+    """What failed, and the verdicts that stand. An item the checker forgot has failed, too.
+
+    `subject`: what the video is about. When the client gave no facts, the checker hears that this is
+    not the client. What `refusal` does with a claim about the client stays as it is.
+    """
     if not items:
         return [], ()
     listing = "\n".join(f"[{item_id}] {text}" for item_id, text in items.items())
@@ -155,6 +163,8 @@ def check_all(
         user += f"The client's call to action (allowed as it stands): {call_to_action}\n\n"
     if counted:
         user += f"{counted}\n\n"
+    if subject and not any(card.kind == "client" for card in cards):
+        user += f"{prompts.NOT_THE_CLIENT.format(subject=subject)}\n\n"
     user += f"Script items:\n{listing}"
     verdicts: dict[str, Mapping[str, Any]] = {}
     doubled: set[str] = set()
@@ -169,7 +179,7 @@ def check_all(
     for item_id, text in items.items():
         row = verdicts.get(item_id)
         if row is None or item_id in doubled:
-            reason: str | None = "The checker gave no single verdict for this item"
+            reason: str | None = NO_VERDICT
         else:
             reason = refusal(row, text, by_id, call_to_action)
         if reason:

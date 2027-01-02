@@ -129,7 +129,35 @@ It needs `VP_M1_PROVIDER=openai` or `gemini` and the keys of **both**: one compa
    1 January 2027: "Yes, let them go on"). Nobody's approval is written down for it. Any other mark still waits, and so
    does a ready script (below) whose "final" was given for another text.
 
-At most 33 model calls in Urdu, 28 in English, up to three of them for the thread (a second model reads the whole script, the writer writes it once more where a viewer gets lost, and the end is read again; what still jumps waits for a person at approval 1, whoever called the text final), one of them only when too few notes could be used and one only when a promised number of things is not complete (the last one notes who and what each sentence shows, for the picture search) and one search, plus one repeat for each reply that is not JSON.
+At most 39 model calls in Urdu, 34 in English, up to three of them for the thread (a second model reads the whole script, the writer writes it once more where a viewer gets lost, and the end is read again; what still jumps waits for a person at approval 1, whoever called the text final), one of them only when too few notes could be used and one only when a promised number of things is not complete (the last one notes who and what each sentence shows, for the picture search) and one search, plus one repeat for each reply that is not JSON.
+
+**A script is one piece** (since 2 January 2027, after four texts that were right and flat). Each opening comes with
+its `line`, the one idea that runs to the end. The writer tells the whole script in one go (`told`) and only then cuts it into
+parts of one to three sentences. It sees the text of test video 3, the one the owner liked best (`examples.LIKED_TEXT`), unless the
+topic is the same. The first look also asks which sentences could change places, where the viewer sees a moment of their own
+day, and where something turns. After the fact check, which changes single sentences, `as_one_piece` looks at the whole again. Where a
+viewer gets lost, or most sentences say the words of the one before (`ear.repeated`, more than 4 of 10), the script is told once more;
+the new one is taken only when all its facts pass and it is no worse to follow. That is at most six calls. Repetition, a missing
+scene or a missing turn help the writer and never stop a video; the marks that stop one are as strict as before.
+
+**A storyteller** (since 2 January 2027). `STORYTELLER` in `scripting/adapters.py` is one line with
+the name of a stronger model, `google/gemini-4-carbon` since the owner chose it that day from two texts about solar panels, or empty: then everything above holds.
+A technical topic is explained so that the viewer can explain it afterwards (`HOW_IT_WORKS`); humour serves that and never takes its place. `VP_STORYTELLER` sets it for one run. With it, that model
+writes three openings, each from a surprise and with the cards that its one idea needs (`Idea.needs`), tells two of them to the end from
+those cards only (`first_draft.py`; the fact check still reads every card), and the checker's company picks the livelier one that keeps its title. A
+wide request becomes one idea, and the title names that idea. `STORY_REPAIRS` (a line of its own, because `text_model` also drives the shot list, the editor and the title) then only cuts: it answers with sentence numbers and code puts the words in, so nothing is changed. It
+also names the images, jokes and turns (`Sentence.keep`). A question at the beginning of a part is its bridge and is kept like a joke. The fact check is the same and as strict. What it refuses
+the storyteller mends itself (`MEND`): only the refused words, the rest letter by letter. Where a part goes, or
+the image in it, the storyteller tells the whole once more; that text passes the same check or is not taken. A text that is too long is told
+shorter (once before the check, once after the whole); what has to be cut all the same is named in the messages. When the finished script does not keep its title,
+it gets another one, which passes the fact check and the thread reader or is not taken. The polish touches
+only what is marked, may not lose what is in `keep`, and may not put "a special part" where a name stood. Words that were said anew in all rounds
+and are still marked give way to the told ones, which are checked again. The marks are the same, and a person still sees them. Never
+a model of the checker's company; one without a price stops before anything is paid. At most 9 calls of the storyteller and 47 in all, 52 with the
+better research. In the first real run one call of the storyteller cost about 2 cents.
+
+**The subject is not the client.** When the client gave no facts about themselves, the checker is told so, for every subject
+(`NOT_THE_CLIENT`). A statement about the client without a fact from the client is refused as before.
 
 **Several promised things ("five ways to ...")** are told and not counted off (owner, 1 January 2027). The title says the number;
 the voice need not. Each thing begins with what somebody does, and what was just said leads to it only where it truly does.
@@ -138,7 +166,7 @@ question or with the same word, or three that each say "but". The marks go to th
 what is still marked waits for a person at approval 1. The thread reader says where a listener would not notice that another
 thing begins. A warning may frame the video only when the viewer hears right after the opening what the video gives. The writer gets a model text of its own for this (`examples.LIST_TEXTS`, not yet judged by an Urdu speaker).
 
-With the better research (every news and explainer job since 1 January 2027) it is at most 38 calls in Urdu, 33 in
+With the better research (every news and explainer job since 1 January 2027) it is at most 44 calls in Urdu, 39 in
 English (each once more when the reply is not JSON), and at most 12 searches: up to three calls read the first pages, one looks for gaps, up to two read the new
 pages; they take the place of the one or two calls that made the notes before.
 

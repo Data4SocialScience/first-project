@@ -32,7 +32,9 @@ def test_the_writer_never_sees_a_quote_and_the_checker_always_does() -> None:
             assert (card["quote"] in user) == (step != "thread"), step
         for step, _, user in after_reading[:3]:
             assert card["fact"] in user, step
-    assert checker.steps() == ["pick", "thread", "check", "check", "check", "thread"]
+    # Since 2 January 2027 the whole is also looked at between the facts and the polish.
+    steps = ["pick", "thread", "check", "check", "thread", "check", "thread"]
+    assert checker.steps() == steps
 
 
 def test_a_sentence_that_follows_a_wrong_note_is_still_refused() -> None:

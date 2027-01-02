@@ -14,7 +14,10 @@ DATA_RULE = (
 # the name of the subject, somebody who acts, and the words that young people use.
 _FOR_THE_EAR = (
     "The viewer hears this once and cannot look back. Call the thing you speak about by its full "
-    "name each time it comes up: once you have said اے آئی پالیسی, never only پالیسی or یہ. "
+    "name when it comes up: once you have said اے آئی پالیسی, never only پالیسی or یہ where that "
+    "could be something else. But nobody says the same name twice in a row: when the sentence "
+    "before has just said it and nothing else can be meant, go on with وہ, اِس, اُس or without "
+    "any word for it. "
     "Somebody does something in every sentence: 'the farmer asks which crop to plant', not 'help "
     "with crop choices'. No form that hides who acts, such as بات کی گئی ہے. One thought in a "
     "sentence, about 12 words and never more than 18, and now and then a very short one, so that it "
@@ -26,6 +29,33 @@ _FOR_THE_EAR = (
     + "; ".join(f"{bad} (say {better})" for bad, better in SAY_INSTEAD.items())
     + ". Beware of a word that is heard differently: فصل چننا is to pick the crop, so for the "
     "choice say کون سی فصل لگانی ہے.\n"
+)
+
+# Until 2 January 2027 the writer filled in a form: a sentence, its cards, its tone, the next
+# sentence. The four texts of the writer test were right sentences in a row, without a line of
+# thought, and the sentence repair made them say each name again. The text that the owner liked best
+# (video 3, 8.5 of 10) was told in one go, and no sentence of it repeats a word of the one before.
+TOLD = (
+    "Tell it before you write it down. Put the whole script into 'told' first, as one running "
+    "speech, from the first word to the last: the way you would say it to one person who sits in "
+    "front of you. Do not look at the notes after each sentence, and do not think of the form yet.\n"
+    "- The opening comes with a 'line', the one idea that runs to the end. Follow it, or a better one "
+    "that the cards carry.\n"
+    "- Find what carries it: a scene, a person or a thing that this viewer knows from home or from "
+    "the phone. Begin there, and come back to it at the end, when it means something new. Speak of "
+    "such a scene with 'when' or 'if', or as what the viewer does, never as something that happened.\n"
+    "- What you say next comes out of what you have just said. The listener thinks 'and then?', "
+    "'but how?' or 'not me', and you go on from exactly there. Two things that could change places "
+    "without anybody noticing are a list.\n"
+    "- Somewhere it turns: a thing is other than the viewer would have guessed, and the cards say "
+    "so. When they hold nothing of that kind, do not make it up.\n"
+    "- Say why, not only that. Leave out the fact that explains nothing and moves nobody.\n"
+    "- Listen to it once. Where you hear a form being filled in, a notice, or the same words again, "
+    "tell that part anew.\n"
+    "Only then cut 'told' into parts and put them, word for word, into 'sentences'. A part is one "
+    "thought of one to three sentences that belong together. A short answer, a reaction or a joke "
+    "stays in the part it belongs to. In the rest of these instructions 'sentence' in the form "
+    "means such a part.\n"
 )
 
 _TEACHER = (
@@ -225,6 +255,43 @@ _WHAT_WAS_ASKED = (
     "talk, not like a page of conditions.\n"
 )
 
+# Visuals, 2 January 2027: a picture of somebody who counts, hands over, snatches or turns away was
+# refused every time, because one still picture cannot show a movement.
+# The owner, 2 January 2027, on two texts about a solar panel: the one that only entertained "has
+# moved into too humor and less technical details". "Because the topic is technical, we have to also
+# give some information to the people so that their information increase. Meanwhile, we keep our like
+# this humoristic, popular folk styled languages and a very good explainer power."
+# "Who has not learned Claude has done themselves great harm" became a video about Claude's mistakes
+# (2 January 2027), though the notes told of a man in Peshawar who sells what he built with it and of
+# a teacher who now needs 6 minutes instead of 15.
+CLIENTS_POINT = (
+    "Read the request first: what does the client want the viewer to come away with? That is the "
+    "heart of the video. When they say that somebody loses without a thing, or praise it, the viewer sees "
+    "what people gain with it, and what they themselves could do with it in their own day, by what real "
+    "people did and what came of it. A mistake or a danger then gets a sentence or two, and is never the "
+    "idea of the video unless the client asked for it. Where the cards do not carry the client's "
+    "claim, or only a part of it, say what they do carry, no stronger. It never sounds like an advertisement."
+)
+BY_PAGE = (
+    "From a blog or from trade, which earns when the viewer follows it, take only plain practical "
+    "things, never a figure, a success or a promise."
+)
+HOW_IT_WORKS = (
+    "When the client asks how or why something works, or the topic is a technical one, the viewer "
+    "must understand it afterwards and be able to explain it at home. Then the way it works is the "
+    "story itself: what happens inside, each thing because of the one before, from the "
+    "beginning to what the viewer gets out of it. Leave out no step without which it cannot be "
+    "understood. Call the important parts by their names, each with a few plain words about what "
+    "it does, and give one or two figures when the notes hold them. The closeness, the everyday words "
+    "and the smile stay, but they carry the explanation and never take its place."
+)
+ONE_MOMENT = (
+    "one single moment that one photo can show completely: who is there, where, with what in "
+    "their hands or before them, and what one sees at once. Nothing that needs a movement or a "
+    "before and after, such as counting, handing over, snatching or turning away, and nobody has to read "
+    "anything in it"
+)
+
 OPENINGS = (
     "Write three clearly different openings for this video. Each has a title that promises "
     "something the cards keep, the first spoken line, the first picture, and at most {words} words of "
@@ -233,12 +300,18 @@ OPENINGS = (
     "raises one question, and the cards must hold its answer and the reasons for it. It stands for "
     "the whole video: when several things are promised, neither the title nor the first line is "
     "about only one of them. A person or a mistake may open it when that leads to all of them.\n"
+    + "An opening is one idea and no table of contents: two questions, or the parts of the topic one "
+    "after the other, are none. A wide topic needs one way in: a person, a thing or a moment that "
+    "everybody can picture and on which all the rest can hang. Write it down as 'line', in one sentence: "
+    "what the video is really about, where it turns, and where it ends. The three have different lines.\n"
     + _WHAT_WAS_ASKED
-    + "The first picture, in English, is one striking thing that really happens in the matter of "
-    "this video: somebody does something, or something goes wrong, and the viewer sees at once what "
-    "the video is about. A camera can film it and nobody has to read: no message, no writing on a "
-    "screen or on paper, and nobody who only looks at a phone. A warning about a false job is a hand "
-    "that counts out banknotes to a stranger, not the message that asks for them.\n"
+    + "The first picture, in English, is something striking out of the matter of this video, so "
+    "that the viewer sees at once what the video is about. It is "
+    + ONE_MOMENT
+    + ": no message, no "
+    "writing on a screen or on paper, and nobody who only looks at a phone. A warning about a false "
+    "job is a worried young man at a table with a few banknotes in his hand and an empty wallet "
+    "beside them, not the message that asks for the money.\n"
     "The first spoken line has at most 15 words and decides whether anybody stays. Begin in the "
     "middle: with a person and what happened to them, a sum that surprises, or a mistake that this "
     "viewer could make today. No greeting, no 'in this video', no general remark about our times, "
@@ -246,20 +319,23 @@ OPENINGS = (
     "person or case, when the cards hold one.\n"
     "{language}\n" + DATA_RULE + "\n"
     'Shape: {{"openings": [{{"title": "", "spoken_line": "", "first_picture": "", '
-    '"screen_text": "", "shape": ""}}]}}'
+    '"screen_text": "", "shape": "", "line": ""}}]}}'
 )
 
 PICK = (
     "Choose the opening that most makes this audience want to keep watching and that the cards "
     "fully support. An opening whose question the cards touch but do not answer is never the best. "
     "Neither is one that is about a single one of several promised things: the others then look like "
-    "another video. A dry rule or a condition holds nobody; a person, a danger or a surprise does.\n"
+    "another video. So does one that reads like a table of contents. Look at its 'line' as well: it must "
+    "lead from the first words to an end, and the cards must carry it. A dry rule or a condition holds nobody; a person, a danger or a surprise does.\n"
     + DATA_RULE
     + '\nShape: {{"choice": 1, "why": ""}}'
 )
 
 WRITE = (
-    "Write the whole script as speech for one voice. Begin with the chosen opening line. Aim for "
+    "Write the whole script as speech for one voice.\n"
+    + TOLD
+    + "Begin with the chosen opening line. Aim for "
     "about {chars} characters in total; shorter is right when the cards hold less. Never pad "
     "and never tell the same thing twice. Name the subject again wherever a listener could lose it, "
     "but not in every sentence.\n"
@@ -299,7 +375,7 @@ WRITE = (
     "next sentence cannot be understood without it), a short "
     "tone word, and the words to stress.\n"
     "{style}\n{language}\n{presenter}\n" + DATA_RULE + "\n"
-    'Shape: {{"question": "", "answer": "", '
+    'Shape: {{"question": "", "answer": "", "told": "", '
     '"sentences": [{{"text": "", "cards": [""], "importance": 3, "tone": "", '
     '"stress": [""], "on_camera": false}}]}}'
 )
@@ -328,9 +404,10 @@ PROMISED = (
     "the viewer would actually do, not only in name. Where the cards tell of a real person for one "
     "of them, tell that one through the person, and give it more room than the others: with five "
     "in a minute that one has three sentences and the others one or two. When the cards hold fewer, "
-    "tell only those: never invent one and never split one into two.\n"
-    + _NO_COUNTING
-    + 'Give every sentence also a "point": 1 for each sentence about the first of them, 2 for the '
+    "tell only those: never invent one and never split one into two.\n" + _NO_COUNTING
+)
+POINTS = (
+    'Give every sentence also a "point": 1 for each sentence about the first of them, 2 for the '
     "second and so on, and 0 for the opening, a link and the end."
 )
 
@@ -385,8 +462,15 @@ DULL = (
     "other brought in by the same trick. At most three, the "
     "worst first, each with what is missing there. Do not ask for anything louder than the facts. "
     "An empty list is a normal answer.\n"
+    "Last, look at the script as a whole and answer with ids, not with an opinion:\n"
+    "- loose: every sentence that could change places with the one after it, or fall out, without "
+    "anybody noticing. In a text that is told, each one needs the one before.\n"
+    "- scene: the one sentence in which this viewer sees a moment from their own day. Empty when "
+    "there is none.\n"
+    "- turn: the one sentence after the opening in which something is other than the viewer would "
+    "have guessed. Empty when there is none.\n"
     'Shape: {"question": "", "answer": "", "items": [{"id": "", "reason": ""}], '
-    '"dull": [{"id": "", "reason": ""}]}'
+    '"dull": [{"id": "", "reason": ""}], "loose": [""], "scene": "", "turn": ""}'
 )
 
 THREAD_OF_A_LIST = (
@@ -399,7 +483,7 @@ THREAD_OF_A_LIST = (
 TOO_LONG = (
     "The script has {have} characters and only {most} fit. What is too much is cut away without "
     "looking at the sense. So say less about the weaker things and keep the story of the person "
-    "whole. The new script has at most {most} characters."
+    "whole. Rather leave a whole side matter out than make every part shorter. The new script has at most {most} characters."
 )
 
 STRONGER = (
@@ -419,6 +503,25 @@ WRITE_AGAIN = (
     "with one that they do answer. Keep the sentences that were good."
 )
 
+# After the fact check, which changes and takes out single sentences.
+WHOLE = (
+    "You have written the script below. Its facts were checked one by one since, and sentences were "
+    "changed and taken out on the way. Now it is no longer one piece where it is marked: a viewer "
+    "loses the thread there, or hears the same words again. Tell the whole script once more in one "
+    "go. Its opening question gets its answer, each part grows out of the one before, and the end "
+    "takes up the beginning. Say what the checked sentences and the cards say, no more and no "
+    "stronger. What has nothing to do with the question stays out. Keep what was good."
+)
+
+# The owner liked one text best, so every other one is shown what it does. Not its topic.
+LIKED = (
+    "This is the text of ours that we like best. First the notes, then what was made of them. See "
+    "how one idea runs from the first line to the last, how each part comes out of what was just "
+    "said, how somebody is heard who smiles now and then, and how the end answers the beginning. "
+    "Tell yours in that way, but not after its pattern: your topic has a line of its own. None of "
+    "its facts, scenes, jokes or sentences belongs in your script.\nNotes:\n{notes}\nSpoken:\n{spoken}"
+)
+
 MODEL_LIST = (
     "This is how our videos tell several things. First the notes, then what was made of them. Take "
     "the sound from it, and see how it goes from one thing to the next without counting, each time "
@@ -429,7 +532,7 @@ MODEL_LIST = (
 MODEL_TEXT = (
     "This is how our videos sound. First the notes, then what was made of them. Take only the "
     "sound from it: how short and plain it is and how it speaks to the viewer. Its order is no "
-    "pattern: it goes from place to place, your script follows its own thread. It is about something else: none of its facts, places, numbers "
+    "pattern, your script follows its own thread. It is about something else: none of its facts, places, numbers "
     "or sentences belongs in your script.\nNotes:\n{notes}\nSpoken:\n{spoken}"
 )
 
@@ -471,6 +574,18 @@ CHECK = (
     '"one_person": false, "reason": ""}}]}}'
 )
 
+# In a text about Claude the checker took what was said about Claude for words about the client's own
+# product, and three good parts were rewritten (2 January 2027). Only for a video whose client gave
+# no facts: in an advertisement the subject is the client's product.
+NOT_THE_CLIENT = (
+    "The client of this video gave no facts about themselves. The subject of the video, {subject}, "
+    "is not the client, and neither is any other person, company or product that a card tells of: what the "
+    "script says about them is compared with the quotes like everything else, and about_client is false. "
+    "about_client stays true for every item in which the one who made or ordered the video says something "
+    "about themselves, their own product, price, results, customers or company, such as 'our shop' or "
+    "'we have helped'."
+)
+
 REPAIR = (
     "A checker refused some items of your script. Fix only those. Say exactly what a card says, or "
     "remove the item by giving null as its text. Do not add another fact instead. Where a card "
@@ -492,7 +607,11 @@ PICTURES = (
     "'elderly farmer'.\n"
     "- people: man, woman, both or child, only when a word says so. The masculine form that a "
     "language uses for people in general is no man.\n"
-    "- country: the country in English. A city or region that is named gives its country.\n"
+    "- country: the country in English where the camera stands. A city or region that is named "
+    "gives its country. When something is sent from one country to a person in another, the "
+    "picture is about the person who gets it: in 'a client sent him 70 dinars from Kuwait' nobody "
+    "stands in Kuwait. Then country and place are where that person is, or empty when neither the "
+    "sentence nor its notes say it.\n"
     "- place: the kind of place where it happens, such as 'village field'.\n"
     "- life: poor, ordinary or well-off, only when a word says so.\n"
     "- A job is no proof for people or life: a farmer can be a woman, and a smallholder need not "
@@ -519,6 +638,54 @@ PICTURES = (
     '"topic_here": "", "things": [""], "numbers": [{{"label": "", "value": 0, "of": null}}]}}]}}'
 )
 
+# For a script that a stronger writer has told (2 January 2027). Its images and jokes are what makes
+# somebody listen, and the small repairs had taken them out of every text before.
+KEEP_ALIVE = (
+    "This script was told by somebody whom people love to hear. Change as little as you can: only "
+    "the words that are marked, and leave the rest of that part word for word. The words listed "
+    "under 'Keep' are an image, a joke, a reaction or a turn. They stay. Never put 'a special part', "
+    "'a thing' or 'this form' where a name stood: a name that is hard gets a few plain words beside it. "
+    "No explanation that was not there."
+)
+# The storyteller mends its own text. On 2 January 2027 the small writer put a sentence out of a
+# textbook where one or two words had been too strong, and with them went the bridges. The first
+# words are those of REPAIR on purpose.
+MEND = (
+    "A checker refused some items of your script. You told it, so you mend it, in your own voice, "
+    "and only those items.\n"
+    "- Mostly a word or half a sentence is too strong. Change just that, and leave the rest of the "
+    "item letter by letter: its question at the beginning, its image, its joke.\n"
+    "- What a card only plans, claims or holds possible stays a plan, a claim or a 'may', and who "
+    "says it stays with it. Two things that stand side by side in the cards are not each other's "
+    "reason: no 'because' and no 'that is why' without a card.\n"
+    "- When the whole statement has no card, say there what a card does hold and the same idea "
+    "needs, or something that claims nothing, such as what the viewer now asks. Give null only when "
+    "nobody would miss the item.\n"
+    "- Then read it aloud with the part before and the one after: it must still lead from one to the "
+    "other. Never an explanation out of a textbook, and not longer than it was.\n{language}\n"
+    + DATA_RULE
+    + "\n"
+    'Shape: {{"items": [{{"id": "", "text": "", "cards": [""]}}]}}'
+)
+WHOLE_ALIVE = (
+    "What is not marked was good: keep it, word for word where you can, with its images and jokes. "
+    "A part that has nothing to do with the opening goes out as a whole. Do not tie it on with a "
+    "reason that no card gives. At most {most} characters."
+)
+FITTING_TITLE = (
+    "The script of a video is finished, and its title promises something that the script does not "
+    "give. Write the title that fits this script: it names the one idea that the script really "
+    "tells, makes the viewer curious about it, and promises nothing else. Short, in the words people "
+    "say. It states nothing that the script does not state.\n{language}\n"
+    + DATA_RULE
+    + '\nShape: {{"title": ""}}'
+)
+HOLES = (
+    "These parts, or pieces of them, were taken out because no card says it. Do not bring it back in "
+    "other words; close the gap with what the cards do say, or lead past it. Where an image or a joke went with it, "
+    "another one may stand there that claims nothing:"
+)
+
 READ_ALOUD = (
     "Read this script aloud in your head. Never put in a word that counts things off, such as پہلا "
     "طریقہ, and take it out where it does nothing else. Keep what lets the listener hear that another "
@@ -526,6 +693,9 @@ READ_ALOUD = (
     "rhythm, word order, a simpler word. Leave the words that tie a sentence to the one before. Do "
     "not change a fact, a number, a name or how certain "
     "something is. Return only the sentences you changed.\n"
+    "It stays one person telling one thing. So listen to the sentence before as well: a name that it "
+    "has just said is not said again, unless the listener could take it for something else. A "
+    "remark, a joke or a question that is alive stays as it is.\n"
     "A listener has marked some of them. Say each of those anew, as you would tell it to somebody "
     "who sits in front of you: two or three short sentences instead of a long one, or fewer things "
     "instead of a list. Leaving something out is fine, adding is not.\n{language}\n"

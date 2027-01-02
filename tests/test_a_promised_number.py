@@ -133,7 +133,7 @@ def test_a_full_script_keeps_its_number_as_a_word() -> None:
     assert told(script.sentences) == 3 and script.for_readers == ()
     assert "missing" not in writer.steps()
     system = next(s for step, s, _ in writer.asked if step == "write")
-    assert "exactly 3 ways" in system
+    assert "exactly 3 ways" in system and prompts.POINTS in system
     asked = next(u for step, _, u in checker.asked if step == "check")
     assert "tells 3 separate things" in asked
 
