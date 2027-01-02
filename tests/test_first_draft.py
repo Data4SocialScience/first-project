@@ -114,6 +114,16 @@ def test_a_wide_request_becomes_one_idea_and_the_title_names_it() -> None:
     assert "A, title: Title 1" in user and "B, title: Title 2" in user
 
 
+def test_the_idea_serves_what_the_client_wants_to_say() -> None:
+    """Asked what people lose without a thing, a real text only warned of the thing."""
+    writer, checker = _models({"choice": 1, "second": 2}, {"choice": "A"})
+    first_draft(BRIEF, "", CARDS, writer, checker)
+    asked = {step: system for step, system, _ in [*writer.asked, *checker.asked]}
+    assert prompts.CLIENTS_POINT in asked["openings"] and prompts.CLIENTS_POINT in asked["pick"]
+    assert "what the client wanted them to" in asked["livelier"]
+    assert "no stronger" in prompts.CLIENTS_POINT, "the facts still come first"
+
+
 def test_a_technical_topic_is_explained_and_not_only_told_amusingly() -> None:
     """The owner, 2 January 2027: "so that their information increase"."""
     writer, checker = _models({"choice": 1, "second": 2}, {"choice": "A"})

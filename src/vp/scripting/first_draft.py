@@ -28,7 +28,8 @@ from vp.scripting.spoken import plain_words
 from vp.writing_marks import without_marks
 
 OPENINGS = (
-    "A short video needs one surprise that carries it. Look through the cards for it first: what "
+    "A short video needs one surprise that carries it. " + prompts.CLIENTS_POINT + "\n"
+    "Look through the cards for the surprise first, one that serves this point: what "
     "does this viewer take for granted that is not so, what have they wondered about at home, what "
     "would they not have guessed? Only then write three clearly different openings, each from "
     "another surprise. For each give:\n"
@@ -61,6 +62,8 @@ OPENINGS = (
 )
 
 PICK = (
+    prompts.CLIENTS_POINT + "\nAn opening that turns the video into something else is never chosen "
+    "while another one serves the client's point.\n"
     "Somebody's thumb is ready to swipe. Which of these openings makes them stay, and which is the "
     "second best? Look for the surprise: does this audience really think what 'belief' says, and do "
     "the cards prove what 'truth' says? An opening is no better because it covers more of the topic. "
@@ -94,7 +97,7 @@ TELL = (
     "- End in the moment you began with. Now it means something else, and the viewer knows what to do "
     "or what to think the next time. No summary, no riddle, no general wisdom.\n"
     "What you must not write: 'X does this. Then Y does that. Then Z', a definition, a sentence that "
-    "would fit into any video.\n"
+    "would fit into any video, or 'two things' when you then tell only one.\n"
     "Facts come from the notes alone, no stronger than they stand there: 'may' stays 'may', and "
     "what the notes do not say, you do not know. A moment you imagine is told with 'when' or 'if' or "
     "as what the viewer does, never as something that happened to somebody. What the client asked "
@@ -131,6 +134,8 @@ LIVELIER = (
     "- Is there a moment that you know from your own day, and does the text stay with it?\n"
     "- Does something turn out otherwise than you thought?\n"
     "- Does each thing come out of the one before, or could parts change places?\n"
+    "- Does the viewer come away with what the client wanted them to, or with something else? "
+    "The one that misses it loses.\n"
     "- Does it stay with the one idea of its title to the end, and give what the title promises? "
     "A part about another matter is where people leave, however interesting it is.\n"
     "- Does it tell, or does it go through steps and explain terms?\n"

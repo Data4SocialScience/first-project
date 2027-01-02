@@ -16,6 +16,7 @@ from vp.failures import FailureType, PipelineFailure
 from vp.scripting import prompts
 from vp.scripting.cards import client_cards, world_cards
 from vp.scripting.check import (
+    NO_VERDICT,
     ask_json,
     check_all,
     check_items,
@@ -511,6 +512,11 @@ def write_script(
     gaps: list[Refusal] = []
 
     def repair(failing: list[Refusal]) -> None:
+        # Nobody found a fault in what the checker only forgot. The next check reads it again, and
+        # without a verdict it still does not pass.
+        failing = [r for r in failing if r.reason != NO_VERDICT]
+        if not failing:
+            return
         fixes = ask_json(
             teller or writer,  # the one who told it mends it; a smaller writer flattened the part
             "repair",

@@ -201,6 +201,29 @@ def test_a_mended_part_keeps_what_was_not_refused() -> None:
     )
 
 
+def _forgets(times: int) -> Any:
+    """A checker that leaves the title out of its answer, so many times."""
+    left = [times]
+
+    def check(user: str) -> dict[str, Any]:
+        found = honest(user)
+        if left[0] > 0:
+            left[0] -= 1
+            found["items"] = [i for i in found["items"] if i["id"] != "title"]
+        return found
+
+    return check
+
+
+def test_what_the_checker_only_forgot_is_read_again_and_not_rewritten() -> None:
+    script, teller, _, checker = _write(check=_forgets(1))
+    assert "repair" not in teller.steps() and checker.steps().count("check") == 2
+    assert script.title == OPENINGS[0]["title"]
+    assert "title" in {v.item_id for v in script.verdicts}
+    never, _, _, _ = _write(check=_forgets(9))
+    assert never.title == "", "without a verdict it does not pass"
+
+
 def test_a_question_at_the_beginning_of_a_part_is_its_bridge() -> None:
     text = "یہ گھڑا ہے۔ تو کیا اس سے دور رہیں؟ نہیں۔ پانی ٹھنڈا رہتا ہے۔"
     rows = [{"first": 1, "last": 1}, {"first": 2, "last": 3}, {"first": 4, "last": 4}]

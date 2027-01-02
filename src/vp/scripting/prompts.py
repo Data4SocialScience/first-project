@@ -261,6 +261,17 @@ _WHAT_WAS_ASKED = (
 # moved into too humor and less technical details". "Because the topic is technical, we have to also
 # give some information to the people so that their information increase. Meanwhile, we keep our like
 # this humoristic, popular folk styled languages and a very good explainer power."
+# "Who has not learned Claude has done themselves great harm" became a video about Claude's mistakes
+# (2 January 2027), though the notes told of a man in Peshawar who sells what he built with it and of
+# a teacher who now needs 6 minutes instead of 15.
+CLIENTS_POINT = (
+    "Read the request first: what does the client want the viewer to come away with? That is the "
+    "heart of the video. When they say that somebody loses without a thing, or praise it, the viewer sees "
+    "what people gain with it, and what they themselves could do with it in their own day, by what real "
+    "people did and what came of it. A mistake or a danger then gets a sentence or two, and is never the "
+    "idea of the video unless the client asked for it. Where the cards do not carry the client's "
+    "claim, or only a part of it, say what they do carry, no stronger. It never sounds like an advertisement."
+)
 HOW_IT_WORKS = (
     "When the client asks how or why something works, or the topic is a technical one, the viewer "
     "must understand it afterwards and be able to explain it at home. Then the way it works is the "
