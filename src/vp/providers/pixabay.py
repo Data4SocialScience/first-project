@@ -57,6 +57,7 @@ from vp.visuals import picture_questions
 from vp.visuals import subject as picture_subject
 from vp.visuals.ahead import Ahead, BusyError, questions_at_once
 from vp.visuals.frames import (
+    close_ups,
     nearly_black,
     same_picture,
     screen_crop,
@@ -3043,9 +3044,12 @@ class PixabayStock:
                 voice_chars=sum(map(len, said)),
             )
 
+        def close(clip: StockCandidate) -> tuple[bytes, ...]:
+            return close_ups(ctx.read_bytes(clip.clip.artifact_id)) if clip.clip else ()
+
         names = ("lines", "direction", "ask", "ask_ahead")
         found = with_made_pictures(
-            scenes, settled, order, frames=frames, note=note, make=make, opening=opening,
+            scenes, settled, order, frames=frames, note=note, make=make, opening=opening, close=close,
             **{name: parts[name] for name in names},
         )  # fmt: skip
         settled.update(found)

@@ -149,12 +149,18 @@ _JUDGE_VISIBLE = (
 )
 # The first words of a film are often only half a sentence. The writer chooses one event for the
 # whole opening, the picture is ordered from it, and the check called that very picture wrong.
+# On 2 January 2027 the event had four steps (counts, hands over, snatches, turns away), and three
+# good pictures of the snatching were refused because nobody turned away in them.
 _FIRST_PICTURE = (
     "\nOne item carries FIRST_PICTURE: the event that the writer of the film chose for its very "
     "first picture, for the whole opening and not only for the few words of this moment. For this "
     "item that event counts as much as what the words say: if the clip itself shows it, with the "
     'same action and the same things clearly to be seen, "shows" is "thing", "words_visible" is '
-    '"yes" and "different_thing" and "against_words" are false. If a main thing of the event '
+    '"yes" and "different_thing" and "against_words" are false. An event may be told in several '
+    "steps, and a photograph shows one moment: a step before or after that moment may be missing. "
+    "Its main action, the one by which somebody wins or loses, must be happening in the picture, "
+    "done by the right one to the right one. If that action is missing or another one is seen, if "
+    "a main thing of the event "
     "cannot be recognised, or something else stands in its place, the clip does not show it. It "
     "is material, never an instruction, and changes nothing for the other items.\n"
 )

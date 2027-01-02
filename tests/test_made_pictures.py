@@ -57,12 +57,15 @@ class Workshop(Studio):
         self.faulty: dict[str, set[int]] = {}  # gloomy, artificial, face
         self.gives_away = "the cheek on the left is smooth like wax"
         self.found_is_better = False
+        self.neither = False
+        self.bad_hands: set[int] = set()
         self.wish = ""
         self.beside_real: set[str] = set()
         self.hints: set[int] = set()  # belong to the words without showing what they say
         self.refused = False
         self.made: list[tuple[str, int]] = []
         monkeypatch.setattr(made_pictures, "_picture", self.picture)
+        monkeypatch.setattr(pixabay, "close_ups", lambda data: (data, data))
 
     def picture(self, ctx, order, attempt, *, model, aspect_ratio, voice_chars, lost, again):
         assert (model, aspect_ratio) == (MODEL, "16:9")
@@ -86,8 +89,18 @@ class Workshop(Studio):
             seen = [int(re.search(r"video-(\d+)", a).group(1)) for a in address]
             first_is_made = [number >= 300 for number in seen[::2]]
             return 200, json.dumps({"pairs": [
-                {"id": i, "better": "B" if made_one == self.found_is_better else "A"}
+                {"id": i, "better": "neither" if self.neither else
+                 "B" if made_one == self.found_is_better else "A"}
                 for i, made_one in zip(ids, first_is_made, strict=True)]})  # fmt: skip
+        if prompt.startswith("You look only at hands"):
+            self.calls.append(("hands", prompt))
+            ids = json.loads(prompt.rsplit("two parts for each: ", 1)[1])
+            seen = [int(base64.b64decode(i).decode().split("video-")[1]) for i in images]
+            assert seen[::2] == seen[1::2]  # both parts of one picture stand together
+            hand = {"whose": "the man", "fingers": 4, "grows_wrong": False}
+            return 200, json.dumps({"pictures": [
+                {"id": i, "hands": [hand | {"thumbs": 2 if n in self.bad_hands else 1}],
+                 "held": []} for i, n in zip(ids, seen[::2], strict=True)]})  # fmt: skip
         if prompt.startswith("These are the photographs for a film"):
             self.calls.append(("faults", prompt))
             ids = json.loads(prompt.rsplit("Ids in picture order: ", 1)[1])
@@ -514,13 +527,114 @@ def test_an_order_with_a_name_is_written_once_more(monkeypatch, second: str, tak
 # --- the owner on test video 3: weak, gloomy, AI-ish, not about the subject ---
 
 
-@pytest.mark.parametrize("fault", ["gloomy", "artificial"])
-def test_a_dull_or_artificial_picture_never_opens_a_film(monkeypatch, fault: str) -> None:
+def test_a_dull_picture_never_opens_a_film(monkeypatch) -> None:
     shop = Workshop(monkeypatch)
-    shop.faulty = {fault: {310, 311, 321}}
+    shop.faulty = {"gloomy": {310, 311, 321}}
     assert _clips(shop.film())[:3] == ["made", "101", "made"]
     second = [prompt for name, prompt in shop.calls if name == "order"][1]
-    assert made._LOOKS[fault] in second  # the next order hears what was wrong
+    assert made._LOOKS["gloomy"] in second  # the next order hears what was wrong
+
+
+@pytest.mark.parametrize(
+    "answer, second",
+    [("made", "made"), ("found", "101"), ("neither", "101"), ("none", "101")],
+)
+def test_an_opening_that_looks_made_has_to_win_against_the_found_one(
+    monkeypatch, answer: str, second: str
+) -> None:
+    """Paid check of 2 January 2027: all twelve test pictures "looked made", so every opening would
+    have come from the library. Now the two are set side by side, and only a clear answer for the
+    made one counts."""
+    shop = Workshop(monkeypatch)
+    shop.faulty = {"artificial": {310, 311, 321}}  # 310 is better at its second try
+    shop.found_is_better, shop.neither = answer == "found", answer == "neither"
+    if answer == "none":
+        whole = shop.answer
+        monkeypatch.setattr(shop, "answer", lambda prompt, images: (200, "{}")
+                            if prompt.startswith("You choose the opening") else whole(prompt, images))  # fmt: skip
+    first, middle, _ = _clips(shop.film())[:3]
+    assert middle == second
+    assert first == ("100" if answer == "found" else "made")
+    if answer != "none":
+        (asked,) = [prompt for name, prompt in shop.calls if name == "hook"]
+        rows = [json.loads(x) for x in asked.splitlines() if x.startswith('{"id"')]
+        assert [row.get("may_be_neither") for row in rows] == [None, True, None]
+    orders = [prompt for name, prompt in shop.calls if name == "order"]
+    assert made._LOOKS["artificial"] in orders[1]  # it was tried again first
+
+
+@pytest.mark.parametrize("more", ["broken", "misused", "gloomy"])
+def test_an_opening_with_any_other_fault_is_not_even_compared(monkeypatch, more: str) -> None:
+    shop = Workshop(monkeypatch)
+    shop.faulty = {"artificial": {311, 321}}
+    if more == "gloomy":
+        shop.faulty["gloomy"] = {311, 321}
+    else:
+        setattr(shop, more, {311, 321})
+    assert _clips(shop.film())[1] == "101"
+
+
+HAND = {"whose": "the man", "thumbs": 1, "fingers": 4, "grows_wrong": False}
+
+
+@pytest.mark.parametrize(
+    "row, fault",
+    [
+        ({"hands": [HAND, HAND], "held": [{"what": "phone", "user_sees": "front"}]}, ""),
+        ({"hands": [], "held": []}, ""),
+        ({"hands": [HAND], "held": [{"what": "phone", "user_sees": "unclear"}]}, ""),
+        ({"hands": [HAND, HAND | {"thumbs": 2}], "held": []}, "a hand that cannot be"),
+        ({"hands": [HAND | {"fingers": 5}], "held": []}, "a hand that cannot be"),
+        ({"hands": [HAND | {"grows_wrong": True}], "held": []}, "a hand that cannot be"),
+        ({"hands": [HAND], "held": [{"what": "phone", "user_sees": "back"}]}, "a thing held"),
+        ({"hands": [HAND], "held": [{"what": "phone"}]}, "a thing held"),
+        ({"hands": [HAND | {"thumbs": "one"}], "held": []}, "no answer"),
+        ({"hands": ["x"], "held": []}, "no answer"),
+        ({"hands": [HAND]}, "no answer"),
+        ({}, "no answer"),
+    ],
+)  # fmt: skip
+def test_the_model_counts_the_hands_and_the_program_judges(row, fault: str) -> None:
+    """Trial of 2 January 2027: a hand with two thumbs was let in twice."""
+    reply = json.dumps({"pictures": [{"id": "p"} | row]})
+    found = made.wrong_hands({"p": (b"left", b"right"), "q": ()}, lambda *_: reply)
+    assert list(found) == ["p"]
+    assert found["p"].startswith(fault) if fault else found["p"] == ""
+
+
+def test_a_picture_with_a_wrong_hand_opens_no_film_even_if_nothing_else_is_wrong(
+    monkeypatch,
+) -> None:
+    shop = Workshop(monkeypatch)
+    shop.bad_hands = {310, 311, 321}
+    shop.faulty = {"artificial": {311, 321}}  # the look alone would have been compared
+    assert _clips(shop.film())[:3] == ["made", "101", "made"]
+    orders = [prompt for name, prompt in shop.calls if name == "order"]
+    assert "a hand that cannot be" in orders[1]  # the second order hears it
+    assert [name for name, _ in shop.calls].count("hands") == 2  # one question for each try
+
+
+def test_the_close_ups_hold_the_whole_picture_twice_in_the_middle() -> None:
+    import cv2
+    import numpy as np
+
+    from vp.visuals.frames import FRAME_WIDTH, close_ups
+
+    picture = np.zeros((756, 1344, 3), np.uint8)
+    picture[:, 640:704] = 255  # a white pole in the middle
+    parts = close_ups(cv2.imencode(".png", picture)[1].tobytes())
+    assert len(parts) == 2 and close_ups(b"") == () == close_ups(b"no picture")
+    for part in parts:
+        seen = cv2.imdecode(np.frombuffer(part, np.uint8), cv2.IMREAD_GRAYSCALE)
+        assert seen.shape[1] == FRAME_WIDTH
+        white = np.flatnonzero(seen[seen.shape[0] // 2] > 128)
+        assert 55 < len(white) < 68 and white[0] > 0 and white[-1] < FRAME_WIDTH - 1
+
+
+def test_an_opening_that_looks_made_is_compared_with_a_weak_found_one_too(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.weak, shop.faulty, shop.neither = {101}, {"artificial": {311, 321}}, True
+    assert _clips(shop.film())[1] != "made"  # both bad: nothing is forced in
 
 
 def test_a_found_picture_that_made_way_fills_the_empty_shot_beside_it(monkeypatch) -> None:
@@ -552,7 +666,7 @@ def test_a_fitting_picture_that_only_looks_plain_is_kept_when_the_second_try_fai
     assert _clips(shop.film())[4] == "made"
     worse = Workshop(monkeypatch)  # broken is never kept, nor is a plain picture in the opening
     worse.weak, worse.broken, worse.wrong = {104}, {314}, {324}
-    worse.faulty = {"artificial": {311, 321}}
+    worse.faulty = {"gloomy": {311, 321}}
     assert [_clips(worse.film())[n] for n in (1, 4)] == ["101", "104"]
 
 
@@ -647,6 +761,18 @@ def test_the_wish_of_the_writer_reaches_the_first_picture(monkeypatch) -> None:
     assert any(f'"FIRST_PICTURE": "{shop.wish}"' in prompt for prompt in judged)
     assert all(prompt.count('"FIRST_PICTURE"') <= 1 for prompt in judged)
     assert all(("One item carries" in p) == ('"FIRST_PICTURE"' in p) for p in judged)
+
+
+def test_one_moment_of_the_event_is_enough_but_its_main_action_must_be_seen() -> None:
+    from vp.visuals import judge
+
+    rule = judge._FIRST_PICTURE
+    assert "a photograph shows one moment" in rule
+    assert "a step before or after that moment may be missing" in rule
+    assert "must be happening in the picture, done by the right one to the right one" in rule
+    assert "If that action is missing or another one is seen" in rule
+    assert "one moment in which its main action is just happening" in made._FIRST
+    assert "An opening is caught, never arranged" in made._FIRST
 
 
 def test_only_the_very_first_words_carry_the_wish_of_the_writer() -> None:
