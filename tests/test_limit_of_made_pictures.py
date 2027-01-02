@@ -1,4 +1,4 @@
-"""AI-made pictures: a known price, 12 orders and 24 cents for a video, never the film's money."""
+"""AI-made pictures: a known price, 12 orders and 40 cents for a video, never the film's money."""
 
 from __future__ import annotations
 
@@ -13,13 +13,21 @@ from test_picture_questions import JOB, _reply, desk  # noqa: F401
 from vp.failures import PipelineFailure
 from vp.ledger import booking, made_pictures, shared
 from vp.ledger.estimate import UnknownPrice, elevenlabs_minor
-from vp.ledger.made_pictures import KEY, MOST_MINOR, MOST_ORDERS, PRICES_USD, orders_left
+from vp.ledger.made_pictures import (
+    FOR_THE_OPENING,
+    KEY,
+    MOST_MINOR,
+    MOST_ORDERS,
+    PRICES_USD,
+    opening_model,
+    orders_left,
+)
 from vp.ledger.room import minor_left
 from vp.providers import openrouter
 from vp.providers.http import ProviderHTTPClient
 from vp.visuals import picture_questions
 
-CHEAP, DEAR = sorted(PRICES_USD, key=PRICES_USD.__getitem__)
+CHEAP, DEAR, DEAREST = sorted(PRICES_USD, key=PRICES_USD.__getitem__)
 
 
 @pytest.fixture
@@ -60,7 +68,16 @@ def test_a_video_gets_all_its_orders_and_not_one_more(shop, model: str) -> None:
 
 
 def test_all_orders_fit_into_the_cents_also_when_all_are_on_their_way_at_once() -> None:
-    assert MOST_ORDERS * made_pictures.reserve_minor(DEAR) == MOST_MINOR
+    """The three openings at the better model, and every other order at the usual one."""
+    openings = 3 * made_pictures.reserve_minor(DEAREST)
+    assert openings + (MOST_ORDERS - 3) * made_pictures.reserve_minor(DEAR) <= MOST_MINOR
+
+
+def test_the_limit_is_what_the_coordinator_decided_and_the_openings_have_the_better_model() -> None:
+    """2 January 2027: 40 cents, so that no film with a speaking person passes $3.00."""
+    assert MOST_MINOR == 40 and MOST_ORDERS == 12
+    assert FOR_THE_OPENING == DEAREST == opening_model(DEAR, "16:9") == opening_model(DEAR, "")
+    assert opening_model(DEAR, "9:16") == DEAR
 
 
 def test_a_video_that_goes_on_gets_all_its_paid_pictures_and_sends_nothing(shop) -> None:
@@ -81,16 +98,19 @@ def test_a_refused_order_counts_for_nothing_and_a_lost_one_only_its_cents(shop) 
     assert shop.order(0, reply=no_credit) == 402
     assert (shop.left(), shop.left(key=f"{KEY}:000")) == (MOST_ORDERS, MOST_ORDERS)
     with pytest.raises(PipelineFailure):
-        shop.order(1, reply=httpx.ReadTimeout("late"))
+        shop.order(1, DEAREST, reply=httpx.ReadTimeout("late"))
     (lost,) = [e for e in shop.desk.entries() if e.state == "RECONCILING"]
-    assert lost.reserved_minor == made_pictures.reserve_minor(DEAR)
+    each = made_pictures.reserve_minor(DEAREST)
+    assert lost.reserved_minor == each
     # The owner (1 January 2027): a server error must not use up an order. It may have been
     # charged, so its cents stay booked and the limit in money is as strict as before.
-    for number in range(2, 2 + MOST_ORDERS - 1):
-        assert shop.order(number, reply=_reply(usage={})) == 200  # the whole reserve is charged
-    assert shop.left() == 0
+    more = MOST_MINOR // each - 1
+    for number in range(2, 2 + more):  # the whole reserve is charged
+        assert shop.order(number, DEAREST, reply=_reply(usage={})) == 200
+    assert shop.left(DEAREST) == 0 and more + 1 < MOST_ORDERS
     entries = [e for e in shop.desk.entries() if e.state in shared.COUNTED_STATES]
-    assert sum(e.settled_minor or e.reserved_minor for e in entries) == MOST_MINOR
+    booked = sum(e.settled_minor or e.reserved_minor for e in entries)
+    assert booked == each * (more + 1) and MOST_MINOR - each < booked <= MOST_MINOR
 
 
 def test_lost_orders_leave_all_places_while_there_are_cents(shop) -> None:

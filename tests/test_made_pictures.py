@@ -10,6 +10,7 @@ import base64
 import json
 import re
 import tomllib
+from dataclasses import replace
 from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
@@ -39,6 +40,7 @@ from vp.visuals.shown import NOT_FROM_A_LIBRARY
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = "black-forest-labs/flux-3-image-klein"
+BETTER = "google/gemini-nano-banana-3"
 SAID = ["She pours the tea.", "He cuts the bread.", "They open the shop.", "A child reads aloud.",
         "The rain stops."]  # fmt: skip
 
@@ -76,7 +78,9 @@ class Workshop(Studio):
         monkeypatch.setattr(pixabay, "close_look", lambda data: (data,) * 3)
 
     def picture(self, ctx, order, attempt, *, model, aspect_ratio, voice_chars, lost, again):
-        assert (model, aspect_ratio) == (MODEL, "16:9")
+        assert aspect_ratio == "16:9"
+        better = [BETTER, MODEL] if self.refused else [BETTER]  # what it refuses, the other gets
+        assert model in (better if order.opening else [MODEL])
         assert voice_chars == sum(map(len, SAID[: self.shots]))  # the voice still has to be paid
         if self.refused:
             return None
@@ -869,14 +873,65 @@ def test_a_video_that_goes_on_does_not_pay_for_its_pictures_again(desk) -> None:
     assert len(desk.sent) == 5
 
 
-def _make(desk, orders: list[made.Order], attempt: int = 1) -> set[str]:  # noqa: F811
+def _make(desk, orders: list[made.Order], attempt: int = 1, aspect: str = "16:9") -> set[str]:  # noqa: F811
     scenes = {order.shot: {"scene_id": order.shot} for order in orders}
     write = desk.ctx.write_artifact  # the stand-in does not know the mark for made things
     desk.ctx.write_artifact = lambda data, synthetic=False, **more: write(data, **more)
     return set(made_pictures.make(
-        desk.ctx, orders, attempt, model=MODEL, scenes=scenes, aspect_ratio="16:9",
+        desk.ctx, orders, attempt, model=MODEL, scenes=scenes, aspect_ratio=aspect,
         adapter_id="pixabay_stock", adapter_version="1.0.0",
     ))  # fmt: skip
+
+
+def _asked(desk) -> list[str]:  # noqa: F811
+    return [json.loads(request.content)["model"] for request in desk.sent]
+
+
+def _film(first: int = 3, shots: int = 5) -> list[made.Order]:
+    return [replace(_order(shot=f"shot_{n}"), opening=n < first) for n in range(shots)]
+
+
+def test_the_openings_come_from_the_better_model_and_the_rest_from_the_other(desk) -> None:  # noqa: F811
+    desk.replies += [_image_reply(0.05, width=1344, height=756) for _ in range(3)]
+    desk.replies += [_image_reply() for _ in range(2)]
+    assert _make(desk, _film()) == {f"shot_{n}" for n in range(5)}
+    assert _asked(desk) == [BETTER] * 3 + [MODEL] * 2
+    body = json.loads(desk.sent[0].content)
+    assert (body["resolution"], body["provider"]["only"]) == ("1K", ["google-vertex"])
+    assert sorted(entry.estimated_minor for entry in desk.entries()) == [2, 2, 6, 6, 6]
+    assert _make(desk, _film()) == {f"shot_{n}" for n in range(5)}  # the video goes on
+    assert len(desk.sent) == 5
+
+
+def test_an_upright_film_keeps_one_model(desk) -> None:  # noqa: F811
+    desk.replies += [_image_reply(width=1024, height=1820) for _ in range(5)]
+    assert len(_make(desk, _film(), aspect="9:16")) == 5
+    assert _asked(desk) == [MODEL] * 5
+
+
+@pytest.mark.parametrize("status", [404, 503])
+def test_an_opening_the_better_model_does_not_make_comes_from_the_other(desk, status) -> None:  # noqa: F811
+    no = {"error": {"message": "not now"}}
+    asked_in_vain = 2 if status == 404 else 3  # a server error is tried once more
+    desk.replies += [httpx.Response(status, json=no) for _ in range(asked_in_vain)]
+    desk.replies += [_image_reply() for _ in range(5)]
+    assert len(_make(desk, _film())) == 5
+    assert _asked(desk) == [BETTER] * asked_in_vain + [MODEL] * 5
+    assert len(_make(desk, _film())) == 5  # the video goes on with the same pictures
+    assert len(desk.sent) == asked_in_vain + 5
+
+
+def test_three_openings_that_all_fail_once_get_their_second_try(desk) -> None:  # noqa: F811
+    """The dearest film: nine pictures, and no opening was good. The limit holds, and the last
+    opening comes from the cheaper model when the money does not reach for the better one."""
+    desk.replies += [_image_reply(0.053, width=1344, height=756) for _ in range(3)]
+    desk.replies += [_image_reply() for _ in range(6)]
+    assert len(_make(desk, _film(shots=9))) == 9
+    desk.replies += [_image_reply(0.053, width=1344, height=756) for _ in range(2)]
+    desk.replies += [_image_reply()]
+    assert len(_make(desk, _film(shots=3), attempt=2)) == 3
+    assert _asked(desk)[9:] == [BETTER, BETTER, MODEL]
+    assert sum(entry.settled_minor for entry in desk.entries()) <= 40
 
 
 def test_all_paid_pictures_come_back_at_the_limit_in_other_words(desk) -> None:  # noqa: F811
