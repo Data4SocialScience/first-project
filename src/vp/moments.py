@@ -474,6 +474,7 @@ def _with_the_person(wish: _Wish, persons: Sequence[Span]) -> _Wish:
         return wish
     if wish.kind in SIDE:
         begins, ends = max(a, wish.begins), min(b, wish.ends)
+        ends = b if b - ends < ALONE_S else ends  # the person would be back for a blink only
         if ends - begins < LEAST_OF_ITS_TIME * _TIMES[wish.kind][2]:
             return wish
         return replace(wish, begins=begins, ends=ends, beside=True)

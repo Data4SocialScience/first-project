@@ -497,7 +497,11 @@ def _scene_placed(
         return _beside_the_person(scene, clips, seen, timeline)
     film = timeline.model_copy(update={"video_clips": tuple(clips)})
     person = clip_at(film, scene.timeline_start_s + 0.05)
-    if moment.kind in SIDE and tall and person is not None and speaks(person):
+    if moment.kind in SIDE and person is not None and speaks(person):
+        until = min(scene.timeline_end_s, person.timeline_start_s + person.timeline_duration_s)
+        scene = scene.model_copy(update={"timeline_end_s": round(until, 3)})
+        if not tall:
+            return _beside_the_person(scene, clips, seen, timeline)
         # There the telephone covers everything, and the person would speak unseen: only its words.
         most = 3 if moment.hides_captions else 2  # more would be small above the captions
         words = Moment(
@@ -505,9 +509,7 @@ def _scene_placed(
             marked=(moment.look,) if moment.look else moment.marked,
             hides_captions=moment.hides_captions,
         )  # fmt: skip
-        until = min(scene.timeline_end_s, person.timeline_start_s + person.timeline_duration_s)
-        spec = spec.model_copy(update={"moment": words})
-        scene = scene.model_copy(update={"spec": spec, "timeline_end_s": round(until, 3)})
+        scene = scene.model_copy(update={"spec": spec.model_copy(update={"moment": words})})
         return _beside_the_person(scene, clips, seen, timeline)
     if moment.kind == "circle":
         # Only round one thing in one picture, and never round a person: it would accuse them.
@@ -555,6 +557,9 @@ def _scene_placed(
     return scene.model_copy(update={"spec": spec})
 
 
+HEAD_WIDE = 1.3  # hair and ears, as in `on_screen`
+
+
 def _beside_the_person(
     scene: GraphicsClip, clips: Sequence[Clip], seen: dict[str, Seen], timeline: Timeline
 ) -> GraphicsClip | None:
@@ -578,6 +583,10 @@ def _beside_the_person(
     middle = middles[len(middles) // 2]
     if not 0.27 <= middle <= 0.73:
         return None  # the half screen would show an empty wall
+    # With the hair, at every moment that was looked at, the head stays within its part.
+    own = timeline.width / PERSON_TALL / WIDE if tall else 0.5
+    if any(abs(f.x + f.w / 2 - middle) + HEAD_WIDE * f.w / 2 > own / 2 for f in largest.values()):
+        return None
     thing, framed = 0.5, False
     if moment.pictures_at_s:
         following = clip_at(film, moment.pictures_at_s[0])
@@ -594,7 +603,8 @@ def _beside_the_person(
                 framed = True
             elif part := best_view(there, shape):
                 thing = part[0] + part[2] / 2
-    place = (0.0, 0.0, 0.5, 1.0) if moment.look == "left" else (0.5, 0.0, 0.5, 1.0)
+    left = moment.kind == "beside" and moment.look == "left"  # in a message `look` is a word
+    place = (0.0, 0.0, 0.5, 1.0) if left else (0.5, 0.0, 0.5, 1.0)
     sides = {"middles": (round(middle, 4), round(thing, 4)), "framed": framed}
     moment = moment.model_copy(update=sides)
     spec = scene.spec.model_copy(update={"place": place, "moment": moment})
