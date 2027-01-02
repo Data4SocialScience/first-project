@@ -28,7 +28,13 @@ from sqlalchemy import select
 
 from vp.adapters.context import AdapterRunContext
 from vp.adapters.lipsync_jobs import PROVIDER, Engine, PaidPresenterJob, _name_problem
-from vp.adapters.lipsync_presenters import FPS, Appearance, Presenter, plan_video
+from vp.adapters.lipsync_presenters import (
+    FPS,
+    PHOTO_MODELS,
+    Appearance,
+    Presenter,
+    plan_video,
+)
 from vp.adapters.manifest import AdapterManifest, LicenceInfo, NetworkPolicy, ProviderIdentity
 from vp.contracts.base import ArtifactRef, Capability
 from vp.contracts.capabilities import AvatarRequest, AvatarResult
@@ -208,16 +214,18 @@ class Person:
                 raise _stop(
                     "a signed permission does not cover commercial use", FailureType.POLICY_BLOCKED
                 )
-        licence = self.settings.get("model_licence")
         # A private test does not wait for a person's name; every other video does.
         needed = ("licence", "evidence") + (() if self.test else ("checked_by",))
-        if not isinstance(licence, dict) or not all(
-            str(licence.get(k) or "").strip() for k in needed
-        ):
-            raise _stop(
-                f"the presenter settings need model_licence: {{{', '.join(needed)}}}",
-                FailureType.POLICY_BLOCKED,
-            )
+        # A photo that was made to move has used a second model.
+        for name in ("model_licence", *(("photo_model_licence",) if _photo_model(record) else ())):
+            licence = self.settings.get(name)
+            if not isinstance(licence, dict) or not all(
+                str(licence.get(k) or "").strip() for k in needed
+            ):
+                raise _stop(
+                    f"the presenter settings need {name}: {{{', '.join(needed)}}}",
+                    FailureType.POLICY_BLOCKED,
+                )
         self.engine.check()
         return record
 
@@ -229,7 +237,6 @@ class Person:
         """
         record = self.presenter.read()
         found, by_word = self._permissions(record, voice_id)
-        licence = self.settings["model_licence"]
         ends = [str(c["ends_on"]) for c in found if c.get("ends_on")]
         evidence = "; ".join(
             f"{c.get('said_by')}, {c.get('said_on')}: {c.get('owner_said')}"
@@ -241,17 +248,22 @@ class Person:
         word = "owner's word, private test only, nothing signed"
         if not asked:
             word = "test material from the owner, private test only, agreement not asked"
-        checked = str(licence.get("checked_by") or "").strip()
-        rows = (
+
+        def used(model: str, licence: dict[str, Any]) -> tuple[str, str, str, str, str, None]:
+            checked = str(licence.get("checked_by") or "").strip()
+            who = f"checked by {checked}" if checked else "private test, no person has checked it"
+            evidence = f"{licence['evidence']} ({who})"
+            return "ai_output", model, "not_applicable", licence["licence"], evidence, None
+
+        rows = [
             ("face", "presenter:" + record["source_sha256"],
              CONSENT_BY_WORD if by_word else "granted",
              word if by_word else "signed permission",
              evidence, min(ends, default=None)),
-            ("ai_output", MODELS[self.settings["model"]], "not_applicable", licence["licence"],
-             f"{licence['evidence']} "
-             + (f"(checked by {checked})" if checked else "(private test, no person has checked it)"),
-             None),
-        )  # fmt: skip
+            used(MODELS[self.settings["model"]], self.settings["model_licence"]),
+        ]  # fmt: skip
+        if model := _photo_model(record):
+            rows.append(used(model, self.settings["photo_model_licence"]))
         for kind, subject, consent, name, evidence, until in rows:
             known = select(RightsRecordRow).where(
                 RightsRecordRow.tenant_id == tenant_id,
@@ -345,6 +357,12 @@ class Person:
             target.write_text(json.dumps({**consent, "files": files}, indent=2), encoding="utf-8")
             written.append(str(target))
         return written, TEST_PURPOSE if by_word else PURPOSE
+
+
+def _photo_model(record: dict[str, Any]) -> str | None:
+    """The model that made this person's photo move; records before January 2027 do not say."""
+    name = record.get("photo_model")
+    return PHOTO_MODELS[name] if name else None
 
 
 def _usable(consent: dict[str, Any], *, by_word: bool) -> bool:
@@ -755,6 +773,7 @@ class PresenterPerson:
                     "jobs": [plan["identity"] for plan in plans],
                     "simulated_backend": False,
                     "fills_vertical": fills_vertical(record["face_area"], canvas),
+                    "face_area": record["face_area"],
                 },
             )
         )

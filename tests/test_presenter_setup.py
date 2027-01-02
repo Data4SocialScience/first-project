@@ -27,6 +27,7 @@ class FakeEngine(Engine):
         self.calls: list[tuple[str, ...]] = []
         self.problems: list[str] = []
         self.tears = False
+        self.face_size = 1.0
 
     def run(self, *args: str | Path, timeout: float = 0) -> dict[str, Any]:
         self.calls.append(tuple(str(a) for a in args))
@@ -47,6 +48,9 @@ class FakeEngine(Engine):
             clip.parent.mkdir(parents=True, exist_ok=True)
             clip.write_bytes(b"still " + Path(args[2]).read_bytes())
             return {"ok": True, "still": True, "clip": str(clip)}
+        if args[0] == "same-place":
+            Path(args[3]).write_bytes(b"cut " + Path(args[1]).read_bytes())
+            return {"ok": True, "clip": str(args[3]), "face_size_against_photo": self.face_size}
         if args[0] == "check-photo":
             return {
                 "ok": True,
@@ -286,7 +290,14 @@ def test_a_person_is_prepared_and_looked_at_by_command(
     monkeypatch.setattr(lipsync_presenters, "Engine", lambda *_: fake)
     settings = tmp_path / "settings.json"
     settings.write_text(
-        json.dumps({"library": str(tmp_path / "people"), "engine": "e", "python": "p"})
+        json.dumps(
+            {
+                "library": str(tmp_path / "people"),
+                "engine": "e",
+                "python": "p",
+                "photo_model": "liveportrait",
+            }
+        )
     )
 
     def run(command: str, *more: str) -> tuple[int, str]:
@@ -326,3 +337,67 @@ def test_a_person_is_prepared_and_looked_at_by_command(
     fake.problems = ["The face is too small."]
     clip.write_bytes(b"another")
     assert run("photo-result", "--clip", str(clip), *photo)[0] == 1
+
+
+def test_the_usual_photo_model_gets_a_cut_recording_and_words(tmp_path: Path, video: Path) -> None:
+    engine = FakeEngine()
+    (tmp_path / "p.jpg").write_bytes(b"photo")
+    folder = tmp_path / "photo"
+
+    def plan(**more: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        made = plan_photo(
+            engine,
+            tmp_path / "p.jpg",
+            video,
+            folder,
+            hourly_usd=2.75,
+            model="wan-animate-2",
+            **more,
+        )
+        return made, json.loads((folder / "items.json").read_text(encoding="utf-8"))["items"][0]
+
+    made, item = plan()
+    # Whole pieces of the model: 1000 pictures are there, 8 pieces are 641, 25.6 s.
+    assert (item["frames"], made["seconds"]) == (641, 25.6)
+    assert item["motion"] == str(folder / "movement-641.mp4")
+    assert item["prompt"] == lipsync_presenters.PHOTO_WORDS and made["warnings"] == ["short"]
+    assert engine.calls[-1][2] == "wan-animate-2"
+    # The people to ask for are still those in the photo and in the whole recording.
+    assert made["made_from"] == [sha256_hex(b"photo"), sha256_hex(b"video")]
+    engine.face_size = 0.6
+    made, item = plan(words="a man in a blue suit")
+    assert item["prompt"] == "a man in a blue suit" and "change its size" in made["warnings"][1]
+
+
+def test_the_usual_photo_model_keeps_the_moving_body(
+    tmp_path: Path, video: Path, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    fake = FakeEngine()
+    monkeypatch.setattr(fake, "check", lambda: None)
+    monkeypatch.setattr(lipsync_presenters, "Engine", lambda *_: fake)
+    settings = tmp_path / "settings.json"
+    usual = {"library": str(tmp_path / "people"), "engine": "e", "python": "p"}
+    settings.write_text(json.dumps(usual))
+    photo = ("bilal", "--settings", str(settings), "--photo", str(video), "--movement", str(video))
+    assert lipsync_presenters.main(["photo", *photo]) == 0
+    assert fake.calls[-1][-1] == "2.75"  # the price of its larger computer
+    capsys.readouterr()
+    assert lipsync_presenters.main(["photo-result", *photo, "--clip", str(video)]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["still_body"] == "wan-animate-2 moves the whole body"
+    assert not any(call[0] == "still-body" for call in fake.calls)
+    record = Presenter(tmp_path / "people", "bilal").read()
+    assert (record["photo_model"], record["source_sha256"]) == (
+        "wan-animate-2",
+        sha256_hex(b"video"),
+    )
+    settings.write_text(json.dumps({**usual, "photo_model": "another"}))
+    assert lipsync_presenters.main(["photo", *photo]) == 1
+
+
+def test_a_clip_that_is_long_enough_never_runs_backwards() -> None:
+    appearances = [Appearance(str(n), n * 10 + 1, n * 10 + 5) for n in range(6)]
+    for number in range(60):
+        (order,) = orders(BASE, f"video-{number}", "voice.wav", 60, appearances)
+        rows = order["appearances"]
+        assert rows[-1]["base_start"] + rows[-1]["frames"] <= BASE["frames"]
