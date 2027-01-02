@@ -124,7 +124,8 @@ def test_a_second_text_that_counts_more_is_not_taken() -> None:
 
 
 def test_no_instruction_asks_for_counting_any_more() -> None:
-    told = prompts.PROMISED.format(count=5, things="ways")
+    # The form with the points is for who cuts the text; a storyteller gets only the first part.
+    told = prompts.PROMISED.format(count=5, things="ways") + prompts.POINTS
     assert "The voice does not count" in told and "exactly 5 ways" in told
     assert "never invent one" in told and '"point"' in told
     for text in (
