@@ -60,10 +60,14 @@ _ORDER = (
     "play around it in the same scene, but never stands there alone. Show one clear moment "
     "with few people and large main things; no split picture, no arrows, no writing, no numbers, "
     "no screen that must be read. Where the words are about paying or earning, one must see at once "
-    "that it is money: folded or loose paper notes in a hand, held out, counted, taken or kept "
-    "back, so far away or so folded that their print cannot be read. Never a closed envelope in "
-    "their place: nobody knows what is in it. No coins and no bank cards. No holy book, "
-    "no scripture and no prayer.\n"
+    "that it is money: several banknotes in a hand, with their coloured pattern, held out, "
+    "counted, taken or kept "
+    "back, so far away or so folded that their print cannot be read. Say who gives and who takes, "
+    "exactly as the words mean it: whoever is asked to pay has the money, whoever demands it "
+    "stretches out an empty hand. Always write banknotes, never only notes or paper: the model "
+    "makes blank sheets of that. Never a closed envelope in their place: nobody knows what is in "
+    "it. No coins and no bank cards. No holy book, no scripture and no prayer. Where the words refuse, stop or end something, both are in the "
+    "picture: what is refused, still held out by somebody, and the hand that turns it down.\n"
     "The picture model cannot write: it fills a screen or a sheet with nonsense, or with the very "
     "words of your order. So never say what a message, a page, a button or a label says or is "
     "called. If the words are about a message, a program, a website or a service, show what "
@@ -85,7 +89,8 @@ _ORDER = (
     "homes and work are everyday ones, neither poor nor rich unless the words say so: well kept, "
     "of today, the people rested and well groomed, as the viewers would like to see themselves. "
     "Say for every person which garments they wear and in which colour: what people in the "
-    "viewers' own country wear on such a day, never what marks a neighbouring country or another "
+    "viewers' own country wear on such a day, at least one in each photograph in a garment of "
+    "that country, called by its own name in small letters, never what marks a neighbouring country or another "
     "faith; the same for people in a film on a screen. Each photograph has other colours than "
     "the ones before it; blue-green at most once.\n"
     '"before" and "after" are what is said around the words. They only tell who and what is meant: '
@@ -116,10 +121,16 @@ _FIRST = (
     "photographed, in which the promise or the danger of the subject becomes visible as a thing. "
     "Somebody who sees only this photograph for one second, without sound, must be able to say "
     "the subject of the film: so the event stands together with the thing by which everybody "
-    "knows that subject, both large. If the subject happens on a computer or a phone, an open "
-    "one stands right in the middle of the event, its screen turned away. At least one of these "
-    "shots is the bold scene without any person or with hands only: for a film about crash "
-    "diets a tape measure pulled tight around an empty plate. "
+    "knows that subject, both large. If the subject happens on a computer or a phone, every one "
+    "of these shots has an open laptop or a phone in use in the middle of the event, large, and "
+    "this goes before the rule about one in three. It is seen from the side or from behind, its "
+    "screen towards the person who uses it, never lying about unused or face down. The event "
+    "happens right there, over its keys, indoors, not in a street where it would be another "
+    "story: whoever is met only online reaches into the picture from behind the open laptop. A "
+    'shot with "bold" is the bold scene: hands and things only, near and large, no face: for a '
+    "film about crash diets a tape measure pulled tight around an empty plate, for one about "
+    "buying too much online two hands that push parcel after parcel from behind an open laptop "
+    "over its keys. "
     "One strong main thing, near, in full daylight and clear colours, with something just "
     "happening to it. Never merely somebody who holds, watches or is worried over a device, never "
     "a person sitting at a table, a tired face or a dark room: that could open any film. Each one "
@@ -252,6 +263,7 @@ def orders(
         return {}
     rows = []
     said: dict[str, str] = {}
+    bold = {str(scene["scene_id"]) for scene in scenes if scene.get("bold")}
     for scene in scenes:
         shot = str(scene["scene_id"])
         row = {"id": shot, "shot_size": scene.get("shot_size")} | _spoken(dict(scene))
@@ -262,6 +274,8 @@ def orders(
             row["meant"] = meant
         if scene.get("opening"):
             row["opening"] = True
+            if scene.get("bold"):
+                row["bold"] = True
             if scene.get("writers_wish"):
                 row["writers_wish"] = str(scene["writers_wish"])
         if failed and shot in failed:
@@ -293,7 +307,8 @@ def orders(
             text += f" Any person in it is {region}."
         if allowed(text):
             # No clear answer counts as yes: a face less harms no film.
-            found[shot] = Order(shot, text, said[shot], row.get("beside_real") is not False)
+            no_face = row.get("beside_real") is not False or shot in bold
+            found[shot] = Order(shot, text, said[shot], no_face)
         elif refused is not None:
             refused[shot] = (text[:300], _NAMES)
     return found

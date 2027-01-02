@@ -281,6 +281,8 @@ def test_the_opening_is_ordered_as_the_moment_where_the_viewer_stays(monkeypatch
     rows = [json.loads(x) for x in order.splitlines() if x.startswith('{"id"')]
     assert [row["id"] for row in rows if row.get("opening")] == ["scene_0", "scene_1", "scene_2"]
     assert [row["id"] for row in rows if "opening" not in row] == ["scene_3"]
+    # The third one is the bold scene of things; the wording alone did not get it on 2 January 2027.
+    assert [row["id"] for row in rows if row.get("bold")] == ["scene_2"]
     assert "there the viewer decides whether to stay" in order
     found = next(prompt for name, prompt in shop.calls if name == "direct")
     assert "The first three shots are the opening" in found
@@ -502,7 +504,10 @@ def test_artificial_counts_only_with_the_place_that_shows_it(monkeypatch) -> Non
 
 
 def test_money_is_seen_as_money_and_the_wish_of_the_writer_is_the_picture() -> None:
-    assert "paper notes in a hand" in made._ORDER and "Never a closed envelope" in made._ORDER
+    assert "several banknotes in a hand" in made._ORDER
+    assert "never only notes or paper" in made._ORDER  # blank sheets were held out as money
+    assert "and the hand that turns it down" in made._ORDER
+    assert "Never a closed envelope" in made._ORDER
     assert "that very event is the photograph" in made._FIRST
     assert "uneven" not in made._LOOK  # it gave people stained faces
 
@@ -512,7 +517,19 @@ def test_the_viewers_see_themselves_and_the_opening_names_the_subject() -> None:
     clothes of a neighbouring country, and an opening that could begin any film."""
     for rule in ("in which colour", "viewers' own country", "never what marks a neighbouring"):
         assert rule in made._ORDER
-    assert "say the subject of the film" in made._FIRST and "screen turned away" in made._FIRST
+    assert "say the subject of the film" in made._FIRST
+    assert "called by its own name" in made._ORDER
+
+
+def test_the_opening_never_orders_what_the_check_refuses() -> None:
+    """The order said "its screen turned away", and the check refuses a phone turned away from the
+    eyes of the one who uses it. And an online subject was played in a street."""
+    assert "screen turned away from the ear or the eyes" in made._FAULTS
+    assert "screen turned away" not in made._FIRST
+    assert "screen towards the person who uses it" in made._FIRST
+    assert "from behind the open laptop" in made._FIRST and "not in a street" in made._FIRST
+    assert 'shot with "bold" is the bold scene' in made._FIRST
+    assert "whoever is asked to pay has the money" in made._ORDER  # a stranger held the fee out
 
 
 def test_the_stronger_picture_opens_the_film_also_when_it_was_found(monkeypatch) -> None:
@@ -559,6 +576,9 @@ def test_the_wish_of_the_writer_reaches_the_first_picture(monkeypatch) -> None:
     order = next(prompt for name, prompt in shop.calls if name == "order")
     rows = [json.loads(x) for x in order.splitlines() if x.startswith('{"id"')]
     assert [row.get("writers_wish") for row in rows] == [shop.wish, None, None]
+    # The check must know it too: it called the picture wrong that showed just this.
+    judged = [prompt for name, prompt in shop.calls if name == "judge"]
+    assert any(f'MEANT_BY_THE_WRITER: "{shop.wish}"' in prompt for prompt in judged)
 
 
 def test_the_look_itself_names_nobody() -> None:

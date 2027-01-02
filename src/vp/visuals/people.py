@@ -148,8 +148,13 @@ def line(people: str) -> str:
 
 
 def does(scene: Mapping[str, Any]) -> str:
-    """What somebody does in these words, as the writer of the script means it."""
-    said = (" ".join(str(note.get("does") or "").split()) for note in notes_of(scene))
+    """What somebody does in these words, as the writer of the script means it.
+
+    The writer's wish for the first picture belongs to it. In the test of 2 January 2027 the order
+    followed the wish, and the check, which did not know it, called that very picture wrong.
+    """
+    meant = [note.get("does") for note in notes_of(scene)] + [scene.get("writers_wish")]
+    said = (" ".join(str(one or "").split()) for one in meant)
     return "; ".join(dict.fromkeys(filter(None, said)))
 
 
