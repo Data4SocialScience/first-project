@@ -32,6 +32,7 @@ from vp.framing import NO_FACE
 from vp.ledger import shared
 from vp.media.ffmpeg import ffprobe, growing_limit_s, run_ffmpeg
 from vp.media.graphics import GraphicsError, draw_text_layers
+from vp.media.paint import logos_of, paint_scenes
 from vp.media.people import FaceFinderError, share_in_use
 from vp.media.renderer import (
     RenderPlanError,
@@ -120,6 +121,7 @@ class FFmpegRenderer:
             media_paths: dict[str, Path] = {}
             needed = {c.artifact.artifact_id for c in timeline.video_clips}
             needed |= {c.artifact.artifact_id for c in timeline.audio_clips}
+            needed |= {logo.artifact_id for logo in logos_of(timeline)}
             for aid in needed:
                 p = work / f"m_{aid}{_ext_for(ctx.store.get_row(aid).media_type)}"
                 p.write_bytes(ctx.read_bytes(aid))
@@ -136,9 +138,14 @@ class FFmpegRenderer:
             )
             size = RenderPreset.for_timeline(timeline, request.preset)
             try:
-                text_layers = draw_text_layers(
-                    timeline, width=size.width, height=size.height, fonts=font_dir, work=work
-                )
+                text_layers = [
+                    *paint_scenes(
+                        timeline, media_paths, preset=request.preset, fonts=font_dir, work=work
+                    ),
+                    *draw_text_layers(
+                        timeline, width=size.width, height=size.height, fonts=font_dir, work=work
+                    ),
+                ]
                 plan = build_render_plan(
                     timeline,
                     media_paths,

@@ -306,7 +306,9 @@ def build_render_plan(
     true_peak_dbtp: float = -1.0,
     music_ducking_db: float = -12.0,
     text_layers: Sequence[TextLayer] = (),
+    only: tuple[int, int] | None = None,
 ) -> RenderPlan:
+    """`only`: no film, just its raw pictures from one frame to another (exclusive)."""
     p = RenderPreset.for_timeline(timeline, preset)
     W, H, fps = p.width, p.height, p.fps
 
@@ -360,7 +362,9 @@ def build_render_plan(
         return start, start + sum(clip_by_id[c].timeline_duration_s for c in member_ids) - fades
 
     spans = [_group_span(member_ids) for member_ids in groups]
-    stretches = _parts(spans, [len(g) for g in groups], timeline.duration_s, fps)
+    stretches = (
+        [only] if only else _parts(spans, [len(g) for g in groups], timeline.duration_s, fps)
+    )
     video_filters: list[str] = []
     clip_idx = 0
     backdrops: list[tuple[str, str]] = []  # full picture, blurred picture
@@ -537,7 +541,7 @@ def build_render_plan(
         # A full-duration clock is required: a short first shot otherwise stops
         # driving framesync, holding frames through later independent hard cuts.
         # A part keeps the clock of the whole film until its last step.
-        whole = len(stretches) == 1
+        whole = len(stretches) == 1 and only is None
         length = timeline.duration_s if whole else stop_s - begin_s
         clock = "" if whole else f",setpts=PTS+round({begin_s:.9f}/TB)"
         video_filters.append(f"color=c=black:s={W}x{H}:r={fps:g}:d={length:.6f}{clock}[vbase0]")
@@ -610,6 +614,12 @@ def build_render_plan(
     for graph_path, graph in zip(graph_paths, graphs, strict=True):
         graph_path.write_text(graph, encoding="utf-8")
     filter_complex = ";\n".join(graphs)
+    if only:
+        raw = ["-f", "lavfi", "-graph_file", str(graph_paths[0]), "-i", "dummy"]
+        raw += ["-frames:v", str(only[1] - only[0])]
+        raw += ["-vf", "scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=bgr24"]
+        raw += ["-f", "rawvideo", "-pix_fmt", "bgr24"]
+        return RenderPlan(raw, filter_complex, len(ordered), out_path, p)
 
     # --- audio ----------------------------------------------------------------
     inputs: list[str] = []
