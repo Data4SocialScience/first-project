@@ -8,7 +8,8 @@ still require a separate yes after the script or the preview is on screen.
 The one exception, the owner's decision of 28 December: a test video. Its
 owner profile says ``test_run: true``, the owner has approved one total amount
 for test videos in advance (``vp spend test-budget``) or said "run the test" in
-a lead's chat, which that command writes down as such, and then the session
+a lead's chat, which that command writes down as such, or the coordinator has
+approved this one run under the owner's rule of 1 January, and then the session
 asks nothing at all and passes ``--auto-approve``. Such a video is marked as a
 test and can never be published. The pipeline and the shared spend record check
 that again, so the flag by itself decides nothing.
@@ -26,6 +27,7 @@ import sys
 import threading
 import time
 from collections.abc import Mapping
+from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -35,6 +37,7 @@ from typing import Any, Protocol, TextIO
 
 import yaml
 
+from vp.going_on import resume_with_patience
 from vp.ledger.shared import SMALLEST_PERSON_MINOR
 
 _YES = frozenset({"yes", "y"})
@@ -69,6 +72,7 @@ _PRESENTER_NOT_CONNECTED = (
     "prompt with: presenter off |"
 )
 _SCRIPT_STYLE = re.compile(r"\b(news|explainer|marketing)\b", re.IGNORECASE)
+_SPEAKING_STYLE = re.compile(r"\b(teacher|friend)\b", re.IGNORECASE)
 _DOLLARS = re.compile(r"\$(\d+(?:\.\d{1,2})?)")
 _CENTS = re.compile(r"\b(\d+)\s*cents\b", re.IGNORECASE)
 _JOB_ID = re.compile(r"Job ID:\s*(\S+)")
@@ -108,6 +112,10 @@ class SessionResult:
     commands: list[list[str]] = field(default_factory=list)
     spend_path: str = ""
     correction: str = ""
+    # For the page a person reads afterwards (`vp.going_on`): what the report warns of, and
+    # everything `vp` printed when it stopped.
+    warnings: list[str] = field(default_factory=list)
+    stopped: str = ""
 
 
 @dataclass
@@ -136,6 +144,8 @@ class _Resolved:
     # The owner's "run the test" when it came from the chat. Read from the spend
     # record only, never from the sentence or the settings file.
     chat_yes: Mapping[str, str] | None = None
+    # The coordinator's approval instead, from the same record. Never both.
+    coordinator_yes: Mapping[str, str] | None = None
     # A test video: it runs through without waiting at approval 1 and 2, against
     # the one total amount the owner approved beforehand. Never publishable.
     test_run: bool = False
@@ -345,6 +355,12 @@ def _spend_today_problem(cap_minor: int, fmt: str) -> str | None:
             f"The run was not started: the kill switch is on ({s['kill_reason']}). "
             "See `vp spend status`."
         )
+    if cap_minor > s["left_minor"] and s["sprint"]:
+        return (
+            f"The run was not started: the cap ${cap_minor / 100:.2f} is more than the "
+            f"${s['left_minor'] / 100:.2f} left in {s['period']} (all sessions). "
+            "Type a smaller cap, or the owner begins a new sprint."
+        )
     if cap_minor > s["left_minor"]:
         return (
             f"The run was not started: the cap ${cap_minor / 100:.2f} is more than the "
@@ -386,6 +402,7 @@ def _unrecognized_lead(lead: str) -> str:
         _APPROVER,
         _PRESENTER,
         _SCRIPT_STYLE,
+        _SPEAKING_STYLE,
     ):
         cleaned = pattern.sub(" ", cleaned)
     cleaned = re.sub(r"[,.;:/]+", " ", cleaned)
@@ -467,6 +484,7 @@ def run_once(
         resolved.cap_minor = min(resolved.cap_minor or budget["left_minor"], budget["left_minor"])
         resolved.approver = str(budget["approved_by"])
         resolved.chat_yes = budget["chat"]
+        resolved.coordinator_yes = _message(budget["coordinator"])
         # What is LEFT of the owner's one figure for the speaking person, not
         # the figure itself: they approved it once, for all the test videos
         # together, so an earlier video's lips job lowers what this one may use.
@@ -479,10 +497,11 @@ def run_once(
             approved = int(budget.get("presenter_minor") or 0)
             how = "`vp spend test-budget --amount <dollars> --presenter <dollars>`"
             if not approved:
+                who = "the coordinator" if resolved.coordinator_yes else "the owner"
                 return SessionResult(
                     "need_cap",
-                    "No test video was started: the amount the owner approved says nothing "
-                    f"about the speaking person. They set it with {how}.",
+                    f"No test video was started: the amount {who} approved says nothing "
+                    f"about the speaking person. Only the owner sets it, with {how}.",
                 )
             left = resolved.presenter_minor
             used = "all" if not left else f"${(approved - left) / 100:.2f}"
@@ -632,6 +651,79 @@ def run_once(
         topic = f"{topic} Leave out these claims: {'; '.join(statements)}"
 
 
+def go_on(
+    work_dir: Path,
+    *,
+    interrupted: bool = False,
+    runner: CommandRunner | None = None,
+    env: Mapping[str, str] | None = None,
+) -> SessionResult:
+    """Continue the one stopped test video in this folder: the same job, never a new one.
+
+    The keys, the network policy and the folder of the spend file come from the environment, as
+    for `vp resume`. Nothing is asked and nothing is approved here. "refused": nothing was touched.
+
+    `interrupted`: the computer went down in the middle, and the caller has made sure that no
+    program works on this job any more. A paid request that was on its way then is still not
+    repeated; the ledger sees to that.
+    """
+    from vp.ledger import shared
+
+    files = sorted((work_dir / "run_approvals").glob("job_*.json"))
+    database = (work_dir / "jobs.db").resolve()
+    if len(files) != 1 or not database.is_file():
+        return SessionResult("refused", f"{work_dir} does not hold exactly one started video.")
+    spend_path, job_id = files[0], files[0].stem
+    if not shared.is_test_run(job_id):
+        return SessionResult("refused", f"{job_id} is not a test video; only those go on here.")
+    with closing(sqlite3.connect(database)) as conn, conn:
+        row = conn.execute("SELECT state FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        state = str(row[0]) if row else ""
+        if state in ("delivered_dry_run", "publishing_blocked"):
+            return SessionResult(
+                "refused", f"{job_id} is finished. There is nothing to go on with."
+            )
+        if state == "running":
+            if not interrupted:
+                return SessionResult(
+                    "refused",
+                    f"{job_id} is still being made, or the computer went down in the middle. When "
+                    "no program works on it any more, go on with --interrupted.",
+                )
+            conn.execute(
+                "UPDATE jobs SET state = 'failed' WHERE id = ? AND state = 'running'", (job_id,)
+            )
+    used_env, calls = dict(os.environ if env is None else env), []  # type: ignore[var-annotated]
+    audit = _AuditLog(work_dir / "session.jsonl")
+    run = runner or subprocess_runner
+    where = ["--db-url", f"sqlite:///{database}", "--work-dir", str(work_dir)]
+
+    def resume() -> CommandResult:
+        argv = ["resume", job_id, *where, "--auto-approve"]
+        return _vp(run, calls, argv, used_env, audit, allow_auto=True)
+
+    ended = resume_with_patience(resume, may_go_on=lambda: not _authorization_status(spend_path)[1])
+    report = _report(ended.stdout)
+    master = _master_path(report)
+    gate = _paused_gate(ended.stdout + ended.stderr)
+    if ended.returncode != 0:
+        status, message = _evidence_failure(work_dir, _failure_text(ended))
+        message = _with_stage_spend(work_dir, message)
+    elif report.get("status") == "completed" and master:
+        status, message = "delivered", master
+    elif gate:
+        shown = _vp(run, calls, ["approvals", "show", job_id, gate, *where], used_env, audit)
+        page = _write_gate_report(work_dir, gate, shown.stdout, str(report.get("language") or ""))
+        status, message = "waits", _waits_for_a_person(job_id, gate, shown, page)
+    else:
+        errors = report.get("errors")
+        said = " ".join(map(str, errors)) if isinstance(errors, list) else ""
+        status, message = "failed", said or "It ended without a film and without a reason."
+    result = _with_job(job_id, spend_path, status, message, master_path=master)
+    result.commands, result.warnings, result.stopped = calls, _warnings(report), ended.stderr
+    return result
+
+
 # Both news styles use 2-6s shots, so narration length does not decide between
 # them. task16_news adds gentle zooms (punch-in); task15_news has none.
 _DEFAULT_MARKETING_STYLE = "task16_news"
@@ -741,6 +833,16 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
         script_style = style_words[0]
         noted.append(f"script style {script_style}")
 
+    speaking_style = _text(profile.get("speaking_style"), "")
+    speaking = {match.group(1).lower() for match in _SPEAKING_STYLE.finditer(lead)}
+    if len(speaking) > 1:
+        return None, (
+            "The words before | name both teacher and friend. Use one. No job was started."
+        )
+    if speaking:
+        speaking_style = speaking.pop()
+        noted.append(f"speaking style {speaking_style}")
+
     cap = _optional_int(profile.get("max_budget_minor"))
     if cap is not None and cap <= 0:
         return None, "max_budget_minor in the owner profile must be a positive number of cents."
@@ -773,7 +875,7 @@ def _resolve(prompt: str, profile: Mapping[str, object]) -> tuple[_Resolved | No
             stack_profile=stack,
             style=_visual_style(profile, script_style),
             script_style=script_style,
-            speaking_style=_text(profile.get("speaking_style"), ""),
+            speaking_style=speaking_style,
             audience_region=audience,
             presenter=presenter,
             cap_minor=cap,
@@ -911,7 +1013,7 @@ def _run_job(
             file=sys.stdout,
             flush=True,
         )
-        confirmed_with = "test-budget-chat" if resolved.chat_yes else "test-budget"
+        confirmed_with = _confirmed_with(resolved.chat_yes, resolved.coordinator_yes)
     else:
         confirm = answers.ask(shown_brief)
         if not exact_yes(confirm):
@@ -1029,6 +1131,7 @@ def _run_job(
             text_model=env.get("VP_M1_MODEL", ""),
             confirmed_with=confirmed_with,
             chat=resolved.chat_yes,
+            coordinator=resolved.coordinator_yes,
             presenter_minor=min(resolved.presenter_minor, cap),
             expires_at=_test_budget_expiry() if unattended else "",
         )
@@ -1048,10 +1151,22 @@ def _run_job(
         if retry_edit:
             resume_argv.append("--retry-edit")
             retry_edit = False
-        resumed = _vp(runner, calls, resume_argv, env, audit, allow_auto=unattended)
+
+        def resume(argv: list[str] = resume_argv) -> CommandResult:
+            return _vp(runner, calls, argv, env, audit, allow_auto=unattended)
+
+        if unattended:
+            # Nobody is there to start it again after a busy minute of a service.
+            resumed = resume_with_patience(
+                resume, may_go_on=lambda: not _authorization_status(spend_path)[1]
+            )
+        else:
+            resumed = resume()
         if resumed.returncode != 0:
             status, message = _evidence_failure(work_dir, _failure_text(resumed))
-            return _with_job(job_id, spend_path, status, _with_stage_spend(work_dir, message))
+            failed = _with_job(job_id, spend_path, status, _with_stage_spend(work_dir, message))
+            failed.stopped = resumed.stderr
+            return failed
         combined = resumed.stdout + resumed.stderr
         if "CAPACITY_UNAVAILABLE" in combined:
             return _with_job(
@@ -1074,7 +1189,9 @@ def _run_job(
                 cap,
                 time.monotonic() - started_at,
             )
-            return _with_job(job_id, spend_path, "delivered", closing, master_path=master)
+            done = _with_job(job_id, spend_path, "delivered", closing, master_path=master)
+            done.warnings = _warnings(report)
+            return done
         gate = _paused_gate(combined)
         if gate is None:
             return _with_job(
@@ -1231,6 +1348,18 @@ def _test_budget_expiry() -> str:
     return _stamp(when)
 
 
+def _message(yes: Mapping[str, Any] | None) -> dict[str, str] | None:
+    """What was written, when, and who wrote it down: what a spend file keeps of an approval."""
+    return {key: yes[key] for key in ("words", "said_at", "recorded_by")} if yes else None
+
+
+def _confirmed_with(chat: object, coordinator: object) -> str:
+    """How the amount was given: typed by the owner, from the chat, or by the coordinator."""
+    if coordinator:
+        return "test-budget-coordinator"
+    return "test-budget-chat" if chat else "test-budget"
+
+
 def _write_spend_file(
     path: Path,
     *,
@@ -1244,6 +1373,7 @@ def _write_spend_file(
     presenter_minor: int = 0,
     expires_at: str = "",
     chat: Mapping[str, str] | None = None,
+    coordinator: Mapping[str, str] | None = None,
 ) -> Path:
     """The run's own spend file. `expires_at` overrides the usual three hours.
 
@@ -1265,13 +1395,16 @@ def _write_spend_file(
         "text_provider": text_provider,
         "text_model": text_model,
         "confirmed_with": confirmed_with,
-        "tty": chat is None,  # a yes from the chat was not typed in a terminal
+        # A yes from the chat and one of the coordinator were not typed in a terminal.
+        "tty": chat is None and coordinator is None,
         "created_at": _stamp(now),
         "expires_at": expires_at or _stamp(now + _SPEND_TTL),
         "consumed": False,
     }
     if chat is not None:
         payload["owner_message"] = dict(chat)
+    if coordinator is not None:
+        payload["coordinator_message"] = dict(coordinator)
     if presenter_minor:
         # The presenter step refuses to send without this figure (see
         # docs/PRESENTER_JOBS.md, "Inside vp run").
@@ -1297,7 +1430,7 @@ def renew_test_spend_file(folder: Path, job_id: str) -> str:
 
     path = folder / f"{job_id}.json"
     budget = shared.test_budget()
-    if budget is None or budget["expired"] or budget["left_minor"] <= 0:
+    if budget is None or shared.test_run_problem(job_id):
         return ""
     if not path.is_file() or not shared.is_test_run(job_id):
         return ""
@@ -1329,22 +1462,25 @@ def renew_test_spend_file(folder: Path, job_id: str) -> str:
                 "person of this video. It goes on with the limit it started with."
             )
         person = {"presenter_max_minor": sum(jobs.values()) + left}
-    chat = budget["chat"]
+    chat, coordinator = budget["chat"], _message(budget["coordinator"])
     fields = ["max_budget_minor", "approved_by", "confirmed_with", "created_at", "expires_at"]
-    fields += ["amount_approved_at", "owner_message", "presenter_max_minor"]
+    fields += ["amount_approved_at", "owner_message", "coordinator_message", "presenter_max_minor"]
     data.setdefault("earlier_limits", []).append({k: data[k] for k in fields if k in data})
     data.pop("owner_message", None)
+    data.pop("coordinator_message", None)
     data |= {
         "max_budget_minor": spent + budget["left_minor"],
         "approved_by": budget["approved_by"],
-        "confirmed_with": "test-budget-chat" if chat else "test-budget",
-        "tty": chat is None,
+        "confirmed_with": _confirmed_with(chat, coordinator),
+        "tty": chat is None and coordinator is None,
         "expires_at": _stamp(until),
         "amount_approved_at": _stamp(approved),
         **person,
     }
     if chat:
         data["owner_message"] = dict(chat)
+    if coordinator:
+        data["coordinator_message"] = coordinator
     new = path.with_suffix(".new")
     new.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     new.replace(path)  # whole or not at all: a half-written limit would stop the job for good
@@ -2100,6 +2236,11 @@ def _entrypoint(stack_profile: str) -> str:
     if stack_profile == "offline_lipsync_rehearsal":
         return "rehearse"
     return "run"
+
+
+def _warnings(report: Mapping[str, object]) -> list[str]:
+    found = report.get("warnings")
+    return [str(line) for line in found] if isinstance(found, list) else []
 
 
 def _paused_gate(text: str) -> str | None:

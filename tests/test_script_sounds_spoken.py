@@ -27,10 +27,12 @@ def test_the_writer_never_sees_a_quote_and_the_checker_always_does() -> None:
     assert [step for step, _, _ in after_reading] == ["openings", "write", "repair", "read_aloud"]
     for card in CARDS:
         assert not any(card["quote"] in system + user for _, system, user in after_reading)
-        assert all(card["quote"] in user for _, _, user in checker.asked)
+        # Whoever judges facts sees every quote; the thread is judged on the script alone.
+        for step, _, user in checker.asked:
+            assert (card["quote"] in user) == (step != "thread"), step
         for step, _, user in after_reading[:3]:
             assert card["fact"] in user, step
-    assert checker.steps() == ["pick", "check", "check", "check"]
+    assert checker.steps() == ["pick", "thread", "check", "check", "check", "thread"]
 
 
 def test_a_sentence_that_follows_a_wrong_note_is_still_refused() -> None:

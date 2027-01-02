@@ -257,7 +257,7 @@ def test_too_little_left_today_does_not_stop_the_others(world: Any) -> None:
     engine, job, approve = world
     approve()
     shared.reserve(
-        entry_key="x", job_id="x", provider_id="x", amount_minor=350, daily_cap_minor=400
+        entry_key="x", job_id="x", provider_id="x", amount_minor=450, daily_cap_minor=500
     )
     with pytest.raises(PipelineFailure, match="50 cents left") as stop:
         job().start()

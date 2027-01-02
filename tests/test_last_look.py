@@ -15,7 +15,7 @@ from vp.approvals import decide, latest
 from vp.failures import FailureType, PipelineFailure
 from vp.ledger import shared
 from vp.media.ffmpeg import run_ffmpeg
-from vp.pipeline import OfflinePipeline, PipelinePaths, _video_about
+from vp.pipeline import OfflinePipeline, PipelinePaths, _first_picture, _video_about
 from vp.profiles.stack_profile import load_stack_profile
 from vp.profiles.style_profile import load_style_profile
 from vp.providers import coverr, pixabay
@@ -262,6 +262,12 @@ def test_the_picture_step_gets_the_topic_and_the_region(
     with pytest.raises(_Enough):
         preview(**brief)
     assert asked[0].params["video_about"] == about
+
+
+def test_the_first_picture_of_the_script_goes_to_the_picture_step() -> None:
+    assert _first_picture({"first_picture": " A  clay pot "}) == {"first_picture": "A clay pot"}
+    for nothing in ({}, {"first_picture": " "}, {"first_picture": 5}):
+        assert _first_picture(nothing) == {}
 
 
 @pytest.mark.parametrize("nothing", [{}, {"topic": " ", "audience_region": None}, {"topic": 5}])

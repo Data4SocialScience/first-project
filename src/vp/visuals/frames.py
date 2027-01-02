@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,13 @@ FRAME_WIDTH = 768
 _LIGHT = 50  # of 255: darker than this looks black on a phone
 _LEAST_LIGHT = 0.04  # share of the picture that is lighter
 _LEAST_DETAIL = 10.0  # the strongest edges of the picture; a plain wall of colour has about 1
+
+# Libraries hold one film under several numbers, also from different makers. Measured on 456 real
+# previews on 1 January 2027 (103,740 pairs): the same film 1.0, other seconds of the same filming
+# from 0.84, and two different things on white up to 0.83.
+_ONE_FILMING = 0.88
+_COARSE = (16, 9)
+_PLAIN = 8.0  # of 255: a picture with less contrast is like every other plain one
 
 Box = tuple[int, int, int, int]  # x, y, width, height in the source picture
 
@@ -50,6 +58,27 @@ def shows_nothing(picture: bytes) -> bool:
 
     across, down = (cv2.Sobel(grey, cv2.CV_32F, x, 1 - x) / 4 for x in (1, 0))
     return float(np.percentile(np.hypot(across, down), 99)) < _LEAST_DETAIL
+
+
+def same_picture(one: bytes, other: bytes) -> bool:
+    """The same film, or another moment of it. What cannot be measured counts as different."""
+    first, second = _coarse(one), _coarse(other)
+    if first is None or second is None:
+        return False
+    return float((first * second).mean()) >= _ONE_FILMING
+
+
+@lru_cache(maxsize=512)
+def _coarse(picture: bytes) -> Any:
+    """Only the light and dark parts, without brightness and contrast. None for a plain picture."""
+    grey = _grey(picture)
+    if grey is None:
+        return None
+    import cv2
+
+    small = cv2.resize(grey, _COARSE, interpolation=cv2.INTER_AREA).astype("float32")
+    spread = float(small.std())
+    return (small - small.mean()) / spread if spread >= _PLAIN else None
 
 
 def _grey(picture: bytes) -> Any:

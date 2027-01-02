@@ -76,7 +76,7 @@ def test_a_video_that_goes_on_gets_all_its_paid_pictures_and_sends_nothing(shop)
     assert shop.left(key=f"{KEY}:new") == 0
 
 
-def test_a_refused_order_counts_for_nothing_and_a_lost_one_counts(shop) -> None:
+def test_a_refused_order_counts_for_nothing_and_a_lost_one_only_its_cents(shop) -> None:
     no_credit = httpx.Response(402, json={"error": {"message": "no credit"}})
     assert shop.order(0, reply=no_credit) == 402
     assert (shop.left(), shop.left(key=f"{KEY}:000")) == (MOST_ORDERS, MOST_ORDERS)
@@ -84,7 +84,21 @@ def test_a_refused_order_counts_for_nothing_and_a_lost_one_counts(shop) -> None:
         shop.order(1, reply=httpx.ReadTimeout("late"))
     (lost,) = [e for e in shop.desk.entries() if e.state == "RECONCILING"]
     assert lost.reserved_minor == made_pictures.reserve_minor(DEAR)
-    assert shop.left() == MOST_ORDERS - 1
+    # The owner (1 January 2027): a server error must not use up an order. It may have been
+    # charged, so its cents stay booked and the limit in money is as strict as before.
+    for number in range(2, 2 + MOST_ORDERS - 1):
+        assert shop.order(number, reply=_reply(usage={})) == 200  # the whole reserve is charged
+    assert shop.left() == 0
+    entries = [e for e in shop.desk.entries() if e.state in shared.COUNTED_STATES]
+    assert sum(e.settled_minor or e.reserved_minor for e in entries) == MOST_MINOR
+
+
+def test_lost_orders_leave_all_places_while_there_are_cents(shop) -> None:
+    for number in range(3):
+        with pytest.raises(PipelineFailure):
+            shop.order(number, model=CHEAP, reply=httpx.ReadTimeout("late"))
+    cents = MOST_MINOR - 3 * made_pictures.reserve_minor(CHEAP)
+    assert shop.left(CHEAP) == min(MOST_ORDERS, cents // made_pictures.reserve_minor(CHEAP))
 
 
 def test_a_dearer_model_stops_at_the_cents_before_the_orders(shop, monkeypatch) -> None:

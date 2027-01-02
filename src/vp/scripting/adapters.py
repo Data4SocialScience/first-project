@@ -1,6 +1,7 @@
 """The new script stage as three pipeline adapters. They run only when the switch is on.
 
 ``script_stage_plan``: from the client's request to research questions (one model call).
+``script_stage_gaps``: reads the pages of the first search and says what to search for next.
 ``script_stage``: from saved pages to a checked script (two companies).
 ``script_stage_evidence``: no model. It compares the saved verdicts with the saved pages.
 
@@ -25,11 +26,13 @@ from vp.scripting.check import refusal
 from vp.scripting.models import FactCard, Page, Plan, ScriptBrief, SpeakingStyle
 from vp.scripting.output import script_payload
 from vp.scripting.pictures import with_picture_notes
+from vp.scripting.research import Notes, look_for_gaps
 from vp.scripting.stage import understand, write_script
 from vp.source_gate import quote_is_in_source
 
 SWITCH = "VP_SCRIPT_STAGE"
 PLAN, SCRIPT, EVIDENCE = "script_stage_plan", "script_stage", "script_stage_evidence"
+GAPS = "script_stage_gaps"
 # A longer script does not fit in one reply of 8,192 tokens.
 MAX_SECONDS = 300.0
 # Models that already have a price in vp.ledger.estimate. Code confirms every quote the
@@ -280,6 +283,38 @@ class ScriptStagePlan(_Adapter):
         )
 
 
+def _pages(ctx: AdapterRunContext, research_id: str) -> list[Page]:
+    return [
+        Page(
+            identifier=str(source["identifier"]),
+            url=str(source.get("url") or ""),
+            title=str(source.get("title") or ""),
+            text=source["content"],
+            publication_date=source.get("publication_date"),
+        )
+        for source in _saved_sources(ctx, research_id)
+        # The client's own facts come from the brief, as cards of their own kind.
+        if source.get("url") and source["content"] and source.get("status") == "verified"
+    ]
+
+
+class ScriptStageGaps(_Adapter):
+    adapter_id = GAPS
+    capability = Capability.BRIEF_NORMALIZATION
+
+    def execute(self, request: Any) -> dict[str, Any]:
+        ctx = _need_ctx(self.ctx)
+        brief = _script_brief(ctx, request, request.raw_brief_ref.artifact_id)
+        plan = Plan.model_validate_json(ctx.read_bytes(request.params["plan_artifact_id"]))
+        pages = _pages(ctx, str(request.params["research_artifact_id"]))
+        models = _models(ctx)
+        notes = look_for_gaps(brief, plan, pages, models["reader"], models["writer"])
+        art = self._save(ctx, notes.model_dump(mode="json"))
+        return _result(
+            request, ctx, adapter_id=self.adapter_id, version=self.version, artifacts=[art]
+        )
+
+
 class ScriptStage(_Adapter):
     adapter_id = SCRIPT
     capability = Capability.SCRIPT_WRITING
@@ -288,20 +323,11 @@ class ScriptStage(_Adapter):
         ctx = _need_ctx(self.ctx)
         brief = _script_brief(ctx, request, request.brief_ref.artifact_id)
         plan = Plan.model_validate_json(ctx.read_bytes(request.params["plan_artifact_id"]))
-        pages = [
-            Page(
-                identifier=str(source["identifier"]),
-                url=str(source.get("url") or ""),
-                title=str(source.get("title") or ""),
-                text=source["content"],
-                publication_date=source.get("publication_date"),
-            )
-            for source in _saved_sources(ctx, request.research_ref.artifact_id)
-            # The client's own facts come from the brief, as cards of their own kind.
-            if source.get("url") and source["content"] and source.get("status") == "verified"
-        ]
+        pages = _pages(ctx, request.research_ref.artifact_id)
+        saved = request.params.get("notes_artifact_id")
+        notes = Notes.model_validate_json(ctx.read_bytes(str(saved))) if saved else None
         models = _models(ctx)
-        script = write_script(brief, plan, pages, **models)
+        script = write_script(brief, plan, pages, **models, notes=notes)
         script = with_picture_notes(script, brief.request, models["reader"])
         payload = script_payload(script, brief)
         return _result(
@@ -415,8 +441,9 @@ class ScriptStageEvidence(_Adapter):
 
 SCRIPT_STAGE_ADAPTERS: dict[str, type[_Adapter]] = {
     PLAN: ScriptStagePlan,
+    GAPS: ScriptStageGaps,
     SCRIPT: ScriptStage,
     EVIDENCE: ScriptStageEvidence,
 }
 
-__all__ = ["EVIDENCE", "PLAN", "SCRIPT", "SCRIPT_STAGE_ADAPTERS", "new_stage_is_on"]
+__all__ = ["EVIDENCE", "GAPS", "PLAN", "SCRIPT", "SCRIPT_STAGE_ADAPTERS", "new_stage_is_on"]

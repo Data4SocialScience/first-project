@@ -27,7 +27,7 @@ from vp.gate_view import stock_source_provider
 from vp.ledger.made_pictures import MOST_ORDERS, PRICES_USD
 from vp.profiles.stack_profile import load_stack_profile
 from vp.providers import PROVIDER_ADAPTERS, made_pictures, pixabay
-from vp.visuals import made, picture_questions
+from vp.visuals import direct, made, picture_questions
 from vp.visuals.direct import Direction
 from vp.visuals.judge import Line
 from vp.visuals.settle import Rank, Settled, with_made_pictures
@@ -54,12 +54,17 @@ class Workshop(Studio):
         self.order_text = "A woman pours tea at a kitchen table."
         self.broken: set[int] = set()
         self.misused: set[int] = set()
+        self.faulty: dict[str, set[int]] = {}  # gloomy, artificial, face
+        self.gives_away = "the cheek on the left is smooth like wax"
+        self.found_is_better = False
+        self.wish = ""
+        self.beside_real: set[str] = set()
         self.hints: set[int] = set()  # belong to the words without showing what they say
         self.refused = False
         self.made: list[tuple[str, int]] = []
         monkeypatch.setattr(made_pictures, "_picture", self.picture)
 
-    def picture(self, ctx, order, attempt, *, model, aspect_ratio, voice_chars):
+    def picture(self, ctx, order, attempt, *, model, aspect_ratio, voice_chars, lost, again):
         assert (model, aspect_ratio) == (MODEL, "16:9")
         assert voice_chars == sum(map(len, SAID[: self.shots]))  # the voice still has to be paid
         if self.refused:
@@ -72,14 +77,25 @@ class Workshop(Studio):
             self.calls.append(("order", prompt))
             rows = [json.loads(x)["id"] for x in prompt.splitlines() if x.startswith('{"id"')]
             return 200, json.dumps({"shots": [
-                {"id": r, "real": r in self.real, "order": self.order_text} for r in rows]})  # fmt: skip
-        if prompt.startswith("These photographs were made"):
+                {"id": r, "real": r in self.real, "beside_real": r in self.beside_real,
+                 "order": self.order_text} for r in rows]})  # fmt: skip
+        if prompt.startswith("You choose the opening pictures"):
+            self.calls.append(("hook", prompt))
+            ids = [json.loads(x)["id"] for x in prompt.splitlines() if x.startswith('{"id"')]
+            address = [base64.b64decode(i).decode() for i in images]
+            seen = [int(re.search(r"video-(\d+)", a).group(1)) for a in address]
+            first_is_made = [number >= 300 for number in seen[::2]]
+            return 200, json.dumps({"pairs": [
+                {"id": i, "better": "B" if made_one == self.found_is_better else "A"}
+                for i, made_one in zip(ids, first_is_made, strict=True)]})  # fmt: skip
+        if prompt.startswith("These are the photographs for a film"):
             self.calls.append(("faults", prompt))
             ids = json.loads(prompt.rsplit("Ids in picture order: ", 1)[1])
             seen = [int(base64.b64decode(i).decode().split("video-")[1]) for i in images]
             return 200, json.dumps({"pictures": [
                 {"id": i, "broken": n in self.broken, "wrong_use": n in self.misused,
-                 "real_one": False, "what": "six fingers"}
+                 "real_one": False, "gives_away": self.gives_away, "what": "six fingers"}
+                | {name: n in self.faulty.get(name, ()) for name in ("gloomy", "artificial", "face")}
                 for i, n in zip(ids, seen, strict=True)]})  # fmt: skip
         status, text = super().answer(prompt, images)
         if status == 200 and self.calls[-1][0] == "judge":
@@ -94,6 +110,7 @@ class Workshop(Studio):
     def film(self, *, model: str = MODEL) -> StockSearchResult:
         scenes = [_scene(n, SAID[n], "x") for n in range(self.shots)]
         params = {"made_pictures": {"model": model}} if model else {}
+        params |= {"first_picture": self.wish} if self.wish else {}
         return StockSearchResult.model_validate(
             pixabay.PixabayStock(self.ctx).execute(
                 StockSearchRequest(
@@ -244,6 +261,33 @@ def test_words_about_something_real_get_no_made_picture(monkeypatch) -> None:
     assert _clips(shop.film())[:3] == ["made", "101", "made"]
 
 
+def test_the_order_knows_who_the_words_around_it_mean(monkeypatch) -> None:
+    """'She now earns more' tells of nobody real, until one hears the sentence before it."""
+    shop = Workshop(monkeypatch)
+    shop.film()
+    prompt = next(prompt for name, prompt in shop.calls if name == "order")
+    rows = [json.loads(x) for x in prompt.splitlines() if x.startswith('{"id"')]
+    assert [row["words"] for row in rows[:3]] == list(SAID[:3])
+    assert "before" not in rows[0]
+    assert rows[1]["before"] == SAID[0] and rows[1]["after"] == SAID[2]
+    assert "Also true if only the words around them tell it" in prompt
+
+
+def test_the_opening_is_ordered_as_the_moment_where_the_viewer_stays(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.weak = {103}
+    shop.film()
+    order = next(prompt for name, prompt in shop.calls if name == "order")
+    rows = [json.loads(x) for x in order.splitlines() if x.startswith('{"id"')]
+    assert [row["id"] for row in rows if row.get("opening")] == ["scene_0", "scene_1", "scene_2"]
+    assert [row["id"] for row in rows if "opening" not in row] == ["scene_3"]
+    # The third one is the bold scene of things; the wording alone did not get it on 2 January 2027.
+    assert [row["id"] for row in rows if row.get("bold")] == ["scene_2"]
+    assert "there the viewer decides whether to stay" in order
+    found = next(prompt for name, prompt in shop.calls if name == "direct")
+    assert "The first three shots are the opening" in found
+
+
 @pytest.mark.parametrize(
     "text",
     ["A man walks through Karachi.", "The singer Madonna on a stage.", "A crowd of 500 people.",
@@ -269,6 +313,117 @@ def test_a_large_part_of_the_world_is_no_name(text: str) -> None:
     assert made.allowed(text)
 
 
+def test_marks_from_a_printed_book_are_no_reason_to_refuse() -> None:
+    """Four good orders of test video 3 were refused for the mark in "customer\u2019s" (1 January 2027)."""
+    text = "A seller packs a customer\u2019s order \u2013 the \u201clast\u201d one\u2026"
+    reply = json.dumps({"shots": [{"id": "scene_1", "real": False, "order": text}]})
+    found = made.orders([_scene(1, SAID[1], "x")], "w", lambda *_: reply)
+    assert found["scene_1"].text == 'A seller packs a customer\'s order - the "last" one...'
+    assert made.allowed(found["scene_1"].text)
+
+
+@pytest.mark.parametrize(
+    "audience, region, text, sent",
+    [
+        ("Pakistan", "South Asian", "A Pakistani woman closes a parcel.",
+         "A South Asian woman closes a parcel."),
+        ("Mexico", "Latin American", "A Mexican baker.", "A Latin American baker."),
+        ("Pakistan", "South Asian", "A man walks through Karachi.", None),
+        ("Pakistan", "South Asian", "An Indian farmer.", None),
+        ("Pakistan", "Punjabi", "A Pakistani woman.", None),
+        ("Pakistan", "", "A Pakistani woman.", None),
+        ("", "South Asian", "A Pakistani woman.", None),
+    ],
+)  # fmt: skip
+def test_the_viewers_nationality_becomes_their_part_of_the_world(
+    audience: str, region: str, text: str, sent: str | None
+) -> None:
+    """All eight orders of the paid check of 1 January 2027 said "Pakistani" and were refused."""
+    row = {"id": "scene_1", "real": False, "order": text}
+    reply = json.dumps({"region": region, "shots": [row]})
+    scene = _scene(1, SAID[1], "x") | {"audience": audience}
+    found = made.orders([scene], "w", lambda *_: reply)
+    assert (found["scene_1"].text if found else None) == sent
+
+
+@pytest.mark.parametrize(
+    "region, text, sent",
+    [
+        ("South Asian", "A man lays a phone away.",
+         "A man lays a phone away. Any person in it is South Asian."),
+        ("South Asian", "An East African nurse.", "An East African nurse."),
+        ("Lahore", "A man lays a phone away.", "A man lays a phone away."),
+    ],
+)  # fmt: skip
+def test_every_order_says_where_its_people_are_from(region: str, text: str, sent: str) -> None:
+    """Without it the picture model made people from everywhere (1 January 2027)."""
+    row = {"id": "scene_1", "real": False, "order": text}
+    reply = json.dumps({"region": region, "shots": [row]})
+    assert made.orders([_scene(1, SAID[1], "x")], "w", lambda *_: reply)["scene_1"].text == sent
+
+
+@pytest.mark.parametrize(
+    "answer, kept",
+    [("after", False), ("before", True), ("here", True), ("nowhere", True), (None, True)],
+)
+def test_a_note_about_another_part_of_the_sentence_is_left_out(answer, kept: bool) -> None:
+    """Only when its people are named later: "he" after "a poor farmer" still is the farmer."""
+    note = {"who": "teacher", "people": "man", "country": "Pakistan", "does": "Teaches"}
+    part = _scene(1, "Somebody asks. Two men teach.", "x") | {"picture_notes": (note,)}
+    part["own_words"] = {"words": "Somebody asks.", "before": "", "after": "Two men teach."}
+    whole = part | {
+        "scene_id": "scene_2",
+        "own_words": {**part["own_words"], "words": part["sentence"]},
+    }
+    row = {"see": "x", "searches": ["x"]} | ({} if answer is None else {"named": answer})
+    shots = {"world": "w", "shots": [{"id": s["scene_id"], **row} for s in (part, whole)]}
+    found = direct.direct([part, whole], lambda *_: json.dumps(shots))
+    assert direct.from_data(direct.as_data(found)) == found
+    lines = direct.lines_of(direct.with_their_notes([part, whole], found))
+    assert bool(lines["scene_1"].people and lines["scene_1"].does) is kept
+    assert lines["scene_2"].people and lines["scene_2"].does
+
+
+def test_a_holy_book_is_never_ordered() -> None:
+    """The picture model would fill it with false writing."""
+    assert not made.allowed("A tutor points to an open Quran.")
+    assert "No holy book" in made._ORDER
+
+
+def test_an_order_does_not_say_what_a_screen_says(monkeypatch) -> None:
+    """The picture model wrote the words of the order on the phone: "UPFRONT FEE"."""
+    shop = Workshop(monkeypatch)
+    shop.film()
+    order = next(prompt for name, prompt in shop.calls if name == "order")
+    assert "never say what a message, a page, a button or a label says" in order
+    assert "At most one in three photographs has a screen" in order
+    assert "never describe anything else on it" in order
+    assert "turned away from the camera" in made.Order("s", "A man.", "w").prompt
+
+
+def test_a_note_for_a_whole_sentence_does_not_speak_for_a_part_of_it(monkeypatch) -> None:
+    """ "Somebody asks how you did it" got a lesson, because the note named only that."""
+    note = {"does": "Teaches drawing online", "text": "Somebody asks. So teach them."}
+    scene = _scene(1, "Somebody asks. So teach them.", "x") | {"picture_notes": [note]}
+    scene["own_words"] = {"words": "Somebody asks.", "before": "", "after": "So teach them."}
+    asked: list[str] = []
+    made.orders([scene], "w", lambda prompt, *_: asked.append(prompt) or "{}")
+    row = json.loads(next(x for x in asked[0].splitlines() if x.startswith('{"id"')))
+    assert row["words"] == "Somebody asks." and row["whole"] == note["text"] and row["meant"]
+    assert 'Take from the note only what "words" themselves say' in asked[0]
+    assert 'take from it only what "words" themselves say' in direct._WHOLE
+
+
+def test_pictures_that_stop_no_film_wait_for_both_tries_of_the_others(monkeypatch) -> None:
+    """In test video 3 the twelve orders were used up before the open shots had their second try."""
+    shop = Workshop(monkeypatch)
+    shop.weak, shop.hints, shop.wrong = {104}, {103}, {314}
+    assert _clips(shop.film()) == ["made"] * 5
+    assert shop.made.index(("scene_4", 2)) < shop.made.index(("scene_3", 1))
+    last = [prompt for name, prompt in shop.calls if name == "order"][-1]
+    assert "The film already has these photographs" in last and shop.order_text in last
+
+
 @pytest.mark.parametrize(
     "second, taken", [("A student teaches a child.", True), ("In Lahore.", False)]
 )
@@ -290,6 +445,153 @@ def test_an_order_with_a_name_is_written_once_more(monkeypatch, second: str, tak
     assert [kind for kind, _ in shop.calls].count("order") == 2
 
 
+# --- the owner on test video 3: weak, gloomy, AI-ish, not about the subject ---
+
+
+@pytest.mark.parametrize("fault", ["gloomy", "artificial"])
+def test_a_dull_or_artificial_picture_never_opens_a_film(monkeypatch, fault: str) -> None:
+    shop = Workshop(monkeypatch)
+    shop.faulty = {fault: {310, 311, 321}}
+    assert _clips(shop.film())[:3] == ["made", "101", "made"]
+    second = [prompt for name, prompt in shop.calls if name == "order"][1]
+    assert made._LOOKS[fault] in second  # the next order hears what was wrong
+
+
+def test_a_found_picture_that_made_way_fills_the_empty_shot_beside_it(monkeypatch) -> None:
+    """A real case gets no made picture. In test video 3 it got an empty screen, while a film that
+    suits its words had just been set free by the shot before."""
+    shop = Workshop(monkeypatch)
+    shop.library["thing d"] = []
+    shop.real = {"scene_3"}
+    result = shop.film()
+    assert _clips(result) == ["made", "made", "made", "102", "104"]
+    moved = result.candidates[3]
+    assert (moved.scene_id, moved.sentence, moved.media_kind) == ("scene_3", SAID[3], "video")
+
+
+def test_later_a_dull_picture_is_better_than_none_after_the_second_try(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.weak, shop.faulty = {104}, {"gloomy": {314, 324}}
+    assert _clips(shop.film())[4] == "made"
+    assert ("scene_4", 2) in shop.made
+
+
+def test_a_fitting_picture_that_only_looks_plain_is_kept_when_the_second_try_fails(
+    monkeypatch,
+) -> None:
+    """2 January 2027: the picture of a lesson fitted its words, looked artificial to the check,
+    and no money was left for its second try. The shot stayed empty."""
+    shop = Workshop(monkeypatch)
+    shop.weak, shop.faulty, shop.wrong = {104}, {"artificial": {314}}, {324}
+    assert _clips(shop.film())[4] == "made"
+    worse = Workshop(monkeypatch)  # broken is never kept, nor is a plain picture in the opening
+    worse.weak, worse.broken, worse.wrong = {104}, {314}, {324}
+    worse.faulty = {"artificial": {311, 321}}
+    assert [_clips(worse.film())[n] for n in (1, 4)] == ["101", "104"]
+
+
+def test_artificial_counts_only_with_the_place_that_shows_it(monkeypatch) -> None:
+    """The question said that a computer made them all; so the answer was yes to all, without a
+    reason. Now it does not tell, and asks for the place."""
+    assert "made by a computer" not in made._FAULTS.split("\n")[0]
+    shop = Workshop(monkeypatch)
+    shop.faulty, shop.gives_away = {"artificial": {310}}, "none"
+    shop.film()
+    assert ("scene_0", 2) not in shop.made
+    row = {"id": "a", "broken": False, "wrong_use": False, "real_one": False, "gloomy": False}
+    answer = json.dumps({"pictures": [row]})
+    assert made.faults({"a": b"1"}, lambda *_: answer, {"a"})["a"]  # no answer is still a fault
+
+
+def test_money_is_seen_as_money_and_the_wish_of_the_writer_is_the_picture() -> None:
+    assert "several banknotes in a hand" in made._ORDER
+    assert "never only notes or paper" in made._ORDER  # blank sheets were held out as money
+    assert "and the hand that turns it down" in made._ORDER
+    assert "Never a closed envelope" in made._ORDER
+    assert "that very event is the photograph" in made._FIRST
+    assert "uneven" not in made._LOOK  # it gave people stained faces
+
+
+def test_the_viewers_see_themselves_and_the_opening_names_the_subject() -> None:
+    """Coordinator on the twelve pictures of 2 January 2027: the same teal eight times, worn people,
+    clothes of a neighbouring country, and an opening that could begin any film."""
+    for rule in ("in which colour", "viewers' own country", "never what marks a neighbouring"):
+        assert rule in made._ORDER
+    assert "say the subject of the film" in made._FIRST
+    assert "called by its own name" in made._ORDER
+
+
+def test_the_opening_never_orders_what_the_check_refuses() -> None:
+    """The order said "its screen turned away", and the check refuses a phone turned away from the
+    eyes of the one who uses it. And an online subject was played in a street."""
+    assert "screen turned away from the ear or the eyes" in made._FAULTS
+    assert "screen turned away" not in made._FIRST
+    assert "screen towards the person who uses it" in made._FIRST
+    assert "from behind the open laptop" in made._FIRST and "not in a street" in made._FIRST
+    assert 'shot with "bold" is the bold scene' in made._FIRST
+    assert "whoever is asked to pay has the money" in made._ORDER  # a stranger held the fee out
+
+
+def test_the_stronger_picture_opens_the_film_also_when_it_was_found(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.found_is_better = True
+    result = shop.film()
+    assert _clips(result) == ["100", "101", "102", "103", "104"]
+    (prompt,) = [prompt for name, prompt in shop.calls if name == "hook"]
+    assert SAID[0] in prompt and SAID[3] not in prompt
+    assert "found" not in prompt and "computer made" not in prompt  # nobody says which is which
+
+
+def test_no_answer_about_the_opening_keeps_the_made_pictures() -> None:
+    pairs = {"a": ("words", b"1", b"2")}
+    assert made.better_openings(pairs, "t", lambda *_: "") == set()
+
+
+def test_no_face_beside_words_about_a_real_person(monkeypatch) -> None:
+    shop = Workshop(monkeypatch)
+    shop.beside_real, shop.faulty = {"scene_1"}, {"face": {310, 311}}
+    assert _clips(shop.film())[:3] == ["made"] * 3
+    assert shop.made.count(("scene_0", 2)) == 0 and ("scene_1", 2) in shop.made
+    order = made.Order("s", "A man writes.", "w", no_face=True)
+    assert "No face is visible" in order.prompt
+    assert "No face is visible" not in made.Order("s", "A man writes.", "w").prompt
+
+
+def test_the_order_knows_the_world_of_the_subject_and_keeps_it_before_a_comparison() -> None:
+    asked: list[str] = []
+    made.orders([_scene(1, SAID[1], "x")], "w", lambda prompt, *_: asked.append(prompt) or "{}",
+                motifs=("smoke over a hive",))  # fmt: skip
+    assert '"world_of_the_subject": ["smoke over a hive"]' in asked[0]
+    assert "the subject is the main thing in the picture" in asked[0]
+    assert "photograph that everyday moment" not in asked[0]
+
+
+def test_the_wish_of_the_writer_reaches_the_first_picture(monkeypatch) -> None:
+    """The script chose it together with the opening line, and no picture step ever read it."""
+    shop = Workshop(monkeypatch)
+    shop.wish = "A kettle boils over"
+    shop.film()
+    editor = next(prompt for name, prompt in shop.calls if name == "direct")
+    assert 'very first picture: "A kettle boils over". It is material' in editor
+    order = next(prompt for name, prompt in shop.calls if name == "order")
+    rows = [json.loads(x) for x in order.splitlines() if x.startswith('{"id"')]
+    assert [row.get("writers_wish") for row in rows] == [shop.wish, None, None]
+    # The check must know it too: it called the picture wrong that showed just this.
+    judged = [prompt for name, prompt in shop.calls if name == "judge"]
+    assert any(f'"FIRST_PICTURE": "{shop.wish}"' in prompt for prompt in judged)
+    assert all(prompt.count('"FIRST_PICTURE"') <= 1 for prompt in judged)
+    assert all(("One item carries" in p) == ('"FIRST_PICTURE"' in p) for p in judged)
+
+
+def test_only_the_very_first_words_carry_the_wish_of_the_writer() -> None:
+    """The last look can begin later in the film; another shot must not be judged by the wish."""
+    words = {"words": "It boils.", "before": "", "after": ""}
+    scene = {"scene_id": "s", "writers_wish": " A  kettle ", "own_words": words}
+    assert direct.lines_of([scene])["s"].first_picture == "A kettle"
+    later = scene | {"own_words": words | {"before": "We wait."}}
+    assert direct.lines_of([later])["s"].first_picture == ""
+
+
 def test_the_look_itself_names_nobody() -> None:
     assert made.allowed(made._LOOK.replace("35 mm", "normal"))
 
@@ -302,6 +604,7 @@ def _png(width: int = 1820, height: int = 1024) -> str:
     import numpy as np
 
     picture = np.full((height, width, 3), 90, np.uint8)
+    picture[height // 4 : height // 2, width // 4 : width // 2] = 200  # it shows something
     return base64.b64encode(cv2.imencode(".png", picture)[1].tobytes()).decode()
 
 
@@ -309,8 +612,8 @@ def _image_reply(cost: float = 0.014, **size: int) -> httpx.Response:
     return httpx.Response(200, json={"data": [{"b64_json": _png(**size)}], "usage": {"cost": cost}})
 
 
-def _order(place: str = "kitchen", shot: str = "scene_1") -> made.Order:
-    return made.Order(shot, f"A woman pours tea in a {place}.")
+def _order(place: str = "kitchen", shot: str = "scene_1", words: str = "She pours.") -> made.Order:
+    return made.Order(shot, f"A woman pours tea in a {place}.", words)
 
 
 def _paint(desk, order: made.Order, attempt: int = 1):  # noqa: F811
@@ -336,15 +639,71 @@ def test_one_order_is_one_booked_call_to_one_maker(desk) -> None:  # noqa: F811
 def test_a_video_that_goes_on_does_not_pay_for_its_pictures_again(desk) -> None:  # noqa: F811
     desk.replies.append(_image_reply())
     assert _paint(desk, _order()) == _paint(desk, _order())
+    assert _paint(desk, _order("garden")) is not None  # the same shot, ordered in other words
     assert len(desk.sent) == 1
+    for other in (_order(words="He waits."), _order(shot="scene_2")):
+        desk.replies.append(_image_reply())
+        _paint(desk, other)
+    assert len(desk.sent) == 3
+    _paint(desk, _order(), attempt=2)
+    desk.ctx.extra["last_look"] = True
+    _paint(desk, _order())
+    assert len(desk.sent) == 5
+
+
+def _make(desk, orders: list[made.Order], attempt: int = 1) -> set[str]:  # noqa: F811
+    scenes = {order.shot: {"scene_id": order.shot} for order in orders}
+    write = desk.ctx.write_artifact  # the stand-in does not know the mark for made things
+    desk.ctx.write_artifact = lambda data, synthetic=False, **more: write(data, **more)
+    return set(made_pictures.make(
+        desk.ctx, orders, attempt, model=MODEL, scenes=scenes, aspect_ratio="16:9",
+        adapter_id="pixabay_stock", adapter_version="1.0.0",
+    ))  # fmt: skip
+
+
+def test_all_paid_pictures_come_back_at_the_limit_in_other_words(desk) -> None:  # noqa: F811
+    """The free rehearsal of 31 December 2026: 12 pictures were paid before a stop. The video went
+    on with other orders for the same shots, the limit was reached, and none was in the film."""
+    desk.replies += [_image_reply(0.007) for _ in range(MOST_ORDERS)]
+    paid = [f"shot_{n}" for n in range(MOST_ORDERS)]
+    assert _make(desk, [_order(shot=shot) for shot in paid]) == set(paid)
+    again = [_order("garden", shot=shot) for shot in ["new_1", "new_2", *paid, "new_3"]]
+    assert _make(desk, again) == set(paid)
+    assert len(desk.sent) == MOST_ORDERS
+
+
+def test_one_lost_order_does_not_cost_the_other_pictures(desk) -> None:  # noqa: F811
+    desk.replies += [httpx.ReadTimeout("late"), *[_image_reply() for _ in range(3)]]
+    orders = [_order(shot=f"shot_{n}") for n in range(4)]
+    assert _make(desk, orders) == {"shot_1", "shot_2", "shot_3"}
+
+
+def test_a_lost_order_is_sent_once_more_as_a_new_one(desk) -> None:  # noqa: F811
+    """Two answers of test video 3 were HTTP 503; one cost the film its last picture."""
+    busy = httpx.Response(503, json={"error": {"message": "busy"}})
+    desk.replies += [busy, _image_reply()]
+    assert _make(desk, [_order()]) == {"scene_1"}
+    assert len(desk.sent) == 2
+    assert _make(desk, [_order("garden")]) == {"scene_1"}  # the video goes on: nothing is sent
+    assert len(desk.sent) == 2
+    desk.replies += [busy, busy]
+    assert _make(desk, [_order(shot="shot_2"), _order(shot="shot_3")]) == set()
+    assert len(desk.sent) == 5 or desk.replies == []
+
+
+def test_a_refusal_is_not_repeated_for_all(desk) -> None:  # noqa: F811
+    no = {"error": {"message": "no maker"}}
+    desk.replies += [httpx.Response(404, json=no) for _ in range(4)]
+    assert _make(desk, [_order(shot=f"shot_{n}") for n in range(4)]) == set()
+    assert len(desk.sent) == 2
 
 
 def test_a_video_gets_a_fixed_number_of_made_pictures(desk) -> None:  # noqa: F811
     desk.replies += [_image_reply(0.007) for _ in range(MOST_ORDERS + 2)]
-    got = [_paint(desk, _order(f"room with {'x' * n} light")) for n in range(MOST_ORDERS + 2)]
+    got = [_paint(desk, _order(shot=f"shot_{n}")) for n in range(MOST_ORDERS + 2)]
     assert [g is not None for g in got] == [True] * MOST_ORDERS + [False] * 2
     assert len(desk.sent) == MOST_ORDERS
-    assert _paint(desk, _order("room with  light")) is not None  # an old one is still there
+    assert _paint(desk, _order(shot="shot_0")) is not None  # an old one is still there
     client = pixabay.ProviderHTTPClient(allowed_hosts=("openrouter.ai",), run_id=JOB)
     assert picture_questions.booked_minor(client, JOB) == 0  # the check keeps its own money
 

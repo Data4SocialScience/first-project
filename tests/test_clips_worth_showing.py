@@ -20,7 +20,7 @@ from test_picture_direction import Studio, _hit, _idea, _review, _scene
 from vp.providers import pixabay
 from vp.visuals import direct, subject
 from vp.visuals.ahead import SETTING
-from vp.visuals.frames import nearly_black, shows_nothing
+from vp.visuals.frames import nearly_black, same_picture, shows_nothing
 from vp.visuals.subject import Subject
 
 # --- the library is counted ---
@@ -260,6 +260,31 @@ def test_a_place_seen_before_joins_the_question_for_new_ideas(
     assert len(asked) == 1 and "another shot of this video shows the same place" in asked[0]
 
 
+@pytest.mark.parametrize("at_once", ["1", "4"])
+@pytest.mark.parametrize(("other_fits", "second"), [(True, "12"), (False, "20")])
+def test_one_film_under_two_numbers_is_a_place_seen_before(
+    monkeypatch, other_fits: bool, second: str, at_once: str
+) -> None:
+    """Two makers, other tags, one picture: only the picture tells. It is never forbidden."""
+    monkeypatch.setenv(SETTING, at_once)
+    library = {
+        "office desk": [_hit(10, "office, desk") | {"user_id": 7}],
+        "late work": [_hit(20, "late, work") | {"user_id": 8}, _hit(12, "late, work")],
+    }
+    studio = Studio(monkeypatch, library)
+    studio.ideas = {"world": "w", "shots": [_idea(1, "office desk"), _idea(2, "late work")]}
+    studio.review = lambda clip: _review(clip, 9 if clip in ("10", "20") else 8)
+    studio.wrong = set() if other_fits else {12}
+    monkeypatch.setattr(
+        pixabay,
+        "same_picture",
+        lambda one, other: all(b"10" in x or b"20" in x for x in (one, other)),
+    )
+    first, other = studio.run(_scene(1, "They work.", "work"), _scene(2, "They talk.", "talk"))
+    assert [first.provider_clip_id, other.provider_clip_id] == ["10", second]
+    assert first.grade == other.grade == "good"
+
+
 # --- dark and empty clips ---
 
 
@@ -302,6 +327,18 @@ def test_dark_and_empty_pictures(picture: np.ndarray, black: bool, nothing: bool
 @pytest.mark.parametrize("data", [b"", b"no picture", b"\xff\xd8\xff"])
 def test_what_cannot_be_read_is_not_judged(data: bytes) -> None:
     assert not shows_nothing(data) and not nearly_black(data)
+    assert not same_picture(data, data)
+
+
+def test_the_same_picture_in_another_size_and_light() -> None:
+    """Two makers upload one film: the size and the brightness differ, the picture does not."""
+    room = cv2.resize(np.random.default_rng(3).uniform(20, 200, (9, 16)), (768, 432))
+    copy = cv2.resize(room, (640, 360)) * 0.8 + 25
+    other = cv2.resize(np.random.default_rng(4).uniform(20, 200, (9, 16)), (768, 432))
+    assert same_picture(_jpeg(room), _jpeg(copy))
+    assert not same_picture(_jpeg(room), _jpeg(other))
+    plain = np.full((432, 768), 250)
+    assert not same_picture(_jpeg(plain), _jpeg(plain))  # every plain picture is like the next
 
 
 @pytest.mark.parametrize("at_once", ["1", "4"])

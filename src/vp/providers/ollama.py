@@ -30,13 +30,17 @@ import re
 import time
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from vp.observability import get_logger
+from vp.providers.http import ProviderCall
 from vp.providers.m1_backend import (
     chat_completion,
+    from_every_search,
+    left_out,
     m1_model,
     page_text_and_date,
     resolve_m1_provider,
@@ -260,6 +264,38 @@ def summarize_research(
             }
             for s in source_records
         ],
+    }
+
+
+def joined_research(first: dict[str, Any], second: dict[str, Any]) -> dict[str, Any]:
+    """Two rounds of research as one: every page once, and a summary that counts both."""
+    pages = list(first.get("sources") or [])
+    known = {(s.get("url"), s.get("identifier")) for s in pages}
+    urls, ids = {url for url, _ in known}, {name for _, name in known}
+    pages += [
+        s
+        for s in second.get("sources") or []
+        if s.get("url") not in urls and s.get("identifier") not in ids
+    ]
+    one, two = (d.get("research_summary") or {} for d in (first, second))
+    origins = {
+        s["identifier"]: s["date_source"]
+        for summary in (one, two)
+        for s in summary.get("sources") or []
+        if s.get("identifier")
+    }
+    queries = [*(one.get("queries") or []), *(two.get("queries") or [])]
+    return {
+        **first,
+        "sources": pages,
+        "raw": "\n\n".join(str(d.get("raw") or "") for d in (first, second)).strip(),
+        "unresolved_risks": [
+            *(first.get("unresolved_risks") or []),
+            *(second.get("unresolved_risks") or []),
+        ],
+        "research_summary": summarize_research(
+            [SourceRecord.model_validate(s) for s in pages], queries, origins
+        ),
     }
 
 
@@ -1406,9 +1442,15 @@ _FIRST_READS = 8
 _MOST_READS = 20
 _ENOUGH_PAGES = 4
 _NO_MORE_READS_AFTER_S = 100.0  # the whole step is stopped at 180 seconds
+# The better research of the new way of writing says itself how many pages it wants. It has no fact
+# check that pays for each page.
+_TRIES_FOR_EACH_PAGE = 2
+_PAGES_OF_ONE_PUBLISHER = 3
 
 
-def _enough_to_write_from(pages: list[dict[str, Any]]) -> bool:
+def _enough_to_write_from(pages: list[dict[str, Any]], wanted: int = 0) -> bool:
+    if wanted:
+        return len(pages) >= wanted
     if len(pages) >= _FIRST_READS:
         return True  # never more pages for the fact check, and so no higher cost, than before
     return len(pages) >= _ENOUGH_PAGES and len(independent_source_groups(pages)) >= 2
@@ -1434,29 +1476,50 @@ def _research_with_selected_provider(
     # A second search asks about one refused sentence. There the fact check gets every page, also a
     # thin one: it may speak against the sentence.
     recheck = bool(getattr(request, "is_supplemental", False))
-    dated_only = bool((getattr(request, "format_policy", None) or {}).get("time_sensitive"))
-    text, hits, search_call, model = web_search(
-        client,
-        base_url,
-        key,
-        provider=provider,
-        model=model,
-        topic=topic,
-        queries=search_queries,
-        language=language,
-        region=audience_region,
-        idempotency_key=search_request_key(topic, search_queries, language, audience_region),
-    )
+    policy = getattr(request, "format_policy", None) or {}
+    dated_only = bool(policy.get("time_sensitive"))
+    wanted = int(policy.get("read_pages") or 0)
+
+    def _search(queries: list[str]) -> tuple[str, list[dict[str, str]], ProviderCall, str]:
+        return web_search(
+            client,
+            base_url,
+            key,
+            provider=provider,
+            model=model,
+            topic=topic,
+            queries=queries,
+            language=language,
+            region=audience_region,
+            idempotency_key=search_request_key(topic, queries, language, audience_region),
+        )
+
+    text, hits, search_call, answered_by = _search(search_queries)
     source_records: list[SourceRecord] = []
     date_sources: dict[str, str] = {}
     per_domain: dict[str, int] = {}
     seen_copy: set[str] = set()
-    tried: set[str] = set()
+    tried: set[str] = {str(url) for url in policy.get("known_urls") or ()}
     unresolved: list[str] = []
     usable: list[dict[str, Any]] = []
     reads = 0
     skipped = [] if recheck else skipped_queries(search_call.json(), search_queries, bool(hits))
     waiting = list(hits)
+    first_reads, most_reads, of_one = _FIRST_READS, _MOST_READS, 2
+    if wanted:
+        first_reads, most_reads, of_one = 0, wanted * _TRIES_FOR_EACH_PAGE, _PAGES_OF_ONE_PUBLISHER
+        waiting = from_every_search(search_call.json(), waiting)
+        # Each search looks for something of its own, so one the model left out is asked now.
+        if missing := left_out(search_call.json(), search_queries, bool(hits)):
+            more_text, more, again, _ = _search(missing)
+            text = f"{text}\n\n{more_text}"
+            waiting = [
+                hit
+                for pair in zip_longest(waiting, from_every_search(again.json(), more))
+                for hit in pair
+                if hit
+            ]
+        skipped = []
     while True:
         if not waiting:
             # The run would stop here. Only then the questions the model left out are asked, once.
@@ -1466,18 +1529,7 @@ def _research_with_selected_provider(
                 or time.monotonic() - started > _NO_MORE_READS_AFTER_S
             ):
                 break
-            more_text, waiting, _, _ = web_search(
-                client,
-                base_url,
-                key,
-                provider=provider,
-                model=model,
-                topic=topic,
-                queries=skipped,
-                language=language,
-                region=audience_region,
-                idempotency_key=search_request_key(topic, skipped, language, audience_region),
-            )
+            more_text, waiting, _, _ = _search(skipped)
             text, skipped = f"{text}\n\n{more_text}", []
             continue
         hit = waiting.pop(0)
@@ -1485,13 +1537,13 @@ def _research_with_selected_provider(
         if not url.startswith("https://") or url in tried:
             continue
         domain = source_domain(url)
-        if per_domain.get(domain, 0) >= 2:
+        if per_domain.get(domain, 0) >= of_one:
             continue
-        further = reads >= _FIRST_READS
+        further = reads >= first_reads
         if further and (
             recheck
-            or reads >= _MOST_READS
-            or _enough_to_write_from(usable)
+            or reads >= most_reads
+            or _enough_to_write_from(usable, wanted)
             or time.monotonic() - started > _NO_MORE_READS_AFTER_S
         ):
             break
@@ -1561,7 +1613,7 @@ def _research_with_selected_provider(
         "raw": text,
         "research_summary": summarize_research(source_records, search_queries, date_sources),
         "provider_request_id": search_call.provider_request_id,
-        "model_id": model,
+        "model_id": answered_by,
         "licence_info": {},
     }
     art = ctx.write_artifact(
@@ -1571,7 +1623,7 @@ def _research_with_selected_provider(
         adapter_version=research.version,
         exact_params={
             "provider_request_id": search_call.provider_request_id,
-            "model_id": model,
+            "model_id": answered_by,
         },
     )
     evidence = (

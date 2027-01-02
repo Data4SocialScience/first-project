@@ -121,7 +121,7 @@ ledger_app = _ReadableTyper(
 )
 app.add_typer(ledger_app, name="ledger")
 spend_app = _ReadableTyper(
-    help="today's spend across all sessions (UTC day), the daily cap and the kill switch",
+    help="the spend of all sessions in this sprint (or day), its limit and the kill switch",
     no_args_is_help=True,
 )
 app.add_typer(spend_app, name="spend")
@@ -2316,7 +2316,7 @@ def spend_init_cmd(
     elif sys.platform == "win32":
         typer.echo(
             "So that every Windows account on this computer counts against the same "
-            "$4.00 and the same kill switch, run this once as an administrator:"
+            "limit and the same kill switch, run this once as an administrator:"
         )
         typer.echo(f'  icacls "{where.parent}" /grant "*S-1-5-32-545:(OI)(CI)(M)" /T')
         typer.echo(
@@ -2343,6 +2343,14 @@ def spend_test_budget_cmd(
     chat_words: str = typer.Option(
         "", "--chat-words", help='The owner\'s own message with "run the test", word for word'
     ),
+    coordinator_words: str = typer.Option(
+        "",
+        "--coordinator-words",
+        help=(
+            "Instead of the owner's message: the coordinator's, word for word, with "
+            '"APPROVED by the coordinator" and "at most $1.90"'
+        ),
+    ),
     chat_time: str = typer.Option(
         "", "--chat-time", help="When they wrote it, like 2026-12-28T21:40:00+05:00"
     ),
@@ -2363,6 +2371,10 @@ def spend_test_budget_cmd(
     --chat-time and --recorded-by, for at most one video's limit. With --presenter
     both figures must stand in the owner's words. The record
     says that it came from the chat; never give a name with --by for it.
+
+    Since 1 Jan 2027 the coordinator approves test runs too, without the owner, up to $5.00
+    in a sprint for all leads together. That message is written down with --coordinator-words.
+    It is good for one run, and the record calls it the coordinator's, never the owner's.
     """
     from vp.failures import PipelineFailure
     from vp.ledger import shared
@@ -2390,6 +2402,12 @@ def spend_test_budget_cmd(
                 f'Their message:    "{state["chat"]["words"]}" ({state["chat"]["said_at"]} UTC), '
                 f"written down by {state['chat']['recorded_by']}"
             )
+        if yes := state["coordinator"]:
+            typer.echo(
+                f'Coordinator said: "{yes["words"]}" ({yes["said_at"]} UTC), '
+                f"written down by {yes['recorded_by']}; "
+                f"{'used by ' + yes['job_id'] if yes['job_id'] else 'for one run, not used yet'}"
+            )
         word = "ran out at" if state["expired"] else "good until"
         typer.echo(f"Time:             {word} {state['expires_at']} (UTC)")
 
@@ -2401,7 +2419,13 @@ def spend_test_budget_cmd(
         if minor is None or minor <= 0:
             typer.echo("The amount is not a clear USD figure, for example 5.00", err=True)
             raise typer.Exit(1) from None
-        if chat_words.strip() or chat_time.strip() or recorded_by.strip():
+        by_coordinator = bool(coordinator_words.strip())
+        if by_coordinator and (chat_words.strip() or presenter.strip()):
+            raise ValueError(
+                "--coordinator-words takes neither --chat-words, which are the owner's, nor "
+                "--presenter, which only the owner gives"
+            )
+        if by_coordinator or chat_words.strip() or chat_time.strip() or recorded_by.strip():
             if by.strip() or hours != shared.TEST_BUDGET_HOURS:
                 raise ValueError(
                     "a yes from the chat takes no --by or --hours; those are for the owner to type"
@@ -2411,18 +2435,26 @@ def spend_test_budget_cmd(
                 raise ValueError("the speaking person's part is not a clear USD figure")
             doc = load_targets_document(CONFIG_DIR / "targets.yaml")
             limits = [resolve_targets(doc, fmt=fmt) for fmt in ("long_form", "shorts")]
-            _show(
-                shared.record_chat_yes(
+            one_video = min(min(t.cost_cap_long_minor, t.cost_cap_short_minor) for t in limits)
+            if by_coordinator:
+                written_down = shared.record_coordinator_yes(
+                    amount_minor=minor,
+                    words=coordinator_words,
+                    said_at=chat_time,
+                    recorded_by=recorded_by,
+                    video_cap_minor=one_video,
+                    sprint_cap_minor=min(t.daily_spend_cap_minor for t in limits),
+                )
+            else:
+                written_down = shared.record_chat_yes(
                     amount_minor=minor,
                     words=chat_words,
                     said_at=chat_time,
                     recorded_by=recorded_by,
                     presenter_minor=person,
-                    video_cap_minor=min(
-                        min(t.cost_cap_long_minor, t.cost_cap_short_minor) for t in limits
-                    ),
+                    video_cap_minor=one_video,
                 )
-            )
+            _show(written_down)
             typer.echo("Test videos are marked as tests and can never be published.")
             typer.echo(spend_line())
             raise typer.Exit(0)
@@ -2499,7 +2531,7 @@ def spend_test_budget_cmd(
 
 @spend_app.command("status")
 def spend_status_cmd() -> None:
-    """Today's spend across all sessions, what is left, and the kill switch."""
+    """What all sessions have spent in this sprint (or today), what is left, the kill switch."""
     from vp.failures import PipelineFailure
     from vp.ledger import shared
 
@@ -2509,17 +2541,31 @@ def spend_status_cmd() -> None:
     except PipelineFailure as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from None
-    typer.echo(f"Day (UTC):        {s['day_utc']}  (the day starts at 05:00 Pakistan time)")
-    spent = s["total_minor"] / 100
-    typer.echo(f"Spent today:      ${spent:.2f} across {s['paid_calls_today']} paid calls")
+    sprint = s["sprint"]
+    if sprint:
+        since = shared.pakistan_time(sprint["began_at"])
+        typer.echo(f"Sprint:           {sprint['number']}, since {since}; only the owner ends it")
+        typer.echo(
+            f'Begun by:         the owner: "{sprint["words"]}", '
+            f"written down by {sprint['recorded_by']}"
+        )
+    else:
+        typer.echo(f"Day (UTC):        {s['day_utc']}  (the day starts at 05:00 Pakistan time)")
+    spent, calls = s["total_minor"] / 100, s["paid_calls_today"]
     cap, warn = s["cap_minor"] / 100, s["warn_minor"] / 100
-    typer.echo(f"Daily cap:        ${cap:.2f}  (warning at ${warn:.2f})")
+    typer.echo(
+        f"{'Spent in it:' if sprint else 'Spent today:':<18}${spent:.2f} across {calls} paid calls"
+    )
+    typer.echo(
+        f"{'Sprint limit:' if sprint else 'Daily cap:':<18}${cap:.2f}  (warning at ${warn:.2f})"
+    )
     if s["raised"]:
         typer.echo(
-            f'Raised today:     by the owner, for this day only: "{s["raised"]["words"]}" '
+            f"{'Raised:' if sprint else 'Raised today:':<18}by the owner, for this "
+            f'{"sprint" if sprint else "day"} only: "{s["raised"]["words"]}" '
             f"({s['raised']['said_at']} UTC), written down by {s['raised']['recorded_by']}"
         )
-    typer.echo(f"Left today:       ${s['left_minor'] / 100:.2f}")
+    typer.echo(f"{'Left in it:' if sprint else 'Left today:':<18}${s['left_minor'] / 100:.2f}")
     if s["kill_switch"]:
         typer.echo(
             f"Kill switch:      ON ({s['kill_reason']}; "
@@ -2541,7 +2587,7 @@ def spend_status_cmd() -> None:
     if unsent:
         typer.echo(
             f"Reserved, never sent: {len(unsent)} "
-            f"(${sum(u['amount_minor'] for u in unsent) / 100:.2f} of today's total). "
+            f"(${sum(u['amount_minor'] for u in unsent) / 100:.2f} of the total above). "
             "Give one back with `vp spend release <entry> --by <name> --reason <why>`."
         )
         for u in unsent:
@@ -2619,12 +2665,103 @@ def spend_raise_day_cmd(
         f"Then ${normal / 100:.2f} a day holds again."
     )
     typer.echo(f'Their message: "{written["words"]}" ({written["said_at"]} UTC)')
+    _say_kill_switch("A raise")
+    typer.echo(spend_line())
+
+
+@spend_app.command("new-sprint")
+def spend_new_sprint_cmd(
+    chat_words: str = typer.Option(
+        ..., "--chat-words", help="The owner's own message, word for word, about the new sprint"
+    ),
+    chat_time: str = typer.Option(
+        ..., "--chat-time", help="When they wrote it, like 2027-01-01T02:05:00+05:00"
+    ),
+    recorded_by: str = typer.Option(
+        ..., "--recorded-by", help="Who writes it down, for example 'Coordinator'"
+    ),
+) -> None:
+    """Write down that the owner began a new sprint. The limit counts from their message on.
+
+    Only on the owner's own words in the chat, never on a lead's idea and never because a
+    day is over. The limit for one video, the amount for test videos and the kill switch do
+    not change.
+    """
+    from vp.failures import PipelineFailure
+    from vp.ledger import shared
+
+    try:
+        sprint = shared.begin_sprint(words=chat_words, said_at=chat_time, recorded_by=recorded_by)
+    except ValueError as exc:
+        typer.echo(f"No new sprint: {exc}", err=True)
+        raise typer.Exit(1) from None
+    except PipelineFailure as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    typer.echo(
+        f"Sprint {sprint['number']} counts since {shared.pakistan_time(sprint['began_at'])}. "
+        "It ends only when the owner begins the next one."
+    )
+    _say_kill_switch("A new sprint")
+    typer.echo(spend_line())
+
+
+@spend_app.command("raise-sprint")
+def spend_raise_sprint_cmd(
+    to: str = typer.Option(..., "--to", help="The sprint's new limit in all, in USD, e.g. 6.00"),
+    chat_words: str = typer.Option(
+        ..., "--chat-words", help="The owner's own message, word for word, with the amount in it"
+    ),
+    chat_time: str = typer.Option(
+        ..., "--chat-time", help="When they wrote it, like 2027-01-01T21:40:00+05:00"
+    ),
+    recorded_by: str = typer.Option(
+        ..., "--recorded-by", help="Who writes it down, for example 'Coordinator'"
+    ),
+) -> None:
+    """Write down that the owner allows more spending in the sprint that counts now.
+
+    Only on the owner's own words in the chat. The next sprint has the normal limit again.
+    """
+    from vp.failures import PipelineFailure
+    from vp.ledger import shared
+    from vp.session_driver import parse_dollars
+
+    minor = parse_dollars(to)
+    if minor is None or minor <= 0:
+        typer.echo("The limit is not a clear USD figure, for example 6.00", err=True)
+        raise typer.Exit(1)
+    normal, _ = _spend_limits()
+    try:
+        written = shared.record_sprint_raise(
+            cap_minor=minor,
+            words=chat_words,
+            said_at=chat_time,
+            recorded_by=recorded_by,
+            normal_minor=normal,
+        )
+    except ValueError as exc:
+        typer.echo(f"Not raised: {exc}", err=True)
+        raise typer.Exit(1) from None
+    except PipelineFailure as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from None
+    typer.echo(
+        f"The limit is ${written['cap_minor'] / 100:.2f} in all for {written['day']}. "
+        f"The next sprint has ${normal / 100:.2f} again."
+    )
+    _say_kill_switch("A raise")
+    typer.echo(spend_line())
+
+
+def _say_kill_switch(what: str) -> None:
+    from vp.ledger import shared
+
     if shared.kill_switch_enabled():
         typer.echo(
-            "The kill switch is still on, so nothing is paid. A raise does not turn it off; "
+            f"The kill switch is still on, so nothing is paid. {what} does not turn it off; "
             "a person does, with `vp spend kill-switch off --by <name> --reason <why>`."
         )
-    typer.echo(spend_line())
 
 
 @spend_app.command("kill-switch")
@@ -2676,8 +2813,8 @@ def spend_release_cmd(
     if result["released"]:
         typer.echo(
             f"Released {entry}: ${result['amount_minor'] / 100:.2f} goes back to "
-            f"{result['day']} (UTC). Today's total is now "
-            f"${result['total_minor'] / 100:.2f}."
+            f"{result['day']} (UTC). {'The sprint' if shared.sprint_now() else 'Today'}'s total "
+            f"is now ${result['total_minor'] / 100:.2f}."
         )
         typer.echo(spend_line())
         return

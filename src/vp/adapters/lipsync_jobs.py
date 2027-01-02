@@ -267,7 +267,7 @@ class PaidPresenterJob:
             # Say so before the upload, and without stopping everyone else's work.
             raise PipelineFailure(
                 FailureType.BUDGET_BLOCKED,
-                f"today has {today['left_minor']} cents left; this job needs {amount}",
+                f"{today['period']} has {today['left_minor']} cents left; this job needs {amount}",
             )
         permit = self.folder / "pipeline_permit.json"
         permit.parent.mkdir(parents=True, exist_ok=True)

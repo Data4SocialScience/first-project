@@ -25,10 +25,15 @@ COPIED_WORDS = 5
 class ModelText:
     notes: tuple[str, ...]
     spoken: tuple[str, ...]
+    several: bool = False  # shows how to go from one promised thing to the next
 
 
-# What the owner said nobody says, and what people say instead (30 and 31 December 2026).
+# Names that the owner said nobody uses, and the name people say (1 January 2027).
+SPOKEN_NAMES: dict[str, str] = {"مصنوعی ذہانت": "اے آئی"}
+
+# What the owner said nobody says, and what people say instead (from 30 December 2026 on).
 SAY_INSTEAD: dict[str, str] = {
+    **SPOKEN_NAMES,
     "ریاضی": "میتھ",
     "برقی رو": "بجلی یا کرنٹ",
     "دھاتی رابطے": "تار یا سرکٹ",
@@ -52,15 +57,15 @@ MODEL_TEXTS: dict[str, tuple[ModelText, ...]] = {
             ),
             spoken=(
                 "کیا کوئی کمپیوٹر آپ کا ایکسرے پڑھ سکتا ہے؟",
-                "جی ہاں۔ کراچی میں مصنوعی ذہانت سینے کے ایکسرے دیکھ کر بتاتی ہے کہ کس مریض میں "
+                "جی ہاں۔ کراچی میں اے آئی سینے کے ایکسرے دیکھ کر بتاتا ہے کہ کس مریض میں "
                 "ٹی بی کا شک ہے۔",
                 "بھارت میں ایک کسان کے آم کے پودے بیمار ہو گئے۔ اس نے فون سے تصویر بھیجی، اور چند "
                 "سیکنڈ میں ایک ایپ نے علاج بتا دیا۔",
-                "نائجیریا میں طلبہ نے چھ ہفتے مصنوعی ذہانت سے انگریزی سیکھی، اور امتحان میں اپنے "
+                "نائجیریا میں طلبہ نے چھ ہفتے اے آئی سے انگریزی سیکھی، اور امتحان میں اپنے "
                 "ساتھیوں سے آگے نکل گئے۔",
                 "اور جس کے پاس فون ہی نہیں، وہ پیچھے رہ سکتا ہے۔ پاکستان میں سو میں سے ترانوے "
                 "مردوں کے پاس موبائل ہے، مگر عورتوں میں صرف اڑسٹھ کے پاس۔",
-                "تو مصنوعی ذہانت کام کی چیز ہے۔ اب دیکھیے کہ آپ کے گھر میں یہ کس کس تک پہنچتی ہے۔",
+                "تو اے آئی کام کی چیز ہے۔ اب دیکھیے کہ آپ کے گھر میں یہ کس کس تک پہنچتی ہے۔",
             ),
         ),
         # For topics that are too close to the first text. Written the same way by an AI model;
@@ -136,10 +141,60 @@ FRIEND_TEXTS: dict[str, tuple[ModelText, ...]] = {
 }
 
 
+# Several promised things without counting, for both styles. Written by hand by an AI model after the
+# owner refused "third way, fourth way" (1 January 2027); no Urdu speaker has judged them yet, and
+# their facts are examples that nobody checked. Two, so that one is always about something else.
+LIST_TEXTS: dict[str, tuple[ModelText, ...]] = {
+    "ur": (
+        ModelText(
+            several=True,
+            notes=(
+                "Air conditioner at 26 instead of 18 degrees uses less electricity",
+                "Moving air from a fan makes a room feel cooler",
+                "Dusty filter makes the air conditioner work harder; it can be washed at home",
+                "Electricity costs more per unit in the evening: ironing and water pump by day",
+            ),
+            spoken=(
+                "اے سی 18 پر چل رہا ہے، اور آپ کمبل لے کر بیٹھے ہیں۔ یہ بل تو آپ خود بنا رہے ہیں۔",
+                "اے سی کو 26 پر کر دیں، بجلی کم لگے گی۔",
+                "گرمی لگے تو ساتھ پنکھا چلا لیں۔ ہوا چلتی رہے تو 26 بھی ٹھنڈا لگتا ہے۔",
+                "پھر بھی کمرہ ٹھنڈا نہ ہو تو ذرا فلٹر نکال کر دیکھیں۔ اُس میں مٹی بھری ہو تو اے سی "
+                "زور لگاتا رہتا ہے۔ گھر پر ہی دھو لیں۔",
+                "اب رہ گئی استری اور پانی کی موٹر۔ شام کو بجلی کا یونٹ مہنگا ہوتا ہے، تو یہ کام دن "
+                "میں نمٹا لیں۔",
+                "اور وہ کمبل؟ اُسے سردیوں کے لیے رکھ دیں۔",
+            ),
+        ),
+        ModelText(
+            several=True,
+            notes=(
+                "Exam revision: closing the book and writing down what you remember shows the gaps",
+                "Explaining a lesson to somebody else shows what you have not understood",
+                "Repeating it for a few minutes after two days helps to keep it",
+                "Sleep helps the brain to keep what was learned by day",
+            ),
+            spoken=(
+                "کتاب تین بار پڑھ لی، اور پیپر سامنے آتے ہی دماغ خالی۔",
+                "کتاب بند کریں، اور جو یاد ہے وہ خالی صفحے پر لکھ دیں۔ جو نہیں لکھ سکے، بس وہی دوبارہ "
+                "پڑھنا ہے۔",
+                "وہی حصہ چھوٹے بھائی کو سمجھا کر دیکھیں۔ جہاں آپ اٹک گئے، وہ بات آپ کو خود بھی سمجھ "
+                "نہیں آئی تھی۔",
+                "سمجھ آ گئی تو کتاب رکھ دیں، مگر ہمیشہ کے لیے نہیں۔ دو دن بعد پانچ منٹ اور دے دیں، "
+                "تب بات یاد رہے گی۔",
+                "رہی پیپر سے پہلے والی رات، تو سو جائیں۔ دن میں جو پڑھا ہے، دماغ اُسے نیند میں پکا "
+                "کرتا ہے۔",
+                "پھر صبح کتاب کھولنے سے پہلے ایک خالی صفحہ نکالیں۔ دیکھیں، اب دماغ خالی نہیں۔",
+            ),
+        ),
+    ),
+}
+
+
 # How people write it, and how our videos say it. The owner read all ten aloud on 30 December 2026
 # without knowing which was which, chose the second sentence each time and found the same meaning;
-# the last one is in the owner's own words. They show single sentences only, so the guard below
-# leaves them out: a video about passwords may say that sentence.
+# one of them is in the owner's own words. So is the last pair, from 1 January 2027: people join
+# with کہ, and they say چھین لے گا. They show single sentences only, so the guard below leaves them
+# out: a video about passwords may say that sentence.
 SPOKEN_PAIRS: dict[str, tuple[tuple[str, str], ...]] = {
     "ur": (
         (
@@ -182,6 +237,10 @@ SPOKEN_PAIRS: dict[str, tuple[tuple[str, str], ...]] = {
             "لہٰذا ضرورت اس امر کی ہے کہ بجلی کے استعمال میں احتیاط برتی جائے۔",
             "بات سیدھی سی ہے: بجلی کا استعمال سوچ سمجھ کر کریں۔",
         ),
+        (
+            "آپ سوچ رہے ہیں، مصنوعی ذہانت نوکریاں لے گی؟",
+            "آپ سوچ رہے ہیں کہ اے آئی نوکریاں چھین لے گا؟",
+        ),
     ),
 }
 
@@ -199,11 +258,20 @@ def _topic_words(text: str) -> set[str]:
 
 
 def model_text(
-    language: str, request: str, cards: Sequence[FactCard], style: SpeakingStyle = "teacher"
+    language: str,
+    request: str,
+    cards: Sequence[FactCard],
+    style: SpeakingStyle = "teacher",
+    *,
+    several: bool = False,
 ) -> ModelText | None:
-    """The text whose notes have least in common with this video, so nothing slips across."""
+    """The text whose notes have least in common with this video, so nothing slips across.
+
+    `several`: the request promises a number of things.
+    """
     own = _topic_words("\n".join([request, *(card.fact for card in cards)]))
-    texts = (FRIEND_TEXTS if style == "friend" else MODEL_TEXTS).get(language, ())
+    styled = FRIEND_TEXTS if style == "friend" else MODEL_TEXTS
+    texts = (LIST_TEXTS if several else styled).get(language, ())
     return min(texts, key=lambda t: len(_topic_words("\n".join(t.notes)) & own), default=None)
 
 

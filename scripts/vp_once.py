@@ -7,7 +7,17 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from vp.session_driver import StdinAnswers, interactive_terminal, parse_dollars, run_once
+import yaml
+
+from vp.going_on import write_result_page
+from vp.session_driver import (
+    SessionResult,
+    StdinAnswers,
+    go_on,
+    interactive_terminal,
+    parse_dollars,
+    run_once,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 _STOPPED = frozenset({"need_cap", "need_name", "stopped", "need_presenter", "capacity_unavailable"})
@@ -19,6 +29,45 @@ def _folder_line(work: Path, job_id: str | None) -> str:
     return f"{line} (job {job_id})" if job_id else line
 
 
+def _sentence(work: Path, prompt: str) -> str:
+    """What the client wrote: now, or when the video in this folder began."""
+    if prompt:
+        return prompt
+    try:
+        brief = yaml.safe_load((work / "brief.yaml").read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return ""
+    return str(brief.get("topic") or "") if isinstance(brief, dict) else ""
+
+
+def _end(work: Path, prompt: str, result: SessionResult) -> int:
+    """Say how it ended, on the screen and on one page, and give the exit code."""
+    if result.status == "refused":  # the page of the video stays as it is
+        print(result.message, file=sys.stderr)
+        return 1
+    page = write_result_page(
+        work,
+        sentence=_sentence(work, prompt),
+        job_id=result.job_id,
+        status=result.status,
+        message=result.message,
+        stopped=result.stopped,
+        warnings=result.warnings,
+    )
+    out = sys.stdout if result.status == "delivered" else sys.stderr
+    print(result.message, file=out)
+    print(_folder_line(work, result.job_id), file=out)
+    if page is not None:
+        print(f"Result page: {page.resolve()}", file=out)
+    if result.status == "delivered":
+        return 0
+    if result.status == "evidence_stopped":
+        return 3
+    if result.status == "waits":  # a test video that needs a person before it goes on
+        return 4
+    return 2 if result.status in _STOPPED else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=(
@@ -26,7 +75,18 @@ def main(argv: list[str] | None = None) -> int:
             "approvals show, and approve. A missing cap or a missing yes stops the session."
         )
     )
-    parser.add_argument("prompt", help="Topic sentence. Overrides may sit in the same sentence.")
+    parser.add_argument(
+        "prompt",
+        nargs="?",
+        default="",
+        help="Topic sentence. Overrides may sit in the same sentence.",
+    )
+    parser.add_argument(
+        "--go-on",
+        type=Path,
+        default=None,
+        help="Folder of a stopped test video: continue the same job instead of a new one.",
+    )
     parser.add_argument(
         "--profile",
         type=Path,
@@ -50,13 +110,24 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Folder of owner pictures/clips to try before stock footage.",
     )
+    parser.add_argument(
+        "--interrupted",
+        action="store_true",
+        help="With --go-on: the computer went down in the middle, and nothing works on it now.",
+    )
     args = parser.parse_args(argv)
+    if (args.go_on is None) == (not args.prompt):
+        parser.error(
+            "give the sentence for a new video, or --go-on with the folder of a stopped one"
+        )
     if not interactive_terminal(sys.stdin, sys.stdout):
         print(
             "This session only accepts answers typed in a terminal. A pipe is not a yes.",
             file=sys.stderr,
         )
         return 2
+    if args.go_on is not None:
+        return _end(args.go_on, "", go_on(args.go_on, interrupted=args.interrupted))
     work = args.work_dir
     if work is None:
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -75,20 +146,7 @@ def main(argv: list[str] | None = None) -> int:
         cap_minor=cap_minor,
         media_dir=args.media,
     )
-    folder = _folder_line(work, result.job_id)
-    if result.status == "delivered":
-        print(result.message)
-        print(folder)
-        return 0
-    print(result.message, file=sys.stderr)
-    print(folder, file=sys.stderr)
-    if result.status == "evidence_stopped":
-        return 3
-    if result.status == "waits":  # a test video that needs a person before it goes on
-        return 4
-    if result.status in _STOPPED:
-        return 2
-    return 1
+    return _end(work, args.prompt, result)
 
 
 if __name__ == "__main__":

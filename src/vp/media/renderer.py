@@ -90,9 +90,13 @@ def _fit_filters(mode: str, w: int, h: int, middle: float = 0.5) -> list[str]:
             "format=yuv420p",
         ]
     if mode == "blur_fill":
+        # So soft and a little darker that nobody sees a second head above the person. Blurred
+        # small: that is quick, also for a 20-minute film.
+        sw, sh = max(2, w // 16) * 2, max(2, h // 16) * 2
         return [
             f"split[bg{w}][fg{w}]",
-            f"[bg{w}]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},gblur=sigma=24,format=yuv420p[bgb{w}]",
+            f"[bg{w}]scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={sw}:{sh},"
+            f"gblur=sigma=14,eq=brightness=-0.07:saturation=0.85,scale={w}:{h}:flags=bicubic,setsar=1,format=yuv420p[bgb{w}]",
             f"[fg{w}]scale={w}:{h}:force_original_aspect_ratio=decrease[fgb{w}]",
             f"[bgb{w}][fgb{w}]overlay=(W-w)/2:'min(max(H*{middle:.4f}-h/2,0),H-h)'",
             "format=yuv420p",
@@ -106,6 +110,14 @@ def _fit_filters(mode: str, w: int, h: int, middle: float = 0.5) -> list[str]:
         ]
     raise RenderPlanError(f"unknown fit mode {mode!r}")
 
+
+# What players expect of an HD film. Without it the film, and each part of a long one, took the
+# colours of its first picture: other numbers for a PNG, a JPEG and a stock clip.
+FILM_COLOURS = (
+    "scale=out_color_matrix=bt709:out_range=tv:flags=bicubic+accurate_rnd+full_chroma_int,"
+    "format=yuv420p,"
+    "setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709"
+)
 
 # Measured on real stock clips: 41 open at once took over 5 GB and twice the clips took
 # about three times as long. Parts of 6 were quicker than parts of 12.
@@ -565,7 +577,10 @@ def build_render_plan(
             )
             vpre = f"vt{n}"
 
-        out0 = "[out0]" if whole else f",setpts=PTS-round({begin_s:.9f}/TB)[out0]"
+        # Always the same colours, whatever file the first picture came from.
+        out0 = f",{FILM_COLOURS}" + (
+            "[out0]" if whole else f",setpts=PTS-round({begin_s:.9f}/TB)[out0]"
+        )
         # --- captions -------------------------------------------------------------
         drawn = [c for c in timeline.caption_clips if c.animation in CAPTION_TEMPLATES]
         if drawn and len(drawn) != len(timeline.caption_clips):

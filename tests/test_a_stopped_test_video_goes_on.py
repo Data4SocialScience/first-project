@@ -30,6 +30,19 @@ def _iso(hours: float) -> str:
     return (datetime.now(UTC) + timedelta(hours=hours)).isoformat()
 
 
+def _clock(changes: dict[str, Any]) -> dict[str, Any]:
+    """A distance in a list of cases becomes a time now, when the test runs.
+
+    The list itself is read when the tests are collected, and a full run takes longer
+    than an hour: "in one hour", worked out there, is in the past when its turn comes.
+    """
+    now = datetime.now(UTC)
+    return {
+        key: (now + value).isoformat() if isinstance(value, timedelta) else value
+        for key, value in changes.items()
+    }
+
+
 @pytest.fixture
 def folder(tmp_path: Path) -> Path:
     _approve(90)
@@ -115,7 +128,7 @@ def test_a_yes_from_the_chat_is_written_down_as_one(folder: Path) -> None:
 @pytest.mark.parametrize(
     "changed",
     [
-        {"created_at": _iso(1)},  # the amount is older than the file
+        {"created_at": timedelta(hours=1)},  # the amount is older than the file
         {"finished": True},
         {"confirmed_with": "cap"},  # a real video, approved by itself
         {"consumed_by_run": "job_somebody_else"},
@@ -129,7 +142,7 @@ def test_a_yes_from_the_chat_is_written_down_as_one(folder: Path) -> None:
 )
 def test_the_limit_stays_when_anything_is_not_certain(folder: Path, changed: Any) -> None:
     shared.approve_test_budget(amount_minor=120, by="Test Person")
-    _write(folder, **changed)
+    _write(folder, **_clock(changed))
     before = _read(folder)
     renew_test_spend_file(folder, JOB)
     assert _read(folder) == before

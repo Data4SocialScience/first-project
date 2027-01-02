@@ -1,4 +1,4 @@
-"""Owner decision 24 Dec 2026: a $4.00 daily stop, a $3.00 warning, no larger cap anywhere.
+"""The owner's $5.00 stop (1 Jan 2027, before: $4.00), a $3.00 warning, no larger cap anywhere.
 
 Raising a limit is an edit to config/targets.yaml. A brief, a prompt or a typed
 cap can only stay under it.
@@ -32,7 +32,7 @@ def _shipped() -> TargetsDocument:
 @pytest.mark.parametrize("fmt", ["long_form", "shorts"])
 def test_shipped_limits_are_the_owner_decision(fmt: str) -> None:
     t = resolve_targets(_shipped(), fmt=fmt)
-    assert t.daily_spend_cap_minor == 400
+    assert t.daily_spend_cap_minor == 500
     assert t.daily_spend_warn_minor == 300
     assert t.cost_cap_long_minor <= t.daily_spend_cap_minor
     assert t.cost_cap_short_minor <= t.daily_spend_cap_minor
@@ -100,7 +100,7 @@ def test_a_tenant_or_format_layer_is_held_to_the_same_rule() -> None:
         resolve_targets(doc, fmt="shorts")
 
 
-def test_ledger_warns_once_past_three_dollars_and_stops_past_four(
+def test_ledger_warns_once_past_three_dollars_and_stops_past_five(
     session, capsys: pytest.CaptureFixture[str]
 ) -> None:
     targets = resolve_targets(_shipped(), fmt="long_form")
@@ -125,12 +125,12 @@ def test_ledger_warns_once_past_three_dollars_and_stops_past_four(
     assert "WARNING" not in capsys.readouterr().err
     spend(jobs[1], 20, "elevenlabs")  # 310 > 300: warn
     err = capsys.readouterr().err
-    assert "WARNING: today's spend reaches $3.10 of the $4.00 daily cap" in err
-    assert "$0.90 left today" in err
+    assert "WARNING: today's spend reaches $3.10 of the $5.00 daily cap" in err
+    assert "$1.90 left today" in err
     spend(jobs[1], 10, "pixabay")  # still past the warning: said once is enough
     assert "WARNING" not in capsys.readouterr().err
     with pytest.raises(PipelineFailure, match="global daily spend cap") as exc:
-        spend(jobs[2], 81, "hf_gpu")  # 320 + 81 > 400
+        spend(jobs[2], 181, "hf_gpu")  # 320 + 181 > 500
     assert exc.value.failure_type is FailureType.BUDGET_BLOCKED
     assert ledger.kill_switch_enabled()
 

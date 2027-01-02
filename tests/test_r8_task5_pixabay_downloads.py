@@ -256,6 +256,7 @@ def test_pipeline_caps_stock_downloads_at_12(tmp_path: Path) -> None:
             store,
             PipelinePaths(work_dir=work),
         )
+        pipeline.resolved_bindings = {}  # a whole run sets it; this test starts at step 5
 
         orig_pipeline_run = pipeline._run
 
