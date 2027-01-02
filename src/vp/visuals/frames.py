@@ -69,6 +69,28 @@ def same_picture(one: bytes, other: bytes) -> bool:
 
 
 @lru_cache(maxsize=512)
+def close_ups(picture: bytes) -> tuple[bytes, ...]:
+    """The left and the right part of a picture, each as large as a whole frame otherwise is.
+
+    They overlap, so that a hand in the middle is whole in one of them. Nothing for no picture.
+    """
+    import cv2
+    import numpy as np
+
+    whole = cv2.imdecode(np.frombuffer(picture, np.uint8), cv2.IMREAD_COLOR) if picture else None
+    if whole is None:
+        return ()
+    width = whole.shape[1]
+    parts = []
+    for part in (whole[:, : round(width * 0.6)], whole[:, round(width * 0.4) :]):
+        size = (FRAME_WIDTH, round(FRAME_WIDTH * part.shape[0] / part.shape[1]))
+        done, jpeg = cv2.imencode(".jpg", cv2.resize(part, size, interpolation=cv2.INTER_AREA))
+        if not done:
+            return ()
+        parts.append(jpeg.tobytes())
+    return tuple(parts)
+
+
 def _coarse(picture: bytes) -> Any:
     """Only the light and dark parts, without brightness and contrast. None for a plain picture."""
     grey = _grey(picture)
