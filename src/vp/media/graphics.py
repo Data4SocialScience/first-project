@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from vp.domain.timeline import CaptionClip, GraphicsClip, Timeline
+from vp.domain.timeline import CaptionClip, GraphicsClip, GraphicSpec, Timeline
 from vp.failures import FailureType, PipelineFailure
 from vp.media.ffmpeg import encode_raw_frames, growing_limit_s, run_ffmpeg
 
@@ -71,6 +71,17 @@ class _Box:
 
 # The part above the captions; a smaller picture also draws faster.
 _TEXT_WIDE, _TEXT_TALL = _Box(0, 0, 1920, 760), _Box(0, 160, 1080, 960)
+_BELOW = 20  # the edge and the shadow of a text
+
+
+def _text_box(spec: GraphicSpec, tall: bool) -> _Box:
+    """Where a text is drawn. It goes down with a text that stands lower than usual."""
+    box = _TEXT_TALL if tall else _TEXT_WIDE
+    if not spec.place or spec.template == "chapter":
+        return box
+    low = math.ceil((spec.place[1] + spec.place[3]) * (1920 if tall else 1080)) + _BELOW
+    lower = max(0, low - box.y - box.h)
+    return _Box(box.x, box.y + math.ceil(lower / 4) * 4, box.w, box.h)
 
 
 def needs_browser(timeline: Timeline) -> bool:
@@ -358,7 +369,7 @@ def _graphic(clip: GraphicsClip, t: float, tall: bool) -> str:
     kind = spec.template.partition("_")[0]
     where, name = "", "in"
     if spec.place and kind != "chapter":
-        box = _TEXT_TALL if tall else _TEXT_WIDE
+        box = _text_box(spec, tall)
         screen_w, screen_h = (1080, 1920) if tall else (1920, 1080)
         x, y, w, h = spec.place
         name = "in placed"
@@ -633,7 +644,7 @@ def draw_text_layers(
         for n, graphic in enumerate(timeline.graphics_clips):
             if graphic.spec is None or graphic.spec.moment is not None:
                 continue  # `vp.media.paint` paints the scenes
-            box = _TEXT_TALL if tall else _TEXT_WIDE
+            box = _text_box(graphic.spec, tall)
             if graphic.spec.template == "chapter":
                 box = _Box(0, 304, 1080, 160) if tall else _Box(0, 96, 1200, 160)
                 if _face(graphic.spec.language) == "ur" and not tall:
