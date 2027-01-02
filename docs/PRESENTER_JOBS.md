@@ -1,7 +1,7 @@
 # Presenter: set up once, new lips per video
 
-Status 30 Dec 2026: built, connected to `vp run` and tested offline. The lips job has run on a rented
-computer (three clips, 41 s of speech); a whole video and the photo job have not.
+Status 2 Jan 2027: built, connected to `vp run` and tested offline. On a rented computer have run: the
+lips job (three clips, 41 s of speech) and the photo job with both models. A paid whole video has not.
 The proven route in `LIPSYNC_INTEGRATION.md` keeps working beside it (`avatar: lipsync_avatar`).
 
 ## Flow
@@ -33,7 +33,24 @@ For a private test: `--private-test` instead of a name.
 
 From a photo: `photo NAME --photo P --movement M` checks both and plans one paid job for
 `lipsync_jobs`. After it, `photo-result NAME --clip CLIP --photo P --movement M` prepares the person;
-then the same look and `approve`.
+then the same look and `approve`. This is done once for a photo; after that every video names the person.
+
+Two models can make the photo move (`photo_model` in the settings):
+
+- `wan-animate-2`, the usual one since 2 January 2027 (the owner about its first film: "the overall look
+  is far better than the old model"). Shoulders and hands move as well. It sees the whole recording, so
+  `photo` cuts the recording to the framing of the photo first, at most 25.6 s in whole pieces of the model.
+  `--words` says in Chinese what the photo shows; without it the words are "the same as in the picture".
+  The face takes over the expression of the recording, so a friendly recording gives a friendly person.
+  Its computer costs $2.75 an hour (`photo_hourly_usd`). The settings also need `photo_model_licence`.
+- `liveportrait`: moves only the head. `photo-result` then takes only head and neck from the clip and
+  clothes and shoulders from the photo, so they stand still. Where that does not fit (long hair over the
+  coat), `still_body` says why and the clip stays as the job made it.
+
+For a wide video take a photo with the whole shoulders and wall on both sides. A narrow portrait gets
+blurred sides in a wide picture.
+
+From every lips job, `fetch` keeps only the lower face; everything else is the person's own clip.
 
 ## Inside `vp run` (`avatar: presenter_person` in the profile)
 
@@ -48,7 +65,9 @@ The brief says who speaks: `presenter: footage` (or `photo`) and
    When that shot is the only picture of a sentence whose note names people or a number, the
    person takes another shot of the same thought, then also a medium one.
 3. After the edit plan, one job makes the lips for exactly those seconds, plus half a second on both
-   sides. The result is one track as long as the video, black where the person is hidden. The check
+   sides. The result is one track as long as the video, black where the person is hidden. Its record
+   holds `face_area`, for a layout with the person on one side. A clip that is long enough only runs
+   forwards, because a hand that gestures backwards looks wrong. The check
    on the finished file stops a video in which black would show. Split screen
    (`portrait_presenter_top`) needs the whole talk.
 4. A scene with the person may step closer once; the head stays in the picture. In the vertical

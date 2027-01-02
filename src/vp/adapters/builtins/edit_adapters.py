@@ -133,7 +133,10 @@ class FakeEditPlanner:
                 scenes_in, direction = direct(scenes_in, {**params, **known}, ask)
                 with_logo_files(scenes_in, direction, ctx, self)
             else:
-                scenes_in = story_plan(scenes_in, params)
+                from vp.beside import beside_scenes, with_time_beside
+
+                scenes_in = with_time_beside(story_plan(scenes_in, params), params)
+                beside_scenes(scenes_in, params)
             # The edit check would stop this film, but only after the person's lips are paid.
             if (share := planned_share(scenes_in, params)) < OWN_WORDS_LEAST:
                 raise PipelineFailure(
