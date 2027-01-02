@@ -14,7 +14,7 @@ from vp.failures import FailureType, PipelineFailure
 SIZES = ("wide", "medium", "close")
 SHOTS_PER_BEAT = 3
 # How many pictures to look for: about one beat of three per this many seconds.
-PICTURE_BEAT_S = 9.0
+PICTURE_BEAT_S = 8.0
 OPENING_BEAT = 0.75  # the first beat says this much of a usual one, so its pictures change sooner
 TORN_PART = 0.5  # as bad as one beat with twice as much to say as usual
 PERSON_COSTS = (0.0, 4.0)  # for the planner: what a second with the person costs
@@ -115,6 +115,28 @@ def narration_sentences(script: dict[str, Any]) -> list[str]:
     ]
 
 
+def _thoughts(line: dict[str, Any]) -> list[dict[str, Any]]:
+    """The line cut into its thoughts, or whole when their texts are not exactly its own.
+
+    A thought that nobody could describe has only its text: then the note of the line counts.
+    """
+    rows = line.get("pictures")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        return [line]
+    said = " ".join(" ".join(str(row.get("text") or "").split()) for row in rows)
+    if not rows or said != " ".join(str(line["text"]).split()):
+        return [line]
+    return [
+        {
+            "sentence_id": line.get("sentence_id"),
+            "text": row["text"],
+            "picture": note if any(note.values()) else line.get("picture"),
+        }
+        for row in rows
+        for note in ({name: value for name, value in row.items() if name != "text"},)
+    ]
+
+
 def picture_notes(script: dict[str, Any], shown: str) -> tuple[dict[str, Any], ...]:
     """The script's picture notes for the words of one shot, in the order of the sentences.
 
@@ -122,6 +144,9 @@ def picture_notes(script: dict[str, Any], shown: str) -> tuple[dict[str, Any], .
     its text, also one that needs no note. Words that are spoken twice count as the first place.
     Empty when the script has no notes, or when its saved
     sentences are no longer the spoken text.
+
+    A sentence may hold several thoughts ("upload it", "then it says yes or no, like relatives").
+    With `pictures` it has a note for each, every one with its part of the text.
     """
     lines = [
         line
@@ -130,6 +155,7 @@ def picture_notes(script: dict[str, Any], shown: str) -> tuple[dict[str, Any], .
         for line in segment.get("sentences") or []
         if isinstance(line, dict) and str(line.get("text") or "").strip()
     ]
+    lines = [thought for line in lines for thought in _thoughts(line)]
     texts = [" ".join(str(line["text"]).split()) for line in lines]
     spoken = " ".join(narration_text(script).split())
     shown = " ".join(shown.split())

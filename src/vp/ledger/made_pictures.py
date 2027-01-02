@@ -2,7 +2,9 @@
 
 The owner wants made pictures in test video 3 (31 December 2026). Two fixed limits for a video
 stand here, and `LedgerService.reserve` refuses what passes them, whoever sends it: the number
-of orders and their cents. Second tries count. A refused order counts for nothing.
+of orders and their cents. Second tries count. A refused order counts for nothing. An order that
+was lost to a server error keeps its cents, for it may have been charged, but not its place
+among the orders: in test video 3 it cost the film its last picture (owner, 1 January 2027).
 
 A film never needs a made picture. So `orders_left` is asked before an order, and it keeps back
 the money for what the film does need: the voice, the last look, the edit plan and the title.
@@ -64,6 +66,11 @@ def _orders(session: Any, job_id: str) -> list[LedgerEntry]:
     )
 
 
+def _places(orders: list[LedgerEntry]) -> int:
+    """How many of the orders count: all but the lost ones."""
+    return sum(order.state != "RECONCILING" for order in orders)
+
+
 def _minor(orders: list[LedgerEntry]) -> int:
     return sum(
         o.settled_minor if o.state == "SETTLED" else max(o.reserved_minor, o.estimated_minor)
@@ -76,12 +83,12 @@ def refuse_above_the_limits(session: Any, entry: LedgerEntry, amount: int) -> No
     if not is_order(entry):
         return
     others = [o for o in _orders(session, entry.job_id) if o.id != entry.id]
-    if len(others) >= MOST_ORDERS or _minor(others) + amount > MOST_MINOR:
+    if _places(others) >= MOST_ORDERS or _minor(others) + amount > MOST_MINOR:
         raise PipelineFailure(
             FailureType.BUDGET_BLOCKED,
-            f"the limit for made pictures is reached: {len(others)} orders for {_minor(others)} "
+            f"the limit for made pictures is reached: {_places(others)} orders for {_minor(others)} "
             f"cents, at most {MOST_ORDERS} orders and {MOST_MINOR} cents for one video",
-            {"job_id": entry.job_id, "orders": len(others), "most_minor": MOST_MINOR},
+            {"job_id": entry.job_id, "orders": _places(others), "most_minor": MOST_MINOR},
         )
 
 
@@ -110,4 +117,4 @@ def orders_left(
     needed = _KEPT_FOR_TEXTS + _VOICE_TRIES * elevenlabs_minor(before_voice_chars)
     needed += 0 if last_look else _KEPT_FOR_THE_LAST_LOOK
     cents = min(MOST_MINOR - _minor(orders), minor_left(client, run_id) - needed)
-    return max(again, min(MOST_ORDERS - len(orders), cents // each))
+    return max(again, min(MOST_ORDERS - _places(orders), cents // each))

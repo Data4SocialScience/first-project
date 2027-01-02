@@ -6,7 +6,7 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from vp.contracts.capabilities import PictureNote
+from vp.contracts.capabilities import PictureNote, ThoughtPicture
 
 # How the voice speaks. A choice of its own, beside the kind of video (news, explainer, marketing).
 SpeakingStyle = Literal["teacher", "friend"]
@@ -103,6 +103,7 @@ class Sentence(_Frozen):
     # Which of the promised things this sentence belongs to. 0: none of them.
     point: int = 0
     picture: PictureNote | None = None
+    pictures: tuple[ThoughtPicture, ...] = ()
 
 
 class Refusal(_Frozen):

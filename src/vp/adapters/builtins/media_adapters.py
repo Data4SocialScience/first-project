@@ -362,6 +362,10 @@ class FakeImageGen:
     def execute(self, request: Any) -> dict[str, Any]:
         ctx = _need_ctx(self.ctx)
         size = "960x540" if request.aspect_ratio == "16:9" else "540x960"
+        # Strong colours, and a pattern that follows from the words: FFmpeg's own random colours are
+        # now and then almost one plain colour, which is an empty screen.
+        words = ctx.read_bytes(request.prompt_ref.artifact_id)
+        pattern = f"seed={int(sha256_hex(words)[:7], 16)}:c0=0x203060:c1=0xe0c040:c2=0xa03050"
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "image.png"
             run_ffmpeg(
@@ -369,7 +373,7 @@ class FakeImageGen:
                     "-f",
                     "lavfi",
                     "-i",
-                    f"gradients=size={size}:speed=0.02:type=linear:nb_colors=3",
+                    f"gradients=size={size}:speed=0.02:type=linear:nb_colors=3:{pattern}",
                     "-frames:v",
                     "1",
                     str(out),

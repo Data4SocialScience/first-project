@@ -234,7 +234,12 @@ OPENINGS = (
     "the whole video: when several things are promised, neither the title nor the first line is "
     "about only one of them. A person or a mistake may open it when that leads to all of them.\n"
     + _WHAT_WAS_ASKED
-    + "The first spoken line has at most 15 words and decides whether anybody stays. Begin in the "
+    + "The first picture, in English, is one striking thing that really happens in the matter of "
+    "this video: somebody does something, or something goes wrong, and the viewer sees at once what "
+    "the video is about. A camera can film it and nobody has to read: no message, no writing on a "
+    "screen or on paper, and nobody who only looks at a phone. A warning about a false job is a hand "
+    "that counts out banknotes to a stranger, not the message that asks for them.\n"
+    "The first spoken line has at most 15 words and decides whether anybody stays. Begin in the "
     "middle: with a person and what happened to them, a sum that surprises, or a mistake that this "
     "viewer could make today. No greeting, no 'in this video', no general remark about our times, "
     "and no doubt or belief that nobody really has. At least one of the three begins with a real "
@@ -501,7 +506,14 @@ PICTURES = (
     "- things: up to two things of this sentence that can be shown without any person, such as "
     "'sick mango leaf'. No names of companies or products.\n"
     "- numbers: amounts of this sentence that are worth drawing: a short label, the value, and "
-    "the whole it is a part of ('of', 100 for percent) or null.\n" + DATA_RULE + "\n"
+    "the whole it is a part of ('of', 100 for percent) or null.\n"
+    "Some sentences hold several thoughts, listed below them as [s05.1], [s05.2]. Answer for the "
+    "whole sentence and for each of its thoughts, every one with its own id: each thought gets "
+    "a picture of its own. A short thought that leans on the one before is still about the same "
+    "subject: name that subject again in 'does' and 'topic_here'.\n"
+    "Where a thought compares or jokes, 'does' and 'topic_here' show the real subject, and what it "
+    "is compared with goes only into 'things'. In 'the bank looks at your form like a strict "
+    "teacher' a bank clerk reads a form, and 'strict teacher' is a thing.\n" + DATA_RULE + "\n"
     'Shape: {{"sentences": [{{"id": "", "who": "", "people": "", "country": "", "place": "", '
     '"life": "", "said_by": {{"people": "", "country": "", "life": ""}}, "does": "", '
     '"topic_here": "", "things": [""], "numbers": [{{"label": "", "value": 0, "of": null}}]}}]}}'
@@ -520,6 +532,14 @@ READ_ALOUD = (
     + DATA_RULE
     + "\n"
     'Shape: {{"items": [{{"id": "", "text": ""}}]}}'
+)
+
+# Until 1 January 2027 there was one try, and what it did not solve waited for a person.
+STILL_MARKED = (
+    "These were said anew already, and a listener still marks them. Change only the marked ones, the "
+    "others are settled. Another word in the same sentence does not help: think of what it is about, "
+    "then tell that from the start in your own way, so that it goes on from the sentence before. "
+    "Simpler, but not vaguer: words such as اکثر and ہو سکتا ہے stay, and no fact changes."
 )
 
 EAR = (

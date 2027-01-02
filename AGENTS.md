@@ -82,11 +82,12 @@ owner scores or grant Approval 1 or 2.
 | Page on which a person judges real shots | `uv run python scripts/label_page.py --help` | — |
 | Test of the picture checker (`trial` and `run` are paid) | `uv run python scripts/visual_eval.py --help` | — |
 | One-prompt session; gates stay in the session | `uv run python scripts/vp_once.py "<topic>"` | — |
+| Continue a stopped test video, the same job (`--interrupted` after a power cut) | `uv run python scripts/vp_once.py --go-on <work folder>` | — |
 
 `scripts/vp_once.py` reads gitignored `config/owner_profile.yaml` (copy
 `config/owner_profile.example.yaml`). Words before `|` may set language, format,
-duration, profile, audience, approver, presenter, and script style (`news`,
-`explainer`, or `marketing`). The topic stays after `|`. It asks for a missing
+duration, profile, audience, approver, presenter, way of speaking (`teacher` or `friend`), and
+script style (`news`, `explainer`, or `marketing`). The topic stays after `|`. It asks for a missing
 spend cap, shows the filled brief, and continues only after a yes. Approval 1 and Approval 2 each need
 their own yes after the script or the preview is shown. The driver shells out to
 `vp run`, `vp resume`, `vp approvals show`, and `vp approve`. A production

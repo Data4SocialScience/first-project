@@ -22,12 +22,15 @@ def ensure_fixtures(out_dir: Path) -> dict[str, Path]:
         "owner_clip": out_dir / "fixture_owner_clip.mp4",
     }
     if not paths["owner_photo"].exists():
+        # Fixed colours: FFmpeg's own random ones are now and then almost one plain colour, and the
+        # demo film opens with this photo.
+        colours = "seed=7:c0=0x203060:c1=0xe0c040:c2=0xa03050:c3=0x40a080"
         run_ffmpeg(
             [
                 "-f",
                 "lavfi",
                 "-i",
-                "gradients=size=960x540:speed=0.01:type=radial:nb_colors=4:duration=1",
+                f"gradients=size=960x540:speed=0.01:type=radial:nb_colors=4:duration=1:{colours}",
                 "-frames:v",
                 "1",
                 str(paths["owner_photo"]),
