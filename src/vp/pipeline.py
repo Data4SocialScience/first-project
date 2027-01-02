@@ -134,6 +134,7 @@ from vp.scripting.adapters import (
     SCRIPT_STAGE_ADAPTERS,
     new_stage_is_on,
     refuse_another_way,
+    storyteller,
 )
 from vp.scripting.ready import LEAD, beyond_style, lead_final, ready_script
 from vp.stages import StageContext, StageRunner, _emit
@@ -817,7 +818,8 @@ class OfflinePipeline:
                     job_id=job.id,
                     brief_ref=brief_ref,
                     research_ref=research_art,
-                    params=stage_params,
+                    # Another storyteller is another script; the saved one would come back else.
+                    params=stage_params | ({"storyteller": who} if (who := storyteller()) else {}),
                 ),
                 result_type=ScriptWritingResult,
                 adapter_id=SCRIPT,

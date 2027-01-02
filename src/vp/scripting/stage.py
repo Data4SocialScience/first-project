@@ -26,6 +26,15 @@ from vp.scripting.check import (
 )
 from vp.scripting.ear import heard, repeated, together, written_for_readers
 from vp.scripting.examples import SPOKEN_NAMES, ModelText, copied, liked_text, model_text
+from vp.scripting.first_draft import (
+    cut,
+    first_draft,
+    how_to_tell,
+    still_there,
+    tell,
+    what_it_lost,
+    what_to_tell,
+)
 from vp.scripting.length import cut_to_length, settle_presenter, spoken_seconds, too_long
 from vp.scripting.models import (
     FactCard,
@@ -295,6 +304,7 @@ def _with_text(sentence: Sentence, text: str, cards: tuple[str, ...] | None = No
             "text": text,
             "cards": sentence.cards if cards is None else cards,
             "stress": tuple(word for word in sentence.stress if word in text),
+            "keep": tuple(phrase for phrase in sentence.keep if still_there(phrase, text)),
         }
     )
 
@@ -381,16 +391,21 @@ def write_script(
     writer: TextModel,
     checker: TextModel,
     notes: Notes | None = None,
+    teller: TextModel | None = None,
 ) -> FinishedScript:
-    """Write, check and repair. A sentence that no quote supports never leaves this function."""
-    if writer.company.strip().lower() == checker.company.strip().lower():
-        raise PipelineFailure(
-            FailureType.POLICY_BLOCKED,
-            "The writer and the checker must come from different companies",
-            {"company": writer.company},
-        )
+    """Write, check and repair. A sentence that no quote supports never leaves this function.
+
+    `teller`: a stronger model that tells the whole text, twice, and once more when the fact check
+    left a gap. `writer` then only cuts, repairs and polishes. Without one, `writer` does it all.
+    """
+    for one in (writer, teller):
+        if one and one.company.strip().lower() == checker.company.strip().lower():
+            raise PipelineFailure(
+                FailureType.POLICY_BLOCKED,
+                "The writer and the checker must come from different companies",
+                {"company": one.company},
+            )
     cards = collect_cards(brief, plan, pages, reader, notes)
-    opening = _opening(brief, plan, cards, writer, checker, notes)
     language = prompts.how_to_speak(brief.language, brief.speaking_style)
     model = model_text(
         brief.language,
@@ -400,41 +415,67 @@ def write_script(
         several=bool(plan.promised),
     )
     liked = liked_text(brief.language, brief.request, cards)
-    material = f"Cards:\n{show_points(cards)}"
+    editor = ""
     if notes is not None and notes.things:
-        material += (
+        editor = (
             "\n\nAn editor who saw the first notes suggests telling these; take another where the "
             f"cards hold more about it: {'; '.join(notes.things)}"
         )
-    how = prompts.WRITE.format(
-        chars=round(brief.target_seconds * brief.chars_per_second),
-        style=prompts.STYLE[brief.style],
-        language=language,
-        presenter=prompts.PRESENTER[brief.presenter],
-    )
-    if plan.promised:
-        how += "\n" + prompts.PROMISED.format(count=plan.promised, things=plan.things)
-    system = _with_models(how, model, liked)
-    task = (
-        f"Request: {brief.request}\n{_aim(brief, plan)}{_whereto(notes)}\n"
-        f"Opening: {opening.model_dump_json()}\n"
-        f"Call to action: {brief.call_to_action or 'none'}\n{material}"
-    )
-    written = ask_json(writer, "write", system, task)
+    material = f"Cards:\n{show_points(cards)}{editor}"
+    aim = f"{_aim(brief, plan)}{_whereto(notes)}"
+    several = prompts.PROMISED.format(count=plan.promised, things=plan.things)
+    if teller:
+        system = how_to_tell(brief, liked, model, several if plan.promised else "")
+        best = first_draft(brief, aim, cards, teller, checker, liked, system, editor).best
+        opening = best.opening
+        task = what_to_tell(brief, aim, opening, cards, editor)
+        sentences = cut(best.text, brief, cards, writer, several=bool(plan.promised))
+    else:
+        opening = _opening(brief, plan, cards, writer, checker, notes)
+        how = prompts.WRITE.format(
+            chars=round(brief.target_seconds * brief.chars_per_second),
+            style=prompts.STYLE[brief.style],
+            language=language,
+            presenter=prompts.PRESENTER[brief.presenter],
+        )
+        if plan.promised:
+            how += f"\n{several}{prompts.POINTS}"
+        system = _with_models(how, model, liked)
+        task = (
+            f"Request: {brief.request}\n{aim}\n"
+            f"Opening: {opening.model_dump_json()}\n"
+            f"Call to action: {brief.call_to_action or 'none'}\n{material}"
+        )
+        sentences = _sentences(ask_json(writer, "write", system, task))
+
+    def rewrite(step: str, ask: str) -> list[Sentence]:
+        """The whole script once more, by whoever told it."""
+        if teller is None:
+            return in_order(_sentences(ask_json(writer, step, system, f"{task}\n\n{ask}")))
+        text = tell(teller, system, f"{task}\n\n{ask}", step)
+        return in_order(cut(text, brief, cards, writer, several=bool(plan.promised)))
+
     left_out = ""
     if len(opening.screen_text.split()) > MAX_SCREEN_WORDS[brief.language]:
         left_out = opening.screen_text
         opening = opening.model_copy(update={"screen_text": ""})
-    sentences = _sentences(written)
     if plan.promised:
         sentences = _missing_things(in_order(sentences), plan, language, material, writer)
-    sentences, followed = _one_thread(
-        sentences, brief, plan, cards, system, task, writer, checker, opening.title
-    )
+    followed: dict[str, str] = {}
+    if teller:
+        # Two tellings were compared already. The thread is looked at after the fact check, which
+        # is what breaks it, and only a text that does not fit is told again before.
+        sentences = _that_fits(sentences, brief, plan, rewrite, opening.title)
+    else:
+        sentences, followed = _one_thread(
+            sentences, brief, plan, cards, rewrite, checker, opening.title
+        )
     draft = _Draft(opening, sentences, plan, brief.language)
     repairing = prompts.REPAIR.format(language=language)
     if plan.promised:
         repairing += "\n" + prompts.REPAIR_PROMISED.format(count=plan.promised, things=plan.things)
+    if teller:
+        repairing += "\n" + prompts.REPAIR_ALIVE
 
     def refused() -> list[Refusal]:
         # Cut first, so the text that was checked is exactly the text that is kept.
@@ -454,6 +495,8 @@ def write_script(
         )
 
     removed: list[Refusal] = []
+    # Where the fact check took a part out, or the image or joke in it. In a told text that is a hole.
+    gaps: list[Refusal] = []
 
     def repair(failing: list[Refusal]) -> None:
         fixes = ask_json(
@@ -468,9 +511,13 @@ def write_script(
             item_id = str(row.get("id") or "")
             if item_id not in asked:
                 continue
-            if not row.get("text"):
+            new = str(row.get("text") or "")
+            old = next((s for s in draft.sentences if s.sentence_id == item_id), None)
+            if not new:
                 removed.append(asked[item_id])
-            draft.replace(item_id, str(row.get("text") or ""), names(row.get("cards")))
+            if old and (not new or what_it_lost(old, new)):
+                gaps.append(asked[item_id])
+            draft.replace(item_id, new, names(row.get("cards")))
 
     failing = refused()
     rounds = 0
@@ -481,6 +528,7 @@ def write_script(
     if failing:
         for item in failing:
             removed.append(item)
+            gaps.append(item)
             draft.replace(item.item_id, "")
         failing = refused() if draft.sentences else []
     if failing or not draft.sentences:
@@ -502,16 +550,16 @@ def write_script(
         nonlocal failing
         seen, lost = jumping()
         again = repeated({s.sentence_id: s.text for s in draft.sentences}, brief.language)
-        if not lost and not again:
+        holes = list(gaps) if teller else []
+        if not lost and not again and not holes:
             return seen, lost
         marked = "\n".join(f"[{m.item_id}] {m.reason}" for m in together(lost or [], again))
         kept = (list(draft.sentences), dict(draft.extra), draft.said, draft.verdicts, len(removed))
-        ask = (
-            f"{task}\n\n{prompts.WHOLE}\nScript:\n{json.dumps(seen, ensure_ascii=False)}\n"
-            f"Marked:\n{marked}"
-        )
+        ask = f"{prompts.WHOLE}\nScript:\n{json.dumps(seen, ensure_ascii=False)}\nMarked:\n{marked}"
+        if holes:
+            ask += f"\n{prompts.HOLES}\n" + "\n".join(f"- {h.text} ({h.reason})" for h in holes)
         try:
-            new = in_order(_sentences(ask_json(writer, "whole", system, ask)))
+            new = rewrite("whole", ask)
             if told(new) >= min(told(draft.sentences), plan.promised):
                 draft.sentences = new
                 failing = refused()
@@ -523,7 +571,8 @@ def write_script(
                     left = repeated(
                         {s.sentence_id: s.text for s in draft.sentences}, brief.language
                     )
-                    better = len(still or []) < len(lost or []) or len(left) < len(again)
+                    closed = bool(holes) and len(gaps) == len(holes)
+                    better = closed or len(still or []) < len(lost or []) or len(left) < len(again)
                     no_worse = still is not None and len(still) <= len(lost or [])
                     if better and no_worse:
                         return now, still
@@ -548,6 +597,7 @@ def write_script(
         liked,
         # A round that nobody needed before may be used now, so the number of calls stays bounded.
         repair=repair if rounds < REPAIR_ROUNDS else None,
+        alive=teller is not None,
     )
     doubted = draft.refused_and_kept()
     lines = _titled(draft.extra["title"], draft.sentences)
@@ -646,14 +696,39 @@ def _titled(title: str, sentences: Sequence[Sentence]) -> dict[str, str]:
     return {"title": title, **{s.sentence_id: s.text for s in sentences}}
 
 
+def _shorter(sentences: Sequence[Sentence], brief: ScriptBrief) -> str:
+    most = round(brief.target_seconds * brief.chars_per_second)
+    return prompts.TOO_LONG.format(have=sum(len(s.text) + 1 for s in sentences), most=most)
+
+
+def _that_fits(
+    sentences: list[Sentence],
+    brief: ScriptBrief,
+    plan: Plan,
+    rewrite: Callable[[str, str], list[Sentence]],
+    title: str,
+) -> list[Sentence]:
+    """Told once more when it is too long, so that no part is cut out of the middle of a thought."""
+    size = {"target_seconds": brief.target_seconds, "chars_per_second": brief.chars_per_second}
+    if not too_long(sentences, **size):
+        return sentences
+    script = json.dumps(_titled(title, sentences), ensure_ascii=False)
+    try:
+        new = rewrite("write_again", f"{_shorter(sentences, brief)}\nScript:\n{script}")
+    except PipelineFailure as exc:
+        if exc.failure_type != FailureType.INTEGRITY_FAILED:
+            raise
+        return sentences
+    shorter = sum(len(s.text) for s in new) < sum(len(s.text) for s in sentences)
+    return new if shorter and told(new) >= min(told(sentences), plan.promised) else sentences
+
+
 def _one_thread(
     sentences: list[Sentence],
     brief: ScriptBrief,
     plan: Plan,
     cards: Sequence[FactCard],
-    system: str,
-    task: str,
-    writer: TextModel,
+    rewrite: Callable[[str, str], list[Sentence]],
     checker: TextModel,
     title: str,
 ) -> tuple[list[Sentence], dict[str, str]]:
@@ -682,17 +757,14 @@ def _one_thread(
         ]
     )
     script = json.dumps(lines, ensure_ascii=False)
-    most = round(brief.target_seconds * brief.chars_per_second)
-    shorter = prompts.TOO_LONG.format(have=sum(len(s.text) + 1 for s in sentences), most=most)
     reasons = (
         (prompts.WRITE_AGAIN, lost),
         (prompts.STRONGER, weak or dull or not lost),
-        (shorter, long),
+        (_shorter(sentences, brief), long),
     )
     why = "\n".join(text for text, on in reasons if on)
-    again = f"{task}\n\n{why}\nScript:\n{script}\nMarked:\n{marked}"
     try:
-        new = in_order(_sentences(ask_json(writer, "write_again", system, again)))
+        new = rewrite("write_again", f"{why}\nScript:\n{script}\nMarked:\n{marked}")
     except PipelineFailure as exc:
         if exc.failure_type != FailureType.INTEGRITY_FAILED:
             raise
@@ -735,6 +807,7 @@ def _read_aloud(
     liked: ModelText | None,
     *,
     repair: Callable[[list[Refusal]], None] | None,
+    alive: bool = False,
 ) -> list[Refusal]:
     """Polish the sound, and again while a listener still marks it. Returns what stays marked.
 
@@ -742,6 +815,9 @@ def _read_aloud(
     before. One that nobody touched can fail now as well, because a checker does not see everything
     the first time: it is repaired once. What the checker still has against it goes to a person, and
     the better sentences stay (1 January 2027: in two of three real texts they were all lost).
+
+    `alive`: a stronger writer told it. Then only what is marked is touched, and words that did not
+    get better in all rounds give way to the told ones again.
     """
 
     def counted() -> list[Refusal]:
@@ -789,12 +865,18 @@ def _read_aloud(
         if marked:
             ask += "\n\nMarked:\n" + "\n".join(f"[{m.item_id}] {m.reason}" for m in marked)
         if tried:
-            ask += "\n\nYour last words for these were refused by the fact check:\n"
+            ask += (
+                "\n\nYour last words for these were refused by the fact check, or lost something:\n"
+            )
             ask += "\n".join(f"[{key}] {reason}" for key, reason in tried.items())
         if again:
             ask += f"\n\n{prompts.STILL_MARKED}"
         system = _with_models(prompts.READ_ALOUD.format(language=language), model, liked)
-        may = {m.item_id for m in marked} if again else set(before)
+        may = {m.item_id for m in marked} if again or alive else set(before)
+        if alive:
+            system += f"\n\n{prompts.KEEP_ALIVE}"
+            keep = [f"[{key}] {'; '.join(s.keep)}" for key, s in before.items() if s.keep]
+            ask += "\n\nKeep:\n" + "\n".join(keep or ["nothing was named"])
         changed = set()
         for row in rows(ask_json(writer, "read_aloud", system, ask), "items"):
             item_id, text = str(row.get("id") or ""), str(row.get("text") or "")
@@ -806,6 +888,9 @@ def _read_aloud(
                     and not counts_off(old.text, brief.language)
                 ):
                     continue  # nobody asked for "third way: ..."
+                if lost := what_it_lost(old, text):
+                    turned_down[item_id] = lost
+                    continue
                 draft.replace(item_id, text)
                 changed.add(item_id)
 
@@ -855,11 +940,33 @@ def _read_aloud(
         draft.extra, draft.said, draft.verdicts = extra, said, verdicts
         return set()
 
+    def told_words_again(marked: list[Refusal]) -> list[Refusal]:
+        """Said anew in every round and still marked: then the told words are the better ones."""
+        now = {s.sentence_id: s.text for s in draft.sentences}
+        old = {
+            m.item_id: start[m.item_id]
+            for m in marked
+            if m.item_id in began
+            and m.item_id in now
+            and now[m.item_id] != start[m.item_id].text
+            and draft.against.get((m.item_id, start[m.item_id].text)) == ""
+        }
+        if not old:
+            return marked
+        kept = (list(draft.sentences), dict(draft.extra), draft.said, draft.verdicts)
+        draft.sentences = [old.get(s.sentence_id, s) for s in draft.sentences]
+        if check():  # the facts come first, and the mixture is read as a whole like every other
+            draft.sentences, draft.extra, draft.said, draft.verdicts = kept
+            return marked
+        return [began[m.item_id] if m.item_id in old else m for m in marked]
+
+    start = {s.sentence_id: s for s in draft.sentences}
     first = listened()
     by_ear = first or []
     marked = together(counted(), by_ear)
+    began = {m.item_id: m for m in marked}
     for number in range(POLISHES):
-        if number and not marked:
+        if not marked and (number or (alive and first is not None)):
             break
         changed = polish(marked, again=number > 0)
         # The listener hears everything that is new; what nobody changed is still marked.
@@ -873,7 +980,7 @@ def _read_aloud(
         if again is None or not (changed or turned_down):
             break
         first = again
-    return marked
+    return told_words_again(marked) if alive else marked
 
 
 def check_supplied_text(text: str, cards: Sequence[FactCard], checker: TextModel) -> list[Refusal]:

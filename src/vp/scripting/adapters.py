@@ -45,6 +45,11 @@ _OTHER = {"openai": "gemini", "gemini": "openai"}
 # Through OpenRouter one key serves both companies. The profile's text_model writes.
 OPENROUTER_READER = "openai/gpt-6-luna"
 OPENROUTER_CHECKER = "anthropic/claude-haiku-5.5"
+# Who tells the script. Change only this line. Empty: text_model writes everything, as before.
+# A name from the price list in estimate.py, such as google/gemini-4-carbon or openai/gpt-6.2-sol:
+# that one tells the whole text, and text_model cuts, repairs and polishes it. Never a model of the
+# checker's company. VP_STORYTELLER sets it for one run.
+STORYTELLER = ""
 _PRESENTER = {"footage": "video", "photo": "photo"}
 
 
@@ -58,6 +63,13 @@ def new_stage_is_on() -> bool:
     raise PipelineFailure(
         FailureType.POLICY_BLOCKED, f"{SWITCH} must be 'old' or 'new'", {"value": value}
     )
+
+
+def storyteller() -> str:
+    """The model that tells, or nothing. Only OpenRouter reaches every company with one key."""
+    if os.environ.get("VP_M1_PROVIDER", "").strip().lower() != "openrouter":
+        return ""
+    return os.environ.get("VP_STORYTELLER", STORYTELLER).strip()
 
 
 def refuse_another_way(steps: set[str]) -> None:
@@ -149,7 +161,18 @@ def _models(ctx: AdapterRunContext) -> dict[str, CountedModel]:
                 "company than the checker",
                 {"writer": named, "checker": OPENROUTER_CHECKER},
             )
-        return {
+        teller = storyteller()
+        if teller:
+            from vp.ledger.estimate import openrouter_rate
+
+            if teller.split("/", 1)[0] == OPENROUTER_CHECKER.split("/", 1)[0]:
+                raise PipelineFailure(
+                    FailureType.POLICY_BLOCKED,
+                    "The storyteller must come from another company than the checker",
+                    {"storyteller": teller, "checker": OPENROUTER_CHECKER},
+                )
+            openrouter_rate(teller)  # a model without a price stops here, before anything is paid
+        return ({"teller": CountedModel(ctx, route, teller)} if teller else {}) | {
             "reader": CountedModel(ctx, route, OPENROUTER_READER),
             "writer": CountedModel(ctx, route, named),
             "checker": CountedModel(ctx, route, OPENROUTER_CHECKER),
@@ -446,4 +469,12 @@ SCRIPT_STAGE_ADAPTERS: dict[str, type[_Adapter]] = {
     EVIDENCE: ScriptStageEvidence,
 }
 
-__all__ = ["EVIDENCE", "GAPS", "PLAN", "SCRIPT", "SCRIPT_STAGE_ADAPTERS", "new_stage_is_on"]
+__all__ = [
+    "EVIDENCE",
+    "GAPS",
+    "PLAN",
+    "SCRIPT",
+    "SCRIPT_STAGE_ADAPTERS",
+    "new_stage_is_on",
+    "storyteller",
+]

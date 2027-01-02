@@ -2,21 +2,29 @@
 
 Until 2 January 2027 there was one draft, written into a form, from the opening that covered most.
 Three repairs of the instructions and of the finished text did not make a flat one alive, because
-nothing better stood beside it. Here nothing is checked yet: the facts are checked afterwards, as
-strictly as before, and a told text never goes into a video without that.
+nothing better stood beside it. On that day the same notes and the same instructions gave texts that
+were alive from two stronger writers, and not from the one who wrote everything before. So a
+stronger writer tells, and the other one cuts and repairs. Nothing is checked here: the facts are
+checked afterwards, as strictly as before, and a told text never goes into a video without that.
 """
+
+# Urdu letters and marks look like Latin ones to the linter.
+# ruff: noqa: RUF001
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import re
+from collections.abc import Mapping, Sequence
+from itertools import pairwise
 from typing import Any
 
 from vp.domain.timeline import MAX_SCREEN_WORDS
 from vp.failures import FailureType, PipelineFailure
 from vp.scripting import prompts
-from vp.scripting.check import ask_json, rows, show_cards, show_points
+from vp.scripting.check import ask_json, names, rows, show_cards, show_points
 from vp.scripting.examples import ModelText
-from vp.scripting.models import FactCard, Opening, ScriptBrief, TextModel, _Frozen
+from vp.scripting.models import FactCard, Opening, ScriptBrief, Sentence, TextModel, _Frozen
+from vp.scripting.spoken import plain_words
 from vp.writing_marks import without_marks
 
 OPENINGS = (
@@ -77,9 +85,16 @@ TELL = (
     "what the notes do not say, you do not know. A moment you imagine is told with 'when' or 'if' or "
     "as what the viewer does, never as something that happened to somebody. What the client asked "
     "gets its answer on the way.\n"
-    "About {chars} characters. Shorter is better than padded.\n{kind}\n{language}\n"
-    + prompts.DATA_RULE
-    + '\nShape: {{"told": ""}}'
+    "Some notes say what kind of page they come from. From a blog or from trade, which earns when the "
+    "viewer follows it, take only plain practical things, never a figure, a success or a promise. "
+    "What somebody says about themselves is what they say, and what somebody earned or reached is "
+    "their case and no promise to the viewer. A sum or a deed from a note that is years old is told "
+    "with its year, or not at all. When a real person in the notes fits, tell of that one properly: who, "
+    "where, what they did and what came of it. When the notes say what goes wrong or what it takes, say "
+    "plainly the one thing of it that helps this viewer most.\n"
+    "About {chars} characters, never more than {most}. Shorter is better than padded.\n"
+    "What follows says what kind of video it is. Where it asks for something else than the above, it "
+    "comes first.\n{kind}\n{language}\n" + prompts.DATA_RULE + '\nShape: {{"told": ""}}'
 )
 
 _SOUND = {
@@ -167,32 +182,199 @@ def two_openings(
     return [given[first], given[second]]
 
 
-def tell(
-    brief: ScriptBrief,
-    aim: str,
-    opening: Opening,
-    cards: Sequence[FactCard],
-    writer: TextModel,
-    liked: ModelText | None,
-    kind: str = "",
-) -> Told:
-    """The whole script as one running speech. No form, no card numbers, no importance."""
+def how_to_tell(
+    brief: ScriptBrief, liked: ModelText | None, model: ModelText | None = None, kind: str = ""
+) -> str:
+    """The same words for every writer. `model` stands in where the liked text may not be shown."""
+    chars = round(brief.target_seconds * brief.chars_per_second)
+    if brief.presenter != "none":
+        kind += (
+            "\nSomebody tells it on screen: in the first person, with natural places to breathe."
+        )
     system = TELL.format(
         seconds=round(brief.target_seconds),
-        chars=round(brief.target_seconds * brief.chars_per_second),
+        chars=chars,
+        most=round(chars * 1.1),
         kind=f"{prompts.STYLE[brief.style]}\n{kind}".strip(),
         language=_sound(brief),
     )
-    if liked:
-        notes, spoken = "\n".join(f"- {n}" for n in liked.notes), "\n".join(liked.spoken)
-        system += f"\n\n{prompts.LIKED.format(notes=notes, spoken=spoken)}"
+    shown = liked or model
+    if shown:
+        notes, spoken = "\n".join(f"- {n}" for n in shown.notes), "\n".join(shown.spoken)
+        other = prompts.MODEL_LIST if shown.several else prompts.MODEL_TEXT
+        system += f"\n\n{(prompts.LIKED if liked else other).format(notes=notes, spoken=spoken)}"
+    return system
+
+
+def what_to_tell(
+    brief: ScriptBrief, aim: str, opening: Opening, cards: Sequence[FactCard], more: str = ""
+) -> str:
     idea = opening.model_dump_json(exclude={"screen_text", "shape"})
-    asked = f"Request: {brief.request}\n{aim}\nOpening: {idea}\nNotes:\n{show_points(cards)}"
-    text = ask_json(writer, "tell", system, asked).get("told")
-    spoken_text = " ".join(without_marks(text).split()) if isinstance(text, str) else ""
-    if not spoken_text:
+    end = f"\nAt the end ask for this: {brief.call_to_action}" if brief.call_to_action else ""
+    return (
+        f"Request: {brief.request}\n{aim}\nOpening: {idea}{end}\nNotes:\n{show_points(cards)}{more}"
+    )
+
+
+def tell(writer: TextModel, system: str, asked: str, step: str = "tell") -> str:
+    """The whole script as one running speech. No form, no card numbers, no importance."""
+    text = ask_json(writer, step, system, asked).get("told")
+    spoken = " ".join(without_marks(text).split()) if isinstance(text, str) else ""
+    if not plain_words(spoken):
         raise PipelineFailure(FailureType.INTEGRITY_FAILED, "Nothing was told", {})
-    return Told(opening=opening, text=spoken_text)
+    # Nobody knows how long a voice waits at a semicolon.
+    return re.sub(r"\s*؛\s*", "۔ ", spoken)
+
+
+_ENDS = re.compile(r"(?:[۔؟?!…]+|\.(?!\d))[\"'”’»)]*\s*")
+MOST_IN_A_PART = 3
+
+
+def in_sentences(text: str) -> list[str]:
+    """Every sentence with its own end mark. Joined with a space they are the text again."""
+    out, start = [], 0
+    for end in _ENDS.finditer(text):
+        out.append(text[start : end.end()].strip())
+        start = end.end()
+    return [s for s in [*out, text[start:].strip()] if plain_words(s)]
+
+
+_ON_CAMERA = {
+    "none": "Set on_camera to false.",
+    "video": "A presenter speaks on screen in some parts: set on_camera to true for stretches of at "
+    "least four seconds.",
+    "photo": "A presenter speaks on screen in short parts: set on_camera to true for stretches of "
+    "five to fifteen seconds.",
+}
+CUT = (
+    "A script has been told and is finished. You only say which of its sentences belong together. "
+    "Change no word; you give numbers and never the text.\n"
+    "A part is one thought: one to three sentences that follow each other. A question and its answer, a statement and the joke about it, a reaction and what it "
+    "reacts to stay in one part. Every sentence is in exactly one part, in the order told.\n"
+    "For each part give: the first and the last sentence; the cards that prove what it states, none when "
+    "it states nothing; an importance from 1 (can go) to 5 (the video fails without it, or the next "
+    "part cannot be understood without it); a short tone word; the words to stress; and under 'keep' the "
+    "few words, copied letter by letter, that hold an image, a joke, a reaction or the turn of the "
+    "story. Most parts have one at most, many have none.\n{presenter}\n{points}\n"
+    + prompts.DATA_RULE
+    + '\nShape: {{"parts": [{{"first": 1, "last": 2, "cards": [""], "importance": 3, "tone": "", '
+    '"stress": [""], "keep": [""], "on_camera": false, "point": 0}}]}}'
+)
+
+
+def _ranges(given: Sequence[Mapping[str, Any]], count: int) -> list[tuple[int, int, int | None]]:
+    """(first, last, which row) without gaps or overlaps, whatever the reply says."""
+    out: list[tuple[int, int, int | None]] = []
+    at = 0
+
+    def add(first: int, last: int, row: int | None) -> None:
+        for start in range(first, last + 1, MOST_IN_A_PART):
+            out.append((start, min(start + MOST_IN_A_PART - 1, last), row))
+
+    for number, row in enumerate(given):
+        first, last = _place(row.get("first"), count), _place(row.get("last"), count)
+        if first is None or last is None or last < max(first, at):
+            continue
+        if first > at:
+            add(at, first - 1, None)  # forgotten: it stays in the script, without cards
+        add(max(first, at), last, number)
+        at = last + 1
+    if at < count:
+        add(at, count - 1, None)
+    return out
+
+
+def cut(
+    text: str,
+    brief: ScriptBrief,
+    cards: Sequence[FactCard],
+    helper: TextModel,
+    *,
+    several: bool = False,
+) -> list[Sentence]:
+    """The told text in parts. Code puts the words in, so the helper cannot change one."""
+    lines = in_sentences(text)
+    system = CUT.format(
+        presenter=_ON_CAMERA[brief.presenter], points=prompts.POINTS if several else ""
+    )
+    numbered = "\n".join(f"{n}. {line}" for n, line in enumerate(lines, start=1))
+    asked = f"Cards:\n{show_points(cards)}\n\nSentences:\n{numbered}"
+    try:
+        given = rows(ask_json(helper, "cut", system, asked), "parts")
+    except PipelineFailure as exc:
+        if exc.failure_type != FailureType.INTEGRITY_FAILED:
+            raise
+        given = []  # the telling is paid and stands; the parts then have no importance of their own
+    known = {card.card_id for card in cards}
+    out: list[Sentence] = []
+    for first, last, number in _ranges(given, len(lines)):
+        row = given[number] if number is not None else {}
+        part = " ".join(lines[first : last + 1])
+        importance, point = row.get("importance"), row.get("point")
+
+        def those(key: str, row: Mapping[str, Any] = row, part: str = part) -> tuple[str, ...]:
+            return tuple(w for w in map(without_marks, names(row.get(key))) if w and w in part)
+
+        out.append(
+            Sentence(
+                sentence_id=f"s{len(out) + 1:02d}",
+                text=part,
+                cards=tuple(c for c in names(row.get("cards")) if c in known),
+                importance=min(max(importance, 1), 5) if isinstance(importance, int) else 4,
+                tone=str(row.get("tone") or ""),
+                stress=those("stress"),
+                keep=those("keep"),
+                on_camera=bool(row.get("on_camera")),
+                point=point
+                if isinstance(point, int) and not isinstance(point, bool) and point > 0
+                else 0,
+            )
+        )
+    return out
+
+
+# "A special part", "that thing", "in this form": what a name became when a listener found it hard.
+_VAGUE = {"خاص", "اس", "اسی", "کسی", "ایک", "special", "certain", "this", "that"}
+_THING = {
+    "چیز",
+    "حصہ",
+    "حصے",
+    "شے",
+    "شکل",
+    "مادہ",
+    "مادے",
+    "مٹیریل",
+    "thing",
+    "part",
+    "form",
+    "material",
+}
+# "One thing: ..." only calls for attention.
+_SAID = {("ایک", "چیز")}
+
+
+def _vague_names(text: str) -> set[tuple[str, str]]:
+    pairs = pairwise(word.lower() for word in plain_words(text))
+    return {(a, b) for a, b in pairs if a in _VAGUE and b in _THING} - _SAID
+
+
+def blurs(old: str, new: str) -> bool:
+    """The new words say "a special part" where the old ones said a name."""
+    return bool(_vague_names(new) - _vague_names(old))
+
+
+def still_there(phrase: str, text: str) -> bool:
+    """At least half of its words: another ending or order is no loss."""
+    have, words = set(plain_words(text)), plain_words(phrase)
+    return not words or 2 * sum(w in have for w in words) >= len(words)
+
+
+def what_it_lost(old: Sentence, new: str) -> str:
+    """Why new words may not take the place of the told ones, or nothing."""
+    if blurs(old.text, new):
+        return "it says 'a thing' or 'a special part' where a name stood"
+    gone = [phrase for phrase in old.keep if not still_there(phrase, new)]
+    return f"this is gone: {'; '.join(gone)}" if gone else ""
 
 
 def first_draft(
@@ -202,7 +384,8 @@ def first_draft(
     writer: TextModel,
     checker: TextModel,
     liked: ModelText | None = None,
-    kind: str = "",
+    system: str = "",
+    more: str = "",
 ) -> FirstDraft:
     """Two openings, both told to the end, and a model of another company takes the livelier one."""
     if writer.company.strip().lower() == checker.company.strip().lower():
@@ -211,10 +394,20 @@ def first_draft(
             "The writer and the checker must come from different companies",
             {"company": writer.company},
         )
-    told = [
-        tell(brief, aim, opening, cards, writer, liked, kind)
-        for opening in two_openings(brief, aim, cards, writer, checker)
-    ]
+    how = system or how_to_tell(brief, liked)
+    told: list[Told] = []
+    unusable: PipelineFailure | None = None
+    for opening in two_openings(brief, aim, cards, writer, checker):
+        try:
+            text = tell(writer, how, what_to_tell(brief, aim, opening, cards, more))
+        except PipelineFailure as exc:  # one good telling is enough to go on with
+            if exc.failure_type != FailureType.INTEGRITY_FAILED:
+                raise
+            unusable = exc
+        else:
+            told.append(Told(opening=opening, text=text))
+    if not told and unusable:
+        raise unusable
     if len(told) == 1:
         return FirstDraft(best=told[0])
     measure = _MEASURE.format(spoken="\n".join(liked.spoken)) if liked else ""

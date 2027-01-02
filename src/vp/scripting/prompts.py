@@ -365,9 +365,10 @@ PROMISED = (
     "the viewer would actually do, not only in name. Where the cards tell of a real person for one "
     "of them, tell that one through the person, and give it more room than the others: with five "
     "in a minute that one has three sentences and the others one or two. When the cards hold fewer, "
-    "tell only those: never invent one and never split one into two.\n"
-    + _NO_COUNTING
-    + 'Give every sentence also a "point": 1 for each sentence about the first of them, 2 for the '
+    "tell only those: never invent one and never split one into two.\n" + _NO_COUNTING
+)
+POINTS = (
+    'Give every sentence also a "point": 1 for each sentence about the first of them, 2 for the '
     "second and so on, and 0 for the opening, a link and the end."
 )
 
@@ -584,6 +585,27 @@ PICTURES = (
     'Shape: {{"sentences": [{{"id": "", "who": "", "people": "", "country": "", "place": "", '
     '"life": "", "said_by": {{"people": "", "country": "", "life": ""}}, "does": "", '
     '"topic_here": "", "things": [""], "numbers": [{{"label": "", "value": 0, "of": null}}]}}]}}'
+)
+
+# For a script that a stronger writer has told (2 January 2027). Its images and jokes are what makes
+# somebody listen, and the small repairs had taken them out of every text before.
+KEEP_ALIVE = (
+    "This script was told by somebody whom people love to hear. Change as little as you can: only "
+    "the words that are marked, and leave the rest of that part word for word. The words listed "
+    "under 'Keep' are an image, a joke, a reaction or a turn. They stay. Never put 'a special part', "
+    "'a thing' or 'this form' where a name stood: a name that is hard gets a few plain words beside it. "
+    "No explanation that was not there."
+)
+REPAIR_ALIVE = (
+    "Take out only what the cards do not say, often a few words, and leave the rest of that part as "
+    "it stands. An image or a joke goes only when it is itself what was refused. Then look at the "
+    "part before and the one after: what is left must still lead from one to the other. Give null only "
+    "when nothing of the part can stay."
+)
+HOLES = (
+    "These parts, or pieces of them, were taken out because no card says it. Do not bring it back in "
+    "other words; close the gap with what the cards do say, or lead past it. Where an image or a joke went with it, "
+    "another one may stand there that claims nothing:"
 )
 
 READ_ALOUD = (
