@@ -33,7 +33,11 @@ For a private test: `--private-test` instead of a name.
 
 From a photo: `photo NAME --photo P --movement M` checks both and plans one paid job for
 `lipsync_jobs`. After it, `photo-result NAME --clip CLIP --photo P --movement M` prepares the person;
-then the same look and `approve`.
+then the same look and `approve`. It takes only head and neck from the clip and clothes and shoulders
+from the photo, so they stand still. Where that does not fit (long hair over the coat), `still_body`
+says why and the clip stays as the job made it.
+
+From every lips job, `fetch` keeps only the lower face; everything else is the person's own clip.
 
 ## Inside `vp run` (`avatar: presenter_person` in the profile)
 

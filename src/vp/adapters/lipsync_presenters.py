@@ -62,11 +62,9 @@ def _save(path: Path, value: dict[str, Any]) -> None:
     os.replace(part, path)
 
 
-def _check_recording(
-    engine: Engine, command: str, video: Path | str, folder: Path
-) -> dict[str, Any]:
+def _check_recording(engine: Engine, command: str, *files: Path | str) -> dict[str, Any]:
     try:
-        return engine.need(command, video, folder, timeout=CHECK_SECONDS)
+        return engine.need(command, *files, timeout=CHECK_SECONDS)
     except PipelineFailure as exc:
         if exc.failure_type is FailureType.UNKNOWN_OUTCOME and "TimeoutExpired" in str(exc):
             raise PipelineFailure(
@@ -366,6 +364,17 @@ def plan_photo(
     }
 
 
+def still_body(
+    engine: Engine, photo: Path | str, clip: Path | str, folder: Path | str
+) -> dict[str, Any]:
+    """Free: only the head from the moving clip; clothes and shoulders from the photo itself.
+
+    Says `still: false` and why when that does not fit this photo; then the clip stays as it is.
+    """
+    name = sha256_hex(Path(clip).read_bytes())[:12]
+    return _check_recording(engine, "still-body", photo, clip, Path(folder) / f"still-{name}")
+
+
 def main(argv: list[str] | None = None) -> int:
     """Prepare a person once. Everything here is free and stays on this PC."""
     from vp.adapters.lipsync_person import fills_vertical
@@ -375,6 +384,9 @@ def main(argv: list[str] | None = None) -> int:
     video = commands.add_parser("video", help="prepare a person from their own recording")
     video.add_argument("--video", required=True)
     photo = commands.add_parser("photo", help="check a photo and plan the job that moves it")
+    photo.add_argument(
+        "--tall", action="store_true", help="for an upright video: an upright photo fills it"
+    )
     moved = commands.add_parser("photo-result", help="prepare the person from the finished job")
     moved.add_argument("--clip", required=True, help="the moving clip that the job made")
     for command in (photo, moved):
@@ -390,6 +402,7 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("name", help="short name, such as aisha")
         command.add_argument("--settings", required=True)
     a = parser.parse_args(argv)
+    body: dict[str, Any] = {"still": False, "why": "a recording moves by itself"}
     try:
         settings = json.loads(Path(a.settings).read_text(encoding="utf-8"))
         presenter = Presenter(settings["library"], a.name)
@@ -403,13 +416,20 @@ def main(argv: list[str] | None = None) -> int:
         if a.command == "photo":
             hourly = float(settings.get("hourly_usd", 2.5))
             answer = plan_photo(
-                engine, a.photo, a.movement, presenter.folder / "photo", hourly_usd=hourly
+                engine,
+                a.photo,
+                a.movement,
+                presenter.folder / "photo",
+                canvas="1080x1920" if a.tall else "1920x1080",
+                hourly_usd=hourly,
             )
             print(json.dumps(answer, indent=2))
             return 0
         if a.command == "photo-result":
             files = [sha256_hex(Path(p).read_bytes()) for p in (a.photo, a.movement)]
-            record = presenter.set_up(engine, a.clip, route="photo", made_from=files)
+            body = still_body(engine, a.photo, a.clip, presenter.folder)
+            clip = body["clip"] if body["still"] else a.clip
+            record = presenter.set_up(engine, clip, route="photo", made_from=files)
         else:
             record = presenter.set_up(engine, a.video, route="video")
     except (PipelineFailure, OSError, KeyError, ValueError) as exc:
@@ -419,6 +439,7 @@ def main(argv: list[str] | None = None) -> int:
     print(
         json.dumps(
             {
+                "still_body": body["still"] or body["why"],
                 "watch": base["base"],
                 "seen": base["base_sha256"],
                 "problems": record["problems"],
