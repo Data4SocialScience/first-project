@@ -20,7 +20,13 @@ from vp.scripting import prompts
 from vp.scripting.check import ask_json, rows
 from vp.scripting.examples import SAY_INSTEAD
 from vp.scripting.models import Refusal, SpeakingStyle, TextModel
-from vp.scripting.spoken import BOOKISH, hides_who, plain_words, spoken_sentences
+from vp.scripting.spoken import (
+    BOOKISH,
+    hides_who,
+    plain_words,
+    says_again,
+    spoken_sentences,
+)
 
 # Words in one sentence. The longest that the owner chose has 22, the longest of video 2 has 37.
 LONGEST = 24
@@ -30,6 +36,9 @@ AVERAGE: dict[SpeakingStyle, int] = {"teacher": 18, "friend": 14}
 UNNAMED = 2
 # Three commas make a list of four things or more.
 LIST_COMMAS = 3
+# The share of sentences that say a word of the one before again. The liked text has none, the texts
+# we show the writer have up to 0.40, the flat ones of 2 January 2027 have 0.41, 0.67 and 0.78.
+AGAIN = 0.4
 
 
 def _has(words: list[str], phrase: str) -> bool:
@@ -84,6 +93,28 @@ def written_for_readers(
         Refusal(item_id=part, text=parts[part], reason="; ".join(dict.fromkeys(found)))
         for part, found in reasons.items()
         if found
+    ]
+
+
+def repeated(parts: Mapping[str, str], language: str) -> list[Refusal]:
+    """The parts that say the same words again, when the script does it all the time.
+
+    One such sentence is normal, so this looks at the whole. It helps the writer and never stops a
+    video: one text with many repetitions was accepted by the owner (1 January 2027).
+    """
+    if language != "ur":
+        return []
+    share, where = says_again(parts.values())
+    if share <= AGAIN:
+        return []
+    every = list(parts.items())
+    return [
+        Refusal(
+            item_id=every[n][0],
+            text=every[n][1],
+            reason="says words of the sentence before again, as most of this script does",
+        )
+        for n in where
     ]
 
 

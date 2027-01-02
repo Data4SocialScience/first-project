@@ -129,7 +129,16 @@ It needs `VP_M1_PROVIDER=openai` or `gemini` and the keys of **both**: one compa
    1 January 2027: "Yes, let them go on"). Nobody's approval is written down for it. Any other mark still waits, and so
    does a ready script (below) whose "final" was given for another text.
 
-At most 33 model calls in Urdu, 28 in English, up to three of them for the thread (a second model reads the whole script, the writer writes it once more where a viewer gets lost, and the end is read again; what still jumps waits for a person at approval 1, whoever called the text final), one of them only when too few notes could be used and one only when a promised number of things is not complete (the last one notes who and what each sentence shows, for the picture search) and one search, plus one repeat for each reply that is not JSON.
+At most 39 model calls in Urdu, 34 in English, up to three of them for the thread (a second model reads the whole script, the writer writes it once more where a viewer gets lost, and the end is read again; what still jumps waits for a person at approval 1, whoever called the text final), one of them only when too few notes could be used and one only when a promised number of things is not complete (the last one notes who and what each sentence shows, for the picture search) and one search, plus one repeat for each reply that is not JSON.
+
+**A script is one piece** (since 2 January 2027, after four texts that were right and flat). Each opening comes with
+its `line`, the one idea that runs to the end. The writer tells the whole script in one go (`told`) and only then cuts it into
+parts of one to three sentences. It sees the text of test video 3, the one the owner liked best (`examples.LIKED_TEXT`), unless the
+topic is the same. The first look also asks which sentences could change places, where the viewer sees a moment of their own
+day, and where something turns. After the fact check, which changes single sentences, `as_one_piece` looks at the whole again. Where a
+viewer gets lost, or most sentences say the words of the one before (`ear.repeated`, more than 4 of 10), the script is told once more;
+the new one is taken only when all its facts pass and it is no worse to follow. That is at most six calls. Repetition, a missing
+scene or a missing turn help the writer and never stop a video; the marks that stop one are as strict as before.
 
 **Several promised things ("five ways to ...")** are told and not counted off (owner, 1 January 2027). The title says the number;
 the voice need not. Each thing begins with what somebody does, and what was just said leads to it only where it truly does.
@@ -138,7 +147,7 @@ question or with the same word, or three that each say "but". The marks go to th
 what is still marked waits for a person at approval 1. The thread reader says where a listener would not notice that another
 thing begins. A warning may frame the video only when the viewer hears right after the opening what the video gives. The writer gets a model text of its own for this (`examples.LIST_TEXTS`, not yet judged by an Urdu speaker).
 
-With the better research (every news and explainer job since 1 January 2027) it is at most 38 calls in Urdu, 33 in
+With the better research (every news and explainer job since 1 January 2027) it is at most 44 calls in Urdu, 39 in
 English (each once more when the reply is not JSON), and at most 12 searches: up to three calls read the first pages, one looks for gaps, up to two read the new
 pages; they take the place of the one or two calls that made the notes before.
 

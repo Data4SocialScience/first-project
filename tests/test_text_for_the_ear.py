@@ -88,7 +88,7 @@ def test_the_texts_we_show_the_writer_pass_their_own_check() -> None:
     first, second = FRIEND_TEXTS["ur"]
     assert not copied(dict(enumerate(first.spoken)), second)  # type: ignore[arg-type]
     friend = spoken_counts(first.spoken, "ur")["words_per_sentence"]
-    assert friend < spoken_counts(MODEL_TEXTS["ur"][0].spoken, "ur")["words_per_sentence"]
+    assert friend < spoken_counts(MODEL_TEXTS["ur"][1].spoken, "ur")["words_per_sentence"]
 
 
 def test_the_subject_must_be_named_again() -> None:
@@ -133,10 +133,10 @@ def test_the_friend_is_a_style_of_its_own_and_the_teacher_stays() -> None:
 
 
 def test_the_friend_gets_another_model_text_and_no_tone_that_speaks_against_it() -> None:
-    for brief, texts in ((FRIEND, FRIEND_TEXTS), (TEACHER, MODEL_TEXTS)):
+    for brief, text in ((FRIEND, FRIEND_TEXTS["ur"][0]), (TEACHER, MODEL_TEXTS["ur"][1])):
         _, writer, _ = _run(GOOD, brief=brief)
         _, system, user = next(ask for ask in writer.asked if ask[0] == "write")
-        assert texts["ur"][0].spoken[0] in system
+        assert text.spoken[0] in system
         assert ("Tone: warm" in user) is (brief is TEACHER)
 
 
@@ -415,9 +415,11 @@ def test_the_number_of_paid_calls_in_urdu_has_a_fixed_upper_limit(
     assert sum(step.startswith("You listen") for step in steps) == 4
     assert sum(step.startswith("Read this script") for step in steps) == 3
     # Two for the listener and one for the mixture of new and old sentences more than before. Since
-    # 1 January 2027 three for the thread: a look, the script once more, and a look at the end.
-    assert sum(step.startswith("You watch a video on") for step in steps) == 2
-    assert len(sent) == 28
+    # 1 January 2027 three for the thread: a look, the script once more, and a look at the end. Since
+    # 2 January up to six for the whole after the fact check: a look, the script once more, its
+    # fact check, a repair, the check of that, and a look at it.
+    assert sum(step.startswith("You watch a video on") for step in steps) == 3
+    assert len(sent) == 33
 
 
 # --- The stop before the voice -----------------------------------------------------------------

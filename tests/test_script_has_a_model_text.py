@@ -24,7 +24,7 @@ from vp.scripting.spoken import plain_words, spoken_counts
 # ruff: noqa: RUF001
 
 URDU = BRIEF.model_copy(update={"language": "ur"})
-FIRST, SECOND = MODEL_TEXTS["ur"]
+WHY, FIRST, SECOND = MODEL_TEXTS["ur"]
 COPY = FIRST.spoken[-1]
 
 
@@ -75,11 +75,13 @@ def test_english_gets_no_model_text() -> None:
 @pytest.mark.parametrize(
     ("request_text", "fact", "expected"),
     [
-        ("the impact of AI on society", "Artificial intelligence sorts job applications", SECOND),
-        ("معاشرے پر مصنوعی ذہانت کا اثر", "Artificial intelligence helps doctors", SECOND),
-        ("mango farming", "Mango plants need warm weather", SECOND),
-        ("why washing hands matters", "Soap removes germs from hands", FIRST),
-        ("how solar panels make electricity", "Silicon frees electrons in the light", FIRST),
+        ("the impact of AI on society", "Artificial intelligence sorts job applications", WHY),
+        ("معاشرے پر مصنوعی ذہانت کا اثر", "Artificial intelligence helps doctors", WHY),
+        ("mango farming", "Mango plants need warm weather", WHY),
+        ("why onions make us cry", "An onion gives off a gas that burns the eyes", FIRST),
+        ("clean water", "Artificial intelligence measures the water", SECOND),
+        ("why washing hands matters", "Soap removes germs from hands", WHY),
+        ("how solar panels make electricity", "Silicon frees electrons in the light", WHY),
     ],
 )
 def test_a_text_on_the_same_topic_is_not_the_model(
@@ -136,7 +138,8 @@ def test_the_model_texts_keep_the_owners_remarks() -> None:
         counts = spoken_counts(text.spoken, "ur")
         assert counts["bookish_words"] == [] and counts["words_per_sentence"] < 14
         assert not copied(
-            {str(n): line for n, line in enumerate(text.spoken)}, SECOND if text is FIRST else FIRST
+            {str(n): line for n, line in enumerate(text.spoken)},
+            *(other for other in MODEL_TEXTS["ur"] if other is not text),
         )
     assert "نابرابریوں" in prompts.LANGUAGE["ur"] and "نیچے کرنے لگا" in prompts.LANGUAGE["ur"]
 

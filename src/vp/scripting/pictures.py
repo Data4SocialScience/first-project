@@ -87,6 +87,18 @@ def _numbers(raw: Any, cards: Sequence[FactCard]) -> tuple[PictureNumber, ...]:
     return tuple(found)
 
 
+# Something goes from one to the other: a country after "from" is then where it was sent.
+_SENT = re.compile(r"\b(receiv|get|got|sen[dt]|pay|paid|order|buy|bought|arriv)", re.IGNORECASE)
+
+
+def _only_sent_from(words: str, said: str) -> bool:
+    """Whether the text names this place only as the one that something comes from."""
+    name = re.escape(words)
+    every = len(re.findall(rf"(?<!\w){name}(?!\w)", said))
+    sent = len(re.findall(rf"(?<!\w){name}\s+سے(?!\w)|\bfrom\s+{name}(?!\w)", said))
+    return 0 < every == sent
+
+
 def _note(row: Mapping[str, Any], text: str, cards: Sequence[FactCard]) -> PictureNote | None:
     said = _plain("\n".join([text, *(f"{card.fact}\n{card.quote}" for card in cards)]))
     raw_proof = row.get("said_by")
@@ -99,13 +111,20 @@ def _note(row: Mapping[str, Any], text: str, cards: Sequence[FactCard]) -> Pictu
         return _short(row.get(field)) if found else ""
 
     people, life = proven("people"), proven("life")
+    country, place = proven("country"), _short(row.get("place"))
+    # 2 January 2027: "his first foreign client sent 70 dinars from Kuwait" became a man in Kuwait,
+    # and he sat in Multan. Nobody is turned away by an empty country.
+    words = _plain(str(proof.get("country") or ""))
+    if country and _SENT.search(_short(row.get("does"))) and _only_sent_from(words, _plain(text)):
+        place = "" if country.lower() in place.lower() else place
+        country = ""
     things = row.get("things")
     note = PictureNote.model_validate(
         {
             "who": _short(row.get("who")),
             "people": people if people in get_args(People) else "",
-            "country": proven("country"),
-            "place": _short(row.get("place")),
+            "country": country,
+            "place": place,
             "life": life if life in get_args(WayOfLife) else "",
             "does": _short(row.get("does")),
             "topic_here": _short(row.get("topic_here")),

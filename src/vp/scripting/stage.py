@@ -24,8 +24,8 @@ from vp.scripting.check import (
     show_cards,
     show_points,
 )
-from vp.scripting.ear import heard, together, written_for_readers
-from vp.scripting.examples import SPOKEN_NAMES, ModelText, copied, model_text
+from vp.scripting.ear import heard, repeated, together, written_for_readers
+from vp.scripting.examples import SPOKEN_NAMES, ModelText, copied, liked_text, model_text
 from vp.scripting.length import cut_to_length, settle_presenter, spoken_seconds, too_long
 from vp.scripting.models import (
     FactCard,
@@ -245,7 +245,7 @@ def _opening(
     if len(openings) == 1:
         return openings[0]
     listing = "\n".join(
-        f"{n}. {o.title} | {o.spoken_line} | {o.first_picture} | {o.screen_text}"
+        f"{n}. {o.title} | {o.spoken_line} | {o.first_picture} | {o.screen_text} | line: {o.line}"
         for n, o in enumerate(openings, start=1)
     )
     shown = f"{aim}{show_cards(cards)}\n\nOpenings:\n{listing}"
@@ -299,13 +299,14 @@ def _with_text(sentence: Sentence, text: str, cards: tuple[str, ...] | None = No
     )
 
 
-def _with_model(system: str, model: ModelText | None) -> str:
-    if model is None:
-        return system
-    shown = (prompts.MODEL_LIST if model.several else prompts.MODEL_TEXT).format(
-        notes="\n".join(f"- {note}" for note in model.notes), spoken="\n".join(model.spoken)
-    )
-    return f"{system}\n\n{shown}"
+def _with_models(system: str, model: ModelText | None, liked: ModelText | None) -> str:
+    """`model` shows the kind of script that is asked for, `liked` how a good one is told."""
+    kind = prompts.MODEL_LIST if model and model.several else prompts.MODEL_TEXT
+    for how, text in ((kind, model), (prompts.LIKED, liked)):
+        if text:
+            notes, spoken = "\n".join(f"- {n}" for n in text.notes), "\n".join(text.spoken)
+            system += f"\n\n{how.format(notes=notes, spoken=spoken)}"
+    return system
 
 
 class _Draft:
@@ -398,6 +399,7 @@ def write_script(
         brief.speaking_style,
         several=bool(plan.promised),
     )
+    liked = liked_text(brief.language, brief.request, cards)
     material = f"Cards:\n{show_points(cards)}"
     if notes is not None and notes.things:
         material += (
@@ -412,7 +414,7 @@ def write_script(
     )
     if plan.promised:
         how += "\n" + prompts.PROMISED.format(count=plan.promised, things=plan.things)
-    system = _with_model(how, model)
+    system = _with_models(how, model, liked)
     task = (
         f"Request: {brief.request}\n{_aim(brief, plan)}{_whereto(notes)}\n"
         f"Opening: {opening.model_dump_json()}\n"
@@ -448,7 +450,7 @@ def write_script(
         )
         known = {refusal.item_id for refusal in found}
         return draft.look(
-            found + [r for r in copied(draft.items(), model) if r.item_id not in known]
+            found + [r for r in copied(draft.items(), model, liked) if r.item_id not in known]
         )
 
     removed: list[Refusal] = []
@@ -488,6 +490,52 @@ def write_script(
             {"refused": [r.model_dump() for r in failing or removed]},
         )
 
+    def jumping() -> tuple[dict[str, str], list[Refusal] | None]:
+        now = _titled(draft.extra["title"], draft.sentences)
+        return now, [] if now == followed else jumps(now, checker, counted=plan.things)
+
+    def as_one_piece() -> tuple[dict[str, str], list[Refusal] | None]:
+        """The script told once more when the fact check left it in pieces. Returns the last look.
+
+        The new one is taken only when every fact in it has passed and it is no worse to follow.
+        """
+        nonlocal failing
+        seen, lost = jumping()
+        again = repeated({s.sentence_id: s.text for s in draft.sentences}, brief.language)
+        if not lost and not again:
+            return seen, lost
+        marked = "\n".join(f"[{m.item_id}] {m.reason}" for m in together(lost or [], again))
+        kept = (list(draft.sentences), dict(draft.extra), draft.said, draft.verdicts, len(removed))
+        ask = (
+            f"{task}\n\n{prompts.WHOLE}\nScript:\n{json.dumps(seen, ensure_ascii=False)}\n"
+            f"Marked:\n{marked}"
+        )
+        try:
+            new = in_order(_sentences(ask_json(writer, "whole", system, ask)))
+            if told(new) >= min(told(draft.sentences), plan.promised):
+                draft.sentences = new
+                failing = refused()
+                if failing:
+                    repair(failing)
+                    failing = refused() if draft.sentences else failing
+                if not failing:
+                    now, still = jumping()
+                    left = repeated(
+                        {s.sentence_id: s.text for s in draft.sentences}, brief.language
+                    )
+                    better = len(still or []) < len(lost or []) or len(left) < len(again)
+                    no_worse = still is not None and len(still) <= len(lost or [])
+                    if better and no_worse:
+                        return now, still
+        except PipelineFailure as exc:  # an unusable reply: the checked script stands
+            if exc.failure_type != FailureType.INTEGRITY_FAILED:
+                raise
+        failing = []
+        draft.sentences, draft.extra, draft.said, draft.verdicts, known = kept
+        del removed[known:]
+        return seen, lost
+
+    looked, jumped = as_one_piece()
     for_readers = _read_aloud(
         draft,
         cards,
@@ -497,13 +545,14 @@ def write_script(
         writer,
         checker,
         model,
+        liked,
         # A round that nobody needed before may be used now, so the number of calls stays bounded.
         repair=repair if rounds < REPAIR_ROUNDS else None,
     )
     doubted = draft.refused_and_kept()
     lines = _titled(draft.extra["title"], draft.sentences)
     # The fact check and the polish change and take out sentences, so the end is looked at as well.
-    lost = [] if lines == followed else jumps(lines, checker, counted=plan.things)
+    lost = jumped if lines == looked else jumping()[1]
     if lost is None:
         lost = []
         draft.unjudged.append("whether a viewer can follow the text")
@@ -618,7 +667,8 @@ def _one_thread(
     lost, dull = look or ([], [])
     followed = lines if look else {}
     listed = like_a_list(sentences, brief.language)
-    dull = together(listed, dull)
+    spoken = {s.sentence_id: s.text for s in sentences}
+    dull = together(listed, dull, repeated(spoken, brief.language))
     weak = unused_strengths(sentences, cards)
     size = {"target_seconds": brief.target_seconds, "chars_per_second": brief.chars_per_second}
     long = too_long(sentences, **size)
@@ -682,6 +732,7 @@ def _read_aloud(
     writer: TextModel,
     checker: TextModel,
     model: ModelText | None,
+    liked: ModelText | None,
     *,
     repair: Callable[[list[Refusal]], None] | None,
 ) -> list[Refusal]:
@@ -716,7 +767,7 @@ def _read_aloud(
             draft.items(), cards, checker, call_to_action=brief.call_to_action, counted=number
         )
         known = {r.item_id for r in failing}
-        failing += [r for r in copied(draft.items(), model) if r.item_id not in known]
+        failing += [r for r in copied(draft.items(), model, liked) if r.item_id not in known]
         standing[:] = verdicts
         if not failing:
             draft.verdicts = verdicts
@@ -742,7 +793,7 @@ def _read_aloud(
             ask += "\n".join(f"[{key}] {reason}" for key, reason in tried.items())
         if again:
             ask += f"\n\n{prompts.STILL_MARKED}"
-        system = _with_model(prompts.READ_ALOUD.format(language=language), model)
+        system = _with_models(prompts.READ_ALOUD.format(language=language), model, liked)
         may = {m.item_id for m in marked} if again else set(before)
         changed = set()
         for row in rows(ask_json(writer, "read_aloud", system, ask), "items"):

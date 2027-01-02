@@ -39,7 +39,7 @@ def _write(thread: Any, again: Any = None, **more: Any) -> Any:
         openings={"openings": OPENINGS},
         write={"sentences": GOOD},
         write_again=again if again is not None else {"sentences": SHORTER},
-        **{"read_aloud": CLEAN, "repair": CLEAN, **more},
+        **{"read_aloud": CLEAN, "repair": CLEAN, "whole": {"sentences": SHORTER}, **more},
     )
     checker = Recorded("beta", pick={"choice": 1}, check=honest, thread=thread)
     script = write_script(BRIEF, PLAN, PAGES, reader=writer, writer=writer, checker=checker)
@@ -103,10 +103,11 @@ def test_a_thought_ends_with_a_full_stop_for_the_voice() -> None:
     ]
 
 
-def test_what_still_jumps_waits_for_a_person_and_is_not_written_a_third_time() -> None:
+def test_what_still_jumps_waits_for_a_person_and_is_not_written_a_fourth_time() -> None:
+    """Once more after the fact check since 2 January 2027; that text was no better, so it goes."""
     script, writer, checker = _write(JUMP)
-    assert writer.steps().count("write_again") == 1
-    assert checker.steps().count("thread") == 2
+    assert writer.steps().count("write_again") == 1 and writer.steps().count("whole") == 1
+    assert checker.steps().count("thread") == 3
     assert [m.item_id for m in script.for_readers] == ["s03"]
     assert "the thread breaks here" in script.for_readers[0].reason
     assert any(m.startswith("A viewer may get lost") for m in script.messages)

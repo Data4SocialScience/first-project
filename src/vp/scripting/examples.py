@@ -26,6 +26,8 @@ class ModelText:
     notes: tuple[str, ...]
     spoken: tuple[str, ...]
     several: bool = False  # shows how to go from one promised thing to the next
+    # Topic words of its own. A video that shares two of them is about the same thing.
+    about: frozenset[str] = frozenset()
 
 
 # Names that the owner said nobody uses, and the name people say (1 January 2027).
@@ -44,6 +46,27 @@ SAY_INSTEAD: dict[str, str] = {
 MODEL_TEXTS: dict[str, tuple[ModelText, ...]] = {
     # Without an entry for a language the writer gets the instructions only.
     "ur": (
+        # A question of why, told as one chain of reasons with a turn in it. Written by hand by the
+        # Script lead on 2 January 2027, because the two below go from place to place and the four
+        # texts of the writer test did the same. No Urdu speaker has judged it yet, and its facts are
+        # examples that nobody checked.
+        ModelText(
+            notes=(
+                "Cutting an onion breaks its cells; a gas comes out that protects the onion",
+                "The gas reaches the eyes and burns; the eyes water to wash it away",
+                "A cold onion gives off less gas: half an hour in the fridge before cutting",
+            ),
+            spoken=(
+                "پیاز آپ نے کاٹی، اور رو بھی آپ ہی رہے ہیں۔ حساب تو پیاز کا ہونا چاہیے تھا۔",
+                "اصل میں وہ اپنا بچاؤ کر رہی ہے۔ چھری لگتے ہی اُس میں سے ایک گیس نکلتی ہے، اور سیدھی "
+                "آنکھوں میں جاتی ہے۔",
+                "آنکھ جلتی ہے تو فوراً پانی چھوڑ دیتی ہے، تاکہ گیس دھل جائے۔ یعنی یہ آنسو دکھ کے نہیں، "
+                "صفائی کے ہیں۔",
+                "اب علاج بھی سمجھ آ گیا ہوگا۔ گیس کم نکلے تو آنسو بھی کم۔ کاٹنے سے پہلے آدھا گھنٹہ فریج "
+                "میں رکھ دیں، ٹھنڈ میں گیس کم بنتی ہے۔",
+                "پھر بھی رونا آ جائے؟ تو گھر والوں سے کہہ دیں، آج سالن دل سے بنا ہے۔",
+            ),
+        ),
         # The owner compared this text with a script of the old way on 30 December 2026: in six
         # parts of six it sounded more like a person talking. The part with an expression that
         # the owner found unnatural is left out.
@@ -123,7 +146,7 @@ FRIEND_TEXTS: dict[str, tuple[ModelText, ...]] = {
             ),
         ),
         ModelText(
-            notes=MODEL_TEXTS["ur"][1].notes,
+            notes=MODEL_TEXTS["ur"][2].notes,
             spoken=(
                 "ایک بات بتائیں: صابن کی ایک ٹکیا کتنے کی آتی ہے؟ اور اگر وہ آپ کے بچے کو نمونیا سے "
                 "بچا لے؟",
@@ -245,6 +268,62 @@ SPOKEN_PAIRS: dict[str, tuple[tuple[str, str], ...]] = {
 }
 
 
+# The text of test video 3, written by hand by the Script lead. The owner on 1 January 2027: "Yes, use
+# it", and after the video: 8.5 of 10, "Overall, the script is good." It is the only whole text with such a
+# judgement, so the writer sees it for every topic but its own.
+LIKED_TEXT: dict[str, ModelText] = {
+    "ur": ModelText(
+        several=True,
+        about=frozenset(
+            {
+                "blog",
+                "blogger",
+                "blogging",
+                "commission",
+                "daraz",
+                "earn",
+                "earning",
+                "ecommerce",
+                "fiverr",
+                "freelance",
+                "freelancer",
+                "freelancing",
+                "income",
+                "online",
+                "quran",
+                "seller",
+                "selling",
+                "upwork",
+                "youtube",
+            }
+        ),
+        notes=(
+            "Online job that asks for a registration fee first: a sign of fraud",
+            "Freelancing: editing other people's videos for money",
+            "Lahore, 2016: two teachers taught the Quran online, as far as America",
+            "YouTube: 1,000 subscribers, and watch hours or Shorts views; then it says yes or no",
+            "Blog: advertising or referral links; visitors from Google often take several months",
+            "Daraz: takes its commission after an order has come",
+        ),
+        spoken=(
+            "آن لائن جاب پکی ہے، بس پہلے رجسٹریشن فیس بھیج دیں۔ ایسا میسج آئے تو رک جائیں، یہ فراڈ کی "
+            "نشانی ہے۔",
+            "پیسے تو آپ نے کمانے ہیں نا، دینے تھوڑی ہیں؟ تو چلیں، کماتے ہیں۔",
+            "ایڈیٹنگ آتی ہے تو کسی کی شادی کی ویڈیو ایڈٹ کریں اور پیسے لیں۔ یہی فری لانسنگ ہے۔",
+            "پھر کوئی پوچھے، یار، یہ کیسے کیا؟ تو فیس لے کر اُسے بھی سکھا دیں۔ 2016 میں لاہور کے دو "
+            "ٹیچرز امریکہ تک آن لائن قرآن پڑھا رہے تھے۔",
+            "ایک بات دس بار سمجھا کر تھک گئے، تو اُس کی ویڈیو یوٹیوب پر ڈال دیں۔ اشتہار کے پیسوں کے "
+            "لیے ہزار سبسکرائبرز چاہییں، ساتھ واچ آورز یا شارٹس ویوز بھی۔ پھر یوٹیوب ہاں یا ناں کرتا "
+            "ہے، رشتے والوں کی طرح۔",
+            "کیمرے پر آواز نہیں نکلتی؟ وہی بات لکھ دیں، بلاگ بن گیا۔ اشتہار یا ریفرل لنک سے پیسے آ "
+            "سکتے ہیں، بس گوگل سے لوگ آنے میں اکثر کئی مہینے لگتے ہیں۔",
+            "اور دل دکانداری میں ہے تو دراز ہے۔ وہاں پہلے آرڈر آتا ہے، پھر کمیشن کٹتا ہے۔",
+            "فرق دیکھا؟ جاب دینے والا پہلے ہی پیسے مانگے تو سیدھا بلاک۔",
+        ),
+    )
+}
+
+
 def shown_pairs(language: str) -> str:
     return "\n".join(
         f"- written: {written}\n  said: {said}" for written, said in SPOKEN_PAIRS[language]
@@ -275,16 +354,22 @@ def model_text(
     return min(texts, key=lambda t: len(_topic_words("\n".join(t.notes)) & own), default=None)
 
 
-def copied(items: Mapping[str, str], model: ModelText | None) -> list[Refusal]:
-    """Items that repeat a stretch of the model text word for word."""
-    if model is None:
-        return []
+def liked_text(language: str, request: str, cards: Sequence[FactCard]) -> ModelText | None:
+    """The text the owner likes best, unless this video is about the same thing."""
+    text = LIKED_TEXT.get(language)
+    own = _topic_words("\n".join([request, *(card.fact for card in cards)]))
+    return text if text and len(text.about & own) < 2 else None
+
+
+def copied(items: Mapping[str, str], *models: ModelText | None) -> list[Refusal]:
+    """Items that repeat a stretch of a model text word for word."""
+    lines = [line for model in models if model for line in model.spoken]
 
     def runs(text: str) -> set[tuple[str, ...]]:
         words = plain_words(text)
         return {tuple(words[n : n + COPIED_WORDS]) for n in range(len(words) - COPIED_WORDS + 1)}
 
-    known = set().union(*map(runs, model.spoken))
+    known = set().union(*map(runs, lines))
     return [
         Refusal(
             item_id=item_id,

@@ -531,12 +531,13 @@ def test_the_number_of_paid_calls_has_a_fixed_upper_limit(
     _write(ctx)
     checks = sum(step.startswith("You are a strict") for step in steps)
     # First check, two repair rounds, one after deleting, one after reading aloud.
-    assert checks == 5
+    # Since 2 January 2027 two for the script that is told once more, and one after its repair.
+    assert checks == 7
     # One of them is the picture note. Since 1 January 2027 up to three are for the thread: the
     # look at the whole, the script written once more, and the look at the end.
     assert sum(step.startswith("You watch a video once") for step in steps) == 2
-    assert sum(step.startswith("Write the whole script") for step in steps) == 2
-    assert len(sent) == 16
+    assert sum(step.startswith("Write the whole script") for step in steps) == 3
+    assert len(sent) == 20
 
 
 def test_a_missing_second_key_stops_before_anything_is_paid(

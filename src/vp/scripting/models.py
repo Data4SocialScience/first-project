@@ -90,6 +90,8 @@ class Opening(_Frozen):
     first_picture: str
     screen_text: str = ""
     shape: str = ""
+    # Where it goes from here: the one idea that carries the video to its end.
+    line: str = ""
 
 
 class Sentence(_Frozen):
