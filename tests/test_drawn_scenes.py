@@ -382,6 +382,8 @@ def example(kind: str, look: str = "") -> Moment:
         "chapter": {"value": 2, "of": 4},
         "message": {"lines": ("ایک", "دو"), "marked": ("دو",)},
         "logo": {"lines": (), "logo": {"name": "دراز"}},
+        "beside": {"lines": () if look else ("ایک", "دو"), "pictures_at_s": (3.0,),
+                   "value": None if look else 2, "framed": look == "framed"},
     }.get(kind, {})  # fmt: skip
     return Moment(**{"kind": kind, "lines": ("ایک", "دو"), "look": look, **more})
 
@@ -389,6 +391,7 @@ def example(kind: str, look: str = "") -> Moment:
 LOOKS = [(k, "") for k in MOMENT_KINDS] + [
     ("count", "times"), ("count", "percent"), ("chapter", "paper"), ("chapter", "window"),
     ("message", "دو"), ("big_words", "question"), ("swing", "back"),
+    ("beside", "left"), ("beside", "framed"),
 ]  # fmt: skip
 
 

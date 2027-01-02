@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import Any
 
@@ -88,7 +88,14 @@ _PIECES = {
 }  # fmt: skip
 # These lie on the picture; the others fill the screen.
 ON_PICTURE = frozenset({"stamp", "circle", "pages", "notice", "swing", "logo"})
-OPENERS = frozenset({"message", "big_words", "count", "route"})  # may take the opening text's place
+OPENERS = frozenset(
+    {"message", "big_words", "count", "route", "beside"}
+)  # may take the opening text's place
+# Of these only the words are shown when the speaking person is on the screen: on the other half.
+WORDS_BESIDE = frozenset({"big_words", "stamp", "chapter", "share", "pages", "notice"})
+SIDE = frozenset({"message", "writing"})  # they stand on one half anyway
+ALONE_S, BESIDE_LEAST_S, LAST_WORD_S = 0.9, 1.8, 0.8
+TOUCHES_S = 0.6
 OPENING_S = 3.2
 OPENED_S = 0.8  # a scene that comes later would leave the first second without anything
 # Left out first when there is too much of it.
@@ -186,6 +193,7 @@ class _Wish:
     fields: dict[str, Any]
     said_s: tuple[float, ...]  # when each line is spoken, in seconds of the film
     reason: str
+    beside: bool = False  # it shares the screen with the speaking person
 
 
 def spoken_sentences(words: Sequence[dict[str, Any]]) -> list[Said]:
@@ -449,11 +457,41 @@ def _most(total_s: float) -> float:
     return total_s * (MOST_OF_THE_FILM + (MOST_OF_A_LONG_FILM - MOST_OF_THE_FILM) * long)
 
 
+def _with_the_person(wish: _Wish, persons: Sequence[Span]) -> _Wish:
+    """A scene for a sentence that the speaking person says on the screen: beside them, or as it
+    was when it does not fit there, and then it is left out."""
+    first, last = (wish.said_s[0], wish.said_s[-1]) if wish.said_s else (wish.begins, wish.ends)
+    for a, b in persons:  # one that only touches their shot begins after it, or ends before it
+        if b - TOUCHES_S <= wish.begins < b <= first + 0.05:
+            wish = replace(wish, begins=b)
+        elif last + TOUCHES_S <= a < wish.ends <= a + TOUCHES_S:
+            wish = replace(wish, ends=a)
+    over = [(a, b) for a, b in persons if wish.begins < b - 0.1 and wish.ends > a + 0.1]
+    if len(over) != 1 or not wish.said_s or wish.kind not in WORDS_BESIDE | SIDE:
+        return wish
+    a, b = over[0]
+    if first < a - 0.05 or last > b - LAST_WORD_S:
+        return wish
+    if wish.kind in SIDE:
+        begins, ends = max(a, wish.begins), min(b, wish.ends)
+        if ends - begins < LEAST_OF_ITS_TIME * _TIMES[wish.kind][2]:
+            return wish
+        return replace(wish, begins=begins, ends=ends, beside=True)
+    begins = first - 0.35 if first - 0.35 - a >= ALONE_S else a
+    if b - begins < BESIDE_LEAST_S:
+        return wish
+    fields = {k: v for k, v in wish.fields.items() if k in ("lines", "moods")}
+    if wish.kind == "chapter":
+        fields["value"] = wish.fields["value"]
+    return replace(wish, kind="beside", begins=begins, ends=b, fields=fields, beside=True)
+
+
 def _fitted(
     wishes: list[_Wish], total_s: float, blocked: Sequence[Span], cuts: Sequence[Span],
-    notes: list[str],
+    notes: list[str], persons: Sequence[Span] = (),
 ) -> list[_Wish]:  # fmt: skip
     """No two at once, no flicker between them, none over the speaking person, not too many."""
+    wishes = [_with_the_person(wish, persons) for wish in wishes]
 
     def leave(wish: _Wish, why: str) -> None:
         notes.append(f"sentence {wish.number}: no {wish.kind}, {why}")
@@ -469,8 +507,13 @@ def _fitted(
         if wish.begins < OPENING_S and not opens:
             leave(wish, "the first seconds belong to the opening text")
             continue
-        if any(wish.begins < b and wish.ends > a for a, b in blocked):
+        if any(wish.begins < b and wish.ends > a for a, b in blocked) or (
+            not wish.beside and any(wish.begins < b and wish.ends > a for a, b in persons)
+        ):
             leave(wish, "the speaking person or a list stands there")
+            continue
+        if kept and wish.begins < kept[-1].ends and "beside" in (wish.kind, kept[-1].kind):
+            leave(wish, f"a {kept[-1].kind} stands there")
             continue
         if not chapter and wish.kind != "swing":
             if counted.get(wish.kind, 0) >= most:
@@ -524,14 +567,14 @@ def _fitted(
         kept.remove(extra)
     # A scene begins and ends where the picture changes anyway, or right beside the next scene.
     for n, wish in enumerate(kept):
-        if wish.kind in ("swing", "preview"):
+        if wish.kind in ("swing", "preview", "beside"):
             continue
         floor = kept[n - 1].ends if n else 0.0
         near = [b for a, b in cuts if wish.begins - CUT_S <= (a + b) / 2 <= wish.begins]
         if near and min(near) >= floor and wish.kind not in ON_PICTURE:
             wish.begins = min(wish.begins, min(near))
     for n, wish in enumerate(kept):
-        if wish.kind in ("swing", "preview"):
+        if wish.kind in ("swing", "preview", "beside"):
             continue
         ceiling = kept[n + 1].begins if n + 1 < len(kept) else total_s
         after = [a for a, b in cuts if wish.ends <= (a + b) / 2 <= wish.ends + CUT_S]
@@ -609,7 +652,11 @@ def _with_logos(
             "about": " ".join(str(row.get("about") or "").split())[:120],
         }  # fmt: skip
         # A scene that fills the screen takes the logo in.
-        full = [w for w in kept if w.kind not in ON_PICTURE and w.kind not in ("preview", "logo")]
+        full = [
+            w
+            for w in kept
+            if w.kind not in ON_PICTURE and w.kind not in ("preview", "logo", "beside")
+        ]
         over = [w for w in full if w.begins <= said < w.ends - 0.5]
         if over and "logo" not in over[0].fields:
             scene = over[0]
@@ -677,7 +724,8 @@ def add_scenes(
         for (a, in_a), (b, in_b) in pairwise(list(zip(spans, windows, strict=True)))
         if not in_a and not in_b
     ]
-    blocked = [s for s, r in zip(spans, plan, strict=True) if person(r)]
+    persons = [s for s, r in zip(spans, plan, strict=True) if person(r)]
+    blocked: list[Span] = []
     for span, r in zip(spans, plan, strict=True):
         for g in r.get("graphics") or []:
             at = span[0] + float(g.get("at_s", 0.0))
@@ -691,7 +739,8 @@ def add_scenes(
         if not found:
             notes.append(f"sentence {wish.number}: no swing, its picture does not change")
     taken = []
-    fitted = _fitted(wishes, total_s, blocked, cuts, notes)
+    fitted = _fitted(wishes, total_s, blocked, cuts, notes, persons)
+    blocked += persons
     for wish in _with_logos(fitted, brands, warn, sentences, total_s, blocked, notes):
         moment = _moment(wish, sentences)
         row = [r for r in plan if float(r["timeline_start_s"]) <= wish.begins + 1e-6][-1]

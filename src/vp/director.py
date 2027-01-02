@@ -14,6 +14,7 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from vp.beside import beside_scenes, with_time_beside
 from vp.failures import FailureType, PipelineFailure
 from vp.hashing import sha256_hex
 from vp.moments import ASK as ASK_FOR_SCENES
@@ -339,12 +340,14 @@ def direct(
             if choice["treatment"] != "full" and choice["treatment"] not in got:
                 notes.append(f"phrase {choice['n']}: there was no room for {choice['treatment']}")
                 choice["treatment"] = "full"
+        plan = with_time_beside(plan, params)
         notes += _add_lists(plan, scenes, phrases, choices, params)
         wanted = _drawn(answer)
         drawn, left_out = add_scenes(
             plan, wanted["scenes"], params, lambda row: row.get("visual_source") == "avatar",
             wanted["brands"], wanted["warn"],
         )  # fmt: skip
+        drawn = sorted([*drawn, *beside_scenes(plan, params)], key=lambda d: float(d["from_s"]))
         record = {"used": True, "choices": choices, "notes": notes + left_out}
         return plan, {**record, "scenes": drawn} if drawn else record
 
@@ -354,6 +357,8 @@ def direct(
             FailureType.INTEGRITY_FAILED,
             f"No cut passes the rhythm rules, neither the director's ({reason}) nor the automatic one",
         )
+    automatic = with_time_beside(automatic, params)
+    beside_scenes(automatic, params)
     return automatic, {"used": False, "fallback": "automatic recipes", "reason": reason}
 
 

@@ -27,13 +27,14 @@ from vp.domain.timeline import (
     CropFit,
     GraphicsClip,
     GraphicSpec,
+    Moment,
     StillClip,
     Timeline,
     Transform,
     Transition,
     VideoClip,
 )
-from vp.media.paint import ON_PICTURE, SIDE
+from vp.media.paint import ON_PICTURE, PERSON_TALL, SIDE, clip_at, speaks
 from vp.media.people import (
     Face,
     FaceFinderError,
@@ -492,6 +493,21 @@ def _scene_placed(
     place: Rect | None = None
     if moment.kind in {"circle", *ON_PICTURE, *SIDE} and _over_writing(scene, clips):
         return None
+    if moment.kind == "beside":
+        return _beside_the_person(scene, clips, seen, timeline)
+    film = timeline.model_copy(update={"video_clips": tuple(clips)})
+    person = clip_at(film, scene.timeline_start_s + 0.05)
+    if moment.kind in SIDE and tall and person is not None and speaks(person):
+        # There the telephone covers everything, and the person would speak unseen: only its words.
+        words = Moment(
+            kind="beside", look="right", lines=moment.lines, times_s=moment.times_s,
+            marked=(moment.look,) if moment.look else moment.marked,
+            hides_captions=moment.hides_captions,
+        )  # fmt: skip
+        until = min(scene.timeline_end_s, person.timeline_start_s + person.timeline_duration_s)
+        spec = spec.model_copy(update={"moment": words})
+        scene = scene.model_copy(update={"spec": spec, "timeline_end_s": round(until, 3)})
+        return _beside_the_person(scene, clips, seen, timeline)
     if moment.kind == "circle":
         # Only round one thing in one picture, and never round a person: it would accuse them.
         at = scene.timeline_start_s
@@ -535,6 +551,52 @@ def _scene_placed(
         if over and over[-1].visual_intent.get("provider") == TEXT_CARD:
             moment = moment.model_copy(update={"pictures_at_s": ()})  # writing is no photo
     spec = spec.model_copy(update={"place": place, "moment": moment})
+    return scene.model_copy(update={"spec": spec})
+
+
+def _beside_the_person(
+    scene: GraphicsClip, clips: Sequence[Clip], seen: dict[str, Seen], timeline: Timeline
+) -> GraphicsClip | None:
+    """Where the face is, and what of the next picture must be seen on the other half."""
+    assert scene.spec is not None and scene.spec.moment is not None
+    moment, tall = scene.spec.moment, timeline.height > timeline.width
+    film = timeline.model_copy(update={"video_clips": tuple(clips)})
+    person = clip_at(film, scene.timeline_start_s + 0.05)
+    known = seen.get(person.clip_id) if person else None
+    faces = [f for f in known.faces if not f.maybe] if known else []
+    if person is None or known is None or not faces or abs(known.shape - WIDE) > 0.05:
+        return None
+    largest: dict[float, Face] = {}
+    for face in faces:
+        if (
+            face.at_s not in largest
+            or face.w * face.h > largest[face.at_s].w * largest[face.at_s].h
+        ):
+            largest[face.at_s] = face
+    middles = sorted(f.x + f.w / 2 for f in largest.values())
+    middle = middles[len(middles) // 2]
+    if not 0.27 <= middle <= 0.73:
+        return None  # the half screen would show an empty wall
+    thing, framed = 0.5, False
+    if moment.pictures_at_s:
+        following = clip_at(film, moment.pictures_at_s[0])
+        there = seen.get(following.clip_id) if following else None
+        if following is None or speaks(following) or following.window is not None:
+            return None
+        if not moment.lines and following.visual_intent.get("provider") == TEXT_CARD:
+            return None  # too small to be read there
+        if there is None or abs(there.shape - WIDE) > 0.12:
+            framed = True  # nobody knows what would be cut off
+        else:
+            shape = timeline.width / (timeline.height - PERSON_TALL) if tall else WIDE / 2
+            if there.keep and there.keep[1] - there.keep[0] > 1.1 * shape / WIDE:
+                framed = True
+            elif part := best_view(there, shape):
+                thing = part[0] + part[2] / 2
+    place = (0.0, 0.0, 0.5, 1.0) if moment.look == "left" else (0.5, 0.0, 0.5, 1.0)
+    sides = {"middles": (round(middle, 4), round(thing, 4)), "framed": framed}
+    moment = moment.model_copy(update=sides)
+    spec = scene.spec.model_copy(update={"place": place, "moment": moment})
     return scene.model_copy(update={"spec": spec})
 
 
@@ -1059,10 +1121,17 @@ def with_people_in_view(
         return timeline.model_copy(update={"notes": "\n".join(notes)})
     texts = [g for g in timeline.graphics_clips if g.spec is not None]
 
+    beside = [
+        clip_at(timeline, at)
+        for g in texts
+        if g.spec and g.spec.moment and g.spec.moment.kind == "beside"
+        for at in g.spec.moment.pictures_at_s
+    ]
     wanted = [
         c
         for c in timeline.video_clips
         if c.window is not None
+        or c in beside
         or _may_move(c, timeline)
         or _steps_closer(c)
         or (isinstance(c, StillClip) and c.transforms)

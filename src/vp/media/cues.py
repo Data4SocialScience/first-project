@@ -60,6 +60,8 @@ def _cues(m: Moment, length: float) -> list[tuple[float, Sound]]:
             (step * k, _tone(420 + 80 * k, 380 + 80 * k, 0.12, 0.12))
             for k in range(len(m.pictures_at_s))
         ]
+    if m.kind == "beside":
+        return [*each([0.2, length - 0.3] if m.pictures_at_s else [0.2], swish), *each(at, tap)]
     if m.kind in ("chapter", "swing"):
         edges = [0.18] if m.kind == "swing" else [0.2, length - 0.25]
         return each(edges, swish)
