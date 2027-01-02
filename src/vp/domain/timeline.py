@@ -178,7 +178,7 @@ MAX_SCREEN_WORDS = {"en": 6, "ur": 5}
 
 MOMENT_KINDS = (
     "message", "stamp", "big_words", "preview", "chapter", "swing", "route", "count", "player",
-    "writing", "circle", "share", "pages", "notice", "logo",
+    "writing", "circle", "share", "pages", "notice", "logo", "beside",
 )  # fmt: skip
 
 
@@ -206,7 +206,7 @@ class Moment(BaseModel):
 
     kind: Literal[
         "message", "stamp", "big_words", "preview", "chapter", "swing", "route", "count", "player",
-        "writing", "circle", "share", "pages", "notice", "logo",
+        "writing", "circle", "share", "pages", "notice", "logo", "beside",
     ]  # fmt: skip
     lines: tuple[str, ...] = Field(default=(), max_length=4)
     times_s: tuple[float, ...] = ()  # when the voice says each line, after the start of the scene
@@ -218,6 +218,10 @@ class Moment(BaseModel):
     spots: tuple[tuple[float, float], ...] = ()  # east and north of each place in `lines`
     pictures_at_s: tuple[float, ...] = Field(default=(), max_length=9)  # seconds of the film
     region: tuple[float, float, float, float] | None = None  # what the circle goes round
+    # Beside the speaking person: where the face and the main thing of the next picture have their
+    # middle, as shares of the width, chosen in `vp.framing`.
+    middles: tuple[float, float] = (0.5, 0.5)
+    framed: bool = False  # the next picture is too wide for a half: it stands there whole, smaller
     logo: Logo | None = None
     hides_captions: bool = False  # the same words already stand large on the screen
 
@@ -235,6 +239,8 @@ class Moment(BaseModel):
         if self.kind in ("preview", "swing"):
             if not self.pictures_at_s:
                 raise ValueError(f"a {self.kind} needs moments of the film")
+        elif self.kind == "beside" and self.pictures_at_s:
+            pass  # the next picture stands there
         elif self.kind not in ("circle", "player", "logo") and not any(
             x.strip() for x in self.lines
         ):

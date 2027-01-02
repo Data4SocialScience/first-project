@@ -34,6 +34,7 @@ from vp.media.renderer import RenderPreset, build_render_plan
 cv2: Any = _cv2  # its type notes refuse a colour given as one number
 Picture = Any  # a numpy picture, blue green red
 Colour = tuple[int, int, int]
+View = tuple[float, float, float, float]  # a part of a picture, as shares of it
 
 INK: Colour = (46, 37, 32)
 YELLOW: Colour = (78, 193, 242)
@@ -55,6 +56,9 @@ FULL_TALL = 1640  # below are the buttons and the title of the phone app
 # The kinds that need the clip itself, whole and wide, beside the picture of the film.
 SIGN_UPRIGHT = (370, 190)  # the plate of a logo inside an upright scene
 NEEDS_CLIP = frozenset({"chapter", "count", "player", "route"})
+GLIDE_S, LEAVE_S = 0.5, 0.45  # of the speaking person: to one side, and out of the picture
+FRAMED, FRAMED_TALL = 880.0, 860.0  # columns of a whole picture that stands beside the person
+PERSON_TALL = 800  # rows of an upright screen that the person keeps beside something
 # The kinds that lie on the picture and get a place without a face in `vp.framing`.
 ON_PICTURE = {  # width and height in pixels of a wide and of an upright screen
     "stamp": ((760, 370), (800, 390)),
@@ -252,6 +256,12 @@ class _Scene:
     clip: Picture = None  # the clip of this moment, whole and wide
     pictures: list[Picture] = field(default_factory=list)  # `pictures_at_s`
     sign: Picture = None  # the genuine logo of a named company
+    # With the speaking person: the part of the whole clip that an upright film shows of them, and
+    # of the picture that comes next. None: nobody knows.
+    views: tuple[View | None, View | None] = (None, None)
+    person: bool = False
+    at_once: bool = False  # the person stands at the side from the first picture on
+    returns: bool = False  # and has the whole screen again before the next picture comes
 
     @property
     def w(self) -> int:
@@ -476,6 +486,7 @@ def _message(s: _Scene, t: float) -> Picture:
     # Once everything is said, the picture goes closer and a line is drawn round the last message.
     last = max((s.time(n) for n in lines), default=0.0)
     closer = _both((t - last - 1.3) / 0.45) if m.marked and not m.look and not s.tall else 0.0
+    closer = 0.0 if s.person else closer  # it would slide over the face
     come = _ease((t + 0.12) / 0.3)
     size *= 1 + 0.45 * closer
     cx += (960 - cx) * 0.35 * closer
@@ -1244,6 +1255,194 @@ def _with_sign(s: _Scene, img: Picture, t: float) -> Picture:
     return img
 
 
+def _beside_needs(s: _Scene) -> dict[str, _Drawing]:
+    m = s.moment
+    needs: dict[str, _Drawing] = {}
+    if m.value is not None:
+        needs |= _DIGITS
+    wide, high, size = (980, 250, 116) if s.tall else (840, 190, 104)
+    for n, line in enumerate(m.lines):
+        mood = m.moods[n] if m.moods else "plain"
+        ground, ink = {
+            "good": ("#2b9a5f", "#fff"), "bad": ("#d93a3a", "#fff"), "plain": ("#fff", "#20252e")
+        }[mood]  # fmt: skip
+        code = _box(
+            f"width:{wide - 20}px;height:{high - 20}px;background:{ground};border-radius:28px;"
+            "padding:0 28px;box-shadow:0 6px 16px #0004",
+            _text(line, size, ink, lines=2, marked=" ".join(m.marked)),
+        )
+        needs[f"line{n}"] = _Drawing(wide, high, code)
+    return needs
+
+
+def _spoken(s: _Scene, t: float) -> Picture:
+    """A half of the screen for the words: each one comes up when it is said."""
+    m = s.moment
+    img = s.stripes(t)
+    left, wide = (0.0, 1080.0) if s.tall else (480.0, 960.0)  # drawn in the middle, moved later
+    low = 1700 if m.hides_captions else 1290  # the captions stand below that
+    top, low = (PERSON_TALL + 30, low) if s.tall else (50, s.room)
+    rows = len(m.lines) + (1.6 if m.value is not None else 0)
+    most = 270.0 if s.tall else 210.0
+    step = min(most, (low - top) / max(rows, 1))
+    y = (top + low) / 2 - step * rows / 2
+    if m.value is not None:
+        s.figure(
+            img, f"{m.value:g}", left + wide / 2, y + 0.8 * step, step * 0.0042 * _back(t / 0.3)
+        )
+        y += 1.6 * step
+    for n in range(len(m.lines)):
+        since, middle = t - s.time(n) + 0.06, y + step * (n + 0.5)
+        size = min(1.0, step / (most - 10))
+        s.put(img, f"line{n}", left + wide / 2, middle, size * _back(since / 0.28), since / 0.08)
+        if m.moods and m.moods[n] == "bad" and since > 0.45:  # shown, but not as a statement
+            half, cross = min(0.4 * wide, 34.0 * len(m.lines[n])), _ease((since - 0.45) / 0.3)
+            a = left + wide / 2 + half
+            s.line(
+                img, (a, middle - 18), (a - 2 * half * cross, middle - 18 + 36 * cross), WHITE, 14
+            )
+    return img
+
+
+def _shown(s: _Scene, whole: Picture, a: View, b: View, p: float) -> Picture:
+    """A whole picture on its way from one place on the screen to another. Places are in pixels:
+    left, top, width, height of the whole picture."""
+    x, y, w, h = (m + (n - m) * p for m, n in zip(a, b, strict=True))
+    rows, columns = whole.shape[:2]
+    m = np.array(
+        [[w * s.scale / columns, 0, x * s.scale], [0, h * s.scale / rows, y * s.scale]], np.float32
+    )
+    size = (s.px(s.w), s.px(s.h))
+    return cv2.warpAffine(whole, m, size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+
+def _card(
+    s: _Scene, t: float, whole: Picture, a: View, b: View, p: float, dx: float, dy: float
+) -> Picture:
+    """A whole picture with a white frame on a ground, on its way from place a to place b."""
+    img = s.stripes(t)
+    x, y, w, h = (m + (n - m) * p for m, n in zip(a, b, strict=True))
+    x, y = x + dx, y + dy
+    cv2.rectangle(img, s.at(x - 10, y - 10), s.at(x + w + 10, y + h + 10), WHITE, -1)
+    rows, columns = whole.shape[:2]
+    m = np.array(
+        [[w * s.scale / columns, 0, x * s.scale], [0, h * s.scale / rows, y * s.scale]], np.float32
+    )
+    size = (img.shape[1], img.shape[0])
+    cv2.warpAffine(whole, m, size, img, cv2.INTER_LINEAR, cv2.BORDER_TRANSPARENT)
+    return img
+
+
+def _slot(view: View, x: float, y: float, w: float, h: float) -> View:
+    """Where the whole picture lies when this part of it fills a place on the screen."""
+    vx, vy, vw, vh = view
+    return x - vx * w / vw, y - vy * h / vh, w / vw, h / vh
+
+
+def _around(middle: float, shape: float, whole: float = 16 / 9) -> View:
+    """The part with this shape round the middle of the main thing, all rows of it."""
+    w = min(1.0, shape / whole)
+    return min(1 - w, max(0.0, middle - w / 2)), 0.0, w, 1.0
+
+
+def _beside(s: _Scene, t: float) -> Picture:
+    """The speaking person moves to one side; beside them stands the next picture or what is said.
+    At the end the next picture takes the screen and pushes the person out. No fade anywhere."""
+    m, count = s.moment, len(s.pictures)
+    known = not s.tall or s.views[0] is not None
+    go = 1.0 if s.at_once or not known else _both(t / GLIDE_S)
+    if s.returns:
+        go = min(go, _both((s.length - t) / GLIDE_S))
+    out = _both((t - s.length + LEAVE_S) / LEAVE_S) if count else 0.0
+    face, thing = m.middles
+    words = bool(m.lines)
+    # The new picture pushes everything out; else it is already there and grows.
+    pushes = words or (s.tall and s.views[1] is None)
+    near = 1.03 + 0.008 * t  # a still picture beside the person moves a little
+    near += (1 - near) * out
+    if s.tall:
+        keeps = PERSON_TALL
+        half = _slot(_around(face, s.w / keeps), 0, 0, s.w, keeps)
+        full = _slot(s.views[0], 0, 0, s.w, s.h) if s.views[0] else half
+        up = out * (s.h if pushes else keeps)
+        img = _shown(s, s.clip, full, half, go)
+        img = _shift(s, img, 0, -up)
+        edge = s.h - go * (s.h - keeps) - up  # the first row of the other half
+        if words:
+            _lay(s, img, _shift(s, _spoken(s, t), 0, edge - keeps), edge)
+        elif m.framed:
+            place = ((s.w - FRAMED_TALL) / 2, keeps + 30.0, FRAMED_TALL, FRAMED_TALL * 9 / 16)
+            last = _slot(s.views[1], 0, 0, s.w, s.h) if s.views[1] else place
+            dy = max(0.0, edge - keeps) if s.views[1] else edge - keeps
+            _lay(s, img, _card(s, t, s.pictures[1], place, last, out, 0, dy), edge)
+        else:
+            place = _slot(_around(thing, s.w / (s.h - keeps)), 0, keeps, s.w, s.h - keeps)
+            if s.views[1]:
+                last = _slot(s.views[1], 0, 0, s.w, s.h)
+                panel = _shown(s, s.pictures[1], place, last, out)
+                panel = _shift(s, _moved(panel, near), 0, max(0.0, edge - keeps))
+            else:  # it stands on a ground of its own there, so it comes up as a new picture
+                panel = _shift(s, _shown(s, s.pictures[1], place, place, 0), 0, edge - keeps)
+            _lay(s, img, panel, edge)
+        if pushes and out > 0:
+            _lay(s, img, _shift(s, s.pictures[0], 0, s.h * (1 - out)), s.h * (1 - out))
+        _edge(s, img, edge, upright=False)
+        return img
+    right = s.place is None or s.place[0] >= 0.5
+    way = 1 if right else -1  # to the right the information, to the left the person
+    middle = s.w / 2 + way * s.w / 4
+    move = go * (s.w - middle - face * s.w)
+    gone = -way * out * (s.w if words else s.w / 2)
+    img = _shift(s, s.film, move + gone, 0)
+    edge = s.w * (1 - go / 2) - out * (s.w if words else s.w / 2)
+    edge = edge if right else s.w - edge
+    if words:
+        panel = _shift(s, _spoken(s, t), way * (s.w / 4 + (1 - go) * s.w / 2) + gone, 0)
+        _lay(s, img, panel, edge, right)
+        if out > 0:
+            line = s.w / 2 + way * s.w * (0.5 - out)
+            _lay(s, img, _shift(s, s.pictures[0], way * s.w * (1 - out), 0), line, right)
+    elif m.framed:
+        place = (middle - FRAMED / 2, (50 + s.room - FRAMED * 9 / 16) / 2, FRAMED, FRAMED * 9 / 16)
+        dx = way * (1 - go) * s.w / 2
+        panel = _card(s, t, s.pictures[0], place, (0.0, 0.0, s.w, s.h), out, dx, 0)
+        _lay(s, img, panel, edge, right)
+    else:
+        over = middle - thing * s.w
+        over = min(s.w / 2, max(0.0, over)) if right else max(-s.w / 2, min(0.0, over))
+        over = over * (1 - out) + way * (1 - go) * s.w / 2
+        _lay(s, img, _moved(s.pictures[0], near, s.px(over)), edge, right)
+    _edge(s, img, edge, upright=True)
+    return img
+
+
+def _shift(s: _Scene, img: Picture, dx: float, dy: float) -> Picture:
+    if abs(dx) < 0.01 and abs(dy) < 0.01:
+        return img.copy()
+    m = np.array([[1, 0, dx * s.scale], [0, 1, dy * s.scale]], np.float32)
+    size = (img.shape[1], img.shape[0])
+    return cv2.warpAffine(img, m, size, flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+
+
+def _lay(s: _Scene, img: Picture, what: Picture, edge: float, right: bool | None = None) -> None:
+    """One picture over the other from this row (None) or column on, to the right or the left."""
+    at = max(0, s.px(edge))
+    if right is None:
+        img[at:] = what[at:]
+    elif right:
+        img[:, at:] = what[:, at:]
+    else:
+        img[:, :at] = what[:, :at]
+
+
+def _edge(s: _Scene, img: Picture, at: float, *, upright: bool) -> None:
+    """A clear line between the person and what stands beside them."""
+    if upright and 0 < at < s.w:
+        s.line(img, (at, 0), (at, s.h), WHITE, 10)
+    elif not upright and 0 < at < s.h:
+        s.line(img, (0, at), (s.w, at), WHITE, 10)
+
+
 _Needs = Callable[[_Scene], dict[str, _Drawing]]
 _SCENES: dict[str, tuple[_Needs, Callable[[_Scene, float], Picture]]] = {
     "message": (_message_needs, _message),
@@ -1261,6 +1460,7 @@ _SCENES: dict[str, tuple[_Needs, Callable[[_Scene, float], Picture]]] = {
     "pages": (_pages_needs, _pages),
     "notice": (_notice_needs, _notice),
     "logo": (_logo_needs, _logo),
+    "beside": (_beside_needs, _beside),
 }
 
 
@@ -1288,6 +1488,30 @@ def _whole_clips(timeline: Timeline) -> Timeline:
         clips.append(clip.model_copy(update=update))
     size = {"width": 1920, "height": 1080, "aspect_ratio": "16:9"}
     return _bare_film(timeline).model_copy(update={"video_clips": tuple(clips), **size})
+
+
+def _upright_view(clip: VideoClip | StillClip | None) -> View | None:
+    """The part of a wide clip that fills an upright film. None: it stands on a ground there, or
+    the clip has another shape or a movement of its own."""
+    if clip is None or clip.crop_fit.mode not in ("cover", "reframe") or clip.window is not None:
+        return None
+    if any(k.scale != 1 or k.x or k.y for k in clip.transforms[:1]):
+        return None
+    return clip.crop_fit.rect or _around(0.5, 9 / 16)
+
+
+def clip_at(timeline: Timeline, at_s: float) -> VideoClip | StillClip | None:
+    """The picture of the film at this moment; a client's clip lies over the others."""
+    here = [
+        c
+        for c in timeline.video_clips
+        if c.timeline_start_s <= at_s + 1e-6 < c.timeline_start_s + c.timeline_duration_s
+    ]
+    return max(here, key=lambda c: (c.is_pinned_insert, c.timeline_start_s), default=None)
+
+
+def speaks(clip: VideoClip | StillClip | None) -> bool:
+    return clip is not None and clip.visual_intent.get("narration_aligned") is True
 
 
 def _frames(
@@ -1344,6 +1568,20 @@ def scene_pictures(
         face="ur" if clip.spec.language.lower().startswith("ur") else "en",
         length=(last - first) / fps,
     )
+    under = clip_at(timeline, clip.timeline_start_s + 0.05)
+    scene.person = speaks(under)
+    if moment.kind == "beside":
+        assert under is not None
+        scene.at_once = clip.timeline_start_s - under.timeline_start_s < 0.06
+        shown_until = under.timeline_start_s + under.timeline_duration_s
+        scene.returns = shown_until - clip.timeline_end_s > 0.1
+        following = clip_at(timeline, moment.pictures_at_s[0]) if moment.pictures_at_s else None
+        scene.views = _upright_view(under), _upright_view(following)
+        scene.pictures = [
+            _one(source, media, preset, moment.pictures_at_s[0], work / f"next{n}.mp4")
+            for n, source in enumerate((film, whole) if tall else (film,))
+            if moment.pictures_at_s
+        ]
     if moment.kind in ("preview", "swing"):
         scene.pictures = [
             _one(film, media, preset, at, work / f"at{n}.mp4")
@@ -1364,7 +1602,7 @@ def scene_pictures(
         under = _frames(film, media, preset, start, stop, work / f"film{start}.mp4")
         beside = (
             _frames(whole, media, preset, start, stop, work / f"clip{start}.mp4")
-            if moment.kind in NEEDS_CLIP
+            if moment.kind in NEEDS_CLIP or (tall and moment.kind == "beside")
             else None
         )
         for number, picture in zip(range(start, stop), under, strict=True):
