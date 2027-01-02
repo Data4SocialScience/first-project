@@ -7,6 +7,7 @@ look at the rendered picture, so a plan cannot pass them on paper only.
 
 from __future__ import annotations
 
+import math
 import re
 import tempfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -44,6 +45,7 @@ _FIELDS = 16
 _TEXT_SIZES = ((5, 16), (9, 9))  # rows, columns
 _TEXT_KEEPS = 0.4
 _AT_THE_CUT_S = 0.1
+_GROWS_S = 0.45  # as `LEAVE_S` in `vp.media.paint`
 _FRAME = re.compile(r"Parsed_metadata_\d+ .*?pts_time:([\d.]+)")
 _SCORE = re.compile(r"Parsed_metadata_\d+ .*?lavfi\.scd\.score=([\d.]+)")
 
@@ -205,6 +207,16 @@ def picture_moments(timeline: Mapping[str, Any], *, client: bool = False) -> lis
     return moments
 
 
+def growing_pictures(timeline: Mapping[str, Any]) -> list[float]:
+    """When a picture that stood beside the speaking person has grown to the whole screen."""
+    found = []
+    for clip in timeline.get("graphics_clips") or ():
+        moment = (clip.get("spec") or {}).get("moment") or {}
+        if moment.get("kind") == "beside" and moment.get("pictures_at_s"):
+            found.append(float(clip["timeline_end_s"]))
+    return found
+
+
 def timeline_rhythm(timeline: Mapping[str, Any]) -> Rhythm:
     """Our own changes in a finished edit, read from its stored timeline."""
     duration = float(timeline.get("duration_s") or 0.0)
@@ -212,13 +224,18 @@ def timeline_rhythm(timeline: Mapping[str, Any]) -> Rhythm:
 
 
 def measure_rhythm(
-    path: Path, duration_s: float, *, cuts_s: Sequence[float] = (), timeout_s: float = 600.0
-) -> Rhythm:
+    path: Path, duration_s: float, *, cuts_s: Sequence[float] = (), grown_s: Sequence[float] = (),
+    timeout_s: float = 600.0,
+) -> Rhythm:  # fmt: skip
     """Find hard changes at full frame rate and soft ones between half seconds.
 
     A caption that comes or goes over a still photo jumps like a weak cut, so a jump that
     lies in one text-sized part of the picture does not count. A small window can open in such
     a part too: `cuts_s`, the moments of the edit, keeps it. A moment without a jump adds nothing.
+
+    A picture that grows from beside the person to the whole screen has no jump, and half of its
+    colours were there before. At `grown_s` the film is compared before and after that movement,
+    by the measure of a sure cut: the same picture on both sides adds nothing here either.
     """
     size = _SOFT_SIDE_PX
     with tempfile.TemporaryDirectory(prefix="vp_rhythm_") as folder:
@@ -260,11 +277,9 @@ def measure_rhythm(
     step = size * size * 3
     pictures = [_colours(raw[i : i + step]) for i in range(0, len(raw) - step + 1, step)]
 
-    def fade_is_text(t: float) -> bool:
-        if any(abs(t - cut) <= 1.5 * _SOFT_STEP_S for cut in cuts_s):
-            return False
-        i, each = round(t / _SOFT_STEP_S), size // _FIELDS
-        before, after = raw[(i - 1) * step : i * step], raw[(i + 1) * step : (i + 2) * step]
+    def is_text_between(i: int, k: int) -> bool:
+        each = size // _FIELDS
+        before, after = raw[i * step : (i + 1) * step], raw[k * step : (k + 1) * step]
         # The colour of each field, not its pixels: fine lines in a slow zoom also move.
         moved_by = [[0, 0, 0] for _ in range(area)]
         for n, (a, b) in enumerate(zip(before, after, strict=True)):
@@ -272,8 +287,24 @@ def measure_rhythm(
             moved_by[row // each * _FIELDS + column // each][n % 3] += a - b
         return _only_text([sum(map(abs, colours)) for colours in moved_by])
 
+    def fade_is_text(t: float) -> bool:
+        if any(abs(t - cut) <= 1.5 * _SOFT_STEP_S for cut in cuts_s):
+            return False
+        i = round(t / _SOFT_STEP_S)
+        return is_text_between(i - 1, i + 1)
+
+    def is_new(grown: float) -> bool:
+        # A picture of this row can be a quarter of a second away from its time.
+        i = math.floor((grown - _GROWS_S) / _SOFT_STEP_S - 0.5)
+        k = math.ceil(grown / _SOFT_STEP_S + 0.5)
+        if i < 0 or k >= len(pictures):
+            return False
+        before, after = raw[i * step : (i + 1) * step], raw[k * step : (k + 1) * step]
+        moved = sum(abs(a - b) for a, b in zip(before, after, strict=True)) / step
+        return 100 * moved / 255 >= _SURE_SCORE and not is_text_between(i, k)
+
     soft = _soft_changes(pictures, hard, fade_is_text)
-    return rhythm_of((*hard, *soft), duration_s)
+    return rhythm_of((*hard, *soft, *filter(is_new, grown_s)), duration_s)
 
 
 def opening_likeness(

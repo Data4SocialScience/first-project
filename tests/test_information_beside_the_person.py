@@ -152,6 +152,23 @@ def test_a_list_gets_a_half_of_its_own() -> None:
     assert at + moment["times_s"][1] == pytest.approx(plan[4]["timeline_start_s"] + 3.0, abs=0.01)
 
 
+def test_the_plan_passes_whichever_glides_the_check_of_the_film_sees(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plan, params = film()
+    judged = []
+
+    def one_glide_alone_fails(rows: list[dict[str, Any]], _: dict[str, Any]) -> bool:
+        seen = sum(is_person(r) and bool(r["emphasis_points"]) for r in rows)
+        judged.append(seen)
+        return seen != 1
+
+    monkeypatch.setattr("vp.beside.plan_passes", one_glide_alone_fails)
+    longer = with_time_beside(plan, params)
+    assert 1 in judged
+    assert not [r for r in longer if is_person(r) and r["target_duration_s"] >= LEAST_S]
+
+
 # --- words that the AI editor wishes while the person speaks ----------------------------
 
 

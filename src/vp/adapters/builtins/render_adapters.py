@@ -43,6 +43,7 @@ from vp.media.renderer import (
 )
 from vp.media.rhythm import (
     METRIC_REVISION,
+    growing_pictures,
     measure_rhythm,
     picture_moments,
     rhythm_checks,
@@ -506,6 +507,7 @@ class FFMpegTechnicalQC:
                     p,
                     probe.duration_s,
                     cuts_s=picture_moments(edit, client=True),
+                    grown_s=growing_pictures(edit),
                     timeout_s=limit,
                 )
                 # A client's own clip may be as long as the client wants; only our part counts.

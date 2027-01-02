@@ -10,7 +10,7 @@ its seconds. Nothing is ever laid over the face, and nothing fades into it.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from itertools import pairwise
+from itertools import combinations, pairwise
 from typing import Any
 
 from vp.moments import OPENED_S, OPENING_S, SWING_S
@@ -93,6 +93,19 @@ def _one_less(plan: list[Row]) -> list[Row]:
     return [{**r, "visual_source": "stock"} if i == gone else r for i, r in enumerate(plan)]
 
 
+def _passes_anyway(plan: list[Row], params: dict[str, Any]) -> bool:
+    """The check of the finished film sees the person glide aside, or it does not, each time anew.
+    It comes after the lips are paid, so the plan must pass whichever of them it sees."""
+    glides = [i for i, r in enumerate(plan) if is_person(r) and r.get("emphasis_points")]
+    return all(
+        plan_passes(
+            [{**r, "emphasis_points": []} if i in unseen else r for i, r in enumerate(plan)], params
+        )
+        for count in range(len(glides) + 1)
+        for unseen in combinations(glides, count)
+    )
+
+
 def _times(plan: Sequence[Row], lasting: float = 0.0) -> int:
     return sum(is_person(r) and float(r["target_duration_s"]) >= lasting for r in plan)
 
@@ -137,9 +150,8 @@ def _stretched(plan: list[Row], params: dict[str, Any], most: float) -> list[Row
             longer = _longer(plan, index, more, round(min(2.0, 0.4 * (lasts + more)), 3))
             if (
                 bought_s(longer) <= most
-                and plan_passes(longer, params)
-                and plan_passes(_without_joins(longer), params)  # also if nobody noticed the glide
                 and planned_share(longer, params) >= floor
+                and _passes_anyway(longer, params)
             ):
                 plan = longer
                 break
